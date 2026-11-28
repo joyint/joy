@@ -102,7 +102,11 @@ pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
                 Some(value.to_string())
             };
         }
-        "language" => project.language = value.to_string(),
+        "language" => {
+            // the rule a new project's language holds: two letters
+            project.language = crate::model::project::validate_language(value)
+                .map_err(|e| anyhow::anyhow!(e))?;
+        }
         "forge" => project.forge = normalize_forge_value(value)?,
         "privacy" => match value.trim() {
             "none" => project.set_privacy_non_anonymous(None)?,
@@ -212,5 +216,20 @@ pub fn scalar_str(v: &serde_json::Value) -> String {
         serde_json::Value::Number(n) => n.to_string(),
         serde_json::Value::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_language_is_two_letters_when_set() {
+        let mut project = Project::new("Test".into(), Some("TP".into()));
+        set_value(&mut project, "language", " DE ").unwrap();
+        assert_eq!(project.language, "de");
+        let refused = set_value(&mut project, "language", "german").unwrap_err();
+        assert!(refused.to_string().contains("two letters"), "{refused}");
+        assert_eq!(project.language, "de", "a refused value changes nothing");
     }
 }

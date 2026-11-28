@@ -366,6 +366,12 @@ pub fn path_is_tracked(root: &Path, path: &str) -> bool {
     forge::path_is_tracked(root, path)
 }
 
+/// The files git tracks under `root`, relative to it, sorted; without
+/// joy's own bookkeeping under `.joy/`.
+pub fn tracked_files(root: &Path) -> Vec<String> {
+    forge::tracked_files(root)
+}
+
 /// Untrack `path` (keep the file). Warns and answers false on failure.
 pub fn rm_cached(root: &Path, path: &str) -> bool {
     match forge::untrack_path(root, path) {

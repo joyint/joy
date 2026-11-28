@@ -3326,6 +3326,39 @@ pub fn path_is_tracked(dir: &Path, path: &str) -> bool {
     tracked
 }
 
+/// The files the index tracks under `dir`, relative to it, sorted:
+/// `git ls-files` asked in `dir`. For a host that lets a person pick a
+/// file of the project (the documents a project names); joy's own
+/// bookkeeping under `.joy/` is not among them.
+pub fn tracked_files(dir: &Path) -> Vec<String> {
+    let Ok(repo) = open(dir) else {
+        return Vec::new();
+    };
+    let Some(prefix) = workdir_relative(&repo, dir, "") else {
+        return Vec::new();
+    };
+    let Ok(index) = repo.index() else {
+        return Vec::new();
+    };
+    let below = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}/")
+    };
+    let mut files: Vec<String> = index
+        .iter()
+        .filter_map(|entry| {
+            let path = entry_path(&entry)?;
+            let name = path.to_string_lossy().replace('\\', "/");
+            let rel = name.strip_prefix(&below)?;
+            (!rel.starts_with(".joy/")).then(|| rel.to_string())
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
 /// The index entries `spec` covers, as repository relative paths: the
 /// entry that IS the path, plus everything below it when the path names
 /// a directory. A trailing slash is part of how joy writes a directory
@@ -5897,6 +5930,36 @@ mod tests {
 
     /// `.gitignore` keeps an untracked file out and does not stop a
     /// tracked one from being updated, which is what `git add` does.
+    #[test]
+    fn tracked_files_are_the_index_under_the_directory_without_joys_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git2::Repository::init(root).unwrap();
+        std::fs::create_dir_all(root.join(".joy")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::create_dir_all(root.join("sub/docs")).unwrap();
+        std::fs::write(root.join(".joy/project.yaml"), "acronym: JOY\n").unwrap();
+        std::fs::write(root.join("VISION.md"), "v").unwrap();
+        std::fs::write(root.join("docs/arch.md"), "a").unwrap();
+        std::fs::write(root.join("sub/docs/own.md"), "o").unwrap();
+        std::fs::write(root.join("scratch.md"), "untracked").unwrap();
+        stage_paths(
+            root,
+            &[".joy/project.yaml", "VISION.md", "docs/arch.md", "sub/docs/own.md"],
+        )
+        .unwrap();
+
+        assert_eq!(
+            tracked_files(root),
+            vec!["VISION.md", "docs/arch.md", "sub/docs/own.md"]
+        );
+        // asked in a subdirectory: what lies under it, relative to it
+        assert_eq!(tracked_files(&root.join("sub")), vec!["docs/own.md"]);
+        // no repository: nothing, no failure
+        let bare = tempfile::tempdir().unwrap();
+        assert!(tracked_files(bare.path()).is_empty());
+    }
+
     #[test]
     fn staging_honours_gitignore_for_untracked_files_only() {
         let dir = tempfile::tempdir().unwrap();

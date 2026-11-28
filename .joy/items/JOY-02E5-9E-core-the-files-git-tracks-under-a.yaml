@@ -1,0 +1,14 @@
+id: JOY-02E5-9E
+title: 'Core: the files git tracks under a project, and each member''s last activity from the event log'
+type: story
+status: in-progress
+priority: medium
+capabilities:
+- plan
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-11-28T17:27:06.537879434Z
+updated: 2026-11-28T17:27:06.537879434Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Two reads for hosts (platform, desktop): vcs::tracked_files(root) lists the index entries under the project root, relative to it, through git2; event_log::last_activity(root) answers per acting member the timestamp of its newest event. A delegated action counts for the AI member that acted, not for the person who delegated.'

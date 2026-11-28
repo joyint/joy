@@ -282,7 +282,7 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             };
         }
         if let Some(language) = args.language {
-            project.language = language;
+            joy_core::project_meta::set_value(&mut project, "language", &language)?;
         }
         store::save_project(&ctx.root, &project)?;
         println!("Project updated.");
