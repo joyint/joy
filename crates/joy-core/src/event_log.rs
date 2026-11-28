@@ -455,6 +455,37 @@ pub fn read_all_events(root: &Path) -> Result<Vec<LogEntry>, JoyError> {
     Ok(entries)
 }
 
+/// When each member last did something in the project: the timestamp of
+/// its newest event, under the member's key as the log holds it (the
+/// e-mail, the opaque id of an anonymous project, an AI member's name).
+/// An action an AI member took for a person counts for the AI member
+/// that acted, not for the person who delegated: the person was not
+/// there. A member the log never names is absent.
+pub fn last_activity(root: &Path) -> Result<std::collections::BTreeMap<String, String>, JoyError> {
+    let mut last = std::collections::BTreeMap::<String, String>::new();
+    for entry in read_all_events(root)? {
+        let actor = entry
+            .user
+            .id()
+            .split(" delegated-by:")
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if actor.is_empty() {
+            continue;
+        }
+        // UTC stamps of one shape: the later one is the greater string
+        match last.get_mut(actor) {
+            Some(seen) if *seen >= entry.timestamp => {}
+            Some(seen) => *seen = entry.timestamp,
+            None => {
+                last.insert(actor.to_string(), entry.timestamp);
+            }
+        }
+    }
+    Ok(last)
+}
+
 /// Find the timestamp of the last release.created event, if any.
 pub fn last_release_timestamp(root: &Path) -> Result<Option<String>, JoyError> {
     let events = read_all_events(root)?;
@@ -648,6 +679,36 @@ mod tests {
         assert_eq!(entries[0].target, "JOY-0001");
         assert_eq!(entries[0].details.as_deref(), Some("new -> in-progress"));
         assert_eq!(entries[0].user, "test@example.com");
+    }
+
+    #[test]
+    fn last_activity_names_the_one_who_acted() {
+        let dir = tempdir().unwrap();
+        setup_project(dir.path());
+        for user in [
+            "anna@example.com",
+            "claude delegated-by:horst@example.com",
+            "anna@example.com",
+        ] {
+            let event = Event {
+                event_type: EventType::ItemUpdated,
+                target: "JOY-0001".to_string(),
+                details: None,
+                user: user.to_string(),
+            };
+            append_event(dir.path(), &event).unwrap();
+        }
+
+        let last = last_activity(dir.path()).unwrap();
+        let newest = read_events(dir.path(), None, None, 1).unwrap();
+        // the newest event is Anna's second one
+        assert_eq!(last.get("anna@example.com"), Some(&newest[0].timestamp));
+        assert!(last.contains_key("claude"), "the AI member acted");
+        assert!(
+            !last.contains_key("horst@example.com"),
+            "who delegated was not there"
+        );
+        assert!(last["claude"] <= last["anna@example.com"]);
     }
 
     #[test]
