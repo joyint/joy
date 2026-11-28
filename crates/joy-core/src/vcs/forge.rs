@@ -5945,7 +5945,12 @@ mod tests {
         std::fs::write(root.join("scratch.md"), "untracked").unwrap();
         stage_paths(
             root,
-            &[".joy/project.yaml", "VISION.md", "docs/arch.md", "sub/docs/own.md"],
+            &[
+                ".joy/project.yaml",
+                "VISION.md",
+                "docs/arch.md",
+                "sub/docs/own.md",
+            ],
         )
         .unwrap();
 

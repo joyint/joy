@@ -461,9 +461,7 @@ pub fn read_all_events(root: &Path) -> Result<Vec<LogEntry>, JoyError> {
 /// An action an AI member took for a person counts for the AI member
 /// that acted, not for the person who delegated: the person was not
 /// there. A member the log never names is absent.
-pub fn last_activity(
-    root: &Path,
-) -> Result<std::collections::BTreeMap<String, String>, JoyError> {
+pub fn last_activity(root: &Path) -> Result<std::collections::BTreeMap<String, String>, JoyError> {
     let mut last = std::collections::BTreeMap::<String, String>::new();
     for entry in read_all_events(root)? {
         let actor = entry
