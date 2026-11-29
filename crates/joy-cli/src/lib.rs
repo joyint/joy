@@ -1000,35 +1000,47 @@ mod tests {
 
         // The saved boards (JOY-02E8-AC): the subcommands of joy milestone,
         // and share and unshare.
-        assert!(parse(&["joy", "board", "add", "Mine", "--attribute", "tag"]).is_ok());
+        assert!(parse(&["joy", "board", "add", "Mine", "--group", "tag"]).is_ok());
         assert!(parse(&["joy", "board", "add", "Mine"]).is_err());
-        assert!(parse(&["joy", "board", "add", "Mine", "--attribute", "colour"]).is_err());
+        assert!(parse(&["joy", "board", "add", "Mine", "--group", "colour"]).is_err());
         assert!(parse(&["joy", "board", "ls"]).is_ok());
         assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_ok());
         assert!(parse(&["joy", "board", "edit", "ID", "--name", "x", "--no-everyone"]).is_ok());
         assert!(parse(&["joy", "board", "edit", "ID", "--everyone", "--no-everyone"]).is_err());
-        assert!(parse(&[
-            "joy",
-            "board",
-            "edit",
-            "ID",
-            "--add-value",
-            "a",
-            "--rm-value",
-            "b"
-        ])
-        .is_ok());
-        assert!(parse(&[
-            "joy",
-            "board",
-            "edit",
-            "ID",
+        let edit = |rest: &[&str]| {
+            let mut a = vec!["joy", "board", "edit", "ID"];
+            a.extend_from_slice(rest);
+            parse(&a)
+        };
+        assert!(edit(&["--add-group", "a", "--rm-group", "b"]).is_ok());
+        assert!(edit(&["--groups", "a", "--add-group", "b"]).is_err());
+        assert!(edit(&["--tiles", "--tree"]).is_ok());
+        assert!(edit(&["--list", "--no-tree"]).is_ok());
+        assert!(edit(&["--tiles", "--list"]).is_err());
+        assert!(edit(&["--tree", "--no-tree"]).is_err());
+        assert!(edit(&["--pin", "--tag", "ui"]).is_ok());
+        assert!(edit(&["--unpin", "--tag", "ui"]).is_ok());
+        assert!(edit(&["--pin", "--unpin"]).is_err());
+        assert!(edit(&["--ls-groups"]).is_ok());
+        assert!(edit(&["--ls-groups", "--add-group", "a"]).is_err());
+        assert!(edit(&["--ls-groups", "--list"]).is_err());
+        assert!(
+            parse(&["joy", "board", "add", "Mine", "--group", "tag", "--list", "--tree"]).is_ok()
+        );
+        assert!(
+            parse(&["joy", "board", "add", "Mine", "--group", "tag", "--tiles", "--list"]).is_err()
+        );
+        // The first words are gone, with no alias.
+        for old in [
+            "--attribute",
             "--values",
-            "a",
             "--add-value",
-            "b"
-        ])
-        .is_err());
+            "--rm-value",
+            "--direction",
+            "--nesting",
+        ] {
+            assert!(edit(&[old, "x"]).is_err(), "{old}");
+        }
         assert!(parse(&["joy", "board", "rm", "ID", "--force"]).is_ok());
         assert!(parse(&["joy", "board", "share", "ID", "a@b.c"]).is_ok());
         assert!(parse(&["joy", "board", "unshare", "ID", "a@b.c"]).is_ok());

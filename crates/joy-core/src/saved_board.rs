@@ -6,8 +6,8 @@
 //! A saved board is a board of step 1 that a person set up: one file
 //! under `.joy/config/boards/`, named by ID and the slug of its name the
 //! way item files are. The file holds the ID, the name, the definition
-//! (attribute, shown values, pinned filter, direction, nesting), the IDs
-//! of the members it belongs to, and `everyone`.
+//! (group, groups, pinned filter, list, tree), the IDs of the members it
+//! belongs to, and `everyone`.
 //!
 //! Who reads and who writes is decided here, so the CLI and the platform
 //! get the same answer: a board is read by its members and, with
@@ -15,7 +15,10 @@
 //! and cleared by a member who also holds the manage capability.
 //!
 //! A member is listed by the member ID of the member file
-//! ([`crate::model::project::Member::file_id`]), never by address.
+//! ([`crate::model::project::Member::file_id`]), never by address, and so
+//! are the members a pinned filter or an assignee board names: the file
+//! holds IDs, [`SavedBoard::to_board`] turns them back into the keys the
+//! items carry.
 
 use std::path::Path;
 
@@ -42,14 +45,14 @@ pub enum BoardError {
     EmptyName,
     #[error("{0} is the name of a fixed board and cannot be used")]
     ReservedName(String),
-    #[error("{value} is not a {attribute} (use: {allowed})")]
-    UnknownValue {
-        attribute: GroupBy,
+    #[error("{value} is not a {group} (use: {allowed})")]
+    UnknownGroup {
+        group: GroupBy,
         value: String,
         allowed: String,
     },
-    #[error("{0} is listed twice in the values")]
-    DuplicateValue(String),
+    #[error("{0} is listed twice in the groups")]
+    DuplicateGroup(String),
     #[error("you are not a member of this board: only its members change it")]
     NotAMember,
     #[error("setting or clearing everyone needs the manage capability")]
@@ -160,6 +163,143 @@ impl StoredFilter {
         }
     }
 
+    /// The same filter with the members it names as member IDs, for the
+    /// file. A name the project does not know is refused.
+    pub fn with_member_ids(mut self, project: &Project) -> Result<Self, String> {
+        if let Some(StoredMembers::Named(list)) = &self.assignee {
+            self.assignee = Some(StoredMembers::Named(ids_of(project, list)?));
+        }
+        Ok(self)
+    }
+
+    /// The same filter with the members it names as the keys items
+    /// carry, for drawing.
+    pub fn with_member_keys(&self, project: &Project) -> Self {
+        let mut out = self.clone();
+        if let Some(StoredMembers::Named(list)) = &self.assignee {
+            out.assignee = Some(StoredMembers::Named(keys_of_ids(project, list)));
+        }
+        out
+    }
+
+    /// Take back what `other` names: the counterpart of [`Self::pin`].
+    /// Each value it names has to be pinned; when one is not, nothing is
+    /// changed and the one that is not pinned is named.
+    pub fn unpin(&mut self, other: &StoredFilter) -> Result<(), String> {
+        let mut next = self.clone();
+        fn one(have: &mut Option<String>, give: &Option<String>) -> Result<(), String> {
+            if let Some(v) = give {
+                if have.as_ref() != Some(v) {
+                    return Err(format!("{v} is not pinned"));
+                }
+                *have = None;
+            }
+            Ok(())
+        }
+        fn many<T: PartialEq + std::fmt::Display>(
+            have: &mut Vec<T>,
+            give: &[T],
+        ) -> Result<(), String> {
+            for v in give {
+                if !have.contains(v) {
+                    return Err(format!("{v} is not pinned"));
+                }
+                have.retain(|h| h != v);
+            }
+            Ok(())
+        }
+        one(&mut next.parent, &other.parent)?;
+        many(&mut next.item_type, &other.item_type)?;
+        many(&mut next.status, &other.status)?;
+        many(&mut next.priority, &other.priority)?;
+        one(&mut next.milestone, &other.milestone)?;
+        one(&mut next.tag, &other.tag)?;
+        one(&mut next.version, &other.version)?;
+        match (&mut next.assignee, &other.assignee) {
+            (_, None) => {}
+            (Some(StoredMembers::Named(have)), Some(StoredMembers::Named(give))) => {
+                for v in give {
+                    if !have.contains(v) {
+                        return Err(format!("{v} is not pinned"));
+                    }
+                    have.retain(|h| h != v);
+                }
+                if have.is_empty() {
+                    next.assignee = None;
+                }
+            }
+            (Some(have), Some(give)) if have == give => next.assignee = None,
+            (_, Some(_)) => return Err("that members filter is not pinned".to_string()),
+        }
+        for (have, give, name) in [
+            (&mut next.blocked, other.blocked, "blocked"),
+            (&mut next.jobs, other.jobs, "jobs"),
+        ] {
+            if give {
+                if !*have {
+                    return Err(format!("{name} is not pinned"));
+                }
+                *have = false;
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// What is pinned, as the filter options that would pin it. `name_of`
+    /// gives the name a member is shown by.
+    pub fn describe(&self, name_of: &dyn Fn(&str) -> String) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(v) = &self.parent {
+            parts.push(format!("--parent {v}"));
+        }
+        let csv = |list: Vec<String>| list.join(",");
+        if !self.item_type.is_empty() {
+            parts.push(format!(
+                "--type {}",
+                csv(self.item_type.iter().map(|t| t.to_string()).collect())
+            ));
+        }
+        if !self.status.is_empty() {
+            parts.push(format!(
+                "--status {}",
+                csv(self.status.iter().map(|t| t.to_string()).collect())
+            ));
+        }
+        if !self.priority.is_empty() {
+            parts.push(format!(
+                "--priority {}",
+                csv(self.priority.iter().map(|t| t.to_string()).collect())
+            ));
+        }
+        if let Some(v) = &self.milestone {
+            parts.push(format!("--milestone {v}"));
+        }
+        if let Some(v) = &self.tag {
+            parts.push(format!("--tag {v}"));
+        }
+        if let Some(v) = &self.version {
+            parts.push(format!("--version {v}"));
+        }
+        match &self.assignee {
+            None => {}
+            Some(StoredMembers::Named(list)) => parts.push(format!(
+                "--members {}",
+                csv(list.iter().map(|id| name_of(id)).collect())
+            )),
+            Some(StoredMembers::Keyword(MembersKeyword::Unassigned)) => {
+                parts.push("--members none".to_string())
+            }
+            Some(StoredMembers::Keyword(MembersKeyword::Assigned)) => {
+                parts.push("--members *".to_string())
+            }
+        }
+        if self.blocked {
+            parts.push("--blocked".to_string());
+        }
+        parts.join(" ")
+    }
+
     /// True if nothing is pinned.
     pub fn is_empty(&self) -> bool {
         *self == StoredFilter::default()
@@ -202,15 +342,21 @@ impl StoredFilter {
 pub struct SavedBoard {
     pub id: String,
     pub name: String,
-    /// The attribute the groups are formed by.
-    pub attribute: GroupBy,
-    /// The values shown as groups, in order. Empty shows every value.
+    /// What the groups are formed by.
+    pub group: GroupBy,
+    /// The groups shown, in order. Empty shows every value of the group.
+    /// On an assignee board they are member IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub values: Vec<String>,
+    pub groups: Vec<String>,
     #[serde(default, skip_serializing_if = "StoredFilter::is_empty")]
     pub filter: StoredFilter,
-    pub direction: Direction,
-    pub nesting: Nesting,
+    /// Groups below each other (the list) instead of side by side (the
+    /// tiles).
+    #[serde(default)]
+    pub list: bool,
+    /// Children under their parents instead of flat.
+    #[serde(default)]
+    pub tree: bool,
     /// Member IDs of the members the board belongs to.
     pub members: Vec<String>,
     /// Shown to all members of the project.
@@ -250,7 +396,7 @@ impl Viewer {
 /// with the first tags in use, alphabetically; both up to
 /// [`START_GROUPS`] groups, stored as a list. `name_of` gives the name a
 /// member key is sorted by.
-pub fn starting_values(
+pub fn starting_groups(
     group_by: GroupBy,
     caller: &str,
     items: &[crate::model::item::Item],
@@ -276,7 +422,7 @@ pub fn starting_values(
             out
         }
         GroupBy::Tag => {
-            let mut tags = board::all_values(GroupBy::Tag, items, &[]);
+            let mut tags = board::all_groups(GroupBy::Tag, items, &[]);
             tags.truncate(START_GROUPS);
             tags
         }
@@ -293,13 +439,13 @@ pub fn starting_values(
 /// here: [`SavedBoard::validate`] holds the fixed lists, and a tag or an
 /// assignee no item has yet is allowed.
 pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), BoardError> {
-    if board.attribute != GroupBy::Milestone {
+    if board.group != GroupBy::Milestone {
         return Ok(());
     }
-    for value in &board.values {
+    for value in &board.groups {
         if !known.contains(value) {
-            return Err(BoardError::UnknownValue {
-                attribute: GroupBy::Milestone,
+            return Err(BoardError::UnknownGroup {
+                group: GroupBy::Milestone,
                 value: value.clone(),
                 allowed: if known.is_empty() {
                     "the project has no milestones".to_string()
@@ -316,11 +462,11 @@ pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), Boar
 #[derive(Debug, Clone)]
 pub struct NewBoard {
     pub name: String,
-    pub attribute: GroupBy,
-    pub values: Vec<String>,
+    pub group: GroupBy,
+    pub groups: Vec<String>,
     pub filter: StoredFilter,
-    pub direction: Direction,
-    pub nesting: Nesting,
+    pub list: bool,
+    pub tree: bool,
     pub everyone: bool,
 }
 
@@ -335,11 +481,11 @@ impl SavedBoard {
         let board = SavedBoard {
             id,
             name: new.name.trim().to_string(),
-            attribute: new.attribute,
-            values: new.values,
+            group: new.group,
+            groups: new.groups,
             filter: new.filter,
-            direction: new.direction,
-            nesting: new.nesting,
+            list: new.list,
+            tree: new.tree,
             members: vec![me],
             everyone: new.everyone,
         };
@@ -356,35 +502,49 @@ impl SavedBoard {
         if board::is_reserved(self.name.trim()) {
             return Err(BoardError::ReservedName(self.name.trim().to_string()));
         }
-        let allowed = board::allowed_values(self.attribute);
+        let allowed = board::allowed_groups(self.group);
         let mut seen: Vec<&str> = Vec::new();
-        for value in &self.values {
+        for value in &self.groups {
             if let Some(allowed) = allowed {
                 if !allowed.contains(&value.as_str()) {
-                    return Err(BoardError::UnknownValue {
-                        attribute: self.attribute,
+                    return Err(BoardError::UnknownGroup {
+                        group: self.group,
                         value: value.clone(),
                         allowed: allowed.join(", "),
                     });
                 }
             }
             if seen.contains(&value.as_str()) {
-                return Err(BoardError::DuplicateValue(value.clone()));
+                return Err(BoardError::DuplicateGroup(value.clone()));
             }
             seen.push(value);
         }
         Ok(())
     }
 
-    /// The board of step 1 this one defines.
-    pub fn to_board(&self) -> Board {
+    /// The board of step 1 this one defines. The member IDs of the file
+    /// become the keys the items carry.
+    pub fn to_board(&self, project: &Project) -> Board {
+        let groups = if self.group == GroupBy::Assignee {
+            keys_of_ids(project, &self.groups)
+        } else {
+            self.groups.clone()
+        };
         Board {
             name: self.name.clone(),
-            group_by: self.attribute,
-            values: self.values.clone(),
-            filter: self.filter.to_spec(),
-            direction: self.direction,
-            nesting: self.nesting,
+            group_by: self.group,
+            groups,
+            filter: self.filter.with_member_keys(project).to_spec(),
+            direction: if self.list {
+                Direction::Below
+            } else {
+                Direction::SideBySide
+            },
+            nesting: if self.tree {
+                Nesting::ByParent
+            } else {
+                Nesting::Flat
+            },
         }
     }
 
@@ -487,7 +647,7 @@ pub struct Entry {
     /// None for a fixed board: it has no ID.
     pub id: Option<String>,
     pub name: String,
-    pub attribute: GroupBy,
+    pub group: GroupBy,
     pub whose: Whose,
 }
 
@@ -499,14 +659,14 @@ pub fn list(boards: &[SavedBoard], by: &Viewer) -> Vec<Entry> {
         .map(|b| Entry {
             id: None,
             name: b.name,
-            attribute: b.group_by,
+            group: b.group_by,
             whose: Whose::Fixed,
         })
         .collect();
     out.extend(visible(boards, by).into_iter().map(|b| Entry {
         id: Some(b.id.clone()),
         name: b.name.clone(),
-        attribute: b.attribute,
+        group: b.group,
         whose: b.whose(),
     }));
     out
@@ -607,6 +767,28 @@ pub fn member_id_of(project: &Project, given: &str) -> Result<String, String> {
         .member_by_key(&key)
         .and_then(|m| m.file_id.clone())
         .ok_or_else(|| BoardError::NoMemberId.to_string())
+}
+
+/// The member IDs of the members `given` names (addresses, AI member
+/// names or member IDs), in order. A board file holds IDs only.
+pub fn ids_of(project: &Project, given: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for g in given {
+        let id = member_id_of(project, g)?;
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// The keys the items carry for the member IDs `ids`. An ID the project
+/// no longer knows (a member who left) stays as it is and matches
+/// nothing.
+pub fn keys_of_ids(project: &Project, ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .map(|id| member_key_of(project, id).unwrap_or_else(|| id.clone()))
+        .collect()
 }
 
 /// The at-rest key of the member with this member ID, if the project
@@ -762,11 +944,11 @@ mod tests {
     fn new_board(name: &str) -> NewBoard {
         NewBoard {
             name: name.to_string(),
-            attribute: GroupBy::Tag,
-            values: vec![],
+            group: GroupBy::Tag,
+            groups: vec![],
             filter: StoredFilter::default(),
-            direction: Direction::SideBySide,
-            nesting: Nesting::Flat,
+            list: false,
+            tree: false,
             everyone: false,
         }
     }
@@ -888,24 +1070,24 @@ mod tests {
     }
 
     #[test]
-    fn values_have_to_fit_the_attribute() {
+    fn groups_have_to_fit_the_group() {
         let mut new = new_board("By status");
-        new.attribute = GroupBy::Status;
-        new.values = vec!["open".into(), "done".into()];
+        new.group = GroupBy::Status;
+        new.groups = vec!["open".into(), "done".into()];
         let err = SavedBoard::create("T-BD-01-AA".into(), new.clone(), &viewer("m-1", false))
             .unwrap_err();
-        assert!(matches!(err, BoardError::UnknownValue { .. }));
-        new.values = vec!["open".into(), "open".into()];
+        assert!(matches!(err, BoardError::UnknownGroup { .. }));
+        new.groups = vec!["open".into(), "open".into()];
         assert_eq!(
             SavedBoard::create("T-BD-01-AA".into(), new.clone(), &viewer("m-1", false))
                 .unwrap_err(),
-            BoardError::DuplicateValue("open".into())
+            BoardError::DuplicateGroup("open".into())
         );
-        new.values = vec!["review".into(), "open".into()];
+        new.groups = vec!["review".into(), "open".into()];
         assert!(SavedBoard::create("T-BD-01-AA".into(), new, &viewer("m-1", false)).is_ok());
         // Tags are open.
         let mut tags = new_board("Tags");
-        tags.values = vec!["ui".into(), "api".into()];
+        tags.groups = vec!["ui".into(), "api".into()];
         assert!(SavedBoard::create("T-BD-01-AA".into(), tags, &viewer("m-1", false)).is_ok());
     }
 
@@ -921,10 +1103,10 @@ mod tests {
     #[test]
     fn a_file_comes_back_as_it_went_in() {
         let mut b = board("T-BD-01-AA", "By tag", "m-one");
-        b.values = vec!["ui".into(), "api".into()];
+        b.groups = vec!["ui".into(), "api".into()];
         b.filter.status = vec![Status::Open];
-        b.direction = Direction::Below;
-        b.nesting = Nesting::ByParent;
+        b.list = true;
+        b.tree = true;
         b.members.push("m-two".into());
         let yaml = serde_yaml_ng::to_string(&b).unwrap();
         let back: SavedBoard = serde_yaml_ng::from_str(&yaml).unwrap();
@@ -1175,7 +1357,7 @@ mod tests {
             GroupBy::Validity,
             GroupBy::Milestone,
         ] {
-            assert!(starting_values(g, "me", &items, &|k| k.into()).is_empty());
+            assert!(starting_groups(g, "me", &items, &|k| k.into()).is_empty());
         }
     }
 
@@ -1185,16 +1367,16 @@ mod tests {
             tagged("A", &["zeta", "beta", "ui"], &[]),
             tagged("B", &["alpha", "gamma", "delta", "beta"], &[]),
         ];
-        let start = starting_values(GroupBy::Tag, "me", &items, &|k| k.into());
+        let start = starting_groups(GroupBy::Tag, "me", &items, &|k| k.into());
         assert_eq!(start.len(), START_GROUPS);
         assert_eq!(start, ["alpha", "beta", "delta", "gamma", "ui"]);
         // Fewer tags than the limit: all of them.
         let few = vec![tagged("A", &["x"], &[])];
         assert_eq!(
-            starting_values(GroupBy::Tag, "me", &few, &|k| k.into()),
+            starting_groups(GroupBy::Tag, "me", &few, &|k| k.into()),
             ["x"]
         );
-        assert!(starting_values(GroupBy::Tag, "me", &[], &|k| k.into()).is_empty());
+        assert!(starting_groups(GroupBy::Tag, "me", &[], &|k| k.into()).is_empty());
     }
 
     #[test]
@@ -1209,11 +1391,11 @@ mod tests {
             "k-zed" => "Aaron".to_string(),
             other => other.to_string(),
         };
-        let start = starting_values(GroupBy::Assignee, "me", &items, &name);
+        let start = starting_groups(GroupBy::Assignee, "me", &items, &name);
         assert_eq!(start, ["me", "k-zed", "k-amy", "k-bob", "k-cat"]);
         assert_eq!(start.len(), START_GROUPS);
         // The caller stands first even with nothing assigned to them.
-        let start = starting_values(GroupBy::Assignee, "me", &[], &name);
+        let start = starting_groups(GroupBy::Assignee, "me", &[], &name);
         assert_eq!(start, ["me"]);
     }
 
@@ -1221,12 +1403,12 @@ mod tests {
     fn a_milestone_group_has_to_be_a_milestone_of_the_project() {
         let known = vec!["T-MS-01-AA".to_string()];
         let mut b = board("T-BD-01-AA", "M", "m-one");
-        b.attribute = GroupBy::Milestone;
-        b.values = vec!["T-MS-01-AA".into()];
+        b.group = GroupBy::Milestone;
+        b.groups = vec!["T-MS-01-AA".into()];
         assert!(check_milestones(&b, &known).is_ok());
-        b.values.push("T-MS-09-ZZ".into());
+        b.groups.push("T-MS-09-ZZ".into());
         match check_milestones(&b, &known) {
-            Err(BoardError::UnknownValue { value, allowed, .. }) => {
+            Err(BoardError::UnknownGroup { value, allowed, .. }) => {
                 assert_eq!(value, "T-MS-09-ZZ");
                 assert_eq!(allowed, "T-MS-01-AA");
             }
@@ -1234,7 +1416,7 @@ mod tests {
         }
         // Tags and assignees nobody has yet are fine.
         let mut tags = board("T-BD-02-AA", "T", "m-one");
-        tags.values = vec!["brand-new".into()];
+        tags.groups = vec!["brand-new".into()];
         assert!(check_milestones(&tags, &known).is_ok());
     }
 
@@ -1265,5 +1447,184 @@ mod tests {
             member_key_of(&project, "m-lead").as_deref(),
             Some("lead@x.org")
         );
+    }
+
+    // --- member IDs in the file --------------------------------------
+
+    fn team() -> Project {
+        use crate::model::project::{Member, MemberCapabilities};
+        let mut project = Project::new("Test".into(), Some("TST".into()));
+        for (key, id) in [("lead@x.org", "m-lead"), ("dev@x.org", "m-dev")] {
+            let mut m = Member::person(MemberCapabilities::All);
+            m.file_id = Some(id.into());
+            project.register_member(key, m).unwrap();
+        }
+        project
+    }
+
+    #[test]
+    fn a_pinned_member_filter_is_stored_as_ids_and_drawn_as_keys() {
+        let project = team();
+        let spec = FilterSpec {
+            members: MemberFilter::Specific(vec!["dev@x.org".into()]),
+            ..Default::default()
+        };
+        let stored = StoredFilter::from_spec(&spec)
+            .with_member_ids(&project)
+            .unwrap();
+        assert_eq!(
+            stored.assignee,
+            Some(StoredMembers::Named(vec!["m-dev".into()]))
+        );
+        assert!(!serde_yaml_ng::to_string(&stored).unwrap().contains('@'));
+        assert_eq!(
+            stored.with_member_keys(&project).to_spec().members,
+            MemberFilter::Specific(vec!["dev@x.org".into()])
+        );
+        // A name the project does not know is refused, not stored.
+        let stranger = StoredFilter::from_spec(&FilterSpec {
+            members: MemberFilter::Specific(vec!["who@x.org".into()]),
+            ..Default::default()
+        });
+        assert!(stranger.with_member_ids(&project).is_err());
+    }
+
+    #[test]
+    fn an_assignee_board_keeps_ids_and_draws_with_keys() {
+        let project = team();
+        let mut b = board("T-BD-01-AA", "People", "m-lead");
+        b.group = GroupBy::Assignee;
+        b.groups = ids_of(&project, &["dev@x.org".into(), "m-lead".into()]).unwrap();
+        assert_eq!(b.groups, ["m-dev", "m-lead"]);
+        assert!(!serde_yaml_ng::to_string(&b).unwrap().contains('@'));
+        assert_eq!(b.to_board(&project).groups, ["dev@x.org", "lead@x.org"]);
+        // A member who left stays as the ID and matches nothing.
+        b.groups.push("m-gone".into());
+        assert_eq!(b.to_board(&project).groups[2], "m-gone");
+    }
+
+    #[test]
+    fn list_and_tree_choose_direction_and_nesting() {
+        let project = team();
+        let mut b = board("T-BD-01-AA", "Layout", "m-lead");
+        let drawn = b.to_board(&project);
+        assert_eq!(drawn.direction, Direction::SideBySide);
+        assert_eq!(drawn.nesting, Nesting::Flat);
+        b.list = true;
+        b.tree = true;
+        let drawn = b.to_board(&project);
+        assert_eq!(drawn.direction, Direction::Below);
+        assert_eq!(drawn.nesting, Nesting::ByParent);
+        let yaml = serde_yaml_ng::to_string(&b).unwrap();
+        assert!(
+            yaml.contains("list: true") && yaml.contains("tree: true"),
+            "{yaml}"
+        );
+    }
+
+    // --- unpinning ----------------------------------------------------
+
+    #[test]
+    fn unpinning_takes_back_exactly_what_is_named() {
+        let mut stored = StoredFilter {
+            tag: Some("ui".into()),
+            status: vec![Status::Open, Status::Review],
+            blocked: true,
+            ..Default::default()
+        };
+        stored
+            .unpin(&StoredFilter {
+                status: vec![Status::Open],
+                blocked: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(stored.status, vec![Status::Review]);
+        assert!(!stored.blocked);
+        assert_eq!(stored.tag.as_deref(), Some("ui"));
+        stored
+            .unpin(&StoredFilter {
+                tag: Some("ui".into()),
+                status: vec![Status::Review],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(stored.is_empty());
+    }
+
+    #[test]
+    fn unpinning_what_is_not_pinned_changes_nothing() {
+        let mut stored = StoredFilter {
+            tag: Some("ui".into()),
+            status: vec![Status::Open],
+            ..Default::default()
+        };
+        let before = stored.clone();
+        let err = stored
+            .unpin(&StoredFilter {
+                status: vec![Status::Open],
+                tag: Some("api".into()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(err, "api is not pinned");
+        assert_eq!(stored, before);
+        assert!(stored
+            .unpin(&StoredFilter {
+                blocked: true,
+                ..Default::default()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn unpinning_members_by_id_and_by_keyword() {
+        let mut stored = StoredFilter {
+            assignee: Some(StoredMembers::Named(vec!["m-a".into(), "m-b".into()])),
+            ..Default::default()
+        };
+        stored
+            .unpin(&StoredFilter {
+                assignee: Some(StoredMembers::Named(vec!["m-a".into()])),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            stored.assignee,
+            Some(StoredMembers::Named(vec!["m-b".into()]))
+        );
+        stored
+            .unpin(&StoredFilter {
+                assignee: Some(StoredMembers::Named(vec!["m-b".into()])),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(stored.assignee.is_none());
+        let mut none = StoredFilter {
+            assignee: Some(StoredMembers::Keyword(MembersKeyword::Unassigned)),
+            ..Default::default()
+        };
+        none.unpin(&StoredFilter {
+            assignee: Some(StoredMembers::Keyword(MembersKeyword::Unassigned)),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn what_is_pinned_is_said_as_filter_options() {
+        let stored = StoredFilter {
+            tag: Some("ui".into()),
+            status: vec![Status::Open, Status::Review],
+            assignee: Some(StoredMembers::Named(vec!["m-a".into()])),
+            blocked: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            stored.describe(&|id| format!("<{id}>")),
+            "--status open,review --tag ui --members <m-a> --blocked"
+        );
+        assert_eq!(StoredFilter::default().describe(&|id| id.into()), "");
     }
 }

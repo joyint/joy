@@ -3,8 +3,8 @@
 
 //! The base board (JOY-02E7-1A, ADR JI-01AA-CE).
 //!
-//! A board is a name, the attribute its groups are formed by, the values
-//! shown as groups and their order, a pinned filter, and how it is laid
+//! A board is a name, what its groups are formed by, the groups
+//! shown and their order, a pinned filter, and how it is laid
 //! out. [`group`] turns items into groups; every front end draws from
 //! that one grouping.
 //!
@@ -96,7 +96,7 @@ impl FromStr for GroupBy {
             .copied()
             .find(|g| g.to_string() == s.to_lowercase())
             .ok_or_else(|| {
-                format!("unknown attribute: {s} (use: status, type, priority, assignee, milestone, tag, validity)")
+                format!("unknown group: {s} (use: status, type, priority, assignee, milestone, tag, validity)")
             })
     }
 }
@@ -129,7 +129,7 @@ pub struct Board {
     /// there is: all values of status, type, priority and validity in
     /// their natural order, the known milestones in project order, and
     /// the assignees and tags found on the items, sorted.
-    pub values: Vec<String>,
+    pub groups: Vec<String>,
     /// The filter the board fixes. What a person filters on top of it
     /// narrows further and never widens it.
     pub filter: FilterSpec,
@@ -164,7 +164,7 @@ impl Board {
         Board {
             name: KANBAN.into(),
             group_by: GroupBy::Status,
-            values: STATUS_VALUES.iter().map(|s| s.to_string()).collect(),
+            groups: STATUS_VALUES.iter().map(|s| s.to_string()).collect(),
             filter: pinned_all(),
             direction: Direction::SideBySide,
             nesting: Nesting::Flat,
@@ -176,7 +176,7 @@ impl Board {
         Board {
             name: ROADMAP.into(),
             group_by: GroupBy::Milestone,
-            values: Vec::new(),
+            groups: Vec::new(),
             filter: pinned_all(),
             direction: Direction::Below,
             nesting: Nesting::ByParent,
@@ -188,7 +188,7 @@ impl Board {
         Board {
             name: JOBS.into(),
             group_by: GroupBy::Status,
-            values: STATUS_VALUES.iter().map(|s| s.to_string()).collect(),
+            groups: STATUS_VALUES.iter().map(|s| s.to_string()).collect(),
             filter: FilterSpec {
                 jobs: true,
                 ..pinned_all()
@@ -204,7 +204,7 @@ impl Board {
         Board {
             name: DECISIONS.into(),
             group_by: GroupBy::Validity,
-            values: VALIDITY_VALUES.iter().map(|s| s.to_string()).collect(),
+            groups: VALIDITY_VALUES.iter().map(|s| s.to_string()).collect(),
             filter: FilterSpec {
                 item_type: vec![ItemType::Decision],
                 ..pinned_all()
@@ -255,7 +255,7 @@ const VALIDITY_VALUES: &[&str] = &["proposed", "accepted", "rejected", "replaced
 /// The values a board grouped by `group_by` may name, where the
 /// attribute has a fixed list: status, type, priority and validity.
 /// Milestones, assignees and tags are open (JOY-02E8-AC).
-pub fn allowed_values(group_by: GroupBy) -> Option<&'static [&'static str]> {
+pub fn allowed_groups(group_by: GroupBy) -> Option<&'static [&'static str]> {
     match group_by {
         GroupBy::Status => Some(STATUS_VALUES),
         GroupBy::Type => Some(TYPE_VALUES),
@@ -356,10 +356,10 @@ pub fn group<'a>(
         .map(|i| values_of(board.group_by, i, all_items))
         .collect();
 
-    let shown: Vec<String> = if board.values.is_empty() {
+    let shown: Vec<String> = if board.groups.is_empty() {
         natural_values(board.group_by, &per_item, known)
     } else {
-        board.values.clone()
+        board.groups.clone()
     };
 
     let mut first = Group::new(None);
@@ -423,7 +423,7 @@ fn natural_values(group_by: GroupBy, per_item: &[Vec<String>], known: &[String])
 /// the order its groups stand in: the fixed lists in their order, the
 /// milestones in `known` (plus ids items refer to), and the assignees and
 /// tags found on `items`, sorted.
-pub fn all_values(group_by: GroupBy, items: &[Item], known: &[String]) -> Vec<String> {
+pub fn all_groups(group_by: GroupBy, items: &[Item], known: &[String]) -> Vec<String> {
     let per_item: Vec<Vec<String>> = items
         .iter()
         .map(|i| values_of(group_by, i, items))
@@ -555,7 +555,7 @@ mod tests {
         Board {
             name: "t".into(),
             group_by,
-            values: Vec::new(),
+            groups: Vec::new(),
             filter: FilterSpec::default(),
             direction: Direction::SideBySide,
             nesting: Nesting::Flat,
@@ -671,7 +671,7 @@ mod tests {
         a.priority = Priority::High;
         let b = make("B");
         let mut only_high = board(GroupBy::Priority);
-        only_high.values = vec!["high".into()];
+        only_high.groups = vec!["high".into()];
         let items = vec![a, b];
         let groups = group(&only_high, &refs(&items), &items, &[]);
         assert_eq!(groups.len(), 2);
@@ -687,7 +687,7 @@ mod tests {
         let mut b = make("B");
         b.tags = vec!["y".into()];
         let mut tags = board(GroupBy::Tag);
-        tags.values = vec!["y".into(), "x".into()];
+        tags.groups = vec!["y".into(), "x".into()];
         let items = vec![a, b];
         let groups = group(&tags, &refs(&items), &items, &[]);
         let order: Vec<_> = groups.iter().map(|g| g.value.clone().unwrap()).collect();

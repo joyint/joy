@@ -74,6 +74,20 @@ pub struct FilterArgs {
 }
 
 impl FilterArgs {
+    /// True if no filter option was given.
+    pub fn is_empty(&self) -> bool {
+        self.parent.is_none()
+            && self.item_type.is_empty()
+            && self.status.is_empty()
+            && self.priority.is_empty()
+            && self.members.is_empty()
+            && !self.mine
+            && self.milestone.is_none()
+            && self.tag.is_none()
+            && self.version.is_none()
+            && !self.blocked
+    }
+
     /// Resolve string-typed flags into a [`FilterSpec`] usable by joy-core.
     /// `include_closed` controls the FilterSpec.all field: views with
     /// different "show closed by default" policies pass it themselves.

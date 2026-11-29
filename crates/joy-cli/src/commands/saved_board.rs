@@ -9,7 +9,7 @@
 use anyhow::{bail, Result};
 use clap::Args;
 
-use joy_core::board::{self, Board, Direction, GroupBy, Nesting};
+use joy_core::board::{self, Board, GroupBy};
 use joy_core::event_log::{log_event_as, EventType};
 use joy_core::guard::Action;
 use joy_core::member_ref::MemberRef;
@@ -20,10 +20,7 @@ use joy_core::store;
 use crate::color;
 use crate::commands::filter_args::FilterArgs;
 
-const DIRECTIONS: [&str; 2] = ["side-by-side", "below"];
-const NESTINGS: [&str; 2] = ["flat", "by-parent"];
-
-const ATTRIBUTES: [&str; 7] = [
+const GROUPS: [&str; 7] = [
     "status",
     "type",
     "priority",
@@ -38,21 +35,25 @@ pub struct AddArgs {
     /// Board name
     name: String,
 
-    /// Attribute the groups are formed by
-    #[arg(long, value_parser = ATTRIBUTES)]
-    attribute: String,
+    /// Group by: status|type|priority|assignee|milestone|tag|validity
+    #[arg(long, value_parser = GROUPS)]
+    group: String,
 
-    /// Values shown as groups, in order (CSV; every value when omitted)
+    /// Groups shown, in order (CSV; every value when omitted)
     #[arg(long, value_delimiter = ',')]
-    values: Vec<String>,
+    groups: Vec<String>,
 
-    /// Groups side by side or below each other
-    #[arg(long, value_parser = DIRECTIONS)]
-    direction: Option<String>,
+    /// Show the groups side by side (the default)
+    #[arg(long, conflicts_with = "list")]
+    tiles: bool,
 
-    /// Items flat or nested by parent
-    #[arg(long, value_parser = NESTINGS)]
-    nesting: Option<String>,
+    /// Show the groups below each other
+    #[arg(long)]
+    list: bool,
+
+    /// Show children under their parents
+    #[arg(long)]
+    tree: bool,
 
     /// Show the board to everyone
     #[arg(long)]
@@ -64,36 +65,54 @@ pub struct AddArgs {
 
 #[derive(Args)]
 pub struct EditArgs {
-    /// Board ID
+    /// Board ID (or the name of a fixed board with --ls-groups)
     id: String,
 
     /// New name
     #[arg(short, long)]
     name: Option<String>,
 
-    /// New attribute
-    #[arg(long, value_parser = ATTRIBUTES)]
-    attribute: Option<String>,
+    /// New group by: status|type|priority|assignee|milestone|tag|validity
+    #[arg(long, value_parser = GROUPS)]
+    group: Option<String>,
 
-    /// Replace the values shown as groups (CSV, use "none" for every value)
-    #[arg(long, value_delimiter = ',', conflicts_with_all = ["add_value", "rm_value"])]
-    values: Vec<String>,
+    /// Replace the groups (CSV, use "none" for every value)
+    #[arg(long, value_delimiter = ',', conflicts_with_all = ["add_group", "rm_group"])]
+    groups: Vec<String>,
 
     /// Add one group, keeping the rest (repeatable)
-    #[arg(long = "add-value", value_name = "VALUE")]
-    add_value: Vec<String>,
+    #[arg(long = "add-group", value_name = "GROUP")]
+    add_group: Vec<String>,
 
     /// Remove one group, keeping the rest (repeatable)
-    #[arg(long = "rm-value", value_name = "VALUE")]
-    rm_value: Vec<String>,
+    #[arg(long = "rm-group", value_name = "GROUP")]
+    rm_group: Vec<String>,
 
-    /// New direction
-    #[arg(long, value_parser = DIRECTIONS)]
-    direction: Option<String>,
+    /// List the groups with their open and closed counts
+    #[arg(
+        long = "ls-groups",
+        conflicts_with_all = [
+            "name", "group", "groups", "add_group", "rm_group", "tiles", "list", "tree",
+            "no_tree", "everyone", "no_everyone", "pin", "unpin"
+        ]
+    )]
+    ls_groups: bool,
 
-    /// New nesting
-    #[arg(long, value_parser = NESTINGS)]
-    nesting: Option<String>,
+    /// Show the groups side by side
+    #[arg(long, conflicts_with = "list")]
+    tiles: bool,
+
+    /// Show the groups below each other
+    #[arg(long)]
+    list: bool,
+
+    /// Show children under their parents
+    #[arg(long, conflicts_with = "no_tree")]
+    tree: bool,
+
+    /// Show items flat
+    #[arg(long)]
+    no_tree: bool,
 
     /// Show the board to everyone
     #[arg(long, conflicts_with = "no_everyone")]
@@ -104,8 +123,12 @@ pub struct EditArgs {
     no_everyone: bool,
 
     /// Write the filter options into the board
-    #[arg(long)]
+    #[arg(long, conflicts_with = "unpin")]
     pin: bool,
+
+    /// Remove the filter options from the board
+    #[arg(long)]
+    unpin: bool,
 
     #[command(flatten)]
     filter: FilterArgs,
@@ -131,23 +154,7 @@ pub struct ShareArgs {
     member: String,
 }
 
-fn parse_direction(s: &str) -> Direction {
-    if s == "below" {
-        Direction::Below
-    } else {
-        Direction::SideBySide
-    }
-}
-
-fn parse_nesting(s: &str) -> Nesting {
-    if s == "by-parent" {
-        Nesting::ByParent
-    } else {
-        Nesting::Flat
-    }
-}
-
-fn parse_attribute(s: &str) -> Result<GroupBy> {
+fn parse_group(s: &str) -> Result<GroupBy> {
     s.parse::<GroupBy>().map_err(|e| anyhow::anyhow!(e))
 }
 
@@ -223,12 +230,37 @@ fn log(root: &std::path::Path, kind: EventType, id: &str, user: &str) {
     log_event_as(root, kind, id, None, user);
 }
 
-fn pinned(filter: &FilterArgs, root: &std::path::Path) -> Result<StoredFilter> {
-    Ok(StoredFilter::from_spec(&filter.to_spec(root, true)?))
+/// The filter options of a call as the file holds them: members as IDs.
+fn pinned(filter: &FilterArgs, root: &std::path::Path, project: &Project) -> Result<StoredFilter> {
+    StoredFilter::from_spec(&filter.to_spec(root, true)?)
+        .with_member_ids(project)
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// A project whose members are still in project.yaml has no member IDs,
+/// and a board belongs to member IDs: the project is updated first, the
+/// way every command that needs the update asks for it.
+fn needs_member_ids(root: &std::path::Path) -> Result<()> {
+    let project = store::load_project(root)?;
+    if project.member_layout() == joy_core::model::project::MemberLayout::InProject {
+        crate::migrations::needed_for(root, "Saved boards")?;
+    }
+    Ok(())
+}
+
+/// The groups of a board as the file holds them: on an assignee board
+/// the members as IDs.
+fn stored_groups(group: GroupBy, given: &[String], project: &Project) -> Result<Vec<String>> {
+    if group == GroupBy::Assignee {
+        boards::ids_of(project, given).map_err(|e| anyhow::anyhow!(e))
+    } else {
+        Ok(given.to_vec())
+    }
 }
 
 pub fn add(args: AddArgs) -> Result<()> {
     let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
     crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, "board")?;
     if args.everyone {
         crate::auth_gate::enforce(&mut ctx, &Action::OpenBoardToAll, "board")?;
@@ -236,30 +268,22 @@ pub fn add(args: AddArgs) -> Result<()> {
 
     let project = store::load_project(&ctx.root)?;
     let viewer = Viewer::of(&project, ctx.identity.member.id());
-    let attribute = parse_attribute(&args.attribute)?;
+    let group = parse_group(&args.group)?;
     let items = joy_core::items::load_items(&ctx.root)?;
-    let values = if args.values.is_empty() {
-        boards::starting_values(attribute, ctx.identity.member.id(), &items, &|key| {
+    let groups = if args.groups.is_empty() {
+        boards::starting_groups(group, ctx.identity.member.id(), &items, &|key| {
             MemberRef::new(key).display()
         })
     } else {
-        args.values.clone()
+        args.groups.clone()
     };
     let new = NewBoard {
         name: args.name.clone(),
-        attribute,
-        values,
-        filter: pinned(&args.filter, &ctx.root)?,
-        direction: args
-            .direction
-            .as_deref()
-            .map(parse_direction)
-            .unwrap_or(Direction::SideBySide),
-        nesting: args
-            .nesting
-            .as_deref()
-            .map(parse_nesting)
-            .unwrap_or(Nesting::Flat),
+        group,
+        groups: stored_groups(group, &groups, &project)?,
+        filter: pinned(&args.filter, &ctx.root, &project)?,
+        list: args.list,
+        tree: args.tree,
         everyone: args.everyone,
     };
 
@@ -298,7 +322,7 @@ pub fn ls() -> Result<()> {
             .map(|e| ListEntry {
                 id: e.id.clone(),
                 name: e.name.clone(),
-                attribute: e.attribute.to_string(),
+                group: e.group.to_string(),
                 whose: match e.whose {
                     boards::Whose::Fixed => "fixed",
                     boards::Whose::Everyone => "everyone",
@@ -331,28 +355,28 @@ pub fn ls() -> Result<()> {
         .max()
         .unwrap_or(4)
         .max(4);
-    let w_attr = 9usize;
+    let w_group = 9usize;
     let w = color::terminal_width();
     println!("{}", color::label(&"-".repeat(w)));
     println!(
         "{}  {}  {}  {}",
         color::label(&format!("{:<w_id$}", "ID")),
         color::label(&format!("{:<w_name$}", "NAME")),
-        color::label(&format!("{:<w_attr$}", "ATTRIBUTE")),
+        color::label(&format!("{:<w_group$}", "GROUP")),
         color::label("WHOSE")
     );
     println!("{}", color::label(&"-".repeat(w)));
     for e in &entries {
         let id_cell = format!("{:<w_id$}", cell(e));
         println!(
-            "{}  {:<w_name$}  {:<w_attr$}  {}",
+            "{}  {:<w_name$}  {:<w_group$}  {}",
             if e.id.is_some() {
                 color::id(&id_cell)
             } else {
                 color::label(&id_cell)
             },
             e.name,
-            e.attribute.to_string(),
+            e.group.to_string(),
             color::label(&e.whose.to_string()),
         );
     }
@@ -382,13 +406,14 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
         let Some(board) = saved.as_mut() else {
             bail!("{} is a fixed board and cannot be pinned", args.board);
         };
-        let filter = pinned(&args.options.filter, &root)?;
+        needs_member_ids(&root)?;
+        let project = store::load_project(&root)?;
+        let filter = pinned(&args.options.filter, &root, &project)?;
         if filter.is_empty() {
             bail!("nothing to pin: name the filter options to write into the board");
         }
         let mut ctx = crate::crypt_session::load_context()?;
         crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &board.id)?;
-        let project = store::load_project(&ctx.root)?;
         board.ensure_writable(&Viewer::of(&project, ctx.identity.member.id()))?;
         board.filter.pin(&filter);
         boards::update(&ctx.root, board)?;
@@ -404,7 +429,13 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
 
     match (saved, fixed) {
         (Some(b), _) => {
-            crate::commands::board::show_board(b.to_board(), &args.options, false, Some(&b.id))
+            let project = store::load_project(&root)?;
+            crate::commands::board::show_board(
+                b.to_board(&project),
+                &args.options,
+                false,
+                Some(&b.id),
+            )
         }
         (None, Some(b)) => crate::commands::board::show_board(b, &args.options, false, None),
         (None, None) => unreachable!("a board was found"),
@@ -412,8 +443,12 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
 }
 
 pub fn edit(args: EditArgs) -> Result<()> {
+    if args.ls_groups {
+        return ls_groups(&args);
+    }
     refuse_fixed(&args.id, "edited")?;
     let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
     crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &args.id)?;
     if args.everyone || args.no_everyone {
         crate::auth_gate::enforce(&mut ctx, &Action::OpenBoardToAll, &args.id)?;
@@ -430,71 +465,98 @@ pub fn edit(args: EditArgs) -> Result<()> {
         saved.name = name.trim().to_string();
         changed = true;
     }
-    if let Some(attribute) = &args.attribute {
-        saved.attribute = parse_attribute(attribute)?;
+    if let Some(group) = &args.group {
+        saved.group = parse_group(group)?;
         changed = true;
     }
-    if !args.values.is_empty() {
-        saved.values = if args.values == ["none"] {
+    if !args.groups.is_empty() {
+        saved.groups = if args.groups == ["none"] {
             Vec::new()
         } else {
-            args.values.clone()
+            stored_groups(saved.group, &args.groups, &project)?
         };
         changed = true;
     }
-    if !args.add_value.is_empty() || !args.rm_value.is_empty() {
-        // A board with no listed values shows every value: adding or
+    if !args.add_group.is_empty() || !args.rm_group.is_empty() {
+        // A board with no listed groups shows every value: adding or
         // removing starts from that list.
         let known = known_milestones(&ctx.root)?;
-        let mut list = if saved.values.is_empty() {
+        let mut list = if saved.groups.is_empty() {
             let items = joy_core::items::load_items(&ctx.root)?;
-            board::all_values(saved.attribute, &items, &known)
+            let every = board::all_groups(saved.group, &items, &known);
+            if saved.group == GroupBy::Assignee {
+                // A member who left has no ID and no group of their own.
+                every
+                    .iter()
+                    .filter_map(|key| boards::member_id_of(&project, key).ok())
+                    .collect()
+            } else {
+                every
+            }
         } else {
-            saved.values.clone()
+            saved.groups.clone()
         };
-        for value in &args.add_value {
-            if !list.contains(value) {
-                list.push(value.clone());
+        for value in stored_groups(saved.group, &args.add_group, &project)? {
+            if !list.contains(&value) {
+                list.push(value);
             }
         }
-        for value in &args.rm_value {
-            if !list.contains(value) {
+        for value in stored_groups(saved.group, &args.rm_group, &project)? {
+            if !list.contains(&value) {
                 bail!("{value} is not a group of this board");
             }
-            list.retain(|v| v != value);
+            list.retain(|v| *v != value);
         }
         if list.is_empty() {
-            bail!("a board needs at least one group: use --values none for every value");
+            bail!("a board needs at least one group: use --groups none for every value");
         }
-        saved.values = list;
+        saved.groups = list;
         changed = true;
     }
-    if let Some(direction) = &args.direction {
-        saved.direction = parse_direction(direction);
+    if args.tiles || args.list {
+        saved.list = args.list;
         changed = true;
     }
-    if let Some(nesting) = &args.nesting {
-        saved.nesting = parse_nesting(nesting);
+    if args.tree || args.no_tree {
+        saved.tree = args.tree;
         changed = true;
     }
     if args.everyone || args.no_everyone {
         saved.set_everyone(args.everyone, &viewer)?;
         changed = true;
     }
-    let filter = pinned(&args.filter, &ctx.root)?;
+    let filter = pinned(&args.filter, &ctx.root, &project)?;
+    let name_of = |id: &str| {
+        boards::member_key_of(&project, id)
+            .map(|key| MemberRef::new(&key).display())
+            .unwrap_or_else(|| id.to_string())
+    };
     if args.pin {
         if filter.is_empty() {
             bail!("nothing to pin: name the filter options to write into the board");
         }
         saved.filter.pin(&filter);
         changed = true;
+    } else if args.unpin {
+        if filter.is_empty() {
+            let pinned = saved.filter.describe(&name_of);
+            if pinned.is_empty() {
+                bail!("nothing to unpin: the board pins nothing");
+            }
+            bail!("nothing to unpin: name the filter options to take back (pinned: {pinned})");
+        }
+        saved
+            .filter
+            .unpin(&filter)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        changed = true;
     } else if !filter.is_empty() {
-        bail!("filter options are written into the board with --pin");
+        bail!("filter options are written into the board with --pin and taken back with --unpin");
     }
 
     if !changed {
         println!(
-            "Nothing to change. Use flags like --name, --attribute, --values, --direction, --nesting."
+            "Nothing to change. Use flags like --name, --group, --groups, --add-group, --list, --tree."
         );
         return Ok(());
     }
@@ -519,9 +581,34 @@ pub fn edit(args: EditArgs) -> Result<()> {
     Ok(())
 }
 
+/// `joy board edit <board> --ls-groups`: the one thing `edit` does on a
+/// fixed board. Reads only, so any board the caller sees will do.
+fn ls_groups(args: &EditArgs) -> Result<()> {
+    let root = root()?;
+    if !FilterArgs::is_empty(&args.filter) {
+        bail!("--ls-groups changes nothing and takes no filter options");
+    }
+    let all = boards::load_all(&root)?;
+    let viewer = viewer_of(&root);
+    match boards::find(&all, &viewer, &args.id) {
+        Found::Fixed(b) => crate::commands::board::list_groups(&b, None),
+        Found::Saved(b) => {
+            let project = store::load_project(&root)?;
+            crate::commands::board::list_groups(&b.to_board(&project), Some(&b.id))
+        }
+        Found::Several(several) => Err(ambiguous(&args.id, &several)),
+        Found::Unknown => bail!(
+            "unknown board: {}\n{}",
+            args.id,
+            what_you_see(&all, &viewer)
+        ),
+    }
+}
+
 pub fn rm(args: RmArgs) -> Result<()> {
     refuse_fixed(&args.id, "removed")?;
     let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
     crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &args.id)?;
 
     let project = store::load_project(&ctx.root)?;
@@ -583,6 +670,7 @@ fn who(project: &Project, member_id: &str) -> String {
 
 fn change_members(args: ShareArgs, add: bool) -> Result<()> {
     let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
     crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &args.id)?;
 
     let project = store::load_project(&ctx.root)?;
@@ -638,7 +726,7 @@ struct ListEntry {
     /// None for a fixed board.
     id: Option<String>,
     name: String,
-    attribute: String,
+    group: String,
     whose: &'static str,
     /// How many members a saved board has.
     members: Option<usize>,

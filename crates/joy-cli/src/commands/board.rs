@@ -159,6 +159,68 @@ pub(crate) fn show_board(
     Ok(())
 }
 
+/// List the groups of `board` in their order, each with its open and
+/// closed count, and change nothing (`joy board edit <board> --ls-groups`).
+pub(crate) fn list_groups(board: &Board, id: Option<&str>) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
+    crate::crypt_session::ensure_zone_keys()?;
+    let all_items = board::load_items_for(&root, board)?;
+    let visible: Vec<&Item> = board.select(
+        &all_items,
+        &joy_core::filter::FilterSpec {
+            all: true,
+            ..Default::default()
+        },
+    );
+    let milestone_list = if board.group_by == GroupBy::Milestone {
+        milestones::in_board_order(milestones::load_milestones(&root)?)
+    } else {
+        Vec::new()
+    };
+    let known: Vec<String> = milestone_list.iter().map(|m| m.id.clone()).collect();
+    let groups = board::group(board, &visible, &all_items, &known);
+    let look = Look::new(board, &milestone_list);
+
+    if crate::output::is_json() {
+        return crate::output::emit(GroupListPayload {
+            id: id.map(str::to_string),
+            board: board.name.clone(),
+            group: board.group_by.to_string(),
+            groups: groups
+                .iter()
+                .map(|g| GroupCount {
+                    value: g.value.clone(),
+                    name: look.name(g),
+                    open: g.open,
+                    closed: g.closed,
+                })
+                .collect(),
+        });
+    }
+    for g in &groups {
+        println!("{}  {} open, {} closed", look.name(g), g.open, g.closed);
+    }
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct GroupListPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    board: String,
+    group: String,
+    groups: Vec<GroupCount>,
+}
+
+#[derive(serde::Serialize)]
+struct GroupCount {
+    value: Option<String>,
+    name: String,
+    open: usize,
+    closed: usize,
+}
+
 /// Words and marks of a board's groups: how a group is named and what
 /// stands in front of it.
 struct Look<'a> {

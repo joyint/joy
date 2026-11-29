@@ -206,13 +206,15 @@ Tags are comma-separated. Using `--tags` replaces all existing tags. Use `--tags
 
 ### Saved boards
 
-A saved board is a board you set up (a new one starts with every value of its attribute; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most): the attribute its groups are formed by, the values shown as groups and their order, a pinned filter, and how it is laid out. Each one is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`) are code, not files, and their names are reserved.
+A saved board is a board you set up: what its groups are formed by (`--group`), the groups shown and their order (`--groups`), a pinned filter, and how it is laid out (`--tiles` or `--list`, `--tree`). A new board starts with every value of its group; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most. Each board is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`; the file names members by member ID, never by address. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`) are code, not files, and their names are reserved. A project whose members are not brought over yet has to be updated first (`joy update`).
 
 ```sh
-joy board add "By tag" --attribute tag --values ui,api   # You become its member
+joy board add "By tag" --group tag --groups ui,api       # You become its member
 joy board show CB-BD-01-7C -s open                       # The filter applies to this call
 joy board show CB-BD-01-7C -s open --pin                 # Now it is written into the board
-joy board edit CB-BD-01-7C --add-value docs              # One more group; --rm-value takes one away, --values sets the order
+joy board edit CB-BD-01-7C --unpin --status open         # And taken back
+joy board edit CB-BD-01-7C --add-group docs              # One more group; --rm-group takes one away, --groups sets the order
+joy board edit CB-BD-01-7C --ls-groups                   # The groups with their open and closed counts
 joy board share CB-BD-01-7C dev@example.com
 ```
 
@@ -1322,9 +1324,9 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy deps <ID>` | Manage dependencies |
 | `joy milestone` | Manage milestones |
 | `joy board [show <ID\|NAME>]` | The kanban, or a board by ID or name: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one |
-| `joy board add <NAME> --attribute <ATTRIBUTE>` | Create a saved board (`--values`, `--direction`, `--nesting`, filter options, `--everyone` with manage) |
+| `joy board add <NAME> --group <GROUP>` | Create a saved board (`--groups`, `--tiles` or `--list`, `--tree`, filter options, `--everyone` with manage) |
 | `joy board ls` | List the boards you see, ID first, and whose they are |
-| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` and `show` take `--pin` to write filter options into it) |
+| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` and `show` take `--pin` to write filter options into it, `edit` takes `--unpin` to take them back and `--ls-groups` to list the groups) |
 | `joy board share <ID> <MEMBER>` / `unshare <ID> <MEMBER>` | Add or remove a member; the last member stays |
 | `joy kanban` | The kanban board (items by status) |
 | `joy roadmap` | The roadmap board (items by milestone, nested by parent) |
