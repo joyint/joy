@@ -206,12 +206,13 @@ Tags are comma-separated. Using `--tags` replaces all existing tags. Use `--tags
 
 ### Saved boards
 
-A saved board is a board you set up: the attribute its groups are formed by, the values shown as groups and their order, a pinned filter, and how it is laid out. Each one is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`) are code, not files, and their names are reserved.
+A saved board is a board you set up (a new one starts with every value of its attribute; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most): the attribute its groups are formed by, the values shown as groups and their order, a pinned filter, and how it is laid out. Each one is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`) are code, not files, and their names are reserved.
 
 ```sh
 joy board add "By tag" --attribute tag --values ui,api   # You become its member
 joy board show CB-BD-01-7C -s open                       # The filter applies to this call
 joy board show CB-BD-01-7C -s open --pin                 # Now it is written into the board
+joy board edit CB-BD-01-7C --add-value docs              # One more group; --rm-value takes one away, --values sets the order
 joy board share CB-BD-01-7C dev@example.com
 ```
 

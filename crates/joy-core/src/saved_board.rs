@@ -31,6 +31,10 @@ use crate::store;
 /// The kind letters in a board's ID, as `JAPP-BD-01-7C`.
 pub const KIND: &str = "BD";
 
+/// How many groups a new board starts with where the attribute has too
+/// many values to list them all: the assignees and tags in use.
+pub const START_GROUPS: usize = 5;
+
 /// Why a board change is refused. The text is what a person reads.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BoardError {
@@ -236,6 +240,76 @@ impl Viewer {
             None => Viewer::default(),
         }
     }
+}
+
+/// The groups a new board starts with when it is given an attribute and
+/// no groups. Status, type, priority, validity and milestone start with
+/// every value, stored as an empty list so new values and milestones
+/// appear by themselves. An assignee board starts with the caller, then
+/// the other members assigned to at least one item, by name; a tag board
+/// with the first tags in use, alphabetically; both up to
+/// [`START_GROUPS`] groups, stored as a list. `name_of` gives the name a
+/// member key is sorted by.
+pub fn starting_values(
+    group_by: GroupBy,
+    caller: &str,
+    items: &[crate::model::item::Item],
+    name_of: &dyn Fn(&str) -> String,
+) -> Vec<String> {
+    match group_by {
+        GroupBy::Assignee => {
+            let mut others: Vec<String> = Vec::new();
+            for item in items {
+                for key in board::values_of(GroupBy::Assignee, item, items) {
+                    if key != caller && !others.contains(&key) {
+                        others.push(key);
+                    }
+                }
+            }
+            others.sort_by_key(|key| (name_of(key), key.clone()));
+            let mut out: Vec<String> = Vec::new();
+            if !caller.trim().is_empty() {
+                out.push(caller.to_string());
+            }
+            out.extend(others);
+            out.truncate(START_GROUPS);
+            out
+        }
+        GroupBy::Tag => {
+            let mut tags = board::all_values(GroupBy::Tag, items, &[]);
+            tags.truncate(START_GROUPS);
+            tags
+        }
+        GroupBy::Status
+        | GroupBy::Type
+        | GroupBy::Priority
+        | GroupBy::Validity
+        | GroupBy::Milestone => Vec::new(),
+    }
+}
+
+/// Refuse a milestone group that is no milestone of the project,
+/// naming the ones that can be added. Other attributes are not checked
+/// here: [`SavedBoard::validate`] holds the fixed lists, and a tag or an
+/// assignee no item has yet is allowed.
+pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), BoardError> {
+    if board.attribute != GroupBy::Milestone {
+        return Ok(());
+    }
+    for value in &board.values {
+        if !known.contains(value) {
+            return Err(BoardError::UnknownValue {
+                attribute: GroupBy::Milestone,
+                value: value.clone(),
+                allowed: if known.is_empty() {
+                    "the project has no milestones".to_string()
+                } else {
+                    known.join(", ")
+                },
+            });
+        }
+    }
+    Ok(())
 }
 
 /// What the caller makes of a new board.
@@ -1067,6 +1141,101 @@ mod tests {
         twin.id = second.clone();
         save(dir.path(), &twin).unwrap();
         assert_eq!(load_all(dir.path()).unwrap().len(), 2);
+    }
+
+    // --- the groups a board starts with -------------------------------
+
+    fn tagged(id: &str, tags: &[&str], assignees: &[&str]) -> crate::model::item::Item {
+        use crate::model::item::{Assignee, Item};
+        let mut i = Item::new(
+            id.into(),
+            id.into(),
+            ItemType::Task,
+            Priority::Medium,
+            vec![],
+        );
+        i.tags = tags.iter().map(|t| t.to_string()).collect();
+        i.assignees = assignees
+            .iter()
+            .map(|a| Assignee {
+                member: (*a).to_string().into(),
+                capabilities: vec![],
+            })
+            .collect();
+        i
+    }
+
+    #[test]
+    fn a_new_board_over_a_fixed_list_or_milestones_starts_with_all() {
+        let items = vec![tagged("A", &["ui"], &[])];
+        for g in [
+            GroupBy::Status,
+            GroupBy::Type,
+            GroupBy::Priority,
+            GroupBy::Validity,
+            GroupBy::Milestone,
+        ] {
+            assert!(starting_values(g, "me", &items, &|k| k.into()).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_new_tag_board_starts_with_the_first_five_tags_alphabetically() {
+        let items = vec![
+            tagged("A", &["zeta", "beta", "ui"], &[]),
+            tagged("B", &["alpha", "gamma", "delta", "beta"], &[]),
+        ];
+        let start = starting_values(GroupBy::Tag, "me", &items, &|k| k.into());
+        assert_eq!(start.len(), START_GROUPS);
+        assert_eq!(start, ["alpha", "beta", "delta", "gamma", "ui"]);
+        // Fewer tags than the limit: all of them.
+        let few = vec![tagged("A", &["x"], &[])];
+        assert_eq!(
+            starting_values(GroupBy::Tag, "me", &few, &|k| k.into()),
+            ["x"]
+        );
+        assert!(starting_values(GroupBy::Tag, "me", &[], &|k| k.into()).is_empty());
+    }
+
+    #[test]
+    fn a_new_assignee_board_starts_with_the_caller_then_the_others_by_name() {
+        let items = vec![
+            tagged("A", &[], &["k-zed", "me"]),
+            tagged("B", &[], &["k-amy", "k-bob"]),
+            tagged("C", &[], &["k-cat", "k-dan", "k-eve"]),
+        ];
+        // The key sorts differently from the name: names decide.
+        let name = |k: &str| match k {
+            "k-zed" => "Aaron".to_string(),
+            other => other.to_string(),
+        };
+        let start = starting_values(GroupBy::Assignee, "me", &items, &name);
+        assert_eq!(start, ["me", "k-zed", "k-amy", "k-bob", "k-cat"]);
+        assert_eq!(start.len(), START_GROUPS);
+        // The caller stands first even with nothing assigned to them.
+        let start = starting_values(GroupBy::Assignee, "me", &[], &name);
+        assert_eq!(start, ["me"]);
+    }
+
+    #[test]
+    fn a_milestone_group_has_to_be_a_milestone_of_the_project() {
+        let known = vec!["T-MS-01-AA".to_string()];
+        let mut b = board("T-BD-01-AA", "M", "m-one");
+        b.attribute = GroupBy::Milestone;
+        b.values = vec!["T-MS-01-AA".into()];
+        assert!(check_milestones(&b, &known).is_ok());
+        b.values.push("T-MS-09-ZZ".into());
+        match check_milestones(&b, &known) {
+            Err(BoardError::UnknownValue { value, allowed, .. }) => {
+                assert_eq!(value, "T-MS-09-ZZ");
+                assert_eq!(allowed, "T-MS-01-AA");
+            }
+            other => panic!("{other:?}"),
+        }
+        // Tags and assignees nobody has yet are fine.
+        let mut tags = board("T-BD-02-AA", "T", "m-one");
+        tags.values = vec!["brand-new".into()];
+        assert!(check_milestones(&tags, &known).is_ok());
     }
 
     // --- the viewer ---------------------------------------------------

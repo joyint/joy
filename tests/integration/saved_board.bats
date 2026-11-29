@@ -197,3 +197,85 @@ board_id() {
     run joy board
     [ "$status" -eq 0 ]
 }
+
+@test "a new board over status starts with every value, stored as the empty list" {
+    setup_human_auth
+    joy board add "By status" --attribute status
+    ! grep -q "^values:" .joy/config/boards/*.yaml
+}
+
+@test "a new tag board starts with the first five tags in use, alphabetically" {
+    setup_human_auth
+    joy add task "T" --tags zeta,beta,ui,alpha,gamma,delta,eta
+    joy board add "Tags" --attribute tag
+    ID=$(board_id "Tags")
+    run joy board show "$ID" --json
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e '[.data.groups[].value] == ["alpha","beta","delta","eta","gamma"]' >/dev/null
+}
+
+@test "a new assignee board starts with the caller" {
+    setup_human_auth
+    joy add task "Mine"
+    ITEM=$(joy ls 2>/dev/null | grep Mine | awk '{print $1}')
+    joy assign "$ITEM" "$FOUNDER_EMAIL" >/dev/null
+    joy board add "People" --attribute assignee
+    ID=$(board_id "People")
+    run joy board show "$ID" --json
+    echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me' >/dev/null
+}
+
+@test "edit adds and removes one group, and --values sets the order" {
+    setup_human_auth
+    joy board add "Tags" --attribute tag --values ui,api
+    ID=$(board_id "Tags")
+    run joy board edit "$ID" --add-value docs --json
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e '.data.values == ["ui","api","docs"]' >/dev/null
+    run joy board edit "$ID" --rm-value ui --json
+    echo "$output" | jq -e '.data.values == ["api","docs"]' >/dev/null
+    run joy board edit "$ID" --values docs,api --json
+    echo "$output" | jq -e '.data.values == ["docs","api"]' >/dev/null
+    run joy board edit "$ID" --rm-value nothing
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"not a group"* ]]
+    run joy board edit "$ID" --values docs --add-value x
+    [ "$status" -ne 0 ]
+}
+
+@test "a group that is no value of the attribute is refused with the list" {
+    setup_human_auth
+    joy board add "By status" --attribute status --values open,review
+    ID=$(board_id "By status")
+    run joy board edit "$ID" --add-value done
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"new, open, in-progress, review, closed, deferred"* ]]
+    joy milestone add "First" >/dev/null
+    joy board add "By ms" --attribute milestone
+    ID=$(board_id "By ms")
+    run joy board edit "$ID" --add-value TP-MS-09-ZZ
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"TP-MS-01-"* ]]
+}
+
+@test "removing a group from a board that lists every value starts from that list" {
+    setup_human_auth
+    joy board add "By status" --attribute status
+    ID=$(board_id "By status")
+    run joy board edit "$ID" --rm-value deferred --json
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e '.data.values == ["new","open","in-progress","review","closed"]' >/dev/null
+}
+
+@test "the roadmap lists milestones by date, undated ones last" {
+    setup_human_auth
+    joy milestone add "Later" --date 2026-12-01 >/dev/null
+    joy milestone add "Undated" >/dev/null
+    joy milestone add "Sooner" --date 2026-03-01 >/dev/null
+    run joy board show roadmap --json
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e '[.data.groups[].value] | length == 3' >/dev/null
+    FIRST=$(echo "$output" | jq -r '.data.groups[0].value')
+    run joy milestone show "$FIRST"
+    [[ "$output" == *"Sooner"* ]]
+}

@@ -419,6 +419,18 @@ fn natural_values(group_by: GroupBy, per_item: &[Vec<String>], known: &[String])
     }
 }
 
+/// Every value a board with no listed values shows for `group_by`, in
+/// the order its groups stand in: the fixed lists in their order, the
+/// milestones in `known` (plus ids items refer to), and the assignees and
+/// tags found on `items`, sorted.
+pub fn all_values(group_by: GroupBy, items: &[Item], known: &[String]) -> Vec<String> {
+    let per_item: Vec<Vec<String>> = items
+        .iter()
+        .map(|i| values_of(group_by, i, items))
+        .collect();
+    natural_values(group_by, &per_item, known)
+}
+
 /// An item in a nested group with the items nested under it.
 #[derive(Debug, Clone)]
 pub struct Node<'a> {

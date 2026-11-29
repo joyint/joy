@@ -9,7 +9,7 @@
 use anyhow::{bail, Result};
 use clap::Args;
 
-use joy_core::board::{Board, Direction, GroupBy, Nesting};
+use joy_core::board::{self, Board, Direction, GroupBy, Nesting};
 use joy_core::event_log::{log_event_as, EventType};
 use joy_core::guard::Action;
 use joy_core::member_ref::MemberRef;
@@ -75,9 +75,17 @@ pub struct EditArgs {
     #[arg(long, value_parser = ATTRIBUTES)]
     attribute: Option<String>,
 
-    /// New values shown as groups (CSV, use "none" for every value)
-    #[arg(long, value_delimiter = ',')]
+    /// Replace the values shown as groups (CSV, use "none" for every value)
+    #[arg(long, value_delimiter = ',', conflicts_with_all = ["add_value", "rm_value"])]
     values: Vec<String>,
+
+    /// Add one group, keeping the rest (repeatable)
+    #[arg(long = "add-value", value_name = "VALUE")]
+    add_value: Vec<String>,
+
+    /// Remove one group, keeping the rest (repeatable)
+    #[arg(long = "rm-value", value_name = "VALUE")]
+    rm_value: Vec<String>,
 
     /// New direction
     #[arg(long, value_parser = DIRECTIONS)]
@@ -141,6 +149,16 @@ fn parse_nesting(s: &str) -> Nesting {
 
 fn parse_attribute(s: &str) -> Result<GroupBy> {
     s.parse::<GroupBy>().map_err(|e| anyhow::anyhow!(e))
+}
+
+/// The IDs of the project's milestones in the order boards show them.
+fn known_milestones(root: &std::path::Path) -> Result<Vec<String>> {
+    Ok(
+        joy_core::milestones::in_board_order(joy_core::milestones::load_milestones(root)?)
+            .into_iter()
+            .map(|m| m.id)
+            .collect(),
+    )
 }
 
 /// The project root, from where the command runs.
@@ -219,10 +237,18 @@ pub fn add(args: AddArgs) -> Result<()> {
     let project = store::load_project(&ctx.root)?;
     let viewer = Viewer::of(&project, ctx.identity.member.id());
     let attribute = parse_attribute(&args.attribute)?;
+    let items = joy_core::items::load_items(&ctx.root)?;
+    let values = if args.values.is_empty() {
+        boards::starting_values(attribute, ctx.identity.member.id(), &items, &|key| {
+            MemberRef::new(key).display()
+        })
+    } else {
+        args.values.clone()
+    };
     let new = NewBoard {
         name: args.name.clone(),
         attribute,
-        values: args.values.clone(),
+        values,
         filter: pinned(&args.filter, &ctx.root)?,
         direction: args
             .direction
@@ -240,6 +266,7 @@ pub fn add(args: AddArgs) -> Result<()> {
     let acronym = store::load_acronym(&ctx.root)?;
     let id = boards::next_id(&ctx.root, &acronym, &args.name)?;
     let saved = SavedBoard::create(id.clone(), new, &viewer)?;
+    boards::check_milestones(&saved, &known_milestones(&ctx.root)?)?;
     boards::save(&ctx.root, &saved)?;
 
     let log_user = ctx.log_user();
@@ -415,6 +442,33 @@ pub fn edit(args: EditArgs) -> Result<()> {
         };
         changed = true;
     }
+    if !args.add_value.is_empty() || !args.rm_value.is_empty() {
+        // A board with no listed values shows every value: adding or
+        // removing starts from that list.
+        let known = known_milestones(&ctx.root)?;
+        let mut list = if saved.values.is_empty() {
+            let items = joy_core::items::load_items(&ctx.root)?;
+            board::all_values(saved.attribute, &items, &known)
+        } else {
+            saved.values.clone()
+        };
+        for value in &args.add_value {
+            if !list.contains(value) {
+                list.push(value.clone());
+            }
+        }
+        for value in &args.rm_value {
+            if !list.contains(value) {
+                bail!("{value} is not a group of this board");
+            }
+            list.retain(|v| v != value);
+        }
+        if list.is_empty() {
+            bail!("a board needs at least one group: use --values none for every value");
+        }
+        saved.values = list;
+        changed = true;
+    }
     if let Some(direction) = &args.direction {
         saved.direction = parse_direction(direction);
         changed = true;
@@ -445,6 +499,7 @@ pub fn edit(args: EditArgs) -> Result<()> {
         return Ok(());
     }
     saved.validate()?;
+    boards::check_milestones(&saved, &known_milestones(&ctx.root)?)?;
     boards::update(&ctx.root, &saved)?;
 
     let log_user = ctx.log_user();

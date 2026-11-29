@@ -1007,6 +1007,28 @@ mod tests {
         assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_ok());
         assert!(parse(&["joy", "board", "edit", "ID", "--name", "x", "--no-everyone"]).is_ok());
         assert!(parse(&["joy", "board", "edit", "ID", "--everyone", "--no-everyone"]).is_err());
+        assert!(parse(&[
+            "joy",
+            "board",
+            "edit",
+            "ID",
+            "--add-value",
+            "a",
+            "--rm-value",
+            "b"
+        ])
+        .is_ok());
+        assert!(parse(&[
+            "joy",
+            "board",
+            "edit",
+            "ID",
+            "--values",
+            "a",
+            "--add-value",
+            "b"
+        ])
+        .is_err());
         assert!(parse(&["joy", "board", "rm", "ID", "--force"]).is_ok());
         assert!(parse(&["joy", "board", "share", "ID", "a@b.c"]).is_ok());
         assert!(parse(&["joy", "board", "unshare", "ID", "a@b.c"]).is_ok());
