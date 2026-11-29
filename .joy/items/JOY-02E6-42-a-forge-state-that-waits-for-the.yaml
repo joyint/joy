@@ -1,0 +1,15 @@
+id: JOY-02E6-42
+title: A forge state that waits for the person is logged as an error
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-11-29T14:24:37.893390286Z
+updated: 2026-11-29T14:24:46.808646945Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: One needed forge sign-in stood on the admin board as two errors and three warnings (production 2026-11-29, see JP-018B-68). A state that waits for the person is said once, by whoever contacts the forge. joy-core logs such a contact as a note; real failures stay errors.
