@@ -36,7 +36,7 @@ pub struct AddArgs {
     name: String,
 
     /// Group by: status|type|priority|assignee|milestone|tag|validity
-    #[arg(long, value_parser = GROUPS)]
+    #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
     group: String,
 
     /// Groups shown, in order (CSV; every value when omitted)
@@ -73,7 +73,7 @@ pub struct EditArgs {
     name: Option<String>,
 
     /// New group by: status|type|priority|assignee|milestone|tag|validity
-    #[arg(long, value_parser = GROUPS)]
+    #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
     group: Option<String>,
 
     /// Replace the groups (CSV, use "none" for every value)
