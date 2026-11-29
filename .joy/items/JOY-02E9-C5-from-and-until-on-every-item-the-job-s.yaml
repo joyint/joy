@@ -10,7 +10,7 @@ capabilities:
 effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-11-29T17:01:08.255354203Z
-updated: 2026-11-29T17:03:26.080499440Z
+updated: 2026-11-29T17:06:53.678484208Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Part of the boards epic (ADR JI-01AA-CE, umbrella project). Horst 2026-11-29: every item gets an earliest start and an end, named from and until; the job's own window goes. A daily board needs them, and a job is an item.
@@ -31,3 +31,6 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-11-29T17:03:26.080498888Z
   text: 'Horst 2026-11-29: rather the other way round than jyn keeping its own: jyn''s handling of dates moves into joy-core, so joy and jyn stay compatible and the calendar form meant for CalDAV is in joy too. Split by size: (1) in this item: jyn-core''s due.rs (323 lines, chrono only: the date-or-instant value and its reading) moves to joy-core and is what from and until are; jyn''s ''due'' becomes the item''s ''until'' (dated migration in jyn), jyn uses joy-core''s type. (2) Later, its own topic after the boards: recurrence (jyn-core''s recurrence.rs, 399 lines, brings the rrule crate into joy-core, which the platform, the desktop and the web''s WASM build all compile) and the reminder. Not decided here.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-11-29T17:06:53.678483536Z
+  text: 'Horst 2026-11-29: an item without until takes nothing from its milestone. No magic: nothing sets or shows a date the person did not give, also no hint in the app that compares it with the milestone''s date.'
