@@ -1824,19 +1824,29 @@ pub async fn list_models(
 ) -> anyhow::Result<AgentModels> {
     match tokio::time::timeout(timeout, list_models_inner(config)).await {
         Ok(result) => result,
-        Err(_) => anyhow::bail!("acp model list timed out after {}s", timeout.as_secs()),
+        Err(_) => anyhow::bail!("The agent did not answer within {} s.", timeout.as_secs()),
     }
 }
 
+/// How far the short session of [`list_models`] came: the sentence a
+/// person reads says where it ended, told apart by this and never by the
+/// words of the cause (those differ by system and by which end notices
+/// first: "exit status: 127", "Broken pipe", "Incoming transport
+/// closed").
+const NOT_STARTED: u8 = 0;
+const ANSWERED: u8 = 1;
+
 async fn list_models_inner(config: &LaneConfig) -> anyhow::Result<AgentModels> {
-    let agent =
-        AcpAgent::from_str(&config.command).map_err(|e| anyhow::anyhow!("acp agent spawn: {e}"))?;
+    let agent = AcpAgent::from_str(&config.command)
+        .map_err(|e| anyhow::anyhow!("The agent's command cannot be run ({e})."))?;
     let agent = match &config.prepare {
         Some(hook) => hook(agent),
         None => agent,
     };
     let out: Arc<Mutex<AgentModels>> = Arc::default();
     let cap = out.clone();
+    let reached = Arc::new(std::sync::atomic::AtomicU8::new(NOT_STARTED));
+    let came = reached.clone();
     let cwd = config.cwd.clone();
     let client = Implementation::new(config.client_name.clone(), config.client_version.clone());
     agent_client_protocol::Client
@@ -1858,6 +1868,7 @@ async fn list_models_inner(config: &LaneConfig) -> anyhow::Result<AgentModels> {
                 .send_request(InitializeRequest::new(ProtocolVersion::V1).client_info(client))
                 .block_task()
                 .await?;
+            came.store(ANSWERED, std::sync::atomic::Ordering::SeqCst);
             if let Some(info) = init.agent_info {
                 cap.lock().unwrap_or_else(|e| e.into_inner()).agent_version = info.version;
             }
@@ -1891,11 +1902,19 @@ async fn list_models_inner(config: &LaneConfig) -> anyhow::Result<AgentModels> {
             Ok(())
         })
         .await
-        // The agent's own words (wire::said, JOY-02E7-0D): printed as it
-        // stood, a list that could not be loaded reached the settings as a
-        // JSON object with a path into the protocol library, the cause
-        // last ("Process exited with exit status: 127").
-        .map_err(|e| anyhow::anyhow!("acp list models: {}", wire::said(&e)))?;
+        // One sentence for the person, by how far the session came, with
+        // the agent's own words behind it (wire::said): printed as it
+        // stood, the failure reached the settings as a JSON object with a
+        // path into the protocol library (JOY-02E7-0D), and after that as
+        // "Internal error: Broken pipe (os error 32)" (JOY-02E8-F7).
+        .map_err(|e| {
+            let cause = wire::said(&e);
+            if reached.load(std::sync::atomic::Ordering::SeqCst) == NOT_STARTED {
+                anyhow::anyhow!("The agent did not start ({cause}).")
+            } else {
+                anyhow::anyhow!("The agent ended before it named its models ({cause}).")
+            }
+        })?;
     let result = out.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Ok(result)
 }
@@ -2000,7 +2019,8 @@ mod lane_error_tests {
                 Ok(_) => panic!("an agent that ended answers with no models"),
             };
             let msg = format!("{err:#}");
-            assert!(msg.starts_with("acp list models: "), "{msg}");
+            assert!(msg.starts_with("The agent did not start ("), "{msg}");
+            assert!(msg.ends_with(")."), "{msg}");
             // What the cause reads like is the transport's and the
             // system's: the process that ended ("exit status: 127", on
             // Windows "exit code: 127"), the write that found nobody
