@@ -10,6 +10,7 @@
 
 mod m_2026_07_drop_stored_history;
 mod m_2026_10_job_until;
+mod m_2026_11_item_from_until;
 
 use serde_yaml_ng::Value;
 
@@ -20,6 +21,8 @@ pub fn apply(value: Value) -> (Value, bool) {
     let (value, c) = m_2026_07_drop_stored_history::migrate(value);
     changed |= c;
     let (value, c) = m_2026_10_job_until::migrate(value);
+    changed |= c;
+    let (value, c) = m_2026_11_item_from_until::migrate(value);
     changed |= c;
     (value, changed)
 }

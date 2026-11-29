@@ -68,13 +68,21 @@ pub struct FilterArgs {
     #[arg(short = 'v', long)]
     pub version: Option<String>,
 
-    /// Created in a span: FROM..TO (YYYY-MM-DD) or a duration like 7d, 2w
+    /// Created in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
     #[arg(long, value_name = "SPAN")]
     pub created: Option<String>,
 
-    /// Changed in a span: FROM..TO (YYYY-MM-DD) or a duration like 7d, 2w
+    /// Changed in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
     #[arg(long, value_name = "SPAN")]
     pub updated: Option<String>,
+
+    /// Starting in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
+    #[arg(long, value_name = "SPAN")]
+    pub from: Option<String>,
+
+    /// Ending in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
+    #[arg(long, value_name = "SPAN")]
+    pub until: Option<String>,
 
     /// Show only blocked items
     #[arg(short, long)]
@@ -95,6 +103,8 @@ impl FilterArgs {
             && self.version.is_none()
             && self.created.is_none()
             && self.updated.is_none()
+            && self.from.is_none()
+            && self.until.is_none()
             && !self.blocked
     }
 
@@ -129,6 +139,18 @@ impl FilterArgs {
             .map(str::parse)
             .transpose()
             .map_err(|e: String| anyhow!(e))?;
+        let from = self
+            .from
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|e: String| anyhow!(e))?;
+        let until = self
+            .until
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|e: String| anyhow!(e))?;
         let updated = self
             .updated
             .as_deref()
@@ -147,6 +169,8 @@ impl FilterArgs {
             members,
             created,
             updated,
+            from,
+            until,
             blocked: self.blocked,
             jobs: false,
             all: include_closed,

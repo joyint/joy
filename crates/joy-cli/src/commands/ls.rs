@@ -25,7 +25,7 @@ pub struct LsArgs {
     #[arg(long)]
     tree: bool,
 
-    /// Extra columns to show (comma-separated: milestone, assignee, parent, validity)
+    /// Extra columns to show (comma-separated: milestone, assignee, parent, validity, from, until)
     #[arg(short, long, value_delimiter = ',')]
     columns: Vec<String>,
 
@@ -55,6 +55,8 @@ struct ExtraColumns {
     assignee: bool,
     parent: bool,
     validity: bool,
+    from: bool,
+    until: bool,
 }
 
 /// Valid column keys accepted by `-c, --columns`.
@@ -68,6 +70,8 @@ const VALID_COLUMN_KEYS: &[&str] = &[
     "parent",
     "validity",
     "val",
+    "from",
+    "until",
 ];
 
 impl ExtraColumns {
@@ -87,6 +91,8 @@ impl ExtraColumns {
             assignee: columns.iter().any(|s| s == "assignee" || s == "members"),
             parent: columns.iter().any(|s| s == "parent"),
             validity: decisions || columns.iter().any(|s| s == "validity" || s == "val"),
+            from: columns.iter().any(|s| s == "from"),
+            until: columns.iter().any(|s| s == "until"),
         })
     }
 }
@@ -403,6 +409,13 @@ pub(crate) fn truncate_title(s: &str, max_len: usize) -> String {
     format!("{}...", &s[..end])
 }
 
+/// The `from` and `until` cells: the date or instant the item says, `-`
+/// when it says none. Nothing is filled in (JOY-02E9-C5).
+fn when_cell(when: Option<joy_core::when::When>) -> String {
+    when.map(|w| w.to_string())
+        .unwrap_or_else(|| "-".to_string())
+}
+
 /// The `val` column cell: the item's effective validity (a decision
 /// with none stored is proposed); `-` for an item with none.
 fn validity_cell(item: &Item) -> (String, String) {
@@ -505,6 +518,17 @@ fn print_table(
         0
     };
 
+    let w_from = if extras.from {
+        col_raw("FROM", &|i| when_cell(i.from))
+    } else {
+        0
+    };
+    let w_until = if extras.until {
+        col_raw("UNTIL", &|i| when_cell(i.until))
+    } else {
+        0
+    };
+
     // Total fixed width (2 spaces between every column).
     let fixed_width = w_id
         + 2
@@ -520,6 +544,8 @@ fn print_table(
         + if extras.parent { w_parent + 2 } else { 0 }
         + if extras.milestone { w_ms + 2 } else { 0 }
         + if extras.assignee { w_assignee + 2 } else { 0 }
+        + if extras.from { w_from + 2 } else { 0 }
+        + if extras.until { w_until + 2 } else { 0 }
         + if any_encrypted { w_enc + 2 } else { 0 };
 
     let min_title_width = 20;
@@ -563,6 +589,18 @@ fn print_table(
         header.push_str(&format!(
             "  {}",
             pad_colored(&color::label("ASSIGNEE"), "ASSIGNEE", w_assignee)
+        ));
+    }
+    if extras.from {
+        header.push_str(&format!(
+            "  {}",
+            pad_colored(&color::label("FROM"), "FROM", w_from)
+        ));
+    }
+    if extras.until {
+        header.push_str(&format!(
+            "  {}",
+            pad_colored(&color::label("UNTIL"), "UNTIL", w_until)
         ));
     }
     if any_encrypted {
@@ -657,6 +695,14 @@ fn print_table(
                 pad_colored(assignee_val, assignee_val, w_assignee)
             ));
         }
+        if extras.from {
+            let cell = when_cell(item.from);
+            line.push_str(&format!("  {}", pad_colored(&cell, &cell, w_from)));
+        }
+        if extras.until {
+            let cell = when_cell(item.until);
+            line.push_str(&format!("  {}", pad_colored(&cell, &cell, w_until)));
+        }
         if any_encrypted {
             let zone_val = item.crypt_zone.as_deref().unwrap_or("-");
             line.push_str(&format!(
@@ -704,6 +750,18 @@ fn print_table(
             line.push_str(&format!(
                 "  {}",
                 pad_colored(&color::inactive(stars), stars, w_assignee)
+            ));
+        }
+        if extras.from {
+            line.push_str(&format!(
+                "  {}",
+                pad_colored(&color::inactive(stars), stars, w_from)
+            ));
+        }
+        if extras.until {
+            line.push_str(&format!(
+                "  {}",
+                pad_colored(&color::inactive(stars), stars, w_until)
             ));
         }
         // ENC column always present here (locked items imply

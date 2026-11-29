@@ -518,6 +518,8 @@ mod tests {
             assignees: vec![],
             deps: vec![],
             milestone: None,
+            from: None,
+            until: None,
             tags: vec![],
             capabilities: vec![],
             interaction_level: None,

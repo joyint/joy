@@ -153,7 +153,7 @@ Jobs take the scope as a third positional argument (required, comma-separated it
 joy add job "Implement recipe basics" CB-0002,CB-0003
 ```
 
-Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy ls -J` and `joy board show jobs` show them (`-Ja` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given. Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, window, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Moving jobs through their gates is governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
+Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy ls -J` and `joy board show jobs` show them (`-Ja` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given (`--from` and `--until`, like on any item). Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Moving jobs through their gates is governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
 
 The job of an AI member runs on a platform, and the platform is a member of the project: a platform member, named by its domain. A manager adds it once, with `joy project member add --platform https://app.joyint.com`; joy fetches the platform's public key from that address and you sign for it. Signing in a project on a Joyint platform does the same for you. `joy project member` lists persons, AI members and platforms in their own blocks.
 
@@ -184,6 +184,9 @@ joy ls --members none            # No assignees
 joy ls --members '*'             # Has at least one assignee
 joy ls --milestone CB-MS-01      # In a specific milestone
 joy ls --blocked                 # Items with unfinished dependencies
+joy ls -c from,until             # Their start and end as columns
+joy ls --until ..2026-12-31      # Ending by the end of the year (--from likewise; spans as for --created)
+joy ls --until today..+1w        # Ends take the same words; a duration alone (7d) is the last N days
 joy ls --updated 7d              # Changed in the last 7 days (--created likewise)
 joy ls --created 2026-11-01..2026-11-30   # Created in November, both days included; either side may be left out
 joy ls --tag ui                  # Items tagged with "ui"
@@ -220,6 +223,10 @@ joy board edit CB-BD-01-7C --add-group docs              # One more group; --rm-
 joy board edit CB-BD-01-7C --groups                      # List the groups with their open and closed counts
 joy board share CB-BD-01-7C dev@example.com
 ```
+
+### From and until
+
+Every item can say when it starts and when it ends: `joy add task "..." --from 2026-12-01 --until 2026-12-24` and `joy edit <ID> --until none`. Each is a calendar date (`YYYY-MM-DD`, the same day in every time zone) or an instant (RFC 3339), or a word that resolves to a date: `today`, `yesterday`, `tomorrow`, a weekday (`fri`, `next monday`, always the next such day), an offset (`+3d`, `2w`, `-3d`, `-1w`), `MM-DD`, `DD.MM` or `DD.MM.YYYY`. What is stored is the date or instant the word resolved to, never the word. For a job they are the times it may run in, and its `until` is a hard limit; for any other item they are plain dates with no effect of their own. Nothing fills them in for you: an item without `until` takes nothing from its milestone, and a child takes nothing from its parent.
 
 ### Views
 

@@ -90,6 +90,11 @@ pub struct StoredFilter {
     pub created: Option<Span>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<Span>,
+    /// The item's `from` falls in this span (JOY-02E9-C5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Span>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Span>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub blocked: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -138,8 +143,10 @@ impl StoredFilter {
                 }
                 MemberFilter::AnyAssigned => Some(StoredMembers::Keyword(MembersKeyword::Assigned)),
             },
-            created: spec.created,
-            updated: spec.updated,
+            created: spec.created.clone(),
+            updated: spec.updated.clone(),
+            from: spec.from.clone(),
+            until: spec.until.clone(),
             blocked: spec.blocked,
             jobs: spec.jobs,
         }
@@ -165,8 +172,10 @@ impl StoredFilter {
                 }
                 Some(StoredMembers::Keyword(MembersKeyword::Assigned)) => MemberFilter::AnyAssigned,
             },
-            created: self.created,
-            updated: self.updated,
+            created: self.created.clone(),
+            updated: self.updated.clone(),
+            from: self.from.clone(),
+            until: self.until.clone(),
             blocked: self.blocked,
             jobs: self.jobs,
             all: true,
@@ -230,6 +239,8 @@ impl StoredFilter {
         one(&mut next.version, &other.version)?;
         one(&mut next.created, &other.created)?;
         one(&mut next.updated, &other.updated)?;
+        one(&mut next.from, &other.from)?;
+        one(&mut next.until, &other.until)?;
         match (&mut next.assignee, &other.assignee) {
             (_, None) => {}
             (Some(StoredMembers::Named(have)), Some(StoredMembers::Named(give))) => {
@@ -315,6 +326,12 @@ impl StoredFilter {
         if let Some(v) = &self.updated {
             parts.push(format!("--updated {v}"));
         }
+        if let Some(v) = &self.from {
+            parts.push(format!("--from {v}"));
+        }
+        if let Some(v) = &self.until {
+            parts.push(format!("--until {v}"));
+        }
         if self.blocked {
             parts.push("--blocked".to_string());
         }
@@ -354,10 +371,16 @@ impl StoredFilter {
             self.assignee = other.assignee.clone();
         }
         if other.created.is_some() {
-            self.created = other.created;
+            self.created = other.created.clone();
         }
         if other.updated.is_some() {
-            self.updated = other.updated;
+            self.updated = other.updated.clone();
+        }
+        if other.from.is_some() {
+            self.from = other.from.clone();
+        }
+        if other.until.is_some() {
+            self.until = other.until.clone();
         }
         self.blocked |= other.blocked;
         self.jobs |= other.jobs;
@@ -1017,6 +1040,8 @@ mod tests {
             members: MemberFilter::Specific(vec!["m-abc".into()]),
             created: Some("2026-11-01..2026-11-30".parse().unwrap()),
             updated: Some("7d".parse().unwrap()),
+            from: Some("2026-12-01..".parse().unwrap()),
+            until: Some("..2026-12-31".parse().unwrap()),
             blocked: true,
             jobs: true,
             all: true,
@@ -1035,6 +1060,8 @@ mod tests {
         assert_eq!(spec_back.version, spec.version);
         assert_eq!(spec_back.created, spec.created);
         assert_eq!(spec_back.updated, spec.updated);
+        assert_eq!(spec_back.from, spec.from);
+        assert_eq!(spec_back.until, spec.until);
         assert_eq!(spec_back.members, spec.members);
         assert!(spec_back.blocked && spec_back.jobs);
         // A board always lets closed and deferred items through.
@@ -1697,6 +1724,32 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+        assert!(pinned.is_empty());
+    }
+
+    #[test]
+    fn a_pinned_from_and_until_are_stored_and_taken_back_like_the_rest() {
+        let spec = FilterSpec {
+            from: Some("2026-12-01..".parse().unwrap()),
+            until: Some("..2026-12-31".parse().unwrap()),
+            ..Default::default()
+        };
+        let stored = StoredFilter::from_spec(&spec);
+        let yaml = serde_yaml_ng::to_string(&stored).unwrap();
+        assert_eq!(yaml, "from: 2026-12-01..\nuntil: ..2026-12-31\n");
+        assert_eq!(
+            stored.describe(&|id| id.into()),
+            "--from 2026-12-01.. --until ..2026-12-31"
+        );
+        let mut pinned = stored.clone();
+        assert_eq!(
+            pinned.unpin(&StoredFilter {
+                from: Some("2026-11-01..".parse().unwrap()),
+                ..Default::default()
+            }),
+            Err("2026-11-01.. is not pinned".to_string())
+        );
+        pinned.unpin(&stored).unwrap();
         assert!(pinned.is_empty());
     }
 }

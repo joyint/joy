@@ -402,7 +402,6 @@ pub(crate) mod tests {
         item.job = Some(JobSpec {
             scope: vec!["SH-0001".into()],
             budget: None,
-            window: None,
             feedback: None,
             activity: Vec::new(),
             base_branch: None,

@@ -22,6 +22,17 @@ pub struct Item {
     pub deps: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milestone: Option<String>,
+    /// The earliest start (JOY-02E9-C5): a calendar date or an instant.
+    /// Only a job acts on it (it is not taken before); on any other item
+    /// it is a plain date with no effect of its own, and nothing sets or
+    /// derives it that the person did not give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<crate::when::When>,
+    /// The end: a calendar date or an instant. For a job the hard limit
+    /// (a job past it is not taken); for any other item a plain date. An
+    /// item without one takes nothing from its milestone or its parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<crate::when::When>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -207,7 +218,7 @@ pub struct Assignee {
 }
 
 /// Type-specific payload of a `job` item: what to work on (scope), the
-/// limits (budget, window), and the condensed record of execution
+/// limits (budget; the times are the item's `from` and `until`), and the condensed record of execution
 /// activity. Plan data and terminal activity results are git-native
 /// here; live telemetry (progress, running counters) stays with the
 /// executor (platform or local runner). See JOY-01FE-37.
@@ -220,8 +231,6 @@ pub struct JobSpec {
     pub scope: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<JobBudget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window: Option<JobWindow>,
     /// The dialog axis; see [`JobFeedback`]. Absent = no dialog open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<JobFeedback>,
@@ -279,19 +288,6 @@ pub struct JobBudget {
 
 fn default_currency() -> String {
     "EUR".to_string()
-}
-
-/// Execution window for a job: earliest start and latest acceptable end.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JobWindow {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub not_before: Option<DateTime<Utc>>,
-    /// The latest acceptable end (operator 2026-10-10: `until`, one word
-    /// on every surface). A job file from before says `deadline`; that is
-    /// the item migrations' to read (`m_2026_10_job_until`), not this
-    /// model's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<DateTime<Utc>>,
 }
 
 /// One terminal execution loop of a job. Written once, at the loop's
@@ -417,6 +413,8 @@ impl Item {
             assignees: Vec::new(),
             deps: Vec::new(),
             milestone: None,
+            from: None,
+            until: None,
             tags: Vec::new(),
             capabilities,
             interaction_level: None,
@@ -823,7 +821,6 @@ mod tests {
         item.job = Some(JobSpec {
             scope: vec!["IT-0001".into()],
             budget: None,
-            window: None,
             feedback: Some(JobFeedback::Awaited),
             activity: Vec::new(),
             base_branch: None,

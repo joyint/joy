@@ -214,7 +214,7 @@ enum Commands {
     /// Sign in to a forge, and see which connector answers
     Forge(commands::forge::ForgeArgs),
     /// Show or manage boards (the kanban when no command given)
-    Board(BoardArgs),
+    Board(Box<BoardArgs>),
     /// Show or modify configuration
     Config(commands::config::ConfigArgs),
     /// AI tool integration
@@ -765,7 +765,7 @@ pub fn cli_main() -> anyhow::Result<()> {
             Some(Commands::Find(args)) => commands::find::run(args),
             Some(Commands::Release(args)) => commands::release::run(args),
             Some(Commands::Forge(args)) => commands::forge::run(args),
-            Some(Commands::Board(args)) => commands::board::run(args),
+            Some(Commands::Board(args)) => commands::board::run(*args),
             Some(Commands::Config(_)) => unreachable!("handled above"),
             Some(Commands::Ai(args)) => commands::ai::run(args),
             Some(Commands::Chat(args)) => commands::chat::run(args),

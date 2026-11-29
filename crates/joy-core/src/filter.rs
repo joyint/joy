@@ -46,26 +46,83 @@ pub struct FilterSpec {
     pub created: Option<Span>,
     /// Only items last changed in this span.
     pub updated: Option<Span>,
+    /// Only items whose `from` falls in this span (JOY-02E9-C5). An item
+    /// that says no `from` is not in any span.
+    pub from: Option<Span>,
+    /// Only items whose `until` falls in this span.
+    pub until: Option<Span>,
     /// Include closed and deferred items.
     pub all: bool,
 }
 
 /// The two forms a span is written in, named for a person who got one
 /// wrong.
-pub const SPAN_FORMS: &str =
-    "FROM..TO with dates as YYYY-MM-DD (either side may be left out), or a duration like 7d or 2w";
+pub const SPAN_FORMS: &str = "FROM..TO with dates as YYYY-MM-DD or words like yesterday, fri, +3d (either side may be left out), or a duration like 7d or 2w";
 
-/// A time span an item's `created` or `updated` falls in (JOY-02E9-74).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A time span an item's `created`, `updated`, `from` or `until` falls
+/// in (JOY-02E9-74, JOY-02E9-C5).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Span {
     /// `FROM..TO`: both days included, either side may be open.
     Between {
-        from: Option<NaiveDate>,
-        to: Option<NaiveDate>,
+        from: Option<Edge>,
+        to: Option<Edge>,
     },
     /// The last N days up to the day it is read on, that day included.
     /// It is kept as the duration, so a pinned one moves with the day.
     Last(i64),
+}
+
+/// One end of a [`Span::Between`]: a calendar date that stays that date,
+/// or a word the reader resolves (`yesterday`, `fri`, `+1w`), kept as the
+/// person typed it and read against the day the span is read on, so a
+/// pinned `..+1w` moves with the day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Edge {
+    Day(NaiveDate),
+    Word(String),
+}
+
+/// Two days that differ in year, month, day and weekday. A text that
+/// reads to the same date on both is absolute; one that reads to
+/// different dates depends on the day it is read on.
+fn probe_days() -> (NaiveDate, NaiveDate) {
+    (
+        NaiveDate::from_ymd_opt(2001, 1, 15).expect("a valid day"),
+        NaiveDate::from_ymd_opt(2002, 2, 20).expect("a valid day"),
+    )
+}
+
+impl Edge {
+    /// Read one end with the reader of dates ([`crate::when::parse_when`]).
+    fn read(text: &str) -> Result<Edge, crate::when::ParseWhenError> {
+        let (a, b) = probe_days();
+        let on_a = crate::when::parse_when(text, a)?;
+        let on_b = crate::when::parse_when(text, b)?;
+        Ok(if on_a == on_b {
+            Edge::Day(on_a.date())
+        } else {
+            Edge::Word(text.to_string())
+        })
+    }
+
+    /// The date this end stands for on the day `today`; none if a word
+    /// has no reading that day (`29.02` in a year without one).
+    fn on(&self, today: NaiveDate) -> Option<NaiveDate> {
+        match self {
+            Edge::Day(d) => Some(*d),
+            Edge::Word(w) => crate::when::parse_when(w, today).ok().map(|w| w.date()),
+        }
+    }
+}
+
+impl std::fmt::Display for Edge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Edge::Day(d) => write!(f, "{d}"),
+            Edge::Word(w) => f.write_str(w),
+        }
+    }
 }
 
 /// Read a duration shorthand like `7d` or `2w` as a number of days. This
@@ -86,14 +143,21 @@ pub fn parse_days(s: &str) -> Result<i64, String> {
 
 impl Span {
     /// True if `moment` falls in the span, read on the day `today`.
-    /// Days are UTC days.
+    /// Days are UTC days; words are read against `today`.
     pub fn contains(&self, moment: DateTime<Utc>, today: NaiveDate) -> bool {
         let day = moment.date_naive();
-        match *self {
+        match self {
             Span::Between { from, to } => {
-                from.is_none_or(|f| day >= f) && to.is_none_or(|t| day <= t)
+                let end = |edge: &Option<Edge>| match edge {
+                    None => Some(None),
+                    Some(e) => e.on(today).map(Some),
+                };
+                let (Some(lo), Some(hi)) = (end(from), end(to)) else {
+                    return false;
+                };
+                lo.is_none_or(|f| day >= f) && hi.is_none_or(|t| day <= t)
             }
-            Span::Last(days) => day >= today - Duration::days(days) && day <= today,
+            Span::Last(days) => day >= today - Duration::days(*days) && day <= today,
         }
     }
 }
@@ -101,34 +165,42 @@ impl Span {
 impl FromStr for Span {
     type Err = String;
 
+    /// A span with `..` is `FROM..TO`, each side a date or a word the
+    /// reader knows, either side optional. A span without `..` is a
+    /// duration alone, digits and `d` or `w` (`7d`, `2w`): the last N
+    /// days. So `3d..` starts three days from now, and `3d` alone is the
+    /// last three days; a word or a signed offset alone (`+3d`, `fri`)
+    /// is neither and is refused.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
         let refused = |why: &str| format!("cannot read the span '{s}' ({why}): use {SPAN_FORMS}");
         if let Some((from, to)) = s.split_once("..") {
-            let day = |t: &str| -> Result<Option<NaiveDate>, String> {
+            let edge = |t: &str| -> Result<Option<Edge>, String> {
                 let t = t.trim();
                 if t.is_empty() {
                     return Ok(None);
                 }
-                NaiveDate::parse_from_str(t, "%Y-%m-%d")
+                Edge::read(t)
                     .map(Some)
                     .map_err(|_| refused(&format!("{t} is no date")))
             };
-            let (from, to) = (day(from)?, day(to)?);
+            let (from, to) = (edge(from)?, edge(to)?);
             if from.is_none() && to.is_none() {
                 return Err(refused("both sides are empty"));
             }
-            if let (Some(f), Some(t)) = (from, to) {
+            if let (Some(Edge::Day(f)), Some(Edge::Day(t))) = (&from, &to) {
                 if f > t {
                     return Err(refused("FROM is after TO"));
                 }
             }
             return Ok(Span::Between { from, to });
         }
-        match parse_days(s) {
-            Ok(days) if days >= 0 => Ok(Span::Last(days)),
-            _ => Err(refused("neither dates nor a duration")),
+        if s.starts_with(|c: char| c.is_ascii_digit()) {
+            if let Ok(days) = parse_days(s) {
+                return Ok(Span::Last(days));
+            }
         }
+        Err(refused("neither dates nor a duration"))
     }
 }
 
@@ -136,8 +208,8 @@ impl std::fmt::Display for Span {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Span::Between { from, to } => {
-                let day = |d: &Option<NaiveDate>| d.map(|d| d.to_string()).unwrap_or_default();
-                write!(f, "{}..{}", day(from), day(to))
+                let edge = |e: &Option<Edge>| e.as_ref().map(|e| e.to_string()).unwrap_or_default();
+                write!(f, "{}..{}", edge(from), edge(to))
             }
             Span::Last(days) => write!(f, "{days}d"),
         }
@@ -173,7 +245,7 @@ pub enum MemberFilter {
 
 /// Apply the spec against `all_items`, returning matching items in input order.
 pub fn apply<'a>(all_items: &'a [Item], spec: &FilterSpec) -> Vec<&'a Item> {
-    let today = Utc::now().date_naive();
+    let today = crate::when::today();
     all_items
         .iter()
         .filter(|item| matches_spec(item, spec, all_items, today))
@@ -183,7 +255,7 @@ pub fn apply<'a>(all_items: &'a [Item], spec: &FilterSpec) -> Vec<&'a Item> {
 /// True if `item` passes `spec`. `all_items` is the whole set the item
 /// belongs to (parents and dependencies are looked up in it).
 pub fn matches(item: &Item, spec: &FilterSpec, all_items: &[Item]) -> bool {
-    matches_at(item, spec, all_items, Utc::now().date_naive())
+    matches_at(item, spec, all_items, crate::when::today())
 }
 
 /// [`matches`] with the day a duration is read on given, so a test can
@@ -274,6 +346,23 @@ fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item], today: Naive
         }
     }
 
+    if let Some(span) = &spec.from {
+        if !item
+            .from
+            .is_some_and(|w| span.contains(w.as_utc_instant(), today))
+        {
+            return false;
+        }
+    }
+    if let Some(span) = &spec.until {
+        if !item
+            .until
+            .is_some_and(|w| span.contains(w.as_utc_instant(), today))
+        {
+            return false;
+        }
+    }
+
     !(spec.blocked && !item.is_blocked_by(all_items))
 }
 
@@ -339,6 +428,8 @@ mod tests {
             assignees: vec![],
             deps: vec![],
             milestone: None,
+            from: None,
+            until: None,
             tags: vec![],
             capabilities: vec![],
             interaction_level: None,
@@ -717,5 +808,140 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(ids(&both, today), ["OLD"]);
+    }
+
+    #[test]
+    fn the_filter_keeps_items_by_from_and_until_and_not_those_without() {
+        use crate::when::When;
+        let mut starts = make("STARTS");
+        starts.from = Some(When::Date(day(2026, 12, 1)));
+        let mut ends = make("ENDS");
+        ends.until = Some(When::DateTime(at(2026, 12, 31, 23, 30)));
+        let plain = make("PLAIN");
+        let items = vec![starts, ends, plain];
+        let today = day(2026, 11, 29);
+        let ids = |spec: &FilterSpec| -> Vec<String> {
+            items
+                .iter()
+                .filter(|i| matches_at(i, spec, &items, today))
+                .map(|i| i.id.clone())
+                .collect()
+        };
+        let from = FilterSpec {
+            from: Some("2026-12-01..2026-12-01".parse().unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(ids(&from), ["STARTS"]);
+        let until = FilterSpec {
+            until: Some("..2026-12-31".parse().unwrap()),
+            ..Default::default()
+        };
+        // The instant on the last day is inside it; an item with no
+        // `until` is in no span.
+        assert_eq!(ids(&until), ["ENDS"]);
+        let next_week = FilterSpec {
+            from: Some("7d".parse().unwrap()),
+            ..Default::default()
+        };
+        assert!(ids(&next_week).is_empty());
+        // Nothing is derived: no `from` or `until` anywhere means no match.
+        let nothing = FilterSpec::default();
+        assert_eq!(ids(&nothing).len(), 3);
+    }
+
+    // --- words in a span (JOY-02E9-C5) --------------------------------
+
+    /// A span read on `today`, and the days of November it holds.
+    fn days_in(text: &str, today: NaiveDate) -> Vec<u32> {
+        let span: Span = text.parse().unwrap();
+        (1..=30)
+            .filter(|d| span.contains(at(2026, 11, *d, 12, 0), today))
+            .collect()
+    }
+
+    #[test]
+    fn the_ends_of_a_span_take_the_readers_words() {
+        let today = day(2026, 11, 18); // a Wednesday
+        assert_eq!(days_in("yesterday..", today), (17..=30).collect::<Vec<_>>());
+        assert_eq!(days_in("..tomorrow", today), (1..=19).collect::<Vec<_>>());
+        assert_eq!(days_in("today..+1w", today), (18..=25).collect::<Vec<_>>());
+        assert_eq!(days_in("-3d..-1d", today), vec![15, 16, 17]);
+        assert_eq!(
+            days_in("2026-11-10..today", today),
+            (10..=18).collect::<Vec<_>>()
+        );
+        // a weekday is the next such day, never today
+        assert_eq!(days_in("..fri", today), (1..=20).collect::<Vec<_>>());
+        assert_eq!(days_in("2026-11-05..2026-11-07", today), vec![5, 6, 7]);
+    }
+
+    #[test]
+    fn a_word_in_a_span_is_read_against_the_day_it_is_shown_on() {
+        let span: Span = "yesterday..+1w".parse().unwrap();
+        assert_eq!(span.to_string(), "yesterday..+1w");
+        let changed = at(2026, 11, 24, 8, 0);
+        assert!(span.contains(changed, day(2026, 11, 20)));
+        assert!(!span.contains(changed, day(2026, 12, 15)));
+        // an absolute date stays where it is
+        let fixed: Span = "2026-11-20..2026-11-30".parse().unwrap();
+        assert!(fixed.contains(changed, day(2026, 12, 15)));
+        // the file keeps the word, not the date
+        let stored = serde_yaml_ng::to_string(&span).unwrap();
+        assert_eq!(stored.trim(), "yesterday..+1w");
+        let back: Span = serde_yaml_ng::from_str(&stored).unwrap();
+        assert_eq!(back, span);
+    }
+
+    #[test]
+    fn a_duration_alone_and_an_offset_in_a_span_are_kept_apart() {
+        // `3d` alone: the last three days. `3d..`: from three days ahead.
+        assert_eq!("3d".parse::<Span>().unwrap(), Span::Last(3));
+        let ahead: Span = "3d..".parse().unwrap();
+        assert!(matches!(ahead, Span::Between { .. }));
+        let today = day(2026, 11, 18);
+        assert!(!ahead.contains(at(2026, 11, 20, 0, 0), today));
+        assert!(ahead.contains(at(2026, 11, 21, 0, 0), today));
+        assert!("3d"
+            .parse::<Span>()
+            .unwrap()
+            .contains(at(2026, 11, 16, 0, 0), today));
+        // a word, a signed offset or a lone date is neither form
+        for alone in [
+            "yesterday",
+            "tomorrow",
+            "fri",
+            "+3d",
+            "-3d",
+            "2026-11-01",
+            "today",
+        ] {
+            let err = alone.parse::<Span>().unwrap_err();
+            assert!(
+                err.contains("FROM..TO") && err.contains("duration"),
+                "{alone}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_fits_neither_form_is_refused_naming_both() {
+        let err = "soon..later".parse::<Span>().unwrap_err();
+        assert_eq!(
+            err,
+            format!("cannot read the span 'soon..later' (soon is no date): use {SPAN_FORMS}")
+        );
+        assert!(err.contains("yesterday, fri, +3d"));
+        assert!("nonsense"
+            .parse::<Span>()
+            .unwrap_err()
+            .contains("neither dates nor a duration"));
+    }
+
+    #[test]
+    fn a_short_date_without_a_year_is_a_word_and_a_full_one_stays_put() {
+        let span: Span = "04-25..".parse().unwrap();
+        assert_eq!(span.to_string(), "04-25..");
+        let full: Span = "25.04.2027..".parse().unwrap();
+        assert_eq!(full.to_string(), "2027-04-25..");
     }
 }

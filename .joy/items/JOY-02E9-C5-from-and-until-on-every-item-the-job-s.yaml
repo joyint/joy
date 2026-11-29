@@ -1,8 +1,10 @@
 id: JOY-02E9-C5
 title: from and until on every item, the job's window moves there
 type: story
-status: new
+status: in-progress
 priority: high
+assignees:
+- member: claude
 capabilities:
 - plan
 - implement
@@ -10,7 +12,7 @@ capabilities:
 effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-11-29T17:01:08.255354203Z
-updated: 2026-11-29T17:06:53.678484208Z
+updated: 2026-11-29T17:08:58.681577142Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Part of the boards epic (ADR JI-01AA-CE, umbrella project). Horst 2026-11-29: every item gets an earliest start and an end, named from and until; the job's own window goes. A daily board needs them, and a job is an item.

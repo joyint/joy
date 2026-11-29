@@ -782,12 +782,11 @@ pub enum JobWindowState {
 }
 
 pub fn job_window(job: &crate::model::item::Item, now: chrono::DateTime<Utc>) -> JobWindowState {
-    let Some(window) = job.job.as_ref().and_then(|spec| spec.window.as_ref()) else {
-        return JobWindowState::Open;
-    };
-    if window.until.is_some_and(|end| now > end) {
+    // The times are the item's own `from` and `until` (JOY-02E9-C5); a
+    // calendar date reads as the start of that day, UTC.
+    if job.until.is_some_and(|end| now > end.as_utc_instant()) {
         JobWindowState::Over
-    } else if window.not_before.is_some_and(|start| now < start) {
+    } else if job.from.is_some_and(|start| now < start.as_utc_instant()) {
         JobWindowState::NotYet
     } else {
         JobWindowState::Open
@@ -1282,7 +1281,8 @@ mod tests {
     /// and never one that already ran.
     #[test]
     fn an_ai_member_takes_open_jobs_by_priority_and_inside_their_times() {
-        use crate::model::item::{JobWindow, Priority, Status};
+        use crate::model::item::{Priority, Status};
+        use crate::when::When;
         let now = Utc::now();
         let job = |id: &str, priority: Priority, age_minutes: i64| {
             let mut job = job_for("claude", None);
@@ -1293,20 +1293,8 @@ mod tests {
             job
         };
         let window = |job: &mut crate::model::item::Item, start: i64, end: i64| {
-            job.job = Some(crate::model::item::JobSpec {
-                scope: vec!["SH-0001-AA".into()],
-                budget: None,
-                window: Some(JobWindow {
-                    not_before: Some(now + chrono::Duration::minutes(start)),
-                    until: Some(now + chrono::Duration::minutes(end)),
-                }),
-                feedback: None,
-                activity: Vec::new(),
-                base_branch: None,
-                result_branch: None,
-                runs_on: None,
-                token: None,
-            });
+            job.from = Some(When::DateTime(now + chrono::Duration::minutes(start)));
+            job.until = Some(When::DateTime(now + chrono::Duration::minutes(end)));
         };
         let mut later = job("later", Priority::Extreme, 50);
         window(&mut later, 30, 90);

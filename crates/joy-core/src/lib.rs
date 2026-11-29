@@ -51,6 +51,7 @@ pub mod util;
 pub mod vcs;
 pub mod version_bump;
 pub mod version_files;
+pub mod when;
 
 /// The ONE process wide TLS trust decision.
 ///
