@@ -1,7 +1,7 @@
 id: JOY-02E7-1A
 title: The base board in joy-core, the fixed boards on it, joy kanban and joy roadmap
 type: story
-status: in-progress
+status: review
 priority: high
 assignees:
 - member: claude
@@ -12,7 +12,7 @@ capabilities:
 effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-11-29T16:07:18.046623176Z
-updated: 2026-11-29T16:10:30.118962739Z
+updated: 2026-11-29T16:19:39.946910469Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Step 1 of the boards epic (ADR and epic in the umbrella project; their IDs are in this item's dependencies and comment).

@@ -4,3 +4,4 @@
 2026-11-29T16:07:18.049Z JOY-02E7-1A item.created [claude delegated-by:horst.schwarz@joydev.com]
 2026-11-29T16:07:18.101Z JOY-02E8-AC item.created [claude delegated-by:horst.schwarz@joydev.com]
 2026-11-29T16:10:30.122Z JOY-02E7-1A item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
+2026-11-29T16:19:39.950Z JOY-02E7-1A item.status_changed "in-progress -> review" [claude delegated-by:horst.schwarz@joydev.com]
