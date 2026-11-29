@@ -34,6 +34,10 @@ pub struct FilterSpec {
     pub version: Option<String>,
     pub members: MemberFilter,
     pub blocked: bool,
+    /// Only jobs. Jobs live in their own store, so the caller loads that
+    /// store when this is set (`board::load_items_for`); here it keeps
+    /// the match to items of type job (JOY-02E7-1A).
+    pub jobs: bool,
     /// Include closed and deferred items.
     pub all: bool,
 }
@@ -60,7 +64,17 @@ pub fn apply<'a>(all_items: &'a [Item], spec: &FilterSpec) -> Vec<&'a Item> {
         .collect()
 }
 
+/// True if `item` passes `spec`. `all_items` is the whole set the item
+/// belongs to (parents and dependencies are looked up in it).
+pub fn matches(item: &Item, spec: &FilterSpec, all_items: &[Item]) -> bool {
+    matches_spec(item, spec, all_items)
+}
+
 fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item]) -> bool {
+    if spec.jobs && item.item_type != ItemType::Job {
+        return false;
+    }
+
     if !spec.all
         && spec.status.is_empty()
         && matches!(item.status, Status::Closed | Status::Deferred)
