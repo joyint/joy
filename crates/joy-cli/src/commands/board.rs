@@ -247,6 +247,8 @@ impl<'a> Look<'a> {
         let first = match (self.group_by, group.value.as_deref()) {
             // In-progress keeps its W (working), as it always had.
             (GroupBy::Status, Some("in-progress")) => "W".to_string(),
+            // Three validities start with R, so two letters tell them apart.
+            (GroupBy::Validity, Some(v)) => validity_mark(v).to_string(),
             _ => self
                 .name(group)
                 .trim_start_matches('(')
@@ -256,6 +258,18 @@ impl<'a> Look<'a> {
                 .unwrap_or_default(),
         };
         color::inactive(&first)
+    }
+}
+
+/// The two letters an empty validity column leaves behind.
+fn validity_mark(value: &str) -> &'static str {
+    match value {
+        "proposed" => "PR",
+        "accepted" => "AC",
+        "rejected" => "RJ",
+        "replaced" => "RP",
+        "retired" => "RT",
+        _ => "",
     }
 }
 
@@ -962,6 +976,15 @@ mod tests {
 
     fn look(board: &Board) -> Look<'_> {
         Look::new(board, &[])
+    }
+
+    #[test]
+    fn empty_validity_columns_leave_two_letters_that_differ() {
+        let marks: Vec<&str> = ["proposed", "accepted", "rejected", "replaced", "retired"]
+            .iter()
+            .map(|v| validity_mark(v))
+            .collect();
+        assert_eq!(marks, ["PR", "AC", "RJ", "RP", "RT"]);
     }
 
     #[test]
