@@ -143,9 +143,21 @@ pub fn parse_days(s: &str) -> Result<i64, String> {
 
 impl Span {
     /// True if `moment` falls in the span, read on the day `today`.
-    /// Days are UTC days; words are read against `today`.
+    /// Days are local days; words are read against `today`.
     pub fn contains(&self, moment: DateTime<Utc>, today: NaiveDate) -> bool {
-        let day = moment.date_naive();
+        self.contains_in(moment, today, &chrono::Local)
+    }
+
+    /// [`Span::contains`] in the zone `tz`: an instant belongs to the
+    /// local day it falls on, and `today` is the local day the span is
+    /// read on (JOY-02E9-C5).
+    pub fn contains_in<Tz: chrono::TimeZone>(
+        &self,
+        moment: DateTime<Utc>,
+        today: NaiveDate,
+        tz: &Tz,
+    ) -> bool {
+        let day = moment.with_timezone(tz).date_naive();
         match self {
             Span::Between { from, to } => {
                 let end = |edge: &Option<Edge>| match edge {
@@ -248,7 +260,7 @@ pub fn apply<'a>(all_items: &'a [Item], spec: &FilterSpec) -> Vec<&'a Item> {
     let today = crate::when::today();
     all_items
         .iter()
-        .filter(|item| matches_spec(item, spec, all_items, today))
+        .filter(|item| matches_spec(item, spec, all_items, today, &chrono::Local))
         .collect()
 }
 
@@ -261,10 +273,28 @@ pub fn matches(item: &Item, spec: &FilterSpec, all_items: &[Item]) -> bool {
 /// [`matches`] with the day a duration is read on given, so a test can
 /// read the same filter on another day.
 pub fn matches_at(item: &Item, spec: &FilterSpec, all_items: &[Item], today: NaiveDate) -> bool {
-    matches_spec(item, spec, all_items, today)
+    matches_in(item, spec, all_items, today, &chrono::Local)
 }
 
-fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item], today: NaiveDate) -> bool {
+/// [`matches_at`] with the zone the days are the days of, so a test reads
+/// the same filter in a zone east or west of UTC.
+pub fn matches_in<Tz: chrono::TimeZone>(
+    item: &Item,
+    spec: &FilterSpec,
+    all_items: &[Item],
+    today: NaiveDate,
+    tz: &Tz,
+) -> bool {
+    matches_spec(item, spec, all_items, today, tz)
+}
+
+fn matches_spec<Tz: chrono::TimeZone>(
+    item: &Item,
+    spec: &FilterSpec,
+    all_items: &[Item],
+    today: NaiveDate,
+    tz: &Tz,
+) -> bool {
     if spec.jobs && item.item_type != ItemType::Job {
         return false;
     }
@@ -336,12 +366,12 @@ fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item], today: Naive
     }
 
     if let Some(span) = &spec.created {
-        if !span.contains(item.created, today) {
+        if !span.contains_in(item.created, today, tz) {
             return false;
         }
     }
     if let Some(span) = &spec.updated {
-        if !span.contains(item.updated, today) {
+        if !span.contains_in(item.updated, today, tz) {
             return false;
         }
     }
@@ -349,16 +379,15 @@ fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item], today: Naive
     if let Some(span) = &spec.from {
         if !item
             .from
-            .is_some_and(|w| span.contains(w.as_utc_instant(), today))
+            .is_some_and(|w| span.contains_in(w.instant_in(crate::when::Role::From, tz), today, tz))
         {
             return false;
         }
     }
     if let Some(span) = &spec.until {
-        if !item
-            .until
-            .is_some_and(|w| span.contains(w.as_utc_instant(), today))
-        {
+        if !item.until.is_some_and(|w| {
+            span.contains_in(w.instant_in(crate::when::Role::Until, tz), today, tz)
+        }) {
             return false;
         }
     }
@@ -685,6 +714,18 @@ mod tests {
         assert!(!is_descendant(&a, "X", &items));
     }
 
+    /// A span read in UTC, so the tests of the days do not depend on the
+    /// zone of the machine they run on.
+    trait InUtc {
+        fn in_utc(&self, moment: DateTime<Utc>, today: NaiveDate) -> bool;
+    }
+
+    impl InUtc for Span {
+        fn in_utc(&self, moment: DateTime<Utc>, today: NaiveDate) -> bool {
+            self.contains_in(moment, today, &Utc)
+        }
+    }
+
     // --- spans (JOY-02E9-74) ---------------------------------------------
 
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -699,10 +740,10 @@ mod tests {
     fn a_span_of_dates_includes_both_days() {
         let span: Span = "2026-11-01..2026-11-30".parse().unwrap();
         let today = day(2026, 12, 5);
-        assert!(span.contains(at(2026, 11, 1, 0, 0), today));
-        assert!(span.contains(at(2026, 11, 30, 23, 59), today));
-        assert!(!span.contains(at(2026, 10, 31, 23, 59), today));
-        assert!(!span.contains(at(2026, 12, 1, 0, 0), today));
+        assert!(span.in_utc(at(2026, 11, 1, 0, 0), today));
+        assert!(span.in_utc(at(2026, 11, 30, 23, 59), today));
+        assert!(!span.in_utc(at(2026, 10, 31, 23, 59), today));
+        assert!(!span.in_utc(at(2026, 12, 1, 0, 0), today));
     }
 
     #[test]
@@ -710,11 +751,11 @@ mod tests {
         let from: Span = "2026-11-01..".parse().unwrap();
         let to: Span = "..2026-11-30".parse().unwrap();
         let today = day(2027, 1, 1);
-        assert!(from.contains(at(2030, 1, 1, 0, 0), today));
-        assert!(!from.contains(at(2026, 10, 31, 12, 0), today));
-        assert!(to.contains(at(2000, 1, 1, 0, 0), today));
-        assert!(to.contains(at(2026, 11, 30, 23, 59), today));
-        assert!(!to.contains(at(2026, 12, 1, 0, 0), today));
+        assert!(from.in_utc(at(2030, 1, 1, 0, 0), today));
+        assert!(!from.in_utc(at(2026, 10, 31, 12, 0), today));
+        assert!(to.in_utc(at(2000, 1, 1, 0, 0), today));
+        assert!(to.in_utc(at(2026, 11, 30, 23, 59), today));
+        assert!(!to.in_utc(at(2026, 12, 1, 0, 0), today));
     }
 
     #[test]
@@ -723,9 +764,9 @@ mod tests {
         assert_eq!(week, Span::Last(7));
         assert_eq!("2w".parse::<Span>().unwrap(), Span::Last(14));
         let today = day(2026, 11, 29);
-        assert!(week.contains(at(2026, 11, 22, 0, 0), today));
-        assert!(week.contains(at(2026, 11, 29, 23, 0), today));
-        assert!(!week.contains(at(2026, 11, 21, 23, 59), today));
+        assert!(week.in_utc(at(2026, 11, 22, 0, 0), today));
+        assert!(week.in_utc(at(2026, 11, 29, 23, 0), today));
+        assert!(!week.in_utc(at(2026, 11, 21, 23, 59), today));
     }
 
     #[test]
@@ -735,8 +776,8 @@ mod tests {
         assert_eq!(stored.trim(), "7d");
         let span: Span = serde_yaml_ng::from_str(&stored).unwrap();
         let changed = at(2026, 11, 25, 10, 0);
-        assert!(span.contains(changed, day(2026, 11, 29)));
-        assert!(!span.contains(changed, day(2026, 12, 10)));
+        assert!(span.in_utc(changed, day(2026, 11, 29)));
+        assert!(!span.in_utc(changed, day(2026, 12, 10)));
     }
 
     #[test]
@@ -786,7 +827,7 @@ mod tests {
         let ids = |spec: &FilterSpec, today| -> Vec<String> {
             items
                 .iter()
-                .filter(|i| matches_at(i, spec, &items, today))
+                .filter(|i| matches_in(i, spec, &items, today, &Utc))
                 .map(|i| i.id.clone())
                 .collect()
         };
@@ -823,7 +864,7 @@ mod tests {
         let ids = |spec: &FilterSpec| -> Vec<String> {
             items
                 .iter()
-                .filter(|i| matches_at(i, spec, &items, today))
+                .filter(|i| matches_in(i, spec, &items, today, &Utc))
                 .map(|i| i.id.clone())
                 .collect()
         };
@@ -855,7 +896,7 @@ mod tests {
     fn days_in(text: &str, today: NaiveDate) -> Vec<u32> {
         let span: Span = text.parse().unwrap();
         (1..=30)
-            .filter(|d| span.contains(at(2026, 11, *d, 12, 0), today))
+            .filter(|d| span.in_utc(at(2026, 11, *d, 12, 0), today))
             .collect()
     }
 
@@ -880,11 +921,11 @@ mod tests {
         let span: Span = "yesterday..+1w".parse().unwrap();
         assert_eq!(span.to_string(), "yesterday..+1w");
         let changed = at(2026, 11, 24, 8, 0);
-        assert!(span.contains(changed, day(2026, 11, 20)));
-        assert!(!span.contains(changed, day(2026, 12, 15)));
+        assert!(span.in_utc(changed, day(2026, 11, 20)));
+        assert!(!span.in_utc(changed, day(2026, 12, 15)));
         // an absolute date stays where it is
         let fixed: Span = "2026-11-20..2026-11-30".parse().unwrap();
-        assert!(fixed.contains(changed, day(2026, 12, 15)));
+        assert!(fixed.in_utc(changed, day(2026, 12, 15)));
         // the file keeps the word, not the date
         let stored = serde_yaml_ng::to_string(&span).unwrap();
         assert_eq!(stored.trim(), "yesterday..+1w");
@@ -899,12 +940,12 @@ mod tests {
         let ahead: Span = "3d..".parse().unwrap();
         assert!(matches!(ahead, Span::Between { .. }));
         let today = day(2026, 11, 18);
-        assert!(!ahead.contains(at(2026, 11, 20, 0, 0), today));
-        assert!(ahead.contains(at(2026, 11, 21, 0, 0), today));
+        assert!(!ahead.in_utc(at(2026, 11, 20, 0, 0), today));
+        assert!(ahead.in_utc(at(2026, 11, 21, 0, 0), today));
         assert!("3d"
             .parse::<Span>()
             .unwrap()
-            .contains(at(2026, 11, 16, 0, 0), today));
+            .in_utc(at(2026, 11, 16, 0, 0), today));
         // a word, a signed offset or a lone date is neither form
         for alone in [
             "yesterday",
@@ -943,5 +984,94 @@ mod tests {
         assert_eq!(span.to_string(), "04-25..");
         let full: Span = "25.04.2027..".parse().unwrap();
         assert_eq!(full.to_string(), "2027-04-25..");
+    }
+
+    // --- local days (JOY-02E9-C5) ---------------------------------------
+
+    fn east() -> chrono::FixedOffset {
+        chrono::FixedOffset::east_opt(9 * 3600).unwrap()
+    }
+
+    fn west() -> chrono::FixedOffset {
+        chrono::FixedOffset::west_opt(8 * 3600).unwrap()
+    }
+
+    #[test]
+    fn an_instant_belongs_to_the_local_day_it_falls_on() {
+        // 1 December 23:30 UTC: still 1 December in the west (15:30), already
+        // 2 December in the east (08:30).
+        let moment = at(2026, 12, 1, 23, 30);
+        let today = day(2026, 12, 5);
+        let first: Span = "2026-12-01..2026-12-01".parse().unwrap();
+        let second: Span = "2026-12-02..2026-12-02".parse().unwrap();
+        assert!(first.contains_in(moment, today, &west()));
+        assert!(!first.contains_in(moment, today, &east()));
+        assert!(second.contains_in(moment, today, &east()));
+        assert!(!second.contains_in(moment, today, &west()));
+        // and the minute either side of local midnight
+        let before = at(2026, 12, 1, 14, 59); // 23:59 east
+        let after = at(2026, 12, 1, 15, 0); // 00:00 east, 2 December
+        assert!(first.contains_in(before, today, &east()));
+        assert!(!first.contains_in(after, today, &east()));
+        assert!(second.contains_in(after, today, &east()));
+    }
+
+    #[test]
+    fn a_duration_counts_local_days_up_to_the_local_today() {
+        let week: Span = "7d".parse().unwrap();
+        // today is 10 December in the person's zone; 3 December 08:00 east
+        // is 2 December 23:00 UTC: inside in the east, outside in UTC terms
+        let moment = at(2026, 12, 2, 23, 0);
+        assert!(week.contains_in(moment, day(2026, 12, 10), &east()));
+        assert!(!week.contains_in(moment, day(2026, 12, 10), &Utc));
+        // a word is read against that local day
+        let tomorrow: Span = "tomorrow..".parse().unwrap();
+        assert!(tomorrow.contains_in(at(2026, 12, 10, 16, 0), day(2026, 12, 10), &east()));
+        assert!(!tomorrow.contains_in(at(2026, 12, 10, 16, 0), day(2026, 12, 10), &west()));
+    }
+
+    #[test]
+    fn from_and_until_filter_on_the_local_day_of_their_instant() {
+        use crate::when::When;
+        use chrono::TimeZone;
+        let mut ends = make("ENDS");
+        // typed as the end of 1 December in the east: 23:59:59 local
+        ends.until = Some(When::DateTime(
+            Utc.with_ymd_and_hms(2026, 12, 1, 14, 59, 59).unwrap(),
+        ));
+        let mut ended_west = make("ENDW");
+        // typed as the end of 1 December in the west: 23:59:59 local
+        ended_west.until = Some(When::DateTime(
+            Utc.with_ymd_and_hms(2026, 12, 2, 7, 59, 59).unwrap(),
+        ));
+        let mut old = make("OLD");
+        old.until = Some(When::Date(day(2026, 12, 1))); // a day without a time
+        let mut starts = make("STARTS");
+        starts.from = Some(When::DateTime(
+            Utc.with_ymd_and_hms(2026, 11, 30, 15, 0, 0).unwrap(),
+        ));
+        let items = vec![ends, ended_west, old, starts];
+        let today = day(2026, 12, 5);
+        let ids = |spec: &FilterSpec, tz: &chrono::FixedOffset| -> Vec<String> {
+            items
+                .iter()
+                .filter(|i| matches_in(i, spec, &items, today, tz))
+                .map(|i| i.id.clone())
+                .collect()
+        };
+        let until = FilterSpec {
+            until: Some("2026-12-01..2026-12-01".parse().unwrap()),
+            ..Default::default()
+        };
+        // each of them ends on 1 December where it was typed; seen from the
+        // other side of the world ENDW is already 2 December in the east
+        assert_eq!(ids(&until, &east()), ["ENDS", "OLD"]);
+        assert_eq!(ids(&until, &west()), ["ENDS", "ENDW", "OLD"]);
+        let from = FilterSpec {
+            from: Some("2026-12-01..2026-12-01".parse().unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(ids(&from, &east()), ["STARTS"]);
+        assert!(ids(&from, &west()).is_empty());
     }
 }

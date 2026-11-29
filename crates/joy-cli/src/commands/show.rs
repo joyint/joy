@@ -9,6 +9,8 @@ use joy_core::items;
 use joy_core::model::item::{ItemType, Validity};
 use joy_core::store;
 
+use joy_core::when::Role;
+
 use crate::color;
 
 #[derive(Args)]
@@ -95,10 +97,10 @@ pub fn run(args: ShowArgs) -> Result<()> {
         println!("{} {}", color::label("Milestone:"), color::id(milestone));
     }
     if let Some(from) = item.from {
-        println!("{} {}", color::label("From:    "), from);
+        println!("{} {}", color::label("From:    "), from.label(Role::From));
     }
     if let Some(until) = item.until {
-        println!("{} {}", color::label("Until:   "), until);
+        println!("{} {}", color::label("Until:   "), until.label(Role::Until));
     }
     if !item.tags.is_empty() {
         println!("{} {}", color::label("Tags:    "), item.tags.join(", "));

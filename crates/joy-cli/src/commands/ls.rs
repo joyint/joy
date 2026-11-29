@@ -409,10 +409,11 @@ pub(crate) fn truncate_title(s: &str, max_len: usize) -> String {
     format!("{}...", &s[..end])
 }
 
-/// The `from` and `until` cells: the date or instant the item says, `-`
-/// when it says none. Nothing is filled in (JOY-02E9-C5).
-fn when_cell(when: Option<joy_core::when::When>) -> String {
-    when.map(|w| w.to_string())
+/// The `from` and `until` cells: the item's value in local time (a day
+/// alone where it is the whole day), `-` when it says none. Nothing is
+/// filled in (JOY-02E9-C5).
+fn when_cell(when: Option<joy_core::when::When>, role: joy_core::when::Role) -> String {
+    when.map(|w| w.label(role))
         .unwrap_or_else(|| "-".to_string())
 }
 
@@ -519,12 +520,14 @@ fn print_table(
     };
 
     let w_from = if extras.from {
-        col_raw("FROM", &|i| when_cell(i.from))
+        col_raw("FROM", &|i| when_cell(i.from, joy_core::when::Role::From))
     } else {
         0
     };
     let w_until = if extras.until {
-        col_raw("UNTIL", &|i| when_cell(i.until))
+        col_raw("UNTIL", &|i| {
+            when_cell(i.until, joy_core::when::Role::Until)
+        })
     } else {
         0
     };
@@ -696,11 +699,11 @@ fn print_table(
             ));
         }
         if extras.from {
-            let cell = when_cell(item.from);
+            let cell = when_cell(item.from, joy_core::when::Role::From);
             line.push_str(&format!("  {}", pad_colored(&cell, &cell, w_from)));
         }
         if extras.until {
-            let cell = when_cell(item.until);
+            let cell = when_cell(item.until, joy_core::when::Role::Until);
             line.push_str(&format!("  {}", pad_colored(&cell, &cell, w_until)));
         }
         if any_encrypted {

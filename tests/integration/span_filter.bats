@@ -4,6 +4,9 @@
 
 load setup
 
+# Days are the person's local days; the zone is fixed here, not the machine's.
+export TZ=UTC
+
 board_id() {
     joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.name == $n) | .id' | head -1
 }

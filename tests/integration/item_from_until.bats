@@ -8,6 +8,9 @@
 
 load setup
 
+# Days are the person's local days; the zone is fixed here, not the machine's.
+export TZ=UTC
+
 make_job() {
     joy add task "Scoped work"
     SCOPE_ID=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
@@ -25,16 +28,21 @@ item_id() {
     joy add task "Dated" --from 2026-12-01 --until 2026-12-24T18:00:00Z
     ID=$(item_id Dated)
     FILE=$(find .joy/items -name "$ID-*.yaml")
-    grep -q "^from: 2026-12-01" "$FILE"
+    # a day typed as from is its first second, stored as the instant
+    grep -q "^from: 2026-12-01T00:00:00Z" "$FILE"
     grep -q "^until: 2026-12-24T18:00:00Z" "$FILE"
     run joy show "$ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"From:"*"2026-12-01"* ]]
-    [[ "$output" == *"Until:"*"2026-12-24"* ]]
+    [[ "$output" == *"Until:"*"2026-12-24 18:00"* ]]
+    # JSON keeps the stored instant
     run joy show "$ID" --json
-    echo "$output" | jq -e '.data.from == "2026-12-01" and (.data.until | startswith("2026-12-24"))' >/dev/null
+    echo "$output" | jq -e '.data.from == "2026-12-01T00:00:00Z" and .data.until == "2026-12-24T18:00:00Z"' >/dev/null
+    # a day typed as until is its last second, and is shown as the day
     joy edit "$ID" --until 2027-01-31
-    grep -q "^until: 2027-01-31" "$FILE"
+    grep -q "^until: 2027-01-31T23:59:59Z" "$FILE"
+    run joy show "$ID"
+    [[ "$output" == *"Until:"*"2027-01-31"* && "$output" != *"2027-01-31 "* ]]
     joy edit "$ID" --from none --until none
     ! grep -q "^from:" "$FILE"
     ! grep -q "^until:" "$FILE"
@@ -165,7 +173,7 @@ item_id() {
     grep -q "^until: $IN_A_WEEK" "$FILE"
     grep -q "^from: $AGO" "$FILE"
     joy edit "$ID" --until 2026-12-24
-    grep -q "^until: 2026-12-24" "$FILE"
+    grep -q "^until: 2026-12-24T23:59:59Z" "$FILE"
 }
 
 @test "the ends of a span take words, and a pinned word stays a word" {
@@ -190,4 +198,69 @@ item_id() {
     ID=$(joy board ls --json | jq -r '.data.boards[] | select(.name == "Week") | .id')
     run joy board show "$ID" --json
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
+}
+
+@test "a day is the local day: east and west of UTC" {
+    setup_human_auth
+    # nine hours east: 1 December 23:59:59 local is 14:59:59 UTC
+    TZ=JST-9 joy add task "East" --from 2026-12-01 --until 2026-12-01
+    FILE=$(find .joy/items -name "*east.yaml")
+    grep -q "^from: 2026-11-30T15:00:00Z" "$FILE"
+    grep -q "^until: 2026-12-01T14:59:59Z" "$FILE"
+    # shown in local time, a whole day as the day alone
+    TZ=JST-9 run joy show "$(item_id East)"
+    [[ "$output" == *"From:"*"2026-12-01"* && "$output" == *"Until:"*"2026-12-01"* ]]
+    [[ "$output" != *"2026-12-01 "* ]]
+    # the same instants seen from eight hours west are times
+    TZ=PST8 run joy show "$(item_id East)"
+    [[ "$output" == *"2026-11-30 07:00"* && "$output" == *"2026-12-01 06:59"* ]]
+    # eight hours west: 1 December 23:59:59 local is 2 December 07:59:59 UTC
+    TZ=PST8 joy add task "West" --from 2026-12-01 --until 2026-12-01
+    FILE=$(find .joy/items -name "*west.yaml")
+    grep -q "^from: 2026-12-01T08:00:00Z" "$FILE"
+    grep -q "^until: 2026-12-02T07:59:59Z" "$FILE"
+    # JSON keeps the stored instant whatever the zone
+    TZ=JST-9 run joy show "$(item_id West)" --json
+    echo "$output" | jq -e '.data.until == "2026-12-02T07:59:59Z"' >/dev/null
+}
+
+@test "an input with a time is that local time, stored in UTC" {
+    setup_human_auth
+    TZ=JST-9 joy add task "Timed" --until "2026-12-01 10:30"
+    FILE=$(find .joy/items -name "*timed.yaml")
+    grep -q "^until: 2026-12-01T01:30:00Z" "$FILE"
+    TZ=JST-9 run joy show "$(item_id Timed)"
+    [[ "$output" == *"Until:"*"2026-12-01 10:30"* ]]
+}
+
+@test "an old date without a time is the whole local day" {
+    setup_human_auth
+    joy add task "Old date"
+    ID=$(item_id "Old date")
+    FILE=$(find .joy/items -name "$ID-*.yaml")
+    sed -i 's/^created:/until: 2026-12-01\ncreated:/' "$FILE"
+    grep -q "^until: 2026-12-01$" "$FILE"
+    # read as the whole day in the local zone, shown as the day
+    TZ=PST8 run joy show "$ID"
+    [[ "$output" == *"Until:"*"2026-12-01"* && "$output" != *"2026-12-01 "* ]]
+    # it ends on 1 December local: inside the span in the west and east
+    TZ=PST8 run joy ls --until 2026-12-01..2026-12-01
+    [[ "$output" == *"Old date"* ]]
+    TZ=JST-9 run joy ls --until 2026-12-01..2026-12-01
+    [[ "$output" == *"Old date"* ]]
+    # reading does not rewrite the file
+    grep -q "^until: 2026-12-01$" "$FILE"
+}
+
+@test "spans are read on the local day" {
+    setup_human_auth
+    # created now: its local day in each zone is the one the zone says
+    joy add task "Now"
+    for zone in JST-9 PST8 UTC; do
+        DAY=$(TZ=$zone date +%Y-%m-%d)
+        TZ=$zone run joy ls --created "$DAY..$DAY"
+        [[ "$output" == *"Now"* ]]
+        TZ=$zone run joy ls --created 0d
+        [[ "$output" == *"Now"* ]]
+    done
 }
