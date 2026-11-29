@@ -87,6 +87,21 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// Whether this state ends only when the person does something at
+    /// the forge or on this machine: the forge answered, and trying
+    /// again changes nothing.
+    pub fn waits_for_the_person(self) -> bool {
+        matches!(
+            self,
+            Failure::NeedsSignIn
+                | Failure::NeedsOrgApproval
+                | Failure::NeedsSso
+                | Failure::NoPushRights
+                | Failure::NeedsHostTrust
+                | Failure::ScopeMissing
+        )
+    }
+
     /// The wire word the status carries (platform proto, desktop DTO,
     /// CLI `--json`): "" is reserved for healthy, so every failure has a
     /// word.
@@ -2199,13 +2214,28 @@ pub fn run_as<T>(
                     "{host} is limiting this instance: every contact to it is spaced 2^strikes wider (up to 64 times the host's gap) while the strike stands, which is ten minutes after the last one; lower JOYINT_FORGE_MIN_GAP_MS's rate for this host if it repeats"
                 );
             }
-            tracing::error!(
-                outcome = failure.reason(),
-                took_ms = started.elapsed().as_millis() as u64,
-                error = %e,
-                detail = detail_of(&e).unwrap_or_default(),
-                "forge contact failed"
-            );
+            // A state that waits for the person (a sign-in, an approval,
+            // a right) is the forge's answer and no fault of the contact:
+            // whoever shows that state says it once, and this line is a
+            // note. One needed sign-in stood on the admin board as two
+            // errors and three warnings (JP-018B-68).
+            if failure.waits_for_the_person() {
+                tracing::info!(
+                    outcome = failure.reason(),
+                    took_ms = started.elapsed().as_millis() as u64,
+                    error = %e,
+                    detail = detail_of(&e).unwrap_or_default(),
+                    "forge contact answered: the person has to act"
+                );
+            } else {
+                tracing::error!(
+                    outcome = failure.reason(),
+                    took_ms = started.elapsed().as_millis() as u64,
+                    error = %e,
+                    detail = detail_of(&e).unwrap_or_default(),
+                    "forge contact failed"
+                );
+            }
             // An error that never passed the classifier keeps its own
             // sentence, because joy wrote it and it is a plain one
             // ("branch x not found on the forge"). The one exception is
