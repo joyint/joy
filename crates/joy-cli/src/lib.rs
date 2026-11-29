@@ -71,7 +71,7 @@ Shortcuts:
 
 Discovery & Reporting:
   find     Search items by text
-  board    Show a board
+  board    Show or manage boards
   kanban   Show the kanban board
   roadmap  Show the roadmap board
   assign   Assign or unassign items
@@ -213,7 +213,7 @@ enum Commands {
     Release(commands::release::ReleaseArgs),
     /// Sign in to a forge, and see which connector answers
     Forge(commands::forge::ForgeArgs),
-    /// Show a board (the kanban when no command given)
+    /// Show or manage boards (the kanban when no command given)
     Board(BoardArgs),
     /// Show or modify configuration
     Config(commands::config::ConfigArgs),
@@ -248,17 +248,33 @@ pub(crate) struct BoardArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum BoardCommand {
-    /// Show a board by name
+    /// Create a saved board
+    Add(commands::saved_board::AddArgs),
+    /// List boards
+    Ls,
+    /// Show a board
     Show(BoardShowArgs),
+    /// Modify a saved board
+    Edit(commands::saved_board::EditArgs),
+    /// Delete a saved board
+    Rm(commands::saved_board::RmArgs),
+    /// Add a member to a saved board
+    Share(commands::saved_board::ShareArgs),
+    /// Remove a member from a saved board
+    Unshare(commands::saved_board::ShareArgs),
 }
 
 #[derive(clap::Args)]
 pub(crate) struct BoardShowArgs {
-    /// Board name (kanban, roadmap, jobs, decisions)
-    pub name: String,
+    /// Board ID or name (fixed boards: kanban, roadmap, jobs, decisions)
+    pub board: String,
 
     #[command(flatten)]
     pub options: BoardOptions,
+
+    /// Write the filter options into the board
+    #[arg(long)]
+    pub pin: bool,
 }
 
 /// What every board takes, whichever way it is called.
@@ -679,6 +695,7 @@ pub fn cli_main() -> anyhow::Result<()> {
         Some(Commands::Board(a)) => match &a.command {
             Some(BoardCommand::Show(show)) => show.options.short,
             None => a.options.short,
+            Some(_) => false,
         },
         Some(Commands::Kanban(o)) | Some(Commands::Roadmap(o)) => o.short,
         Some(Commands::Ls(a)) => a.short,

@@ -19,38 +19,45 @@ use joy_core::store;
 use crate::color;
 use crate::commands::ai as ai_cmd;
 use crate::commands::init::{self as init_cmd, InitArgs};
+use crate::commands::saved_board as saved;
 use crate::prompt;
 
 const MIN_COL_WIDTH: usize = 12;
 const COL_GAP: usize = 1;
 
-/// `joy board` and `joy board show <name>`.
+/// `joy board`, `joy board show` and the commands that manage saved boards.
 pub fn run(args: crate::BoardArgs) -> Result<()> {
+    use crate::BoardCommand as C;
     match args.command {
         None => kanban(&args.options),
-        Some(crate::BoardCommand::Show(show)) => match Board::fixed(&show.name) {
-            Some(b) => show_board(b, &show.options, false),
-            None => anyhow::bail!(
-                "unknown board: {} (fixed boards: {})",
-                show.name,
-                board::RESERVED_NAMES.join(", ")
-            ),
-        },
+        Some(C::Add(a)) => saved::add(a),
+        Some(C::Ls) => saved::ls(),
+        Some(C::Show(a)) => saved::show(a),
+        Some(C::Edit(a)) => saved::edit(a),
+        Some(C::Rm(a)) => saved::rm(a),
+        Some(C::Share(a)) => saved::share(a),
+        Some(C::Unshare(a)) => saved::unshare(a),
     }
 }
 
 /// The kanban: what `joy`, `joy board` and `joy kanban` show. Outside a
 /// project it offers to start one.
 pub fn kanban(options: &crate::BoardOptions) -> Result<()> {
-    show_board(Board::kanban(), options, true)
+    show_board(Board::kanban(), options, true, None)
 }
 
 /// `joy roadmap`.
 pub fn roadmap(options: &crate::BoardOptions) -> Result<()> {
-    show_board(Board::roadmap(), options, false)
+    show_board(Board::roadmap(), options, false, None)
 }
 
-fn show_board(board: Board, options: &crate::BoardOptions, welcome_outside: bool) -> Result<()> {
+/// Draw `board`. `id` is the ID of a saved board, None for a fixed one.
+pub(crate) fn show_board(
+    board: Board,
+    options: &crate::BoardOptions,
+    welcome_outside: bool,
+    id: Option<&str>,
+) -> Result<()> {
     let cwd = std::env::current_dir()?;
 
     let root = match store::find_project_root(&cwd) {
@@ -83,6 +90,7 @@ fn show_board(board: Board, options: &crate::BoardOptions, welcome_outside: bool
 
     if crate::output::is_json() {
         return crate::output::emit(BoardPayload {
+            id: id.map(str::to_string),
             board: board.name.clone(),
             group_by: board.group_by.to_string(),
             groups: groups
@@ -931,6 +939,9 @@ fn strip_ansi(s: &str) -> String {
 
 #[derive(serde::Serialize)]
 struct BoardPayload {
+    /// The ID of a saved board; a fixed board has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     board: String,
     group_by: String,
     groups: Vec<GroupPayload>,
