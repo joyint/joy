@@ -284,7 +284,7 @@ joy close CB-0005                # Shortcut: set to closed
 joy reopen CB-0005               # Reopen a closed/deferred item
 ```
 
-If an item depends on something unfinished, Joy warns you but does not block. When all children of an epic are closed, the epic auto-closes.
+If an item depends on something unfinished, Joy warns you but does not block.
 
 ### Assignments and Comments
 
