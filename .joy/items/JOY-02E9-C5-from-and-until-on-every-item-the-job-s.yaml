@@ -1,0 +1,29 @@
+id: JOY-02E9-C5
+title: from and until on every item, the job's window moves there
+type: story
+status: new
+priority: high
+capabilities:
+- plan
+- implement
+- review
+effort: 5
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-11-29T17:01:08.255354203Z
+updated: 2026-11-29T17:01:08.255354203Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  Part of the boards epic (ADR JI-01AA-CE, umbrella project). Horst 2026-11-29: every item gets an earliest start and an end, named from and until; the job's own window goes. A daily board needs them, and a job is an item.
+
+  Today: only a job has them, inside its job part as window.not_before and window.until (CLI --not-before, --until, labelled 'Job window'). A milestone has its --date. jyn's Task carries joy's Item and adds 'due' (a calendar date or an instant).
+
+  Build:
+  - Item gets from and until at its top level. Each is a calendar date or an instant, the way jyn's Due is (a target date must not depend on a time zone). The job part's window is removed; a job reads its item's from and until, and for a job until stays the hard limit it is today. For any other item both are plain dates with no effect of their own.
+  - Names: 'from' and 'until' on every surface (file, CLI, JSON, platform, app). 'not_before' lives on only in a dated item migration that moves window.not_before/until to from/until; no alias in the model or CLI. This needs a new item format number.
+  - CLI: --from and --until on 'joy add' and 'joy edit' for every type ('none' removes, as --milestone does); 'joy show' prints them; 'joy ls -c' can show them as columns.
+  - Filter: --from <SPAN> and --until <SPAN> beside --created and --updated (JOY-02E9-74), same span forms, pinnable.
+  - To decide with Horst before building: whether jyn's 'due' becomes the item's 'until' (jyn's Task would otherwise carry both); whether an item without until takes its milestone's date anywhere (not assumed here).
+
+  Follow-ups outside joy, each its own item when this is agreed: the platform reads from/until from the item for its job runs (proto fields renamed); the app shows both on the item in one row and the job form reads them from the item, with the date field of @joyint/ui (DateTimeField, on Ark UI's DatePicker) extended by a span variant.
+
+  Accept: unit tests for the model, the migration (a job file with a window, a job file from before 'until', an item without), the filter; CLI and bats tests; just fmt and just lint clean.
