@@ -50,7 +50,7 @@ After the three docs, list the project's decisions at session start so you know 
 joy ls -D -a
 ```
 
-The `-D` / `--decisions` view filters to decisions and adds a `val` (validity) column; `joy board show decisions` shows the same set grouped by validity, a decision without a validity in the first group. Decisions are project-wide policy choices that apply to all subsequent work unless the decision body restricts its scope. Read the body of a specific decision via `joy show <ID>` when your activity touches its topic.
+The `-D` / `--decisions` view filters to decisions and adds a `val` (validity) column; `joy board show decisions` shows the same set grouped by validity, a decision without a stored validity is proposed. Decisions are project-wide policy choices that apply to all subsequent work unless the decision body restricts its scope. Read the body of a specific decision via `joy show <ID>` when your activity touches its topic.
 
 A decision **binds** when its status is `closed` **and** its validity is `accepted`. These are two orthogonal axes: `status` tracks the work of deciding (a `closed` decision means the deciding is finished, which is the precondition for the rule to take force), while `validity` tracks the rule itself. The validity values are:
 

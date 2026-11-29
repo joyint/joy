@@ -435,6 +435,18 @@ impl Item {
         }
     }
 
+    /// The validity this item stands for. `proposed` is the start and
+    /// default of a decision, the way `medium` is for priority: a decision
+    /// with no stored validity is proposed. An item that is not a decision
+    /// has the validity it was given, if any, and none otherwise. Every
+    /// reader (boards, lists) asks here.
+    pub fn effective_validity(&self) -> Option<Validity> {
+        match (self.item_type == ItemType::Decision, self.validity) {
+            (true, None) => Some(Validity::Proposed),
+            (_, validity) => validity,
+        }
+    }
+
     /// Whether this item is active (not closed or deferred).
     pub fn is_active(&self) -> bool {
         !matches!(self.status, Status::Closed | Status::Deferred)

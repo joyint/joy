@@ -42,14 +42,22 @@ load setup
     [[ "$output" == *"VAL"* ]]
 }
 
-@test "a decision without validity stands in the first group" {
+@test "a decision without validity stands in the proposed group" {
     setup_human_auth
     joy add decision "Board without validity"
     run joy board show decisions --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.groups[0].value == null' >/dev/null
-    echo "$output" | jq -e '.data.groups[0].items[0].title == "Board without validity"' >/dev/null
-    echo "$output" | jq -e '.data.groups[] | select(.value == "proposed") | .count == 0' >/dev/null
+    echo "$output" | jq -e '.data.groups[0].value == "proposed"' >/dev/null
+    echo "$output" | jq -e '[.data.groups[].value] | index(null) == null' >/dev/null
+    echo "$output" | jq -e '.data.groups[] | select(.value == "proposed") | .items[0].title == "Board without validity"' >/dev/null
+}
+
+@test "joy ls -c val shows a decision without validity as proposed" {
+    setup_human_auth
+    joy add decision "Still open"
+    run joy ls -c val
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"pro"* ]]
 }
 
 @test "joy -D and joy board -D are gone" {

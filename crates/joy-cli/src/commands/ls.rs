@@ -6,7 +6,7 @@ use clap::Args;
 
 use joy_core::filter::{self, FilterSpec};
 use joy_core::items;
-use joy_core::model::item::{Item, ItemType, Validity};
+use joy_core::model::item::{Item, ItemType};
 use joy_core::store;
 
 use crate::color;
@@ -403,13 +403,10 @@ pub(crate) fn truncate_title(s: &str, max_len: usize) -> String {
     format!("{}...", &s[..end])
 }
 
-/// The `val` column cell. A decision with no recorded validity reads as
-/// `proposed` (still being decided); a non-decision shows `-` unless one
-/// was explicitly set.
+/// The `val` column cell: the item's effective validity (a decision
+/// with none stored is proposed); `-` for an item with none.
 fn validity_cell(item: &Item) -> (String, String) {
-    if matches!(item.item_type, ItemType::Decision) {
-        color::validity_display(&item.validity.unwrap_or(Validity::Proposed))
-    } else if let Some(v) = item.validity {
+    if let Some(v) = item.effective_validity() {
         color::validity_display(&v)
     } else {
         ("-".to_string(), "-".to_string())

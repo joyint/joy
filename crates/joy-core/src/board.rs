@@ -198,8 +198,8 @@ impl Board {
         }
     }
 
-    /// Decisions by validity. A decision with no validity stands in the
-    /// first group, it does not count as proposed.
+    /// Decisions by validity. A decision with no stored validity is
+    /// proposed ([`Item::effective_validity`]) and stands in that group.
     pub fn decisions() -> Board {
         Board {
             name: DECISIONS.into(),
@@ -328,7 +328,7 @@ pub fn values_of(group_by: GroupBy, item: &Item, all_items: &[Item]) -> Vec<Stri
             tags
         }
         GroupBy::Validity => item
-            .validity
+            .effective_validity()
             .map(|v| vec![v.to_string()])
             .unwrap_or_default(),
     }
@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_by_validity_and_a_decision_without_one_comes_first() {
+    fn a_decision_without_a_validity_is_proposed() {
         let mut a = make("A");
         a.item_type = ItemType::Decision;
         a.validity = Some(Validity::Accepted);
@@ -614,10 +614,28 @@ mod tests {
         b.item_type = ItemType::Decision;
         let items = vec![a, b];
         let groups = group(&Board::decisions(), &refs(&items), &items, &[]);
-        assert_eq!(groups[0].value, None);
-        assert_eq!(ids(&groups[0]), ["B"]);
+        assert!(groups.iter().all(|g| g.value.is_some()));
         assert_eq!(ids(by_value(&groups, "accepted")), ["A"]);
-        assert!(by_value(&groups, "proposed").items.is_empty());
+        assert_eq!(ids(by_value(&groups, "proposed")), ["B"]);
+    }
+
+    #[test]
+    fn only_a_decision_has_proposed_by_default() {
+        let mut d = make("D");
+        d.item_type = ItemType::Decision;
+        assert_eq!(d.effective_validity(), Some(Validity::Proposed));
+        d.validity = Some(Validity::Retired);
+        assert_eq!(d.effective_validity(), Some(Validity::Retired));
+        let t = make("T");
+        assert_eq!(t.effective_validity(), None);
+        // A task is no decision, so on a validity board it has no group
+        // of its own and stands in the first.
+        let items = vec![t];
+        let mut by_validity = Board::decisions();
+        by_validity.filter = FilterSpec::default();
+        let groups = group(&by_validity, &refs(&items), &items, &[]);
+        assert_eq!(groups[0].value, None);
+        assert_eq!(ids(&groups[0]), ["T"]);
     }
 
     #[test]
