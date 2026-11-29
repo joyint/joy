@@ -343,8 +343,8 @@ pub fn values_of(group_by: GroupBy, item: &Item, all_items: &[Item]) -> Vec<Stri
 ///
 /// The group of items with no shown value comes first and is left out
 /// while it is empty. Every other shown value is a group, empty or not.
-/// An item with several values (tags, assignees) stands in every shown
-/// group it matches.
+/// Wherever an attribute can hold several values on one item (tags,
+/// assignees), the item stands in every shown group it matches.
 pub fn group<'a>(
     board: &Board,
     items: &[&'a Item],
