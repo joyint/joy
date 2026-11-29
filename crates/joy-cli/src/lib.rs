@@ -1021,9 +1021,11 @@ mod tests {
         assert!(edit(&["--pin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--unpin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--pin", "--unpin"]).is_err());
-        assert!(edit(&["--ls-groups"]).is_ok());
-        assert!(edit(&["--ls-groups", "--add-group", "a"]).is_err());
-        assert!(edit(&["--ls-groups", "--list"]).is_err());
+        // --groups without a value lists, with a value replaces.
+        assert!(edit(&["--groups"]).is_ok());
+        assert!(edit(&["--groups", "a,b"]).is_ok());
+        assert!(edit(&["--groups", "--add-group", "a"]).is_err());
+        assert!(edit(&["--ls-groups"]).is_err());
         assert!(
             parse(&["joy", "board", "add", "Mine", "--group", "tag", "--list", "--tree"]).is_ok()
         );

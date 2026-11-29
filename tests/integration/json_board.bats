@@ -10,7 +10,7 @@ load setup
     run joy board --json
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.version == 1' >/dev/null
-    echo "$output" | jq -e '.data.board == "kanban" and .data.group_by == "status"' >/dev/null
+    echo "$output" | jq -e '.data.board == "kanban" and .data.group == "status"' >/dev/null
     echo "$output" | jq -e '.data.groups | length == 6' >/dev/null
     echo "$output" | jq -e '[.data.groups[].value] == ["new","open","in-progress","review","closed","deferred"]' >/dev/null
 }

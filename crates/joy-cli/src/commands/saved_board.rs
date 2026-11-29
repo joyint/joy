@@ -39,7 +39,7 @@ pub struct AddArgs {
     #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
     group: String,
 
-    /// Groups shown, in order (CSV; every value when omitted)
+    /// Groups shown, in order (CSV, "none" for every value)
     #[arg(long, value_delimiter = ',')]
     groups: Vec<String>,
 
@@ -65,7 +65,7 @@ pub struct AddArgs {
 
 #[derive(Args)]
 pub struct EditArgs {
-    /// Board ID (or the name of a fixed board with --ls-groups)
+    /// Board ID (or the name of a fixed board to list its groups)
     id: String,
 
     /// New name
@@ -76,9 +76,9 @@ pub struct EditArgs {
     #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
     group: Option<String>,
 
-    /// Replace the groups (CSV, use "none" for every value)
-    #[arg(long, value_delimiter = ',', conflicts_with_all = ["add_group", "rm_group"])]
-    groups: Vec<String>,
+    /// List the groups, or replace them (CSV, "none" for every value)
+    #[arg(long, num_args = 0..=1, value_delimiter = ',', conflicts_with_all = ["add_group", "rm_group"])]
+    groups: Option<Vec<String>>,
 
     /// Add one group, keeping the rest (repeatable)
     #[arg(long = "add-group", value_name = "GROUP")]
@@ -87,16 +87,6 @@ pub struct EditArgs {
     /// Remove one group, keeping the rest (repeatable)
     #[arg(long = "rm-group", value_name = "GROUP")]
     rm_group: Vec<String>,
-
-    /// List the groups with their open and closed counts
-    #[arg(
-        long = "ls-groups",
-        conflicts_with_all = [
-            "name", "group", "groups", "add_group", "rm_group", "tiles", "list", "tree",
-            "no_tree", "everyone", "no_everyone", "pin", "unpin"
-        ]
-    )]
-    ls_groups: bool,
 
     /// Show the groups side by side
     #[arg(long, conflicts_with = "list")]
@@ -270,7 +260,9 @@ pub fn add(args: AddArgs) -> Result<()> {
     let viewer = Viewer::of(&project, ctx.identity.member.id());
     let group = parse_group(&args.group)?;
     let items = joy_core::items::load_items(&ctx.root)?;
-    let groups = if args.groups.is_empty() {
+    let groups = if args.groups == ["none"] {
+        Vec::new()
+    } else if args.groups.is_empty() {
         boards::starting_groups(group, ctx.identity.member.id(), &items, &|key| {
             MemberRef::new(key).display()
         })
@@ -443,7 +435,7 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
 }
 
 pub fn edit(args: EditArgs) -> Result<()> {
-    if args.ls_groups {
+    if args.groups.as_ref().is_some_and(|g| g.is_empty()) {
         return ls_groups(&args);
     }
     refuse_fixed(&args.id, "edited")?;
@@ -469,11 +461,11 @@ pub fn edit(args: EditArgs) -> Result<()> {
         saved.group = parse_group(group)?;
         changed = true;
     }
-    if !args.groups.is_empty() {
-        saved.groups = if args.groups == ["none"] {
+    if let Some(given) = &args.groups {
+        saved.groups = if given == &["none"] {
             Vec::new()
         } else {
-            stored_groups(saved.group, &args.groups, &project)?
+            stored_groups(saved.group, given, &project)?
         };
         changed = true;
     }
@@ -581,12 +573,26 @@ pub fn edit(args: EditArgs) -> Result<()> {
     Ok(())
 }
 
-/// `joy board edit <board> --ls-groups`: the one thing `edit` does on a
-/// fixed board. Reads only, so any board the caller sees will do.
+/// `joy board edit <board> --groups` with no value: the one thing `edit`
+/// does on a fixed board. Reads only, so any board the caller sees will
+/// do, and nothing else may be asked for in the same call.
 fn ls_groups(args: &EditArgs) -> Result<()> {
     let root = root()?;
-    if !FilterArgs::is_empty(&args.filter) {
-        bail!("--ls-groups changes nothing and takes no filter options");
+    let changes = args.name.is_some()
+        || args.group.is_some()
+        || !args.add_group.is_empty()
+        || !args.rm_group.is_empty()
+        || args.tiles
+        || args.list
+        || args.tree
+        || args.no_tree
+        || args.everyone
+        || args.no_everyone
+        || args.pin
+        || args.unpin
+        || !FilterArgs::is_empty(&args.filter);
+    if changes {
+        bail!("listing the groups changes nothing: give --groups alone");
     }
     let all = boards::load_all(&root)?;
     let viewer = viewer_of(&root);

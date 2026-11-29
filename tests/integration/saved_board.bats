@@ -55,7 +55,7 @@ board_id() {
     ID=$(board_id "By tag")
     run joy board show "$ID" --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e ".data.id == \"$ID\" and .data.board == \"By tag\" and .data.group_by == \"tag\"" >/dev/null
+    echo "$output" | jq -e ".data.id == \"$ID\" and .data.board == \"By tag\" and .data.group == \"tag\"" >/dev/null
     echo "$output" | jq -e '[.data.groups[].value] == ["ui","api"]' >/dev/null
     echo "$output" | jq -e '.data.groups[0].count == 1' >/dev/null
     run joy board show "by tag" --json
@@ -280,36 +280,36 @@ board_id() {
     [[ "$output" == *"Sooner"* ]]
 }
 
-@test "--ls-groups lists the groups with their counts and changes nothing" {
+@test "--groups without a value lists the groups and changes nothing" {
     setup_human_auth
     joy add task "One"
     joy board add "By status" --group status --groups new,open
     ID=$(board_id "By status")
     before=$(cat .joy/config/boards/*.yaml)
-    run joy board edit "$ID" --ls-groups
+    run joy board edit "$ID" --groups
     [ "$status" -eq 0 ]
     [[ "$output" == *"NEW  1 open, 0 closed"* ]]
     [[ "$output" == *"OPEN  0 open, 0 closed"* ]]
-    run joy board edit "$ID" --ls-groups --json
+    run joy board edit "$ID" --groups --json
     echo "$output" | jq -e '.data.id != null and .data.group == "status" and (.data.groups | map(.value) == ["new","open"]) and .data.groups[0].open == 1' >/dev/null
     [ "$before" = "$(cat .joy/config/boards/*.yaml)" ]
 }
 
-@test "--ls-groups works on a fixed board and nothing else does" {
+@test "--groups works on a fixed board and nothing else does" {
     setup_human_auth
-    run joy board edit kanban --ls-groups
+    run joy board edit kanban --groups
     [ "$status" -eq 0 ]
     [[ "$output" == *"DEFERRED  0 open, 0 closed"* ]]
-    run joy board edit kanban --ls-groups --json
+    run joy board edit kanban --groups --json
     echo "$output" | jq -e '(.data.id == null) and .data.board == "kanban" and (.data.groups | length == 6)' >/dev/null
     run joy board edit kanban --list
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
     joy board add "X" --group tag
     ID=$(board_id "X")
-    run joy board edit "$ID" --ls-groups --tag ui
+    run joy board edit "$ID" --groups --tag ui
     [ "$status" -ne 0 ]
-    run joy board edit "$ID" --ls-groups --name y
+    run joy board edit "$ID" --groups --name y
     [ "$status" -ne 0 ]
 }
 
@@ -352,7 +352,7 @@ board_id() {
     # Drawn with the keys the items carry: the item is found.
     run joy board show "$ID" --json
     echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me and .data.groups[0].count == 1' >/dev/null
-    run joy board edit "$ID" --ls-groups --json
+    run joy board edit "$ID" --groups --json
     echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me' >/dev/null
     # An address given on input is translated, a stranger is refused.
     run joy board edit "$ID" --add-group "$FOUNDER_EMAIL"
@@ -409,7 +409,7 @@ board_id() {
     run joy board ls
     [ "$status" -eq 0 ]
     [[ "$output" == *"kanban"* ]]
-    run joy board edit kanban --ls-groups
+    run joy board edit kanban --groups
     [ "$status" -eq 0 ]
 }
 
@@ -424,4 +424,24 @@ board_id() {
     [ "$before" = "$(cat .joy/config/boards/*.yaml)" ]
     run grep -rl "$FOUNDER_EMAIL" .joy
     [ -z "$output" ]
+}
+
+@test "--groups none on add means every value" {
+    setup_human_auth
+    joy add task "T" --tags a,b
+    joy board add "All tags" --group tag --groups none
+    ! grep -q "^groups:" .joy/config/boards/*.yaml
+    run joy board add "Needs value" --group tag --groups
+    [ "$status" -ne 0 ]
+}
+
+@test "--ls-groups is gone and --groups with another change is refused" {
+    setup_human_auth
+    joy board add "X" --group tag
+    ID=$(board_id "X")
+    run joy board edit "$ID" --ls-groups
+    [ "$status" -ne 0 ]
+    run joy board edit "$ID" --groups --list
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"--groups alone"* ]]
 }

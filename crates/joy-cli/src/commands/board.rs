@@ -92,7 +92,7 @@ pub(crate) fn show_board(
         return crate::output::emit(BoardPayload {
             id: id.map(str::to_string),
             board: board.name.clone(),
-            group_by: board.group_by.to_string(),
+            group: board.group_by.to_string(),
             groups: groups
                 .iter()
                 .map(|g| GroupPayload {
@@ -160,7 +160,7 @@ pub(crate) fn show_board(
 }
 
 /// List the groups of `board` in their order, each with its open and
-/// closed count, and change nothing (`joy board edit <board> --ls-groups`).
+/// closed count, and change nothing (`joy board edit <board> --groups`).
 pub(crate) fn list_groups(board: &Board, id: Option<&str>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
@@ -1019,7 +1019,7 @@ struct BoardPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     board: String,
-    group_by: String,
+    group: String,
     groups: Vec<GroupPayload>,
 }
 
