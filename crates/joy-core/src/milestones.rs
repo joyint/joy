@@ -38,6 +38,18 @@ pub fn load_milestones(root: &Path) -> Result<Vec<Milestone>, JoyError> {
     Ok(milestones)
 }
 
+/// The milestones in the order a board shows them: by target date,
+/// earliest first; milestones without a date after the dated ones, by ID;
+/// equal dates by ID.
+pub fn in_board_order(mut milestones: Vec<Milestone>) -> Vec<Milestone> {
+    milestones.sort_by(|a, b| {
+        // `None` sorts after every date.
+        let key = |m: &Milestone| (m.date.is_none(), m.date);
+        key(a).cmp(&key(b)).then_with(|| a.id.cmp(&b.id))
+    });
+    milestones
+}
+
 /// Save a milestone to .joy/milestones/{ID}-{slug}.yaml.
 pub fn save_milestone(root: &Path, ms: &Milestone) -> Result<(), JoyError> {
     let ms_dir = store::joy_dir(root).join(store::MILESTONES_DIR);
@@ -224,5 +236,35 @@ mod tests {
         delete_milestone(dir.path(), "JOY-MS-01").unwrap();
 
         assert!(load_milestone(dir.path(), "JOY-MS-01").is_err());
+    }
+
+    use chrono::NaiveDate;
+
+    fn ms(id: &str, date: Option<(i32, u32, u32)>) -> Milestone {
+        let mut m = Milestone::new(id.into(), id.into());
+        m.date = date.and_then(|(y, mo, d)| NaiveDate::from_ymd_opt(y, mo, d));
+        m
+    }
+
+    #[test]
+    fn milestones_stand_by_date_then_the_undated_by_id() {
+        let list = vec![
+            ms("T-MS-01-AA", None),
+            ms("T-MS-02-AA", Some((2026, 9, 1))),
+            ms("T-MS-03-AA", Some((2026, 3, 1))),
+            ms("T-MS-04-AA", Some((2026, 9, 1))),
+            ms("T-MS-00-AA", None),
+        ];
+        let ids: Vec<String> = in_board_order(list).into_iter().map(|m| m.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "T-MS-03-AA",
+                "T-MS-02-AA",
+                "T-MS-04-AA",
+                "T-MS-00-AA",
+                "T-MS-01-AA"
+            ]
+        );
     }
 }

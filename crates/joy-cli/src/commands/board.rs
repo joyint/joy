@@ -81,7 +81,7 @@ pub(crate) fn show_board(
     let visible: Vec<&Item> = board.select(&all_items, &free);
 
     let milestone_list = if board.group_by == GroupBy::Milestone {
-        milestones::load_milestones(&root)?
+        milestones::in_board_order(milestones::load_milestones(&root)?)
     } else {
         Vec::new()
     };
