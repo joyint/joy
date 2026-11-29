@@ -1,0 +1,28 @@
+id: JOY-02E9-74
+title: 'A filter on a time span: --created and --updated, pinnable'
+type: story
+status: review
+priority: high
+assignees:
+- member: claude
+capabilities:
+- plan
+- implement
+- review
+effort: 4
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-11-29T16:57:26.049729298Z
+updated: 2026-11-29T17:02:55.446762220Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  Part of the boards epic (ADR JI-01AA-CE in the umbrella project). Horst 2026-11-29: a board needs a filter on a time span that can be pinned, e.g. for what changed in the last two weeks.
+
+  Two filter options wherever items are filtered today (ls, every board), stored in a pinned filter like every other value:
+  - --created <SPAN> and --updated <SPAN>, on the item's created and updated.
+  - A span is FROM..TO with dates as the milestone's --date takes them (YYYY-MM-DD); one side may be left out (2026-11-01.. or ..2026-11-30). Both days are included.
+  - A span can also be a duration as 'joy log --since' takes it (7d, 2w): the last 7 days up to now. Pinned, it moves with the day.
+  - A span that cannot be read is refused with the two forms named.
+
+  In joy-core the span is part of FilterSpec and of the stored filter; --unpin removes it like any pinned value. The app's calendar element follows in the app's step 5.
+
+  Accept: unit tests for both forms, open ends, the included days, a pinned duration read on a later day; CLI and bats tests on ls and on a board; help texts one short sentence like their neighbours; just fmt and just lint clean.

@@ -256,7 +256,7 @@ Joy ships exactly one intentionally minimal workflow, not a templated or selecta
 
 | Command | Purpose |
 |---|---|
-| `joy ls` | List items. Filters: `--status`, `--type`, `--mine`, `--blocked`. |
+| `joy ls` | List items. Filters: `--status`, `--type`, `--mine`, `--blocked`, `--created` and `--updated` (`FROM..TO` dates or a duration like `7d`). |
 | `joy find <KEYWORD>` | Search items by text across titles, descriptions, comments. |
 | `joy show <ID>` | Item details. Read before modifying. |
 | `joy add <TYPE> "<TITLE>" [OPTIONS]` | Create an item. Use `--description`, `--priority`, `--effort`. |

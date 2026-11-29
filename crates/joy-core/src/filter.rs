@@ -10,6 +10,10 @@
 //! caller; this module only consumes already-resolved values.
 
 use std::collections::HashSet;
+use std::str::FromStr;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::model::item::{Item, ItemType, Priority, Status};
 
@@ -38,8 +42,119 @@ pub struct FilterSpec {
     /// store when this is set (`board::load_items_for`); here it keeps
     /// the match to items of type job (JOY-02E7-1A).
     pub jobs: bool,
+    /// Only items created in this span (JOY-02E9-74).
+    pub created: Option<Span>,
+    /// Only items last changed in this span.
+    pub updated: Option<Span>,
     /// Include closed and deferred items.
     pub all: bool,
+}
+
+/// The two forms a span is written in, named for a person who got one
+/// wrong.
+pub const SPAN_FORMS: &str =
+    "FROM..TO with dates as YYYY-MM-DD (either side may be left out), or a duration like 7d or 2w";
+
+/// A time span an item's `created` or `updated` falls in (JOY-02E9-74).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Span {
+    /// `FROM..TO`: both days included, either side may be open.
+    Between {
+        from: Option<NaiveDate>,
+        to: Option<NaiveDate>,
+    },
+    /// The last N days up to the day it is read on, that day included.
+    /// It is kept as the duration, so a pinned one moves with the day.
+    Last(i64),
+}
+
+/// Read a duration shorthand like `7d` or `2w` as a number of days. This
+/// is the one reader of durations: `joy log --since` uses it too.
+pub fn parse_days(s: &str) -> Result<i64, String> {
+    let s = s.trim();
+    if let Some(d) = s.strip_suffix('d') {
+        d.parse::<i64>()
+            .map_err(|_| format!("invalid duration: {s}"))
+    } else if let Some(w) = s.strip_suffix('w') {
+        w.parse::<i64>()
+            .map(|w| w * 7)
+            .map_err(|_| format!("invalid duration: {s}"))
+    } else {
+        Err(format!("invalid duration format: {s} (use e.g. 7d, 2w)"))
+    }
+}
+
+impl Span {
+    /// True if `moment` falls in the span, read on the day `today`.
+    /// Days are UTC days.
+    pub fn contains(&self, moment: DateTime<Utc>, today: NaiveDate) -> bool {
+        let day = moment.date_naive();
+        match *self {
+            Span::Between { from, to } => {
+                from.is_none_or(|f| day >= f) && to.is_none_or(|t| day <= t)
+            }
+            Span::Last(days) => day >= today - Duration::days(days) && day <= today,
+        }
+    }
+}
+
+impl FromStr for Span {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim();
+        let refused = |why: &str| format!("cannot read the span '{s}' ({why}): use {SPAN_FORMS}");
+        if let Some((from, to)) = s.split_once("..") {
+            let day = |t: &str| -> Result<Option<NaiveDate>, String> {
+                let t = t.trim();
+                if t.is_empty() {
+                    return Ok(None);
+                }
+                NaiveDate::parse_from_str(t, "%Y-%m-%d")
+                    .map(Some)
+                    .map_err(|_| refused(&format!("{t} is no date")))
+            };
+            let (from, to) = (day(from)?, day(to)?);
+            if from.is_none() && to.is_none() {
+                return Err(refused("both sides are empty"));
+            }
+            if let (Some(f), Some(t)) = (from, to) {
+                if f > t {
+                    return Err(refused("FROM is after TO"));
+                }
+            }
+            return Ok(Span::Between { from, to });
+        }
+        match parse_days(s) {
+            Ok(days) if days >= 0 => Ok(Span::Last(days)),
+            _ => Err(refused("neither dates nor a duration")),
+        }
+    }
+}
+
+impl std::fmt::Display for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Span::Between { from, to } => {
+                let day = |d: &Option<NaiveDate>| d.map(|d| d.to_string()).unwrap_or_default();
+                write!(f, "{}..{}", day(from), day(to))
+            }
+            Span::Last(days) => write!(f, "{days}d"),
+        }
+    }
+}
+
+impl Serialize for Span {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Span {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
 }
 
 /// Member-based item filter. The default `Any` lets every item through.
@@ -58,19 +173,26 @@ pub enum MemberFilter {
 
 /// Apply the spec against `all_items`, returning matching items in input order.
 pub fn apply<'a>(all_items: &'a [Item], spec: &FilterSpec) -> Vec<&'a Item> {
+    let today = Utc::now().date_naive();
     all_items
         .iter()
-        .filter(|item| matches_spec(item, spec, all_items))
+        .filter(|item| matches_spec(item, spec, all_items, today))
         .collect()
 }
 
 /// True if `item` passes `spec`. `all_items` is the whole set the item
 /// belongs to (parents and dependencies are looked up in it).
 pub fn matches(item: &Item, spec: &FilterSpec, all_items: &[Item]) -> bool {
-    matches_spec(item, spec, all_items)
+    matches_at(item, spec, all_items, Utc::now().date_naive())
 }
 
-fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item]) -> bool {
+/// [`matches`] with the day a duration is read on given, so a test can
+/// read the same filter on another day.
+pub fn matches_at(item: &Item, spec: &FilterSpec, all_items: &[Item], today: NaiveDate) -> bool {
+    matches_spec(item, spec, all_items, today)
+}
+
+fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item], today: NaiveDate) -> bool {
     if spec.jobs && item.item_type != ItemType::Job {
         return false;
     }
@@ -138,6 +260,17 @@ fn matches_spec(item: &Item, spec: &FilterSpec, all_items: &[Item]) -> bool {
             if item.assignees.is_empty() {
                 return false;
             }
+        }
+    }
+
+    if let Some(span) = &spec.created {
+        if !span.contains(item.created, today) {
+            return false;
+        }
+    }
+    if let Some(span) = &spec.updated {
+        if !span.contains(item.updated, today) {
+            return false;
         }
     }
 
@@ -459,5 +592,130 @@ mod tests {
         b.parent = Some("A".to_string());
         let items = vec![a.clone(), b];
         assert!(!is_descendant(&a, "X", &items));
+    }
+
+    // --- spans (JOY-02E9-74) ---------------------------------------------
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
+        day(y, m, d).and_hms_opt(h, min, 0).unwrap().and_utc()
+    }
+
+    #[test]
+    fn a_span_of_dates_includes_both_days() {
+        let span: Span = "2026-11-01..2026-11-30".parse().unwrap();
+        let today = day(2026, 12, 5);
+        assert!(span.contains(at(2026, 11, 1, 0, 0), today));
+        assert!(span.contains(at(2026, 11, 30, 23, 59), today));
+        assert!(!span.contains(at(2026, 10, 31, 23, 59), today));
+        assert!(!span.contains(at(2026, 12, 1, 0, 0), today));
+    }
+
+    #[test]
+    fn a_span_may_be_open_on_either_side() {
+        let from: Span = "2026-11-01..".parse().unwrap();
+        let to: Span = "..2026-11-30".parse().unwrap();
+        let today = day(2027, 1, 1);
+        assert!(from.contains(at(2030, 1, 1, 0, 0), today));
+        assert!(!from.contains(at(2026, 10, 31, 12, 0), today));
+        assert!(to.contains(at(2000, 1, 1, 0, 0), today));
+        assert!(to.contains(at(2026, 11, 30, 23, 59), today));
+        assert!(!to.contains(at(2026, 12, 1, 0, 0), today));
+    }
+
+    #[test]
+    fn a_duration_is_the_last_days_up_to_the_day_it_is_read_on() {
+        let week: Span = "7d".parse().unwrap();
+        assert_eq!(week, Span::Last(7));
+        assert_eq!("2w".parse::<Span>().unwrap(), Span::Last(14));
+        let today = day(2026, 11, 29);
+        assert!(week.contains(at(2026, 11, 22, 0, 0), today));
+        assert!(week.contains(at(2026, 11, 29, 23, 0), today));
+        assert!(!week.contains(at(2026, 11, 21, 23, 59), today));
+    }
+
+    #[test]
+    fn a_pinned_duration_moves_with_the_day() {
+        // Stored as the duration, read on two days.
+        let stored = serde_yaml_ng::to_string(&Span::Last(7)).unwrap();
+        assert_eq!(stored.trim(), "7d");
+        let span: Span = serde_yaml_ng::from_str(&stored).unwrap();
+        let changed = at(2026, 11, 25, 10, 0);
+        assert!(span.contains(changed, day(2026, 11, 29)));
+        assert!(!span.contains(changed, day(2026, 12, 10)));
+    }
+
+    #[test]
+    fn a_span_that_cannot_be_read_names_the_two_forms() {
+        for bad in [
+            "",
+            "..",
+            "x..y",
+            "2026-13-01..",
+            "2026-02-01..2026-01-01",
+            "7",
+            "7x",
+            "abc",
+            "-3d",
+        ] {
+            let err = bad.parse::<Span>().unwrap_err();
+            assert!(
+                err.contains("FROM..TO") && err.contains("duration"),
+                "{bad}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_span_is_written_as_it_is_read() {
+        for text in [
+            "2026-11-01..2026-11-30",
+            "2026-11-01..",
+            "..2026-11-30",
+            "14d",
+        ] {
+            let span: Span = text.parse().unwrap();
+            assert_eq!(span.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn the_filter_keeps_items_by_created_and_updated() {
+        let mut old = make("OLD");
+        old.created = at(2026, 1, 10, 9, 0);
+        old.updated = at(2026, 11, 28, 9, 0);
+        let mut fresh = make("NEW");
+        fresh.created = at(2026, 11, 27, 9, 0);
+        fresh.updated = at(2026, 11, 27, 9, 0);
+        let items = vec![old, fresh];
+        let today = day(2026, 11, 29);
+        let ids = |spec: &FilterSpec, today| -> Vec<String> {
+            items
+                .iter()
+                .filter(|i| matches_at(i, spec, &items, today))
+                .map(|i| i.id.clone())
+                .collect()
+        };
+        let created = FilterSpec {
+            created: Some("7d".parse().unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(ids(&created, today), ["NEW"]);
+        // The same filter read on a later day finds nothing.
+        assert!(ids(&created, day(2026, 12, 20)).is_empty());
+        let updated = FilterSpec {
+            updated: Some("2026-11-28..".parse().unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(ids(&updated, today), ["OLD"]);
+        let both = FilterSpec {
+            created: Some("..2026-06-30".parse().unwrap()),
+            updated: Some("7d".parse().unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(ids(&both, today), ["OLD"]);
     }
 }

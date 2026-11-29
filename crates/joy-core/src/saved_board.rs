@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::{self, Board, Direction, GroupBy, Nesting};
 use crate::error::JoyError;
-use crate::filter::{FilterSpec, MemberFilter};
+use crate::filter::{FilterSpec, MemberFilter, Span};
 use crate::model::item::{slugify, Capability, ItemType, Priority, Status};
 use crate::model::project::{MemberKind, Project};
 use crate::store;
@@ -84,6 +84,12 @@ pub struct StoredFilter {
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<StoredMembers>,
+    /// Created in this span. A duration stays a duration, read on the
+    /// day the board is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<Span>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<Span>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub blocked: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -132,6 +138,8 @@ impl StoredFilter {
                 }
                 MemberFilter::AnyAssigned => Some(StoredMembers::Keyword(MembersKeyword::Assigned)),
             },
+            created: spec.created,
+            updated: spec.updated,
             blocked: spec.blocked,
             jobs: spec.jobs,
         }
@@ -157,6 +165,8 @@ impl StoredFilter {
                 }
                 Some(StoredMembers::Keyword(MembersKeyword::Assigned)) => MemberFilter::AnyAssigned,
             },
+            created: self.created,
+            updated: self.updated,
             blocked: self.blocked,
             jobs: self.jobs,
             all: true,
@@ -187,7 +197,10 @@ impl StoredFilter {
     /// changed and the one that is not pinned is named.
     pub fn unpin(&mut self, other: &StoredFilter) -> Result<(), String> {
         let mut next = self.clone();
-        fn one(have: &mut Option<String>, give: &Option<String>) -> Result<(), String> {
+        fn one<T: PartialEq + std::fmt::Display>(
+            have: &mut Option<T>,
+            give: &Option<T>,
+        ) -> Result<(), String> {
             if let Some(v) = give {
                 if have.as_ref() != Some(v) {
                     return Err(format!("{v} is not pinned"));
@@ -215,6 +228,8 @@ impl StoredFilter {
         one(&mut next.milestone, &other.milestone)?;
         one(&mut next.tag, &other.tag)?;
         one(&mut next.version, &other.version)?;
+        one(&mut next.created, &other.created)?;
+        one(&mut next.updated, &other.updated)?;
         match (&mut next.assignee, &other.assignee) {
             (_, None) => {}
             (Some(StoredMembers::Named(have)), Some(StoredMembers::Named(give))) => {
@@ -294,6 +309,12 @@ impl StoredFilter {
                 parts.push("--members *".to_string())
             }
         }
+        if let Some(v) = &self.created {
+            parts.push(format!("--created {v}"));
+        }
+        if let Some(v) = &self.updated {
+            parts.push(format!("--updated {v}"));
+        }
         if self.blocked {
             parts.push("--blocked".to_string());
         }
@@ -331,6 +352,12 @@ impl StoredFilter {
         }
         if other.assignee.is_some() {
             self.assignee = other.assignee.clone();
+        }
+        if other.created.is_some() {
+            self.created = other.created;
+        }
+        if other.updated.is_some() {
+            self.updated = other.updated;
         }
         self.blocked |= other.blocked;
         self.jobs |= other.jobs;
@@ -988,6 +1015,8 @@ mod tests {
             tag: Some("ui".into()),
             version: Some("1.0".into()),
             members: MemberFilter::Specific(vec!["m-abc".into()]),
+            created: Some("2026-11-01..2026-11-30".parse().unwrap()),
+            updated: Some("7d".parse().unwrap()),
             blocked: true,
             jobs: true,
             all: true,
@@ -1004,6 +1033,8 @@ mod tests {
         assert_eq!(spec_back.milestone, spec.milestone);
         assert_eq!(spec_back.tag, spec.tag);
         assert_eq!(spec_back.version, spec.version);
+        assert_eq!(spec_back.created, spec.created);
+        assert_eq!(spec_back.updated, spec.updated);
         assert_eq!(spec_back.members, spec.members);
         assert!(spec_back.blocked && spec_back.jobs);
         // A board always lets closed and deferred items through.
@@ -1626,5 +1657,46 @@ mod tests {
             "--status open,review --tag ui --members <m-a> --blocked"
         );
         assert_eq!(StoredFilter::default().describe(&|id| id.into()), "");
+    }
+
+    #[test]
+    fn a_pinned_span_is_stored_and_taken_back_like_any_value() {
+        let spec = FilterSpec {
+            created: Some("2026-11-01..".parse().unwrap()),
+            updated: Some("14d".parse().unwrap()),
+            ..Default::default()
+        };
+        let stored = StoredFilter::from_spec(&spec);
+        let yaml = serde_yaml_ng::to_string(&stored).unwrap();
+        assert_eq!(yaml, "created: 2026-11-01..\nupdated: 14d\n");
+        let back: StoredFilter = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(back, stored);
+        assert_eq!(back.to_spec().updated, spec.updated);
+        assert_eq!(
+            stored.describe(&|id| id.into()),
+            "--created 2026-11-01.. --updated 14d"
+        );
+        // Pinning replaces the span, unpinning removes exactly it.
+        let mut pinned = stored.clone();
+        pinned.pin(&StoredFilter {
+            updated: Some("7d".parse().unwrap()),
+            ..Default::default()
+        });
+        assert_eq!(pinned.updated, Some("7d".parse().unwrap()));
+        assert_eq!(
+            pinned.unpin(&StoredFilter {
+                updated: Some("14d".parse().unwrap()),
+                ..Default::default()
+            }),
+            Err("14d is not pinned".to_string())
+        );
+        pinned
+            .unpin(&StoredFilter {
+                updated: Some("7d".parse().unwrap()),
+                created: Some("2026-11-01..".parse().unwrap()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(pinned.is_empty());
     }
 }

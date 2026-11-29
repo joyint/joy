@@ -184,6 +184,8 @@ joy ls --members none            # No assignees
 joy ls --members '*'             # Has at least one assignee
 joy ls --milestone CB-MS-01      # In a specific milestone
 joy ls --blocked                 # Items with unfinished dependencies
+joy ls --updated 7d              # Changed in the last 7 days (--created likewise)
+joy ls --created 2026-11-01..2026-11-30   # Created in November, both days included; either side may be left out
 joy ls --tag ui                  # Items tagged with "ui"
 ```
 
@@ -213,6 +215,7 @@ joy board add "By tag" --group tag --groups ui,api       # You become its member
 joy board show CB-BD-01-7C -s open                       # The filter applies to this call
 joy board show CB-BD-01-7C -s open --pin                 # Now it is written into the board
 joy board edit CB-BD-01-7C --unpin --status open         # And taken back
+joy board show CB-BD-01-7C --updated 14d --pin           # A pinned duration moves with the day it is shown on
 joy board edit CB-BD-01-7C --add-group docs              # One more group; --rm-group takes one away, --groups sets the order
 joy board edit CB-BD-01-7C --groups                      # List the groups with their open and closed counts
 joy board share CB-BD-01-7C dev@example.com

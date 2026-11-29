@@ -68,6 +68,14 @@ pub struct FilterArgs {
     #[arg(short = 'v', long)]
     pub version: Option<String>,
 
+    /// Created in a span: FROM..TO (YYYY-MM-DD) or a duration like 7d, 2w
+    #[arg(long, value_name = "SPAN")]
+    pub created: Option<String>,
+
+    /// Changed in a span: FROM..TO (YYYY-MM-DD) or a duration like 7d, 2w
+    #[arg(long, value_name = "SPAN")]
+    pub updated: Option<String>,
+
     /// Show only blocked items
     #[arg(short, long)]
     pub blocked: bool,
@@ -85,6 +93,8 @@ impl FilterArgs {
             && self.milestone.is_none()
             && self.tag.is_none()
             && self.version.is_none()
+            && self.created.is_none()
+            && self.updated.is_none()
             && !self.blocked
     }
 
@@ -113,6 +123,18 @@ impl FilterArgs {
             .collect::<Result<_>>()?;
 
         let members = resolve_members(&self.members, self.mine, root)?;
+        let created = self
+            .created
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|e: String| anyhow!(e))?;
+        let updated = self
+            .updated
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|e: String| anyhow!(e))?;
 
         Ok(FilterSpec {
             parent: self.parent.clone(),
@@ -123,6 +145,8 @@ impl FilterArgs {
             tag: self.tag.clone(),
             version: self.version.clone(),
             members,
+            created,
+            updated,
             blocked: self.blocked,
             jobs: false,
             all: include_closed,
