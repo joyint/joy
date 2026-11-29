@@ -1,0 +1,27 @@
+id: JOY-02E8-AC
+title: 'Saved boards in .joy/config/boards: add, ls, show, edit, rm, share, pin'
+type: story
+status: new
+priority: high
+capabilities:
+- plan
+- implement
+- review
+effort: 5
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-11-29T16:07:18.099011351Z
+updated: 2026-11-29T16:07:18.099011351Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  Step 2 of the boards epic (after step 1).
+
+  - Saved boards: one file per board under `.joy/config/boards/`, holding ID, name, the definition of step 1, the member IDs it belongs to and `everyone`. The ID is built like every joy ID (acronym, kind, counter, two hash characters; the kind letters are proposed as BD, to be confirmed by Horst). Names need not be unique.
+  - `joy board add <name>` with the attribute, the groups, the layout and filter options; the caller becomes its member. `joy board ls` lists the boards the caller sees, fixed ones included, ID first like every list. `joy board show <ID|name>` (a name that fits several boards lists their IDs and asks for one). `joy board edit`, `joy board rm`. `joy board share <ID> <member>` and `joy board unshare <ID> <member>`: only a member of the board; the last member cannot be removed. `--everyone` / `--no-everyone` on add and edit: only with the manage capability.
+  - `--pin` on `joy board show|edit <board> <filter options>` writes those filter values into the board; without it they apply to that call only.
+  - Who may read: a board is shown to its members, and to all when `everyone` is set. Who may write: its members; `everyone` only with manage. Enforced in joy-core so the CLI and the platform get the same answer.
+  - Written and synced like every other joy file (git2 only, the existing auto-git path).
+  - Check and record: what a joy from before this step does with `.joy/config/boards/`; if it cannot ignore it, say so in the report before anything else is decided.
+
+  Accept: unit tests for store, visibility, the rights (member, non-member, manage), same names, pinning; CLI tests for each subcommand; `just fmt` and `just lint` clean.
+
+  ADR: JI-01AA-CE (umbrella project).
