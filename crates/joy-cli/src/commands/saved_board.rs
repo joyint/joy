@@ -292,8 +292,18 @@ pub fn ls() -> Result<()> {
 
     // A fixed board has no ID: its name stands in the first column.
     let cell = |e: &boards::Entry| e.id.clone().unwrap_or_else(|| e.name.clone());
-    let w_id = entries.iter().map(|e| cell(e).len()).max().unwrap_or(2).max(2);
-    let w_name = entries.iter().map(|e| e.name.len()).max().unwrap_or(4).max(4);
+    let w_id = entries
+        .iter()
+        .map(|e| cell(e).len())
+        .max()
+        .unwrap_or(2)
+        .max(2);
+    let w_name = entries
+        .iter()
+        .map(|e| e.name.len())
+        .max()
+        .unwrap_or(4)
+        .max(4);
     let w_attr = 9usize;
     let w = color::terminal_width();
     println!("{}", color::label(&"-".repeat(w)));
@@ -331,10 +341,14 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
 
     let found = boards::find(&all, &viewer, &args.board);
     let (mut saved, fixed) = match found {
-        Found::Fixed(b) => (None, Some(b)),
+        Found::Fixed(b) => (None, Some(*b)),
         Found::Saved(b) => (Some(b.clone()), None),
         Found::Several(several) => return Err(ambiguous(&args.board, &several)),
-        Found::Unknown => bail!("unknown board: {}\n{}", args.board, what_you_see(&all, &viewer)),
+        Found::Unknown => bail!(
+            "unknown board: {}\n{}",
+            args.board,
+            what_you_see(&all, &viewer)
+        ),
     };
 
     if args.pin {
@@ -362,12 +376,9 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
     }
 
     match (saved, fixed) {
-        (Some(b), _) => crate::commands::board::show_board(
-            b.to_board(),
-            &args.options,
-            false,
-            Some(&b.id),
-        ),
+        (Some(b), _) => {
+            crate::commands::board::show_board(b.to_board(), &args.options, false, Some(&b.id))
+        }
         (None, Some(b)) => crate::commands::board::show_board(b, &args.options, false, None),
         (None, None) => unreachable!("a board was found"),
     }

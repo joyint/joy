@@ -120,7 +120,9 @@ impl StoredFilter {
             assignee: match &spec.members {
                 MemberFilter::Any => None,
                 MemberFilter::Specific(ids) => Some(StoredMembers::Named(ids.clone())),
-                MemberFilter::Unassigned => Some(StoredMembers::Keyword(MembersKeyword::Unassigned)),
+                MemberFilter::Unassigned => {
+                    Some(StoredMembers::Keyword(MembersKeyword::Unassigned))
+                }
                 MemberFilter::AnyAssigned => Some(StoredMembers::Keyword(MembersKeyword::Assigned)),
             },
             blocked: spec.blocked,
@@ -146,9 +148,7 @@ impl StoredFilter {
                 Some(StoredMembers::Keyword(MembersKeyword::Unassigned)) => {
                     MemberFilter::Unassigned
                 }
-                Some(StoredMembers::Keyword(MembersKeyword::Assigned)) => {
-                    MemberFilter::AnyAssigned
-                }
+                Some(StoredMembers::Keyword(MembersKeyword::Assigned)) => MemberFilter::AnyAssigned,
             },
             blocked: self.blocked,
             jobs: self.jobs,
@@ -446,7 +446,7 @@ pub fn visible<'a>(boards: &'a [SavedBoard], by: &Viewer) -> Vec<&'a SavedBoard>
 /// What a reference to a board (an ID or a name) stands for.
 #[derive(Debug)]
 pub enum Found<'a> {
-    Fixed(Board),
+    Fixed(Box<Board>),
     Saved(&'a SavedBoard),
     /// A name that fits several boards the caller sees.
     Several(Vec<&'a SavedBoard>),
@@ -461,7 +461,7 @@ pub enum Found<'a> {
 /// from one that does not exist.
 pub fn find<'a>(boards: &'a [SavedBoard], by: &Viewer, key: &str) -> Found<'a> {
     if let Some(fixed) = Board::fixed(key) {
-        return Found::Fixed(fixed);
+        return Found::Fixed(Box::new(fixed));
     }
     let seen = visible(boards, by);
     match by_id(&seen, key) {
@@ -714,7 +714,7 @@ mod tests {
         let stored = StoredFilter::from_spec(&spec);
         let yaml = serde_yaml_ng::to_string(&stored).unwrap();
         assert_eq!(yaml, "status:\n- open\ntag: ui\n");
-        assert_eq!(StoredFilter::default().is_empty(), true);
+        assert!(StoredFilter::default().is_empty());
         assert_eq!(
             serde_yaml_ng::to_string(&StoredFilter::default()).unwrap(),
             "{}\n"
@@ -801,8 +801,9 @@ mod tests {
     #[test]
     fn a_name_of_a_fixed_board_is_refused_whatever_its_case() {
         for name in ["kanban", "Roadmap", "JOBS", "decisions"] {
-            let err = SavedBoard::create("T-BD-01-AA".into(), new_board(name), &viewer("m-1", false))
-                .unwrap_err();
+            let err =
+                SavedBoard::create("T-BD-01-AA".into(), new_board(name), &viewer("m-1", false))
+                    .unwrap_err();
             assert!(matches!(err, BoardError::ReservedName(_)), "{name}");
         }
         assert_eq!(

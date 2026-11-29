@@ -204,6 +204,17 @@ joy edit CB-0004 --tags "ui,search"
 
 Tags are comma-separated. Using `--tags` replaces all existing tags. Use `--tags ""` to clear them.
 
+### Saved boards
+
+A saved board is a board you set up: the attribute its groups are formed by, the values shown as groups and their order, a pinned filter, and how it is laid out. Each one is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`) are code, not files, and their names are reserved.
+
+```sh
+joy board add "By tag" --attribute tag --values ui,api   # You become its member
+joy board show CB-BD-01-7C -s open                       # The filter applies to this call
+joy board show CB-BD-01-7C -s open --pin                 # Now it is written into the board
+joy board share CB-BD-01-7C dev@example.com
+```
+
 ### Views
 
 ```sh
@@ -212,6 +223,7 @@ joy kanban                       # The same, by name
 joy roadmap                      # Roadmap board (items grouped by milestone)
 joy board show decisions         # Decisions grouped by validity
 joy board show jobs              # Jobs grouped by status
+joy board ls                     # The boards you see: fixed ones and saved ones
 joy ls --tree                    # Hierarchy view (parent/child tree)
 joy show CB-0002                 # Full detail view with comments
 ```
@@ -1308,7 +1320,11 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy comment rm <ID> <N> [--force]` | Delete comment #N |
 | `joy deps <ID>` | Manage dependencies |
 | `joy milestone` | Manage milestones |
-| `joy board [show <NAME>]` | The kanban, or a fixed board by name: `kanban`, `roadmap`, `jobs`, `decisions` |
+| `joy board [show <ID\|NAME>]` | The kanban, or a board by ID or name: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one |
+| `joy board add <NAME> --attribute <ATTRIBUTE>` | Create a saved board (`--values`, `--direction`, `--nesting`, filter options, `--everyone` with manage) |
+| `joy board ls` | List the boards you see, ID first, and whose they are |
+| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` and `show` take `--pin` to write filter options into it) |
+| `joy board share <ID> <MEMBER>` / `unshare <ID> <MEMBER>` | Add or remove a member; the last member stays |
 | `joy kanban` | The kanban board (items by status) |
 | `joy roadmap` | The roadmap board (items by milestone, nested by parent) |
 | `joy log` | Event log (audit trail) |

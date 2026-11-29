@@ -998,6 +998,20 @@ mod tests {
         assert!(parse(&["joy", "board", "show", "decisions", "-a", "-s", "closed"]).is_ok());
         assert!(parse(&["joy", "board", "show"]).is_err());
 
+        // The saved boards (JOY-02E8-AC): the subcommands of joy milestone,
+        // and share and unshare.
+        assert!(parse(&["joy", "board", "add", "Mine", "--attribute", "tag"]).is_ok());
+        assert!(parse(&["joy", "board", "add", "Mine"]).is_err());
+        assert!(parse(&["joy", "board", "add", "Mine", "--attribute", "colour"]).is_err());
+        assert!(parse(&["joy", "board", "ls"]).is_ok());
+        assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_ok());
+        assert!(parse(&["joy", "board", "edit", "ID", "--name", "x", "--no-everyone"]).is_ok());
+        assert!(parse(&["joy", "board", "edit", "ID", "--everyone", "--no-everyone"]).is_err());
+        assert!(parse(&["joy", "board", "rm", "ID", "--force"]).is_ok());
+        assert!(parse(&["joy", "board", "share", "ID", "a@b.c"]).is_ok());
+        assert!(parse(&["joy", "board", "unshare", "ID", "a@b.c"]).is_ok());
+        assert!(parse(&["joy", "board", "share", "ID"]).is_err());
+
         // -D and -J left `joy` and `joy board`; --group left `joy ls`.
         assert!(parse(&["joy", "-D"]).is_err());
         assert!(parse(&["joy", "-J"]).is_err());
