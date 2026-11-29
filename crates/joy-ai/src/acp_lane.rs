@@ -1782,7 +1782,8 @@ async fn single_round_inner(
             Ok(())
         })
         .await
-        .map_err(|e| anyhow::anyhow!("acp round: {e}"))?;
+        // the agent's own words, not the library's wrapping (wire::said)
+        .map_err(|e| anyhow::anyhow!("acp round: {}", wire::said(&e)))?;
 
     let mut state = std::mem::take(&mut *collected.lock().unwrap_or_else(|e| e.into_inner()));
     let question = question.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -1890,7 +1891,11 @@ async fn list_models_inner(config: &LaneConfig) -> anyhow::Result<AgentModels> {
             Ok(())
         })
         .await
-        .map_err(|e| anyhow::anyhow!("acp list models: {e}"))?;
+        // The agent's own words (wire::said, JOY-02E7-0D): printed as it
+        // stood, a list that could not be loaded reached the settings as a
+        // JSON object with a path into the protocol library, the cause
+        // last ("Process exited with exit status: 127").
+        .map_err(|e| anyhow::anyhow!("acp list models: {}", wire::said(&e)))?;
     let result = out.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Ok(result)
 }
@@ -1966,6 +1971,44 @@ mod lane_error_tests {
                 msg.contains("joyint-missing-binary-xyz"),
                 "the reason names the program: {msg}"
             );
+        });
+    }
+
+    /// A model list that cannot be loaded says why in the agent's
+    /// words: no JSON, no path into the protocol library.
+    #[test]
+    fn a_model_list_that_cannot_load_says_why_in_plain_words() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let config = LaneConfig {
+                // an agent program that is not there: the shell ends with 127,
+                // as a container without the tool does
+                command: "sh -c \"exit 127\"".into(),
+                adapter: String::new(),
+                cwd: std::env::temp_dir(),
+                client_name: "test".into(),
+                client_version: "1".into(),
+                fresh_preamble: None,
+                model: None,
+                prepare: None,
+            };
+            let err = match list_models(&config, std::time::Duration::from_secs(20)).await {
+                Err(e) => e,
+                Ok(_) => panic!("an agent that ended answers with no models"),
+            };
+            let msg = format!("{err:#}");
+            assert!(msg.starts_with("acp list models: "), "{msg}");
+            // What the cause reads like is the transport's and the
+            // system's: the process that ended ("exit status: 127", on
+            // Windows "exit code: 127"), the write that found nobody
+            // ("Broken pipe"), the pipe that closed first ("Incoming
+            // transport closed"). Which one wins is a race of its own;
+            // none of them may arrive as the library's wrapping.
+            assert!(!msg.contains("spawned_at"), "the library's path: {msg}");
+            assert!(!msg.contains('{'), "a JSON object: {msg}");
         });
     }
 
