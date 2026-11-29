@@ -71,7 +71,9 @@ Shortcuts:
 
 Discovery & Reporting:
   find     Search items by text
-  roadmap  Show milestone roadmap (alias for ls --tree --group milestone)
+  board    Show a board
+  kanban   Show the kanban board
+  roadmap  Show the roadmap board
   assign   Assign or unassign items
   rm       Delete an item
   release  Show release notes for a version
@@ -129,14 +131,6 @@ pub(crate) struct Cli {
     #[arg(short, long)]
     reverse: bool,
 
-    /// Show the decisions board (validity columns)
-    #[arg(short = 'D', long)]
-    decisions: bool,
-
-    /// Show the jobs board (status columns over jobs)
-    #[arg(short = 'J', long)]
-    jobs: bool,
-
     /// Machine-readable JSON output.
     #[arg(long, global = true)]
     json: bool,
@@ -193,8 +187,10 @@ enum Commands {
     Completions(commands::completions::CompletionsArgs),
     /// Read the Joy tutorial
     Tutorial(commands::tutorial::TutorialArgs),
-    /// Show milestone roadmap (alias for ls --tree --group milestone)
-    Roadmap(RoadmapArgs),
+    /// Show the roadmap board
+    Roadmap(BoardOptions),
+    /// Show the kanban board
+    Kanban(BoardOptions),
     /// Shortcut: approve an item (new -> open)
     Approve(ApproveArgs),
     /// Shortcut: set item status to in-progress
@@ -217,8 +213,7 @@ enum Commands {
     Release(commands::release::ReleaseArgs),
     /// Sign in to a forge, and see which connector answers
     Forge(commands::forge::ForgeArgs),
-    /// Show the board (default when no command given)
-    #[command(hide = true)]
+    /// Show a board (the kanban when no command given)
     Board(BoardArgs),
     /// Show or modify configuration
     Config(commands::config::ConfigArgs),
@@ -244,6 +239,31 @@ enum Commands {
 
 #[derive(clap::Args)]
 pub(crate) struct BoardArgs {
+    #[command(subcommand)]
+    pub command: Option<BoardCommand>,
+
+    #[command(flatten)]
+    pub options: BoardOptions,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum BoardCommand {
+    /// Show a board by name
+    Show(BoardShowArgs),
+}
+
+#[derive(clap::Args)]
+pub(crate) struct BoardShowArgs {
+    /// Board name (kanban, roadmap, jobs, decisions)
+    pub name: String,
+
+    #[command(flatten)]
+    pub options: BoardOptions,
+}
+
+/// What every board takes, whichever way it is called.
+#[derive(clap::Args, Default)]
+pub(crate) struct BoardOptions {
     #[command(flatten)]
     pub filter: commands::filter_args::FilterArgs,
 
@@ -251,24 +271,13 @@ pub(crate) struct BoardArgs {
     #[arg(short = 'S', long)]
     pub short: bool,
 
-    /// Show all items (no limit per status group)
+    /// Show all items (no limit per group)
     #[arg(short, long)]
     pub all: bool,
 
     /// Reverse sort order (oldest first instead of newest first)
     #[arg(short, long)]
     pub reverse: bool,
-}
-
-#[derive(clap::Args)]
-struct RoadmapArgs {
-    /// Show all items (including closed and deferred)
-    #[arg(short, long)]
-    all: bool,
-
-    /// Compact output: emoji-only or abbreviations
-    #[arg(short = 'S', long)]
-    short: bool,
 }
 
 /// Rewrite `joy <cmd...> help` to `joy <cmd...> --help` so users coming
@@ -667,10 +676,13 @@ pub fn cli_main() -> anyhow::Result<()> {
     // Extract --short from subcommands that support it
     let short_override = match &cli.command {
         None => false, // default board uses cli-level args handled below
-        Some(Commands::Board(a)) => a.short,
+        Some(Commands::Board(a)) => match &a.command {
+            Some(BoardCommand::Show(show)) => show.options.short,
+            None => a.options.short,
+        },
+        Some(Commands::Kanban(o)) | Some(Commands::Roadmap(o)) => o.short,
         Some(Commands::Ls(a)) => a.short,
         Some(Commands::Show(a)) => a.short,
-        Some(Commands::Roadmap(a)) => a.short,
         _ => false,
     };
     if short_override {
@@ -707,9 +719,8 @@ pub fn cli_main() -> anyhow::Result<()> {
                 commands::completions::run(args, &mut Cli::command())
             }
             Some(Commands::Tutorial(args)) => commands::tutorial::run(args),
-            Some(Commands::Roadmap(args)) => {
-                commands::ls::run(commands::ls::LsArgs::roadmap(args.all))
-            }
+            Some(Commands::Roadmap(options)) => commands::board::roadmap(&options),
+            Some(Commands::Kanban(options)) => commands::board::kanban(&options),
             Some(Commands::Approve(args)) => commands::status::run(
                 commands::status::StatusArgs::approve(args.id, args.platform),
             ),
@@ -748,15 +759,10 @@ pub fn cli_main() -> anyhow::Result<()> {
             Some(Commands::Merge(args)) => commands::merge::run(args),
             Some(Commands::PrepareCommitMsg(args)) => commands::prepare_commit_msg::run(args),
             Some(Commands::Update(args)) => commands::update::run(args),
-            None => commands::board::run(BoardArgs {
-                filter: commands::filter_args::FilterArgs {
-                    decisions: cli.decisions,
-                    jobs: cli.jobs,
-                    ..Default::default()
-                },
-                short: false,
+            None => commands::board::kanban(&BoardOptions {
                 all: cli.all,
                 reverse: cli.reverse,
+                ..Default::default()
             }),
         };
 
@@ -961,5 +967,31 @@ mod tests {
              after_help block: {missing:?}. See the comment on this \
              test for the exact fix."
         );
+    }
+
+    // The forms of the boards (JOY-02E7-1A): the shortcuts and `board show`
+    // take the board options, the old forms are gone and have no alias.
+    #[test]
+    fn board_forms_parse_and_old_forms_are_gone() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args);
+
+        assert!(parse(&["joy", "board"]).is_ok());
+        assert!(parse(&["joy", "kanban", "-S", "-a", "--reverse"]).is_ok());
+        assert!(parse(&["joy", "roadmap", "-S", "-T", "bug", "-r"]).is_ok());
+        assert!(parse(&["joy", "board", "show", "decisions", "-a", "-s", "closed"]).is_ok());
+        assert!(parse(&["joy", "board", "show"]).is_err());
+
+        // -D and -J left `joy` and `joy board`; --group left `joy ls`.
+        assert!(parse(&["joy", "-D"]).is_err());
+        assert!(parse(&["joy", "-J"]).is_err());
+        assert!(parse(&["joy", "--decisions"]).is_err());
+        assert!(parse(&["joy", "board", "-D"]).is_err());
+        assert!(parse(&["joy", "board", "--jobs"]).is_err());
+        assert!(parse(&["joy", "ls", "--tree", "--group", "milestone"]).is_err());
+        assert!(parse(&["joy", "ls", "-g", "milestone"]).is_err());
+
+        // `ls` keeps its own -D and -J views.
+        assert!(parse(&["joy", "ls", "-D"]).is_ok());
+        assert!(parse(&["joy", "ls", "-Ja"]).is_ok());
     }
 }

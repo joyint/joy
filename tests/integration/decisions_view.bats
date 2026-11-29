@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # The -D / --decisions view: filter to decisions, show the val column,
-# and a board grouped by validity instead of status (JOY-01B5-21).
+# and the decisions board grouped by validity instead of status
+# (JOY-01B5-21, JOY-02E7-1A).
 
 load setup
 
@@ -23,14 +24,14 @@ load setup
     [[ "$output" == *"Long form decision"* ]]
 }
 
-@test "joy board -D groups decisions by validity" {
+@test "joy board show decisions groups decisions by validity" {
     setup_human_auth
     joy add decision "Accepted rule"
     ID=$(joy ls -D 2>/dev/null | grep "Accepted rule" | awk '{print $1}')
     joy close "$ID"
-    run joy board -D --json
+    run joy board show decisions --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.columns[] | select(.status == "ACCEPTED") | .count == 1' >/dev/null
+    echo "$output" | jq -e '.data.groups[] | select(.value == "accepted") | .count == 1' >/dev/null
 }
 
 @test "joy ls -c val shows the validity column without -D" {
@@ -41,11 +42,20 @@ load setup
     [[ "$output" == *"VAL"* ]]
 }
 
-@test "bare joy -D shows the decisions board" {
+@test "a decision without validity stands in the first group" {
     setup_human_auth
-    joy add decision "Board via bare flag"
-    run joy -D --json
+    joy add decision "Board without validity"
+    run joy board show decisions --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.columns | length >= 1' >/dev/null
-    [[ "$output" == *"Board via bare flag"* ]]
+    echo "$output" | jq -e '.data.groups[0].value == null' >/dev/null
+    echo "$output" | jq -e '.data.groups[0].items[0].title == "Board without validity"' >/dev/null
+    echo "$output" | jq -e '.data.groups[] | select(.value == "proposed") | .count == 0' >/dev/null
+}
+
+@test "joy -D and joy board -D are gone" {
+    setup_human_auth
+    run joy -D
+    [ "$status" -ne 0 ]
+    run joy board -D
+    [ "$status" -ne 0 ]
 }

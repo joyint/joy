@@ -50,7 +50,7 @@ After the three docs, list the project's decisions at session start so you know 
 joy ls -D -a
 ```
 
-The `-D` / `--decisions` view filters to decisions and adds a `val` (validity) column; `joy board -D` shows the same set grouped by validity. Decisions are project-wide policy choices that apply to all subsequent work unless the decision body restricts its scope. Read the body of a specific decision via `joy show <ID>` when your activity touches its topic.
+The `-D` / `--decisions` view filters to decisions and adds a `val` (validity) column; `joy board show decisions` shows the same set grouped by validity, a decision without a validity in the first group. Decisions are project-wide policy choices that apply to all subsequent work unless the decision body restricts its scope. Read the body of a specific decision via `joy show <ID>` when your activity touches its topic.
 
 A decision **binds** when its status is `closed` **and** its validity is `accepted`. These are two orthogonal axes: `status` tracks the work of deciding (a `closed` decision means the deciding is finished, which is the precondition for the rule to take force), while `validity` tracks the rule itself. The validity values are:
 
@@ -264,7 +264,9 @@ Joy ships exactly one intentionally minimal workflow, not a templated or selecta
 | `joy comment <ID> "<TEXT>"` | Append a comment. |
 | `joy deps <ID> --add <OTHER>` | Add a dependency. |
 | `joy milestone link <ID> <MILESTONE>` | Link an item to a milestone. |
-| `joy roadmap` | Milestone roadmap with progress. |
+| `joy roadmap` | Roadmap board: items by milestone, nested by parent, with progress. |
+| `joy kanban` | Kanban board: items by status (same as `joy board`). |
+| `joy board show <NAME>` | A fixed board: `kanban`, `roadmap`, `jobs`, `decisions`. |
 
 Run `joy <command> --help` for the full surface.
 
@@ -281,7 +283,7 @@ Effort, both numeric and t-shirt size accepted: `1=xxs`, `2=xs`, `3=s`, `4=m`, `
 A `job` is an assignment of work over a scope of items, executed by its assignee (an AI member or a human) once a human approves it. Jobs use the normal six statuses and verbs; they live in `.joy/jobs/` with IDs like `JOY-JOB-0001-A3` and never appear in default views.
 
 - Create: `joy add job "Title" JOY-0001,JOY-0002` — the comma-separated scope is a third positional that only jobs accept and require. A container reference (epic) means its subtree.
-- List: `joy ls -J` (open jobs), `joy ls -Ja` (including closed), `joy board -J`.
+- List: `joy ls -J` (open jobs), `joy ls -Ja` (including closed), `joy board show jobs`.
 - `joy show <JOB-ID>` shows scope, budget, window, feedback, and the recorded activity; `joy show <ITEM-ID>` shows which jobs an item belongs to.
 - Edit: `joy edit <JOB-ID> --scope +ID,-ID`, `--max-cost`, `--max-tokens`, `--not-before`, `--until`, `--feedback awaited|received|none`. The `feedback` field is the job's dialog axis, orthogonal to status like `validity` on decisions: to ask the operator a question mid-job, post it as a normal comment and run `joy edit <JOB-ID> --feedback awaited`; the operator answers with a comment plus `--feedback received`; absent means no dialog is open.
 - You may propose jobs (`joy add job` leaves them in `new`), but approving a job (`new -> open`) and accepting its result (`review -> closed`) are always a human's steps: no status rule opens them to an AI member. Do not try to approve or close your own jobs.

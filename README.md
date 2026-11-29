@@ -136,7 +136,7 @@ AI members can do what you allow them to (plan, implement, review, ...), but nev
 
 | | |
 |---|---|
-| **Boards and views** | `joy` for the board, `joy ls --tree`, `joy roadmap`, `joy find`, `joy -D` for decisions |
+| **Boards and views** | `joy` for the kanban board, `joy ls --tree`, `joy roadmap`, `joy board show decisions`, `joy find` |
 | **Milestones and releases** | `joy milestone`, and `joy release` to bump versions, write the release record and publish to your forge |
 | **Audit log** | `joy log` - an append-only event log, versioned with the project |
 | **Members and gates** | `joy project` - capabilities per member, status rules that require a human sign-off |

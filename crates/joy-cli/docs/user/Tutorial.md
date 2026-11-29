@@ -153,7 +153,7 @@ Jobs take the scope as a third positional argument (required, comma-separated it
 joy add job "Implement recipe basics" CB-0002,CB-0003
 ```
 
-Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy ls -J` and `joy board -J` show them (`-Ja` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given. Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, window, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Moving jobs through their gates is governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
+Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy ls -J` and `joy board show jobs` show them (`-Ja` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given. Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, window, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Moving jobs through their gates is governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
 
 The job of an AI member runs on a platform, and the platform is a member of the project: a platform member, named by its domain. A manager adds it once, with `joy project member add --platform https://app.joyint.com`; joy fetches the platform's public key from that address and you sign for it. Signing in a project on a Joyint platform does the same for you. `joy project member` lists persons, AI members and platforms in their own blocks.
 
@@ -207,7 +207,11 @@ Tags are comma-separated. Using `--tags` replaces all existing tags. Use `--tags
 ### Views
 
 ```sh
-joy                              # Board view (items grouped by status)
+joy                              # Kanban board (items grouped by status)
+joy kanban                       # The same, by name
+joy roadmap                      # Roadmap board (items grouped by milestone)
+joy board show decisions         # Decisions grouped by validity
+joy board show jobs              # Jobs grouped by status
 joy ls --tree                    # Hierarchy view (parent/child tree)
 joy show CB-0002                 # Full detail view with comments
 ```
@@ -295,7 +299,7 @@ Check progress:
 ```sh
 joy milestone show CB-MS-01      # Progress, risks, blocked items
 joy milestone ls                 # All milestones with counts
-joy roadmap                      # Full roadmap tree view
+joy roadmap                      # Roadmap board: items by milestone, nested by parent
 ```
 
 Children inherit their parent's milestone automatically. If `CB-0001` is linked to `CB-MS-01`, all its children are too - unless they override it.
@@ -1304,7 +1308,9 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy comment rm <ID> <N> [--force]` | Delete comment #N |
 | `joy deps <ID>` | Manage dependencies |
 | `joy milestone` | Manage milestones |
-| `joy roadmap` | Milestone roadmap (tree view) |
+| `joy board [show <NAME>]` | The kanban, or a fixed board by name: `kanban`, `roadmap`, `jobs`, `decisions` |
+| `joy kanban` | The kanban board (items by status) |
+| `joy roadmap` | The roadmap board (items by milestone, nested by parent) |
 | `joy log` | Event log (audit trail) |
 | `joy release bump <BUMP>` | Step 1: patch version strings in configured files |
 | `joy release record <BUMP>` | Step 2: record, commit, tag (local only) |
