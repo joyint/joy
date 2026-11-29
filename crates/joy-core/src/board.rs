@@ -252,6 +252,19 @@ const TYPE_VALUES: &[&str] = &[
 const PRIORITY_VALUES: &[&str] = &["low", "medium", "high", "critical", "extreme"];
 const VALIDITY_VALUES: &[&str] = &["proposed", "accepted", "rejected", "replaced", "retired"];
 
+/// The values a board grouped by `group_by` may name, where the
+/// attribute has a fixed list: status, type, priority and validity.
+/// Milestones, assignees and tags are open (JOY-02E8-AC).
+pub fn allowed_values(group_by: GroupBy) -> Option<&'static [&'static str]> {
+    match group_by {
+        GroupBy::Status => Some(STATUS_VALUES),
+        GroupBy::Type => Some(TYPE_VALUES),
+        GroupBy::Priority => Some(PRIORITY_VALUES),
+        GroupBy::Validity => Some(VALIDITY_VALUES),
+        GroupBy::Milestone | GroupBy::Assignee | GroupBy::Tag => None,
+    }
+}
+
 /// One group of a board.
 #[derive(Debug, Clone)]
 pub struct Group<'a> {

@@ -39,6 +39,7 @@ pub mod model;
 pub mod privacy;
 pub mod project_meta;
 pub mod releases;
+pub mod saved_board;
 pub mod security_md;
 pub mod short_id;
 pub mod store;

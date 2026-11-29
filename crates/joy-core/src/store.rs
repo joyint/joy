@@ -23,6 +23,10 @@ pub const ITEMS_DIR: &str = "items";
 /// The `-JOB-` ID segment routes between the two directories (JOY-01FE-37).
 pub const JOBS_DIR: &str = "jobs";
 pub const MILESTONES_DIR: &str = "milestones";
+/// Saved boards, one file each (JOY-02E8-AC). Under `config/`: they are
+/// configuration, and the single files `config.yaml` and
+/// `config.defaults.yaml` stay where they are.
+pub const BOARDS_DIR: &str = "config/boards";
 pub const AI_DIR: &str = "ai";
 pub const AI_AGENTS_DIR: &str = "ai/agents";
 pub const AI_JOBS_DIR: &str = "ai/jobs";
