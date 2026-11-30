@@ -61,6 +61,8 @@ pub enum BoardError {
     LastMember,
     #[error("{0} is not a member of this board")]
     NotListed(String),
+    #[error("{0} is an AI member: a board is shared with people only")]
+    AiMember(String),
     #[error("this project keeps no member IDs yet, so a board has nobody to belong to")]
     NoMemberId,
 }

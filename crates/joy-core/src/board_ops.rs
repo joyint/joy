@@ -373,6 +373,24 @@ fn free_all() -> FilterSpec {
     }
 }
 
+/// How many people see a saved board: the project's people for a board shown
+/// to everyone, the listed ones otherwise. An AI member is no one who sees
+/// a board (a board is shared with people only).
+pub fn people_who_see(project: &Project, board: &SavedBoard) -> u32 {
+    if board.everyone {
+        project
+            .members()
+            .filter(|(key, _)| !project.is_ai(key))
+            .count() as u32
+    } else {
+        board
+            .members
+            .iter()
+            .filter(|id| !boards::member_key_of(project, id).is_some_and(|key| project.is_ai(&key)))
+            .count() as u32
+    }
+}
+
 /// One line of the list of boards: the entry of [`boards::list`] and the
 /// numbers the board draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,15 +433,7 @@ pub fn list<Tz: TimeZone>(
         let seen = visible(&shown, &items, &free_all(), tz, now);
         let groups = board::group(&shown, &seen, &items, &known_ms);
         out.push(Listed {
-            members: saved
-                .map(|b| {
-                    if b.everyone {
-                        project.members().count() as u32
-                    } else {
-                        b.members.len() as u32
-                    }
-                })
-                .unwrap_or(0),
+            members: saved.map(|b| people_who_see(&project, b)).unwrap_or(0),
             can_change: saved.is_some_and(|b| may_change(&viewer, b, guard_allows)),
             groups: groups.len() as u32,
             items: seen.len() as u32,
@@ -903,6 +913,7 @@ pub struct MembersChanged {
 
 /// `joy board share` (`add`) and `joy board unshare`: a member is listed or
 /// taken off. Sharing with a member who is listed already changes nothing.
+/// A board is shared with people only: an AI member is refused.
 pub fn change_members(
     root: &Path,
     identity: &Identity,
@@ -921,6 +932,11 @@ pub fn change_members(
     saved.ensure_writable(&viewer).map_err(refused)?;
     let member_id = boards::member_id_of(&project, member).map_err(invalid)?;
     if add {
+        let is_ai =
+            boards::member_key_of(&project, &member_id).is_some_and(|key| project.is_ai(&key));
+        if is_ai {
+            return Err(refused(BoardError::AiMember(member.trim().to_string())));
+        }
         if !saved.share(&member_id, &viewer).map_err(refused)? {
             return Ok(MembersChanged {
                 board: saved,
@@ -1050,6 +1066,64 @@ mod tests {
         // a caller the guard does not let change boards may not change
         let listed = list(&dir, Some(TROI), false, &Utc, now()).unwrap();
         assert!(listed.iter().all(|l| !l.can_change));
+    }
+
+    fn with_ai(dir: &Path) {
+        let mut p = crate::store::load_project(dir).unwrap();
+        p.register_member(
+            "claude",
+            crate::model::project::Member::ai(
+                crate::model::project::MemberCapabilities::all_for_ai(),
+            ),
+        )
+        .unwrap();
+        crate::store::save_project(dir, &p).unwrap();
+    }
+
+    #[test]
+    fn a_board_is_not_shared_with_an_ai_member() {
+        let dir = project("ai-share");
+        with_ai(&dir);
+        let made = create(&dir, &who(TROI), &open, &new_board("Mine", "status")).unwrap();
+        let err = change_members(&dir, &who(TROI), &open, &made.id, "claude", true).unwrap_err();
+        assert_eq!(err.kind, OpKind::Invalid);
+        assert!(
+            err.message.contains("shared with people only"),
+            "{}",
+            err.message
+        );
+        let after = boards::load_all(&dir).unwrap();
+        assert_eq!(after[0].members.len(), 1, "nothing was written");
+    }
+
+    #[test]
+    fn the_people_who_see_a_board_are_people_only() {
+        let dir = project("ai-count");
+        with_ai(&dir);
+        let mut req = new_board("All", "status");
+        req.everyone = true;
+        create(&dir, &who(TROI), &open, &req).unwrap();
+        let listed = list(&dir, Some(RIKER), true, &Utc, now()).unwrap();
+        let line = listed.iter().find(|l| l.entry.name == "All").unwrap();
+        assert_eq!(line.members, 2, "troi and riker, not the AI member");
+    }
+
+    #[test]
+    fn a_board_by_assignee_still_groups_an_ai_member() {
+        let dir = project("ai-group");
+        with_ai(&dir);
+        let mut item = task(&dir, 1, &[], Status::Open);
+        item.assignees = vec![crate::model::item::Assignee {
+            member: crate::member_ref::MemberRef::new("claude"),
+            capabilities: Vec::new(),
+        }];
+        crate::items::update_item(&dir, &item).unwrap();
+        let made = create(&dir, &who(TROI), &open, &new_board("Who", "assignee")).unwrap();
+        let shown = show(&dir, Some(TROI), true, &made.id, None, &Utc, now()).unwrap();
+        assert!(shown
+            .groups
+            .iter()
+            .any(|g| g.value.as_deref() == Some("claude") && g.open == 1));
     }
 
     #[test]
@@ -1240,6 +1314,40 @@ mod tests {
         let words = FilterWords::of_stored(&stored);
         assert_eq!(words.members, vec!["none".to_string()]);
         assert_eq!(words.tag.as_deref(), Some("ui"));
+    }
+
+    #[test]
+    fn me_stands_for_the_human_and_their_ai_members_whoever_asks() {
+        let dir = project("me");
+        with_ai(&dir);
+        let mut p = crate::store::load_project(&dir).unwrap();
+        p.member_by_key_mut(TROI).unwrap().put_delegation(
+            "claude",
+            crate::model::project::AiDelegationEntry {
+                delegation_verifier: "v".into(),
+                delegation_salt: Some("s".into()),
+                created: Utc::now(),
+                rotated: None,
+                grant: None,
+                model: None,
+            },
+        );
+        crate::store::save_project(&dir, &p).unwrap();
+        let mine = |who: &str| match members_filter(&["me".to_string()], &p, Some(who)).unwrap() {
+            MemberFilter::Specific(mut keys) => {
+                keys.sort();
+                keys
+            }
+            other => panic!("{other:?}"),
+        };
+        let both = vec!["claude".to_string(), TROI.to_string()];
+        assert_eq!(mine(TROI), both);
+        assert_eq!(
+            mine("claude"),
+            both,
+            "an AI session reads me as its human does"
+        );
+        assert_eq!(mine(RIKER), vec![RIKER.to_string()]);
     }
 
     #[test]
