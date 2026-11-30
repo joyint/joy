@@ -44,7 +44,7 @@ board_id() {
     run joy board ls --json
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.version == 1 and .data.total == 6' >/dev/null
-    echo "$output" | jq -e '.data.boards[0] | (.id == null and .name == "kanban" and .whose == "fixed")' >/dev/null
+    echo "$output" | jq -e '[.data.boards[0:5][] | select(.id == null and .whose == "fixed") | .name] == ["decisions","ideas","jobs","kanban","roadmap"]' >/dev/null
     echo "$output" | jq -e '.data.boards[5] | (.name == "Mine" and .whose == "own" and .members == 1)' >/dev/null
 }
 
