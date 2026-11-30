@@ -130,7 +130,7 @@ pub struct ShareArgs {
     /// Board ID
     id: String,
 
-    /// Member (email, or the name of an AI member)
+    /// Member (email)
     #[arg(add = clap_complete::engine::ArgValueCompleter::new(crate::complete::complete_member))]
     member: String,
 }

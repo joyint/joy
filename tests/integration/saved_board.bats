@@ -144,6 +144,18 @@ board_id() {
     [ -z "$(ls .joy/config/boards 2>/dev/null)" ]
 }
 
+@test "a board is shared with people only, an AI member is refused" {
+    setup_human_auth
+    joy project member add helper --passphrase "$TEST_PASSPHRASE" >/dev/null
+    joy board add "Pair" --group tag
+    ID=$(board_id "Pair")
+    run joy board share "$ID" helper
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"shared with people only"* ]]
+    run joy board ls --json
+    echo "$output" | jq -e '.data.boards[] | select(.name == "Pair") | .members == 1' >/dev/null
+}
+
 @test "share and unshare: members only, and the last member stays" {
     setup_human_auth
     joy project member add dev@example.com --capabilities "implement,create" --passphrase "$TEST_PASSPHRASE" >/dev/null
