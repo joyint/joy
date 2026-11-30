@@ -445,3 +445,12 @@ board_id() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"--groups alone"* ]]
 }
+
+@test "joy board show says when and by whom a saved board was made" {
+    setup_human_auth
+    joy board add "Mine" --group priority
+    ID=$(joy board ls 2>/dev/null | grep "Mine" | awk '{print $1}')
+    run joy board show "$ID"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Created:"*"by"* ]]
+}

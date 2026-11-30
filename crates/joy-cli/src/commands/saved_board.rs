@@ -427,7 +427,28 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
                 &args.options,
                 false,
                 Some(&b.id),
-            )
+            )?;
+            // when and by whom, as `joy show` says it for an item
+            if let Some(created) = b.created {
+                let date = color::label(&created.format("%Y-%m-%d %H:%M").to_string());
+                let by = b
+                    .created_by
+                    .as_deref()
+                    .map(|id| boards::member_key_of(&project, id).unwrap_or_else(|| id.to_string()))
+                    .map(|key| joy_core::member_ref::MemberRef::new(key).display());
+                if !crate::output::is_json() {
+                    match by {
+                        Some(by) => println!(
+                            "{} {} by {}",
+                            color::label("Created:"),
+                            date,
+                            color::user(&by)
+                        ),
+                        None => println!("{} {}", color::label("Created:"), date),
+                    }
+                }
+            }
+            Ok(())
         }
         (None, Some(b)) => crate::commands::board::show_board(b, &args.options, false, None),
         (None, None) => unreachable!("a board was found"),

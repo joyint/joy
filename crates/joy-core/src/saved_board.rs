@@ -412,6 +412,12 @@ pub struct SavedBoard {
     /// Shown to all members of the project.
     #[serde(default, skip_serializing_if = "is_false")]
     pub everyone: bool,
+    /// When the board was made, and by whom (a member ID, like the
+    /// members). Set by `joy board add`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
 }
 
 /// Who is asking: their member ID and whether they hold manage.
@@ -536,8 +542,10 @@ impl SavedBoard {
             filter: new.filter,
             list: new.list,
             tree: new.tree,
+            created_by: Some(me.clone()),
             members: vec![me],
             everyone: new.everyone,
+            created: Some(chrono::Utc::now()),
         };
         board.validate()?;
         Ok(board)
@@ -1008,6 +1016,16 @@ mod tests {
 
     fn board(id: &str, name: &str, owner: &str) -> SavedBoard {
         SavedBoard::create(id.into(), new_board(name), &viewer(owner, false)).unwrap()
+    }
+
+    #[test]
+    fn a_new_board_says_when_and_by_whom_it_was_made() {
+        let b = board("T-BD-01-AA", "Mine", "m-one");
+        assert_eq!(b.created_by.as_deref(), Some("m-one"));
+        assert!(b.created.is_some());
+        let yaml = serde_yaml_ng::to_string(&b).unwrap();
+        let back: SavedBoard = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(back, b);
     }
 
     // --- the stored filter -------------------------------------------
