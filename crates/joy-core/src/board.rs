@@ -642,6 +642,7 @@ mod tests {
     fn a_decision_without_a_validity_is_proposed() {
         let mut a = make("A");
         a.item_type = ItemType::Decision;
+        a.status = Status::Closed;
         a.validity = Some(Validity::Accepted);
         let mut b = make("B");
         b.item_type = ItemType::Decision;
@@ -657,6 +658,7 @@ mod tests {
         let mut d = make("D");
         d.item_type = ItemType::Decision;
         assert_eq!(d.effective_validity(), Some(Validity::Proposed));
+        d.status = Status::Closed;
         d.validity = Some(Validity::Retired);
         assert_eq!(d.effective_validity(), Some(Validity::Retired));
         let t = make("T");

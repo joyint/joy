@@ -43,9 +43,9 @@ board_id() {
     joy board add "Mine" --group tag
     run joy board ls --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.version == 1 and .data.total == 5' >/dev/null
+    echo "$output" | jq -e '.version == 1 and .data.total == 6' >/dev/null
     echo "$output" | jq -e '.data.boards[0] | (.id == null and .name == "kanban" and .whose == "fixed")' >/dev/null
-    echo "$output" | jq -e '.data.boards[4] | (.name == "Mine" and .whose == "own" and .members == 1)' >/dev/null
+    echo "$output" | jq -e '.data.boards[5] | (.name == "Mine" and .whose == "own" and .members == 1)' >/dev/null
 }
 
 @test "joy board show draws a saved board by ID and by name" {

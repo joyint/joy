@@ -433,49 +433,52 @@ impl Item {
         }
     }
 
-    /// The validity this item stands for. `proposed` is the start and
-    /// default of a decision, the way `medium` is for priority: a decision
-    /// with no stored validity is proposed. An item that is not a decision
-    /// has the validity it was given, if any, and none otherwise. Every
-    /// reader (boards, lists) asks here.
+    /// The validity this item stands for. Validity is the sub-state of
+    /// closed: a decision that is not closed has no decided validity and
+    /// reads as proposed, whatever is stored. A closed decision with no
+    /// stored validity is proposed too, the way `medium` is for priority.
+    /// An item that is not a decision has the validity it was given, if
+    /// any, and none otherwise. Every reader (boards, lists) asks here.
     pub fn effective_validity(&self) -> Option<Validity> {
         match (self.item_type == ItemType::Decision, self.validity) {
+            (true, _) if self.status != Status::Closed => Some(Validity::Proposed),
             (true, None) => Some(Validity::Proposed),
             (_, validity) => validity,
         }
     }
 
-    /// Set the status. A decision's validity follows by the one rule of
-    /// the workflow that status and validity form (it lives here, so the
-    /// CLI, the platform and the apps behave alike):
+    /// Set the status. Validity is the sub-state of closed, so a decision's
+    /// validity follows by the one rule of the workflow (it lives here, so
+    /// the CLI, the platform and the apps behave alike):
     ///
-    /// - closed while the validity is proposed (or unset): accepted;
-    /// - leaving closed: proposed;
+    /// - closing without a decided validity: accepted;
+    /// - setting a closed decision to anything not closed reopens it: the
+    ///   decided validity goes, it is proposed again;
     /// - every other change of status leaves the validity alone.
     ///
     /// Returns the validity change, as (before, after), when there was one.
     /// Only an item of type decision is concerned.
     pub fn set_status(&mut self, to: Status) -> Option<(Validity, Validity)> {
-        let from = std::mem::replace(&mut self.status, to.clone());
         if self.item_type != ItemType::Decision {
+            self.status = to;
             return None;
         }
         let before = self.effective_validity()?;
+        let from = std::mem::replace(&mut self.status, to.clone());
         let after = match (&from, &to) {
-            (_, Status::Closed) if before == Validity::Proposed => Validity::Accepted,
-            (Status::Closed, other) if *other != Status::Closed => Validity::Proposed,
+            (Status::Closed, Status::Closed) => return None,
+            (_, Status::Closed) => Validity::Accepted,
+            (Status::Closed, _) => Validity::Proposed,
             _ => return None,
         };
-        if after == before {
-            return None;
-        }
         self.validity = Some(after);
-        Some((before, after))
+        (after != before).then_some((before, after))
     }
 
     /// Set the validity (`None` clears it, and an unset validity reads as
-    /// proposed). A decision's status follows: accepted, rejected, replaced
-    /// or retired close it, proposed makes it new (see [`Item::set_status`]).
+    /// proposed). Accepted, rejected, replaced and retired close a decision;
+    /// proposed reopens a closed one, as status new (see
+    /// [`Item::set_status`]).
     ///
     /// Returns the status change, as (before, after), when there was one.
     pub fn set_validity(&mut self, to: Option<Validity>) -> Option<(Status, Status)> {
@@ -484,7 +487,8 @@ impl Item {
             return None;
         }
         let follows = match to.unwrap_or(Validity::Proposed) {
-            Validity::Proposed => Status::New,
+            Validity::Proposed if self.status == Status::Closed => Status::New,
+            Validity::Proposed => return None,
             _ => Status::Closed,
         };
         if self.status == follows {
@@ -817,8 +821,8 @@ mod tests {
         assert_eq!(d.validity, Some(Validity::Proposed));
         // an unset validity reads as proposed
         let mut d = decision();
-        d.status = Status::Review;
-        assert_eq!(d.set_validity(None), Some((Status::Review, Status::New)));
+        d.status = Status::Closed;
+        assert_eq!(d.set_validity(None), Some((Status::Closed, Status::New)));
     }
 
     #[test]
@@ -846,11 +850,27 @@ mod tests {
     }
 
     #[test]
-    fn closing_keeps_a_validity_that_was_decided() {
+    fn a_decision_that_is_not_closed_reads_as_proposed() {
         let mut d = decision();
         d.validity = Some(Validity::Rejected);
+        assert_eq!(d.effective_validity(), Some(Validity::Proposed));
+        // closing it without naming a validity accepts it
+        assert_eq!(
+            d.set_status(Status::Closed),
+            Some((Validity::Proposed, Validity::Accepted))
+        );
+        d.status = Status::Closed;
+        d.validity = Some(Validity::Rejected);
+        assert_eq!(d.effective_validity(), Some(Validity::Rejected));
         assert_eq!(d.set_status(Status::Closed), None);
-        assert_eq!(d.validity, Some(Validity::Rejected));
+    }
+
+    #[test]
+    fn proposed_validity_leaves_a_decision_that_is_not_closed_where_it_is() {
+        let mut d = decision();
+        d.status = Status::InProgress;
+        assert_eq!(d.set_validity(Some(Validity::Proposed)), None);
+        assert_eq!(d.status, Status::InProgress);
     }
 
     #[test]

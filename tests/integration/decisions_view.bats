@@ -121,12 +121,21 @@ load setup
     echo "$output" | jq -e '.data.validity == "proposed" and .data.status == "new"' >/dev/null
 }
 
-@test "other status changes of a decision leave its validity alone" {
+@test "a decision that is not closed is proposed, and proposed leaves its status where it is" {
     setup_human_auth
     joy add decision "Rule D"
     ID=$(joy ls -D 2>/dev/null | grep "Rule D" | awk '{print $1}')
-    joy edit "$ID" --validity accepted
-    joy status "$ID" closed >/dev/null 2>&1 || true
+    joy status "$ID" in-progress
+    run joy edit "$ID" --validity proposed
+    [ "$status" -eq 0 ]
+    run joy show "$ID" --json
+    echo "$output" | jq -e '.data.status == "in-progress"' >/dev/null
+    run joy board show decisions --json
+    echo "$output" | jq -e '.data.groups[] | select(.value == "proposed") | .items[0].title == "Rule D"' >/dev/null
+}
+
+@test "a task is no decision: closing it sets no validity" {
+    setup_human_auth
     joy add task "A task"
     TID=$(joy ls 2>/dev/null | grep "A task" | awk '{print $1}')
     joy close "$TID"
