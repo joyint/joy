@@ -1276,9 +1276,9 @@ mod tests {
             [
                 "kanban",
                 "roadmap",
-                "jobs",
-                "decisions",
                 "ideas",
+                "decisions",
+                "jobs",
                 "Mine",
                 "Open"
             ]

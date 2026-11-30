@@ -157,9 +157,9 @@ impl Board {
         vec![
             Board::kanban(),
             Board::roadmap(),
-            Board::jobs(),
-            Board::decisions(),
             Board::ideas(),
+            Board::decisions(),
+            Board::jobs(),
         ]
     }
 
