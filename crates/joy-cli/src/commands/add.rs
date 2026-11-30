@@ -64,6 +64,14 @@ pub struct AddArgs {
     #[arg(short, long)]
     milestone: Option<String>,
 
+    /// Earliest start: a date, an instant, or a word like tomorrow, fri, +3d
+    #[arg(long)]
+    from: Option<String>,
+
+    /// End: a date, an instant, or a word like tomorrow, fri, +3d
+    #[arg(long)]
+    until: Option<String>,
+
     /// Tags (comma-separated)
     #[arg(long)]
     tags: Option<String>,
@@ -216,7 +224,6 @@ pub fn run(args: AddArgs) -> Result<()> {
         item.job = Some(joy_core::model::item::JobSpec {
             scope,
             budget: None,
-            window: None,
             feedback: None,
             activity: vec![],
             base_branch: None,
@@ -243,6 +250,19 @@ pub fn run(args: AddArgs) -> Result<()> {
     item.parent = args.parent;
     item.description = args.description;
     item.milestone = args.milestone;
+    if args.from.is_some() || args.until.is_some() {
+        crate::migrations::needed_for(&ctx.root, "A start or an end on an item")?;
+    }
+    for (given, flag, slot) in [
+        (&args.from, "--from", &mut item.from),
+        (&args.until, "--until", &mut item.until),
+    ] {
+        if let Some(text) = given {
+            *slot = Some(
+                joy_core::when::read(text).map_err(|e| anyhow::anyhow!("invalid {flag}: {e}"))?,
+            );
+        }
+    }
     item.tags = args
         .tags
         .map(|t| t.split(',').map(|s| s.trim().to_string()).collect())

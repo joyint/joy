@@ -30,6 +30,9 @@ pub enum EventType {
     MilestoneDeleted,
     MilestoneLinked,
     MilestoneUnlinked,
+    BoardCreated,
+    BoardUpdated,
+    BoardDeleted,
     ReleaseCreated,
     GuardDenied,
     GuardWarned,
@@ -65,6 +68,9 @@ impl fmt::Display for EventType {
             Self::MilestoneDeleted => "milestone.deleted",
             Self::MilestoneLinked => "milestone.linked",
             Self::MilestoneUnlinked => "milestone.unlinked",
+            Self::BoardCreated => "board.created",
+            Self::BoardUpdated => "board.updated",
+            Self::BoardDeleted => "board.deleted",
             Self::ReleaseCreated => "release.created",
             Self::GuardDenied => "guard.denied",
             Self::GuardWarned => "guard.warned",
@@ -92,6 +98,9 @@ impl EventType {
                 | Self::MilestoneCreated
                 | Self::MilestoneUpdated
                 | Self::MilestoneDeleted
+                | Self::BoardCreated
+                | Self::BoardUpdated
+                | Self::BoardDeleted
                 | Self::ReleaseCreated
         )
     }
@@ -114,6 +123,9 @@ impl EventType {
             "milestone.deleted" => Some(Self::MilestoneDeleted),
             "milestone.linked" => Some(Self::MilestoneLinked),
             "milestone.unlinked" => Some(Self::MilestoneUnlinked),
+            "board.created" => Some(Self::BoardCreated),
+            "board.updated" => Some(Self::BoardUpdated),
+            "board.deleted" => Some(Self::BoardDeleted),
             "release.created" => Some(Self::ReleaseCreated),
             "guard.denied" => Some(Self::GuardDenied),
             "guard.warned" => Some(Self::GuardWarned),
@@ -743,6 +755,9 @@ mod tests {
             EventType::MilestoneCreated,
             EventType::MilestoneUpdated,
             EventType::MilestoneDeleted,
+            EventType::BoardCreated,
+            EventType::BoardUpdated,
+            EventType::BoardDeleted,
             EventType::ReleaseCreated,
         ] {
             assert!(

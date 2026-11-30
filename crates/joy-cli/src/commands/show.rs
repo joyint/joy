@@ -94,6 +94,12 @@ pub fn run(args: ShowArgs) -> Result<()> {
     if let Some(ref milestone) = item.milestone {
         println!("{} {}", color::label("Milestone:"), color::id(milestone));
     }
+    if let Some(from) = item.from {
+        println!("{} {}", color::label("From:    "), from.label());
+    }
+    if let Some(until) = item.until {
+        println!("{} {}", color::label("Until:   "), until.label());
+    }
     if !item.tags.is_empty() {
         println!("{} {}", color::label("Tags:    "), item.tags.join(", "));
     }
@@ -166,21 +172,6 @@ pub fn run(args: ShowArgs) -> Result<()> {
             }
             if !parts.is_empty() {
                 println!("{} {}", color::label("Budget:  "), parts.join(", "));
-            }
-        }
-        if let Some(ref window) = job.window {
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(not_before) = window.not_before {
-                parts.push(format!(
-                    "not before {}",
-                    not_before.format("%Y-%m-%d %H:%M")
-                ));
-            }
-            if let Some(until) = window.until {
-                parts.push(format!("until {}", until.format("%Y-%m-%d %H:%M")));
-            }
-            if !parts.is_empty() {
-                println!("{} {}", color::label("Window:  "), parts.join(", "));
             }
         }
         // The dialog axis: only shown while a dialog is open.

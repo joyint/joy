@@ -782,12 +782,29 @@ pub enum JobWindowState {
 }
 
 pub fn job_window(job: &crate::model::item::Item, now: chrono::DateTime<Utc>) -> JobWindowState {
-    let Some(window) = job.job.as_ref().and_then(|spec| spec.window.as_ref()) else {
-        return JobWindowState::Open;
-    };
-    if window.until.is_some_and(|end| now > end) {
+    job_window_in(job, now, &chrono::Local)
+}
+
+/// [`job_window`] with the zone given: a day without a time is the whole
+/// local day, so a job whose `until` is "1 December" may run through all
+/// of it and one whose `from` is that day may start at its first second
+/// (JOY-02E9-C5).
+pub fn job_window_in<Tz: chrono::TimeZone>(
+    job: &crate::model::item::Item,
+    now: chrono::DateTime<Utc>,
+    tz: &Tz,
+) -> JobWindowState {
+    use crate::when::Role;
+    // The times are the item's own `from` and `until` (JOY-02E9-C5).
+    if job
+        .until
+        .is_some_and(|end| now > end.instant_in(Role::Until, tz))
+    {
         JobWindowState::Over
-    } else if window.not_before.is_some_and(|start| now < start) {
+    } else if job
+        .from
+        .is_some_and(|start| now < start.instant_in(Role::From, tz))
+    {
         JobWindowState::NotYet
     } else {
         JobWindowState::Open
@@ -1282,7 +1299,8 @@ mod tests {
     /// and never one that already ran.
     #[test]
     fn an_ai_member_takes_open_jobs_by_priority_and_inside_their_times() {
-        use crate::model::item::{JobWindow, Priority, Status};
+        use crate::model::item::{Priority, Status};
+        use crate::when::When;
         let now = Utc::now();
         let job = |id: &str, priority: Priority, age_minutes: i64| {
             let mut job = job_for("claude", None);
@@ -1293,20 +1311,8 @@ mod tests {
             job
         };
         let window = |job: &mut crate::model::item::Item, start: i64, end: i64| {
-            job.job = Some(crate::model::item::JobSpec {
-                scope: vec!["SH-0001-AA".into()],
-                budget: None,
-                window: Some(JobWindow {
-                    not_before: Some(now + chrono::Duration::minutes(start)),
-                    until: Some(now + chrono::Duration::minutes(end)),
-                }),
-                feedback: None,
-                activity: Vec::new(),
-                base_branch: None,
-                result_branch: None,
-                runs_on: None,
-                token: None,
-            });
+            job.from = Some(When::DateTime(now + chrono::Duration::minutes(start)));
+            job.until = Some(When::DateTime(now + chrono::Duration::minutes(end)));
         };
         let mut later = job("later", Priority::Extreme, 50);
         window(&mut later, 30, 90);
@@ -1378,5 +1384,42 @@ mod tests {
             .unwrap(),
             Some(Autonomous)
         );
+    }
+
+    /// A day without a time is the whole local day (JOY-02E9-C5): a job
+    /// whose `until` is a date runs through all of it wherever the person
+    /// lives, and one whose `from` is a date starts at its first second.
+    #[test]
+    fn a_job_with_a_date_runs_through_the_whole_local_day() {
+        use crate::when::When;
+        use chrono::{FixedOffset, TimeZone};
+        let east = FixedOffset::east_opt(9 * 3600).unwrap();
+        let west = FixedOffset::west_opt(8 * 3600).unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let mut ends = job_for("claude", None);
+        ends.until = Some(When::Date(day));
+        // 1 December, 21:00 in the west, 2 December 14:00 in the east
+        let late = Utc.with_ymd_and_hms(2026, 12, 2, 5, 0, 0).unwrap();
+        assert_eq!(job_window_in(&ends, late, &west), JobWindowState::Open);
+        assert_eq!(job_window_in(&ends, late, &east), JobWindowState::Over);
+        // the last second of the day is inside, the next one is past
+        let last = Utc.with_ymd_and_hms(2026, 12, 1, 14, 59, 59).unwrap();
+        assert_eq!(job_window_in(&ends, last, &east), JobWindowState::Open);
+        let after = Utc.with_ymd_and_hms(2026, 12, 1, 15, 0, 0).unwrap();
+        assert_eq!(job_window_in(&ends, after, &east), JobWindowState::Over);
+
+        let mut starts = job_for("claude", None);
+        starts.from = Some(When::Date(day));
+        // 1 December 01:00 in the east, 30 November 08:00 in the west
+        let early = Utc.with_ymd_and_hms(2026, 11, 30, 16, 0, 0).unwrap();
+        assert_eq!(job_window_in(&starts, early, &east), JobWindowState::Open);
+        assert_eq!(job_window_in(&starts, early, &west), JobWindowState::NotYet);
+        let before = Utc.with_ymd_and_hms(2026, 11, 30, 14, 59, 59).unwrap();
+        assert_eq!(
+            job_window_in(&starts, before, &east),
+            JobWindowState::NotYet
+        );
+        let first = Utc.with_ymd_and_hms(2026, 11, 30, 15, 0, 0).unwrap();
+        assert_eq!(job_window_in(&starts, first, &east), JobWindowState::Open);
     }
 }

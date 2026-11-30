@@ -1,0 +1,21 @@
+id: JOY-02EA-21
+title: A parent no longer closes by itself when its last child closes
+type: rework
+status: review
+priority: high
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+effort: 3
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-11-29T17:09:19.325739887Z
+updated: 2026-11-29T17:23:55.370548826Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  Horst 2026-11-29: remove it completely. When all children of a parent were closed, joy closed the parent on its own. Other users ran into it too: an epic is often meant to stay open after its last story is closed, and a status changed on an item nobody touched. No setting, no replacement: a parent closes when someone closes it.
+
+  Remove the cascade in 'joy status' and its shortcuts (the auto_closed transitions, their output, their JSON field, their event-log entries), the sentence in the help of 'joy status', and what the tutorials and docs say about it. Check the platform-facing surface in joy-core for the same behaviour (a status change through the library must not close a parent either) and name in the report every public name that goes, so the platform and the app can follow.
+
+  Accept: the tests of the cascade are replaced by one that shows the parent stays as it is; CLI and bats tests adapted; just fmt and just lint clean.

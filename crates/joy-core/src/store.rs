@@ -23,6 +23,10 @@ pub const ITEMS_DIR: &str = "items";
 /// The `-JOB-` ID segment routes between the two directories (JOY-01FE-37).
 pub const JOBS_DIR: &str = "jobs";
 pub const MILESTONES_DIR: &str = "milestones";
+/// Saved boards, one file each (JOY-02E8-AC). Under `config/`: they are
+/// configuration, and the single files `config.yaml` and
+/// `config.defaults.yaml` stay where they are.
+pub const BOARDS_DIR: &str = "config/boards";
 pub const AI_DIR: &str = "ai";
 pub const AI_AGENTS_DIR: &str = "ai/agents";
 pub const AI_JOBS_DIR: &str = "ai/jobs";
@@ -528,11 +532,12 @@ pub fn parse_project(
 /// This constant is the highest format this joy reads. What a
 /// project.yaml SAYS is what the project's data needs, and no more: 2
 /// once its members are in files, 3 from the first job that says
-/// `until`, 4 once its member files say their type, 5 from the first job
-/// that names its platform or carries a token. So a project is closed to
+/// `until` (a job then, any item from 6), 4 once its member files say their type, 5 from the first job
+/// that names its platform or carries a token, 6 from the first item
+/// that says `from` or `until`. So a project is closed to
 /// an older joy exactly when it holds something that joy would get
 /// wrong, and not because a newer joy touched it.
-pub const PROJECT_FORMAT: u32 = 5;
+pub const PROJECT_FORMAT: u32 = 6;
 
 /// The format a project needs once its members are in files.
 const FORMAT_MEMBER_FILES: u32 = 2;
@@ -540,8 +545,10 @@ const FORMAT_MEMBER_FILES: u32 = 2;
 /// The format a project needs once its member files say their type.
 const FORMAT_MEMBER_IDENTITY: u32 = 4;
 
-/// The format a project needs from the first job that says `until`.
-pub const FORMAT_JOB_UNTIL: u32 = 3;
+/// The format a project needs from the first item that says `from` or
+/// `until` (JOY-02E9-C5). Before, only a job said `until`, inside its
+/// window, and a project of that kind needed format 3.
+pub const FORMAT_ITEM_FROM_UNTIL: u32 = 6;
 
 /// The format a project needs from the first job that names the platform
 /// it runs on or carries a token (JI-01A7-0F). A joy before would drop
@@ -574,9 +581,34 @@ fn put_format_first(value: &mut serde_yaml_ng::Value, format: u32) {
     }
 }
 
+/// Refuse where lifting the format would make the member files unreadable.
+/// Member files without a type (a project of joy 0.23, format 2 or 3) are
+/// read as such only below format 4, so a project in that shape cannot say
+/// 6 until `joy update` has brought it over. `what` is the feature that
+/// asks, as in [`crate::migrations::needs_an_update`].
+pub fn ensure_member_files_current(root: &Path, what: &str) -> Result<(), crate::error::JoyError> {
+    let Ok(text) = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)) else {
+        return Ok(());
+    };
+    let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text) else {
+        return Ok(());
+    };
+    let in_files = matches!(
+        value.get("members"),
+        Some(serde_yaml_ng::Value::Sequence(_))
+    );
+    if in_files && format_of(&value) < FORMAT_MEMBER_IDENTITY {
+        return Err(JoyError::Other(format!(
+            "{} Run joy update.",
+            crate::migrations::needs_an_update(what)
+        )));
+    }
+    Ok(())
+}
+
 /// Lift the format project.yaml says to `needed`, when it says less, and
-/// stage the file. Called BEFORE the write that needs it (a job that
-/// says `until`, [`FORMAT_JOB_UNTIL`]), so the number and what it stands
+/// stage the file. Called BEFORE the write that needs it (an item that
+/// says `from` or `until`, [`FORMAT_ITEM_FROM_UNTIL`]), so the number and what it stands
 /// for land in the same commit and reach the forge together: there is no
 /// moment at which an older joy finds the new field under the old number.
 /// A project.yaml that already says enough is left alone.
@@ -830,7 +862,11 @@ mod tests {
         );
         // the formats this joy knows read as ever
         let created = "created: 2026-10-10T00:00:00Z\n";
-        for format in [FORMAT_MEMBER_FILES, FORMAT_JOB_UNTIL, FORMAT_JOB_TOKEN] {
+        for format in [
+            FORMAT_MEMBER_FILES,
+            FORMAT_ITEM_FROM_UNTIL,
+            FORMAT_JOB_TOKEN,
+        ] {
             parse_project(
                 &format!("format: {format}\nname: Now\nmembers: []\n{created}"),
                 std::path::Path::new("p"),
@@ -872,18 +908,7 @@ mod tests {
         assert_eq!(text.matches("format:").count(), 1, "{text}");
     }
 
-    /// The number a project says is what its data needs (JOY-02CA-EE). A
-    /// job that says `until` is read wrong by a joy before (no end, and
-    /// the end gone at its next write), so writing one lifts the number
-    /// to 3 in the same write. Nothing else does: a job without an end
-    /// leaves the project at 2, open to the joy that reads 2. And once
-    /// lifted the number stays, also when the project itself is saved.
-    #[test]
-    fn a_job_that_says_until_lifts_the_projects_format() {
-        use crate::model::item::{ItemType, JobSpec, JobWindow};
-
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+    fn a_project(root: &Path) {
         crate::init::init(crate::init::InitOptions {
             root: root.to_path_buf(),
             name: Some("Now".into()),
@@ -894,17 +919,35 @@ mod tests {
             ask: None,
         })
         .unwrap();
-        let said = || {
-            let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
-            assert_eq!(text.matches("format:").count(), 1, "{text}");
-            format_of(&serde_yaml_ng::from_str(&text).unwrap())
-        };
-        let job = |id: &str, window: Option<JobWindow>| {
+    }
+
+    fn said_in(root: &Path) -> u32 {
+        let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
+        assert_eq!(text.matches("format:").count(), 1, "{text}");
+        format_of(&serde_yaml_ng::from_str(&text).unwrap())
+    }
+
+    /// The number a project says is what its data needs (JOY-02CA-EE,
+    /// JOY-02E9-C5). An item that says `from` or `until` is read wrong by
+    /// a joy before (the date is dropped at its next write), so writing
+    /// one lifts the number to 6 in the same write, whatever the item's
+    /// type. Nothing else does: an item without either leaves the project
+    /// where it was. And once lifted the number stays, also when the
+    /// project itself is saved.
+    #[test]
+    fn an_item_that_says_from_or_until_lifts_the_projects_format() {
+        use crate::model::item::{ItemType, JobSpec};
+        use crate::when::When;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        a_project(root);
+        assert_eq!(said_in(root), FORMAT_MEMBER_IDENTITY);
+        let job = |id: &str| {
             let mut job = crate::templates::render_item(&ItemType::Job, id, "A job").unwrap();
             job.job = Some(JobSpec {
                 scope: vec!["NW-0001-AA".into()],
                 budget: None,
-                window,
                 feedback: None,
                 activity: Vec::new(),
                 base_branch: None,
@@ -914,44 +957,74 @@ mod tests {
             });
             job
         };
-        // a project of joy 0.23: member files without a type, format 2
+
+        // a job and a task without either date: nothing new
+        crate::items::save_item(root, &job("NW-JOB-0001-AA")).unwrap();
+        let task = crate::templates::render_item(&ItemType::Task, "NW-0002-AA", "A task").unwrap();
+        crate::items::save_item(root, &task).unwrap();
+        assert_eq!(said_in(root), FORMAT_MEMBER_IDENTITY);
+
+        // the first item that says `from`, a task as well as a job
+        let mut starts = task.clone();
+        starts.id = "NW-0003-AA".into();
+        starts.from = Some(When::Date(
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        ));
+        crate::items::save_item(root, &starts).unwrap();
+        assert_eq!(said_in(root), FORMAT_ITEM_FROM_UNTIL);
+        let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
+        assert!(text.starts_with("format: 6\n"), "{text}");
+
+        // saving the project does not take the number back, and the
+        // project reads as before
+        let project = load_project(root).unwrap();
+        save_project(root, &project).unwrap();
+        assert_eq!(said_in(root), FORMAT_ITEM_FROM_UNTIL);
+        assert_eq!(load_project(root).unwrap().name, "Now");
+
+        // a job that says `until` is just as well written
+        let mut ends = job("NW-JOB-0004-AA");
+        ends.until = Some(When::DateTime(chrono::Utc::now()));
+        crate::items::save_item(root, &ends).unwrap();
+        assert_eq!(said_in(root), FORMAT_ITEM_FROM_UNTIL);
+    }
+
+    /// Member files without a type are read as such below format 4, so a
+    /// project of joy 0.23 cannot say 6 over them: the item is refused
+    /// with the update sentence and the project is left as it was.
+    #[test]
+    fn a_project_not_yet_updated_does_not_take_from_and_until() {
+        use crate::model::item::ItemType;
+        use crate::when::When;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        a_project(root);
         let mut project = load_project(root).unwrap();
         project.set_member_file_shape(crate::model::project::MemberFileShape::Flat);
         let path = joy_dir(root).join(PROJECT_FILE);
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("format: 4\n", "format: 2\n")).unwrap();
         save_project(root, &project).unwrap();
-        assert_eq!(said(), FORMAT_MEMBER_FILES);
+        assert_eq!(said_in(root), FORMAT_MEMBER_FILES);
 
-        // a job without an end, and one with a start only: nothing new
-        crate::items::save_item(root, &job("NW-JOB-0001-AA", None)).unwrap();
-        let start_only = JobWindow {
-            not_before: Some(chrono::Utc::now()),
-            until: None,
-        };
-        crate::items::save_item(root, &job("NW-JOB-0002-AA", Some(start_only))).unwrap();
-        assert_eq!(said(), FORMAT_MEMBER_FILES);
-
-        // the first job that says `until`
-        let ends = JobWindow {
-            not_before: None,
-            until: Some(chrono::Utc::now()),
-        };
-        crate::items::save_item(root, &job("NW-JOB-0003-AA", Some(ends))).unwrap();
-        assert_eq!(said(), FORMAT_JOB_UNTIL);
-        let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
-        assert!(text.starts_with("format: 3\n"), "{text}");
-
-        // saving the project does not take the number back, and the
-        // project reads as before
-        let project = load_project(root).unwrap();
-        save_project(root, &project).unwrap();
-        assert_eq!(said(), FORMAT_JOB_UNTIL);
-        assert_eq!(load_project(root).unwrap().name, "Now");
+        let mut task =
+            crate::templates::render_item(&ItemType::Task, "NW-0002-AA", "A task").unwrap();
+        crate::items::save_item(root, &task).unwrap();
+        task.until = Some(When::Date(
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        ));
+        let err = crate::items::save_item(root, &task)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("needs an update of this project"), "{err}");
+        assert!(err.contains("joy update"), "{err}");
+        assert_eq!(said_in(root), FORMAT_MEMBER_FILES);
+        assert!(load_project(root).is_ok());
     }
 
     /// A project still kept the old way (members inside project.yaml)
-    /// says the number too once a job says `until`, and keeps it when it
+    /// says the number too once an item says `from` or `until`, and keeps it when it
     /// is saved in that layout.
     #[test]
     fn a_project_kept_the_old_way_is_lifted_too() {
@@ -963,12 +1036,12 @@ mod tests {
             "name: Before\nacronym: BF\ncreated: 2026-10-10T00:00:00Z\n",
         )
         .unwrap();
-        raise_format(root, FORMAT_JOB_UNTIL).unwrap();
+        raise_format(root, FORMAT_ITEM_FROM_UNTIL).unwrap();
         let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
-        assert!(text.starts_with("format: 3\n"), "{text}");
+        assert!(text.starts_with("format: 6\n"), "{text}");
         assert!(text.contains("name: Before"), "{text}");
         // a second lift changes nothing
-        raise_format(root, FORMAT_JOB_UNTIL).unwrap();
+        raise_format(root, FORMAT_ITEM_FROM_UNTIL).unwrap();
         assert_eq!(
             std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap(),
             text
@@ -976,7 +1049,7 @@ mod tests {
         let project = load_project(root).unwrap();
         save_project(root, &project).unwrap();
         let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
-        assert!(text.starts_with("format: 3\n"), "{text}");
+        assert!(text.starts_with("format: 6\n"), "{text}");
     }
 
     use super::*;

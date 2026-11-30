@@ -49,6 +49,11 @@ pub enum Action {
     ManageProject,
     ManageMilestone,
     CreateRelease,
+    /// Write a saved board: its members decide who may (JOY-02E8-AC), the
+    /// guard only asks for proof of who acts.
+    ChangeBoard,
+    /// Set or clear `everyone` on a saved board.
+    OpenBoardToAll,
 }
 
 impl Action {
@@ -64,6 +69,8 @@ impl Action {
             Action::ManageProject => Capability::Manage,
             Action::ManageMilestone => Capability::Manage,
             Action::CreateRelease => Capability::Manage,
+            Action::ChangeBoard => Capability::Create,
+            Action::OpenBoardToAll => Capability::Manage,
             Action::ChangeStatus { to, .. } => match to {
                 Status::InProgress => Capability::Implement,
                 Status::Review => Capability::Review,

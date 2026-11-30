@@ -3,18 +3,19 @@
 
 load setup
 
-@test "joy board --json emits all status columns" {
+@test "joy board --json emits all status groups" {
     joy init --name "Test" --acronym TST
     joy add task "T1"
 
     run joy board --json
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.version == 1' >/dev/null
-    echo "$output" | jq -e '.data.columns | length == 6' >/dev/null
-    echo "$output" | jq -e '[.data.columns[].status] == ["NEW","OPEN","IN-PROGRESS","REVIEW","CLOSED","DEFERRED"]' >/dev/null
+    echo "$output" | jq -e '.data.board == "kanban" and .data.group == "status"' >/dev/null
+    echo "$output" | jq -e '.data.groups | length == 6' >/dev/null
+    echo "$output" | jq -e '[.data.groups[].value] == ["new","open","in-progress","review","closed","deferred"]' >/dev/null
 }
 
-@test "joy board --json puts items in their status column" {
+@test "joy board --json puts items in their status group" {
     joy init --name "Test" --acronym TST
     joy auth init --passphrase "$TEST_PASSPHRASE" >/dev/null 2>&1
     joy add task "Active"
@@ -24,9 +25,9 @@ load setup
 
     run joy board --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.columns[] | select(.status == "NEW") | .count == 1' >/dev/null
-    echo "$output" | jq -e '.data.columns[] | select(.status == "CLOSED") | .count == 1' >/dev/null
-    echo "$output" | jq -e '.data.columns[] | select(.status == "NEW") | .items[0].title == "Active"' >/dev/null
+    echo "$output" | jq -e '.data.groups[] | select(.value == "new") | .count == 1' >/dev/null
+    echo "$output" | jq -e '.data.groups[] | select(.value == "closed") | (.count == 1 and .closed == 1 and .open == 0)' >/dev/null
+    echo "$output" | jq -e '.data.groups[] | select(.value == "new") | .items[0].title == "Active"' >/dev/null
 }
 
 @test "joy board --json on empty project is a valid envelope" {
@@ -34,5 +35,5 @@ load setup
     run joy board --json
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.version == 1' >/dev/null
-    echo "$output" | jq -e '.data.columns == []' >/dev/null
+    echo "$output" | jq -e '[.data.groups[].count] == [0,0,0,0,0,0]' >/dev/null
 }

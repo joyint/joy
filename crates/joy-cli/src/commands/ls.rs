@@ -6,8 +6,7 @@ use clap::Args;
 
 use joy_core::filter::{self, FilterSpec};
 use joy_core::items;
-use joy_core::milestones;
-use joy_core::model::item::{Item, ItemType, Status, Validity};
+use joy_core::model::item::{Item, ItemType};
 use joy_core::store;
 
 use crate::color;
@@ -26,13 +25,9 @@ pub struct LsArgs {
     #[arg(long)]
     tree: bool,
 
-    /// Extra columns to show (comma-separated: milestone, assignee, parent, validity)
+    /// Extra columns to show (comma-separated: milestone, assignee, parent, validity, from, until)
     #[arg(short, long, value_delimiter = ',')]
     columns: Vec<String>,
-
-    /// Group tree view by: parent (default), milestone
-    #[arg(short, long, default_value = "parent")]
-    group: String,
 
     /// Reverse sort order (newest first instead of oldest first)
     #[arg(short, long)]
@@ -41,20 +36,14 @@ pub struct LsArgs {
     /// Compact output: emoji-only or abbreviations
     #[arg(short = 'S', long)]
     pub short: bool,
-}
 
-impl LsArgs {
-    pub fn roadmap(all: bool) -> Self {
-        Self {
-            filter: FilterArgs::default(),
-            all,
-            tree: true,
-            columns: Vec::new(),
-            group: "milestone".to_string(),
-            reverse: false,
-            short: false,
-        }
-    }
+    /// Filter to decisions and show the validity column (alias for --type decision)
+    #[arg(short = 'D', long)]
+    decisions: bool,
+
+    /// Show jobs (they never appear in the default views)
+    #[arg(short = 'J', long)]
+    jobs: bool,
 }
 
 pub use joy_core::filter::effective_milestone;
@@ -66,6 +55,8 @@ struct ExtraColumns {
     assignee: bool,
     parent: bool,
     validity: bool,
+    from: bool,
+    until: bool,
 }
 
 /// Valid column keys accepted by `-c, --columns`.
@@ -79,6 +70,8 @@ const VALID_COLUMN_KEYS: &[&str] = &[
     "parent",
     "validity",
     "val",
+    "from",
+    "until",
 ];
 
 impl ExtraColumns {
@@ -98,6 +91,8 @@ impl ExtraColumns {
             assignee: columns.iter().any(|s| s == "assignee" || s == "members"),
             parent: columns.iter().any(|s| s == "parent"),
             validity: decisions || columns.iter().any(|s| s == "validity" || s == "val"),
+            from: columns.iter().any(|s| s == "from"),
+            until: columns.iter().any(|s| s == "until"),
         })
     }
 }
@@ -111,7 +106,7 @@ pub fn run(args: LsArgs) -> Result<()> {
     crate::crypt_session::ensure_zone_keys()?;
 
     // -J / --jobs: list only jobs; they never appear in the default listing.
-    if args.filter.jobs {
+    if args.jobs {
         return run_jobs(args, &root);
     }
 
@@ -129,9 +124,13 @@ pub fn run(args: LsArgs) -> Result<()> {
         return Ok(());
     }
 
-    let spec: FilterSpec = args
+    let mut spec: FilterSpec = args
         .filter
         .to_spec(&root, args.all || !args.filter.status.is_empty())?;
+    // -D is shorthand for filtering to the decision type.
+    if args.decisions && !spec.item_type.contains(&ItemType::Decision) {
+        spec.item_type.push(ItemType::Decision);
+    }
     let mut filtered: Vec<&Item> = filter::apply(&all_items, &spec);
 
     if crate::output::is_json() {
@@ -161,18 +160,10 @@ pub fn run(args: LsArgs) -> Result<()> {
         filtered.reverse();
     }
 
-    let extras = ExtraColumns::from_args(&args.columns, args.filter.decisions)?;
+    let extras = ExtraColumns::from_args(&args.columns, args.decisions)?;
 
     if args.tree {
-        match args.group.as_str() {
-            "milestone" | "ms" => {
-                let ms_list = milestones::load_milestones(&root)?;
-                let project = store::load_project(&root)?;
-                print_tree_by_milestone(&filtered, &ms_list, &all_items, &project);
-            }
-            "parent" => print_tree_by_parent(&filtered, &all_items),
-            other => anyhow::bail!("unknown group: {other} (use: parent, milestone)"),
-        }
+        print_tree_by_parent(&filtered, &all_items);
     } else {
         print_table(&filtered, &all_items, &extras, &locked);
     }
@@ -418,13 +409,16 @@ pub(crate) fn truncate_title(s: &str, max_len: usize) -> String {
     format!("{}...", &s[..end])
 }
 
-/// The `val` column cell. A decision with no recorded validity reads as
-/// `proposed` (still being decided); a non-decision shows `-` unless one
-/// was explicitly set.
+/// The `from` and `until` cells: a day as the day, a moment in local
+/// time, `-` when it says none. Nothing is filled in (JOY-02E9-C5).
+fn when_cell(when: Option<joy_core::when::When>) -> String {
+    when.map(|w| w.label()).unwrap_or_else(|| "-".to_string())
+}
+
+/// The `val` column cell: the item's effective validity (a decision
+/// with none stored is proposed); `-` for an item with none.
 fn validity_cell(item: &Item) -> (String, String) {
-    if matches!(item.item_type, ItemType::Decision) {
-        color::validity_display(&item.validity.unwrap_or(Validity::Proposed))
-    } else if let Some(v) = item.validity {
+    if let Some(v) = item.effective_validity() {
         color::validity_display(&v)
     } else {
         ("-".to_string(), "-".to_string())
@@ -523,6 +517,17 @@ fn print_table(
         0
     };
 
+    let w_from = if extras.from {
+        col_raw("FROM", &|i| when_cell(i.from))
+    } else {
+        0
+    };
+    let w_until = if extras.until {
+        col_raw("UNTIL", &|i| when_cell(i.until))
+    } else {
+        0
+    };
+
     // Total fixed width (2 spaces between every column).
     let fixed_width = w_id
         + 2
@@ -538,6 +543,8 @@ fn print_table(
         + if extras.parent { w_parent + 2 } else { 0 }
         + if extras.milestone { w_ms + 2 } else { 0 }
         + if extras.assignee { w_assignee + 2 } else { 0 }
+        + if extras.from { w_from + 2 } else { 0 }
+        + if extras.until { w_until + 2 } else { 0 }
         + if any_encrypted { w_enc + 2 } else { 0 };
 
     let min_title_width = 20;
@@ -581,6 +588,18 @@ fn print_table(
         header.push_str(&format!(
             "  {}",
             pad_colored(&color::label("ASSIGNEE"), "ASSIGNEE", w_assignee)
+        ));
+    }
+    if extras.from {
+        header.push_str(&format!(
+            "  {}",
+            pad_colored(&color::label("FROM"), "FROM", w_from)
+        ));
+    }
+    if extras.until {
+        header.push_str(&format!(
+            "  {}",
+            pad_colored(&color::label("UNTIL"), "UNTIL", w_until)
         ));
     }
     if any_encrypted {
@@ -675,6 +694,14 @@ fn print_table(
                 pad_colored(assignee_val, assignee_val, w_assignee)
             ));
         }
+        if extras.from {
+            let cell = when_cell(item.from);
+            line.push_str(&format!("  {}", pad_colored(&cell, &cell, w_from)));
+        }
+        if extras.until {
+            let cell = when_cell(item.until);
+            line.push_str(&format!("  {}", pad_colored(&cell, &cell, w_until)));
+        }
         if any_encrypted {
             let zone_val = item.crypt_zone.as_deref().unwrap_or("-");
             line.push_str(&format!(
@@ -722,6 +749,18 @@ fn print_table(
             line.push_str(&format!(
                 "  {}",
                 pad_colored(&color::inactive(stars), stars, w_assignee)
+            ));
+        }
+        if extras.from {
+            line.push_str(&format!(
+                "  {}",
+                pad_colored(&color::inactive(stars), stars, w_from)
+            ));
+        }
+        if extras.until {
+            line.push_str(&format!(
+                "  {}",
+                pad_colored(&color::inactive(stars), stars, w_until)
             ));
         }
         // ENC column always present here (locked items imply
@@ -914,27 +953,6 @@ fn print_tree_by_parent(items: &[&Item], all_items: &[Item]) {
     println!("{}", color::label(&color::plural(primary_count, "item")));
 }
 
-/// Compute the available title width for a milestone-grouped tree row.
-fn tree_title_width(prefix: &str, connector: &str, item: &Item) -> usize {
-    let term_width = terminal_width();
-    let (type_raw, _) = color::item_type_display(&item.item_type);
-    let (status_raw, _) = color::status_display(&item.status);
-    let (prio_raw, _) = color::priority_display(&item.priority);
-
-    let chrome_width = display_width(prefix)
-        + display_width(connector)
-        + display_width(&item.id)
-        + 1
-        + 3
-        + display_width(&type_raw)
-        + 3
-        + display_width(&status_raw)
-        + 3
-        + display_width(&prio_raw);
-
-    term_width.saturating_sub(chrome_width)
-}
-
 fn collect_tree_rows<'a>(
     item: &'a Item,
     all_items: &[&'a Item],
@@ -977,274 +995,6 @@ fn collect_tree_rows<'a>(
             child_is_last,
             rows,
         );
-    }
-}
-
-// -- Tree by milestone (with parent sub-grouping) --
-
-/// Count all items (including closed) belonging to a milestone via effective_milestone.
-fn milestone_counts(ms_id: &str, all_items: &[Item]) -> (usize, usize) {
-    let linked: Vec<_> = all_items
-        .iter()
-        .filter(|i| effective_milestone(i, all_items) == Some(ms_id))
-        .collect();
-    let closed = linked.iter().filter(|i| !i.is_active()).count();
-    (closed, linked.len())
-}
-
-fn print_tree_by_milestone(
-    items: &[&Item],
-    ms_list: &[joy_core::model::Milestone],
-    all_items: &[Item],
-    project: &joy_core::model::Project,
-) {
-    use std::collections::{BTreeMap, HashSet};
-
-    // Header (matches board style)
-    let total = all_items.len();
-    let closed = all_items.iter().filter(|i| !i.is_active()).count();
-    let ms_count = ms_list.len();
-    let header_info = format!(
-        "{} · {} milestones · {}/{} items closed",
-        project.name, ms_count, closed, total
-    );
-    let w = terminal_width();
-    let sep = color::label(&"-".repeat(w));
-    println!("{}", sep);
-    println!("{}", color::label(&header_info));
-    println!("{}", sep);
-
-    // Collect all milestone IDs using effective milestone (own or inherited from parent)
-    let mut groups: BTreeMap<String, Vec<&&Item>> = BTreeMap::new();
-    let mut no_milestone: Vec<&&Item> = Vec::new();
-
-    for item in items {
-        match effective_milestone(item, all_items) {
-            Some(ms_id) => groups.entry(ms_id.to_string()).or_default().push(item),
-            None => no_milestone.push(item),
-        }
-    }
-
-    let known_ids: HashSet<&str> = ms_list.iter().map(|ms| ms.id.as_str()).collect();
-    let mut first = true;
-
-    // Print known milestones first (in their defined order)
-    for ms in ms_list {
-        let children = groups.remove(&ms.id);
-        let (closed, total) = milestone_counts(&ms.id, all_items);
-        if !first {
-            println!();
-        }
-        first = false;
-        let empty = vec![];
-        print_milestone_group(
-            &ms.id,
-            Some(&ms.title),
-            ms.date.as_ref(),
-            closed,
-            total,
-            children.as_deref().unwrap_or(&empty),
-            all_items,
-        );
-    }
-
-    // Print unknown milestone IDs (referenced but no .yaml file)
-    for (ms_id, children) in &groups {
-        if !known_ids.contains(ms_id.as_str()) {
-            if !first {
-                println!();
-            }
-            first = false;
-            let (closed, total) = milestone_counts(ms_id, all_items);
-            print_milestone_group(ms_id, None, None, closed, total, children, all_items);
-        }
-    }
-
-    // Items without milestone
-    if !no_milestone.is_empty() {
-        if !first {
-            println!();
-        }
-        let no_ms_total: Vec<_> = all_items
-            .iter()
-            .filter(|i| effective_milestone(i, all_items).is_none())
-            .collect();
-        let no_ms_closed = no_ms_total.iter().filter(|i| !i.is_active()).count();
-        println!(
-            "{} [{}/{}]",
-            color::label("(no milestone)"),
-            no_ms_closed,
-            no_ms_total.len()
-        );
-        print_parent_grouped_children(&no_milestone, all_items);
-    }
-
-    // Footer with statistics (matches board style)
-    let new = all_items.iter().filter(|i| i.status == Status::New).count();
-    let open = all_items
-        .iter()
-        .filter(|i| i.status == Status::Open)
-        .count();
-    let wip = all_items
-        .iter()
-        .filter(|i| i.status == Status::InProgress)
-        .count();
-    let review = all_items
-        .iter()
-        .filter(|i| i.status == Status::Review)
-        .count();
-    let deferred = all_items
-        .iter()
-        .filter(|i| i.status == Status::Deferred)
-        .count();
-    let blocked_count = all_items
-        .iter()
-        .filter(|i| i.is_blocked_by(all_items))
-        .count();
-
-    let mut stats = Vec::new();
-    if new > 0 {
-        stats.push(format!("{new} new"));
-    }
-    if open > 0 {
-        stats.push(format!("{open} open"));
-    }
-    if wip > 0 {
-        stats.push(format!("{wip} in-progress"));
-    }
-    if review > 0 {
-        stats.push(format!("{review} review"));
-    }
-    if closed > 0 {
-        stats.push(format!("{closed} closed"));
-    }
-    if deferred > 0 {
-        stats.push(format!("{deferred} deferred"));
-    }
-    if blocked_count > 0 {
-        stats.push(format!("{blocked_count} blocked"));
-    }
-
-    println!("{}", sep);
-    println!("{}", color::label(&stats.join(" · ")));
-}
-
-fn print_milestone_group(
-    id: &str,
-    title: Option<&str>,
-    date: Option<&chrono::NaiveDate>,
-    closed: usize,
-    total: usize,
-    children: &[&&Item],
-    all_items: &[Item],
-) {
-    let date_str = date.map(|d| format!(" ({})", d)).unwrap_or_default();
-    let title_str = title.unwrap_or("(undefined)");
-
-    println!(
-        "{} {}{} [{}/{}]",
-        color::id(id),
-        color::label(title_str),
-        color::label(&date_str),
-        closed,
-        total
-    );
-    print_parent_grouped_children(children, all_items);
-}
-
-/// Print children grouped by parent hierarchy within a milestone group.
-/// Ancestors of primary items that live outside this bucket are pulled
-/// in as context (rendered greyed-out) so the hierarchy stays visible.
-fn print_parent_grouped_children(items: &[&&Item], all_items: &[Item]) {
-    let primary_refs: Vec<&Item> = items.iter().map(|r| **r).collect();
-    let (expanded, context_ids) = expand_with_ancestors(&primary_refs, all_items);
-
-    let item_ids: std::collections::HashSet<&str> =
-        expanded.iter().map(|i| i.id.as_str()).collect();
-
-    let roots: Vec<&&Item> = expanded
-        .iter()
-        .filter(|i| match i.parent.as_deref() {
-            None => true,
-            Some(pid) => !item_ids.contains(pid),
-        })
-        .collect();
-
-    for (i, root) in roots.iter().enumerate() {
-        let is_last = i == roots.len() - 1;
-        print_ms_tree_node(root, &expanded, &context_ids, "  ", is_last);
-    }
-}
-
-fn print_ms_tree_node(
-    item: &Item,
-    group: &[&Item],
-    context_ids: &std::collections::HashSet<String>,
-    prefix: &str,
-    is_last: bool,
-) {
-    let connector = if is_last { "└── " } else { "├── " };
-    let child_prefix = if is_last {
-        format!("{prefix}    ")
-    } else {
-        format!("{prefix}│   ")
-    };
-
-    let tree_chrome = color::label(&format!("{prefix}{connector}"));
-
-    let children: Vec<&&Item> = group
-        .iter()
-        .filter(|i| i.parent.as_deref() == Some(&item.id))
-        .collect();
-
-    let title_width = tree_title_width(prefix, connector, item);
-    let title = truncate_title(&item.title, title_width);
-
-    let (type_raw, type_colored) = color::item_type_display(&item.item_type);
-    let (prio_raw, prio_colored) = color::priority_display(&item.priority);
-
-    // Right-align attributes
-    let left_raw = format!("{}{}{} {}", prefix, connector, item.id, title);
-    let left_width = display_width(&left_raw);
-    let attr_raw = format!(
-        " [{}] [{}] [{}]",
-        type_raw,
-        color::status_display(&item.status).0,
-        prio_raw
-    );
-    let attr_width = display_width(&attr_raw);
-    let term_width = terminal_width();
-    let padding = term_width.saturating_sub(left_width + attr_width);
-    let spacer = " ".repeat(padding);
-
-    let dim = !item.is_active() || context_ids.contains(&item.id);
-    if dim {
-        let (status_raw, _) = color::status_display(&item.status);
-        println!(
-            "{}{}",
-            tree_chrome,
-            color::inactive(&format!(
-                "{} {}{} [{}] [{}] [{}]",
-                item.id, title, spacer, type_raw, status_raw, prio_raw
-            ))
-        );
-    } else {
-        let (_, status_colored) = color::status_display(&item.status);
-        println!(
-            "{}{} {}{} [{}] [{}] [{}]",
-            tree_chrome,
-            color::id(&item.id),
-            title,
-            spacer,
-            type_colored,
-            status_colored,
-            prio_colored
-        );
-    }
-
-    for (ci, child) in children.iter().enumerate() {
-        let child_is_last = ci == children.len() - 1;
-        print_ms_tree_node(child, group, context_ids, &child_prefix, child_is_last);
     }
 }
 

@@ -1,0 +1,32 @@
+id: JOY-02E7-1A
+title: The base board in joy-core, the fixed boards on it, joy kanban and joy roadmap
+type: story
+status: review
+priority: high
+assignees:
+- member: claude
+capabilities:
+- plan
+- implement
+- review
+effort: 5
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-11-29T16:07:18.046623176Z
+updated: 2026-11-29T16:19:39.946910469Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  Step 1 of the boards epic (ADR and epic in the umbrella project; their IDs are in this item's dependencies and comment).
+
+  Build in joy-core:
+  - A board definition: name, the attribute its groups are formed by (status, type, priority, assignee, milestone, tag, validity), the values shown as groups and their order, a pinned filter (FilterSpec), the layout (side by side or below each other; flat or nested by parent).
+  - The grouping: items in, groups out. Items with no shown value form one group that comes first. Every group carries its open and closed count. A child without a milestone of its own stands with its parent's milestone. An item with several tags stands in every matching group.
+  - The fixed boards as definitions in code: kanban (status), roadmap (milestone, below each other, nested), jobs (pinned: jobs; status), decisions (pinned: type decision; validity; a decision without validity stands in the first group). Their names are reserved.
+
+  Build in joy-cli:
+  - board.rs draws any board from the grouping instead of three hand-built ones. `joy board` shows the kanban, `joy board show <name>` a fixed board, `joy kanban` and `joy roadmap` are shortcuts. `-D`/`--decisions` and `-J`/`--jobs` are removed from `joy` and `joy board`. `--group` is removed from `joy ls`; `joy roadmap` no longer goes through ls. The roadmap keeps its nesting. `--json` gives the groups.
+  - Existing options of the board (filters, --all, --short, --reverse) keep working on every board.
+  - joy ai tutorial and the user docs name the new forms.
+
+  Accept: unit tests for the grouping per attribute, for the first group, the counts, inherited milestones and several tags; the CLI tests of board and roadmap adapted; `just fmt` and `just lint` clean.
+
+  ADR: JI-01AA-CE (umbrella project).

@@ -82,11 +82,11 @@ make_job() {
     [[ "$output" != *"received"* ]]
 }
 
-@test "board -J marks a job with an open dialog" {
+@test "board show jobs marks a job with an open dialog" {
     setup_human_auth
     make_job
     joy edit "$JOB_ID" --feedback awaited
-    run joy board -J
+    run joy board show jobs
     [ "$status" -eq 0 ]
     [[ "$output" == *"[awaited]"* ]]
 }

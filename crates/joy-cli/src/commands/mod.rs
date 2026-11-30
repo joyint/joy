@@ -27,6 +27,7 @@ pub mod prepare_commit_msg;
 pub mod project;
 pub mod release;
 pub mod rm;
+pub mod saved_board;
 pub mod show;
 pub mod status;
 pub mod tutorial;

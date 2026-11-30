@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
 use clap::Args;
 
 use joy_core::guard::Action;
 use joy_core::items;
 use joy_core::model::item::{
-    Capability, Item, ItemType, JobBudget, JobFeedback, JobSpec, JobWindow, Priority, Validity,
+    Capability, Item, ItemType, JobBudget, JobFeedback, JobSpec, Priority, Validity,
 };
 
 #[derive(Args)]
@@ -44,6 +43,14 @@ pub struct EditArgs {
     /// Set milestone (use "none" to remove)
     #[arg(short = 'm', long)]
     milestone: Option<String>,
+
+    /// Earliest start: a date, an instant, or a word like tomorrow, fri, +3d ("none" removes)
+    #[arg(long)]
+    from: Option<String>,
+
+    /// End: a date, an instant, or a word like tomorrow, fri, +3d ("none" removes)
+    #[arg(long)]
+    until: Option<String>,
 
     /// Tags (comma-separated, replaces existing)
     #[arg(long)]
@@ -84,14 +91,6 @@ pub struct EditArgs {
     /// Job budget: maximum model tokens
     #[arg(long = "max-tokens")]
     max_tokens: Option<u64>,
-
-    /// Job window: earliest start (YYYY-MM-DD or RFC3339)
-    #[arg(long = "not-before")]
-    not_before: Option<String>,
-
-    /// Job window: latest acceptable end (YYYY-MM-DD or RFC3339)
-    #[arg(long)]
-    until: Option<String>,
 
     /// Job dialog state: awaited|received (use "none" to remove)
     #[arg(long)]
@@ -165,6 +164,20 @@ pub fn run(args: EditArgs) -> Result<()> {
         changed = true;
     }
 
+    if args.from.is_some() || args.until.is_some() {
+        // Saying a date lifts the project's format: a project of an older
+        // joy is offered its update first.
+        crate::migrations::needed_for(&ctx.root, "A start or an end on an item")?;
+    }
+    if let Some(ref when) = args.from {
+        item.from = parse_when(when, "--from")?;
+        changed = true;
+    }
+    if let Some(ref when) = args.until {
+        item.until = parse_when(when, "--until")?;
+        changed = true;
+    }
+
     if let Some(ref tags) = args.tags {
         item.tags = if tags.is_empty() {
             Vec::new()
@@ -201,8 +214,13 @@ pub fn run(args: EditArgs) -> Result<()> {
         changed = true;
     }
 
+    // A decision's status follows its validity (the workflow in joy-core).
+    let mut status_followed: Option<(
+        joy_core::model::item::Status,
+        joy_core::model::item::Status,
+    )> = None;
     if let Some(ref validity) = args.validity {
-        item.validity = if validity == "none" {
+        let to = if validity == "none" {
             None
         } else {
             Some(
@@ -211,6 +229,7 @@ pub fn run(args: EditArgs) -> Result<()> {
                     .map_err(|e: String| anyhow::anyhow!("{}", e))?,
             )
         };
+        status_followed = item.set_validity(to);
         changed = true;
     }
 
@@ -226,7 +245,9 @@ pub fn run(args: EditArgs) -> Result<()> {
             }
             item.replaced_by = Some(replaced.clone());
             // A successor implies this item is no longer the current one.
-            item.validity = Some(Validity::Replaced);
+            status_followed = item
+                .set_validity(Some(Validity::Replaced))
+                .or(status_followed);
         }
         changed = true;
     }
@@ -250,13 +271,11 @@ pub fn run(args: EditArgs) -> Result<()> {
     let job_flags = args.scope.is_some()
         || args.max_cost.is_some()
         || args.max_tokens.is_some()
-        || args.not_before.is_some()
-        || args.until.is_some()
         || args.feedback.is_some()
         || args.level.is_some();
     if job_flags && !matches!(item.item_type, ItemType::Job) {
         anyhow::bail!(
-            "--scope, --max-cost, --max-tokens, --not-before, --until, --feedback and --level are only valid for job items"
+            "--scope, --max-cost, --max-tokens, --feedback and --level are only valid for job items"
         );
     }
 
@@ -301,16 +320,6 @@ pub fn run(args: EditArgs) -> Result<()> {
 
     if let Some(tokens) = args.max_tokens {
         job_budget(&mut item).max_tokens = Some(tokens);
-        changed = true;
-    }
-
-    if let Some(ref when) = args.not_before {
-        job_window(&mut item).not_before = Some(parse_when(when, "--not-before")?);
-        changed = true;
-    }
-
-    if let Some(ref when) = args.until {
-        job_window(&mut item).until = Some(parse_when(when, "--until")?);
         changed = true;
     }
 
@@ -381,11 +390,28 @@ pub fn run(args: EditArgs) -> Result<()> {
         None,
         &log_user,
     );
+    // Both changed values are said: the status the validity brought with it
+    // reads like a status change.
+    joy_core::board_ops::log_followed(
+        &ctx.root,
+        joy_core::event_log::EventType::ItemStatusChanged,
+        &item.id,
+        status_followed.clone(),
+        &log_user,
+    );
 
     if crate::output::is_json() {
         crate::output::emit(&item)?;
     } else {
         println!("Updated {} {}", item.id, item.title);
+        if let Some((was, now)) = &status_followed {
+            println!(
+                "{} {} -> {}",
+                crate::color::id(&item.id),
+                crate::color::status(was),
+                crate::color::status(now)
+            );
+        }
     }
 
     joy_core::git_ops::auto_git_post_command(
@@ -401,7 +427,6 @@ fn empty_job_spec() -> JobSpec {
     JobSpec {
         scope: Vec::new(),
         budget: None,
-        window: None,
         feedback: None,
         activity: Vec::new(),
         base_branch: None,
@@ -419,16 +444,6 @@ fn job_budget(item: &mut Item) -> &mut JobBudget {
             max_cents: None,
             currency: "EUR".to_string(),
             max_tokens: None,
-        })
-}
-
-fn job_window(item: &mut Item) -> &mut JobWindow {
-    item.job
-        .get_or_insert_with(empty_job_spec)
-        .window
-        .get_or_insert(JobWindow {
-            not_before: None,
-            until: None,
         })
 }
 
@@ -452,17 +467,16 @@ fn parse_decimal_cents(s: &str) -> Result<u64> {
     Ok(whole * 100 + frac_cents)
 }
 
-/// Parse `YYYY-MM-DD` (midnight UTC) or a full RFC3339 timestamp.
-fn parse_when(s: &str, flag: &str) -> Result<DateTime<Utc>> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-        return Ok(dt.with_timezone(&Utc));
+/// A day or a moment, in the words the reader knows, or `none` to take
+/// it away. A day stays a day; only a given time makes a moment
+/// (JOY-02E9-C5).
+fn parse_when(s: &str, flag: &str) -> Result<Option<joy_core::when::When>> {
+    if s == "none" {
+        return Ok(None);
     }
-    if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        if let Some(dt) = date.and_hms_opt(0, 0, 0) {
-            return Ok(DateTime::from_naive_utc_and_offset(dt, Utc));
-        }
-    }
-    anyhow::bail!("invalid {} '{}': expected YYYY-MM-DD or RFC3339", flag, s)
+    joy_core::when::read(s)
+        .map(Some)
+        .map_err(|e| anyhow::anyhow!("invalid {flag}: {e}"))
 }
 
 #[cfg(test)]

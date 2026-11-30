@@ -22,6 +22,17 @@ pub struct Item {
     pub deps: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milestone: Option<String>,
+    /// The earliest start (JOY-02E9-C5): a calendar date or an instant.
+    /// Only a job acts on it (it is not taken before); on any other item
+    /// it is a plain date with no effect of its own, and nothing sets or
+    /// derives it that the person did not give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<crate::when::When>,
+    /// The end: a calendar date or an instant. For a job the hard limit
+    /// (a job past it is not taken); for any other item a plain date. An
+    /// item without one takes nothing from its milestone or its parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<crate::when::When>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -207,7 +218,7 @@ pub struct Assignee {
 }
 
 /// Type-specific payload of a `job` item: what to work on (scope), the
-/// limits (budget, window), and the condensed record of execution
+/// limits (budget; the times are the item's `from` and `until`), and the condensed record of execution
 /// activity. Plan data and terminal activity results are git-native
 /// here; live telemetry (progress, running counters) stays with the
 /// executor (platform or local runner). See JOY-01FE-37.
@@ -220,8 +231,6 @@ pub struct JobSpec {
     pub scope: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<JobBudget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window: Option<JobWindow>,
     /// The dialog axis; see [`JobFeedback`]. Absent = no dialog open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<JobFeedback>,
@@ -279,19 +288,6 @@ pub struct JobBudget {
 
 fn default_currency() -> String {
     "EUR".to_string()
-}
-
-/// Execution window for a job: earliest start and latest acceptable end.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JobWindow {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub not_before: Option<DateTime<Utc>>,
-    /// The latest acceptable end (operator 2026-10-10: `until`, one word
-    /// on every surface). A job file from before says `deadline`; that is
-    /// the item migrations' to read (`m_2026_10_job_until`), not this
-    /// model's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<DateTime<Utc>>,
 }
 
 /// One terminal execution loop of a job. Written once, at the loop's
@@ -417,6 +413,8 @@ impl Item {
             assignees: Vec::new(),
             deps: Vec::new(),
             milestone: None,
+            from: None,
+            until: None,
             tags: Vec::new(),
             capabilities,
             interaction_level: None,
@@ -433,6 +431,71 @@ impl Item {
             job: None,
             comments: Vec::new(),
         }
+    }
+
+    /// The validity this item stands for. Validity is the sub-state of
+    /// closed: a decision that is not closed has no decided validity and
+    /// reads as proposed, whatever is stored. A closed decision with no
+    /// stored validity is proposed too, the way `medium` is for priority.
+    /// An item that is not a decision has the validity it was given, if
+    /// any, and none otherwise. Every reader (boards, lists) asks here.
+    pub fn effective_validity(&self) -> Option<Validity> {
+        match (self.item_type == ItemType::Decision, self.validity) {
+            (true, _) if self.status != Status::Closed => Some(Validity::Proposed),
+            (true, None) => Some(Validity::Proposed),
+            (_, validity) => validity,
+        }
+    }
+
+    /// Set the status. Validity is the sub-state of closed, so a decision's
+    /// validity follows by the one rule of the workflow (it lives here, so
+    /// the CLI, the platform and the apps behave alike):
+    ///
+    /// - closing without a decided validity: accepted;
+    /// - setting a closed decision to anything not closed reopens it: the
+    ///   decided validity goes, it is proposed again;
+    /// - every other change of status leaves the validity alone.
+    ///
+    /// Returns the validity change, as (before, after), when there was one.
+    /// Only an item of type decision is concerned.
+    pub fn set_status(&mut self, to: Status) -> Option<(Validity, Validity)> {
+        if self.item_type != ItemType::Decision {
+            self.status = to;
+            return None;
+        }
+        let before = self.effective_validity()?;
+        let from = std::mem::replace(&mut self.status, to.clone());
+        let after = match (&from, &to) {
+            (Status::Closed, Status::Closed) => return None,
+            (_, Status::Closed) => Validity::Accepted,
+            (Status::Closed, _) => Validity::Proposed,
+            _ => return None,
+        };
+        self.validity = Some(after);
+        (after != before).then_some((before, after))
+    }
+
+    /// Set the validity (`None` clears it, and an unset validity reads as
+    /// proposed). Accepted, rejected, replaced and retired close a decision;
+    /// proposed reopens a closed one, as status new (see
+    /// [`Item::set_status`]).
+    ///
+    /// Returns the status change, as (before, after), when there was one.
+    pub fn set_validity(&mut self, to: Option<Validity>) -> Option<(Status, Status)> {
+        self.validity = to;
+        if self.item_type != ItemType::Decision {
+            return None;
+        }
+        let follows = match to.unwrap_or(Validity::Proposed) {
+            Validity::Proposed if self.status == Status::Closed => Status::New,
+            Validity::Proposed => return None,
+            _ => Status::Closed,
+        };
+        if self.status == follows {
+            return None;
+        }
+        let before = std::mem::replace(&mut self.status, follows.clone());
+        Some((before, follows))
     }
 
     /// Whether this item is active (not closed or deferred).
@@ -718,6 +781,154 @@ mod tests {
         );
     }
 
+    fn decision() -> Item {
+        Item::new(
+            "IT-0001".into(),
+            "A rule".into(),
+            ItemType::Decision,
+            Priority::Medium,
+            vec![],
+        )
+    }
+
+    #[test]
+    fn a_validity_that_decides_closes_the_decision() {
+        for v in [
+            Validity::Accepted,
+            Validity::Rejected,
+            Validity::Replaced,
+            Validity::Retired,
+        ] {
+            let mut d = decision();
+            d.status = Status::InProgress;
+            assert_eq!(
+                d.set_validity(Some(v)),
+                Some((Status::InProgress, Status::Closed))
+            );
+            assert_eq!((d.status.clone(), d.validity), (Status::Closed, Some(v)));
+        }
+    }
+
+    #[test]
+    fn proposed_validity_makes_the_decision_new() {
+        let mut d = decision();
+        d.status = Status::Closed;
+        d.validity = Some(Validity::Accepted);
+        assert_eq!(
+            d.set_validity(Some(Validity::Proposed)),
+            Some((Status::Closed, Status::New))
+        );
+        assert_eq!(d.validity, Some(Validity::Proposed));
+        // an unset validity reads as proposed
+        let mut d = decision();
+        d.status = Status::Closed;
+        assert_eq!(d.set_validity(None), Some((Status::Closed, Status::New)));
+    }
+
+    #[test]
+    fn a_validity_that_changes_nothing_in_the_status_reports_none() {
+        let mut d = decision();
+        d.status = Status::Closed;
+        assert_eq!(d.set_validity(Some(Validity::Rejected)), None);
+        let mut d = decision();
+        assert_eq!(d.set_validity(Some(Validity::Proposed)), None);
+    }
+
+    #[test]
+    fn closing_a_proposed_decision_accepts_it() {
+        let mut d = decision();
+        assert_eq!(
+            d.set_status(Status::Closed),
+            Some((Validity::Proposed, Validity::Accepted))
+        );
+        assert_eq!(d.validity, Some(Validity::Accepted));
+        // an explicit proposed counts like an unset one
+        let mut d = decision();
+        d.validity = Some(Validity::Proposed);
+        assert!(d.set_status(Status::Closed).is_some());
+        assert_eq!(d.validity, Some(Validity::Accepted));
+    }
+
+    #[test]
+    fn a_decision_that_is_not_closed_reads_as_proposed() {
+        let mut d = decision();
+        d.validity = Some(Validity::Rejected);
+        assert_eq!(d.effective_validity(), Some(Validity::Proposed));
+        // closing it without naming a validity accepts it
+        assert_eq!(
+            d.set_status(Status::Closed),
+            Some((Validity::Proposed, Validity::Accepted))
+        );
+        d.status = Status::Closed;
+        d.validity = Some(Validity::Rejected);
+        assert_eq!(d.effective_validity(), Some(Validity::Rejected));
+        assert_eq!(d.set_status(Status::Closed), None);
+    }
+
+    #[test]
+    fn proposed_validity_leaves_a_decision_that_is_not_closed_where_it_is() {
+        let mut d = decision();
+        d.status = Status::InProgress;
+        assert_eq!(d.set_validity(Some(Validity::Proposed)), None);
+        assert_eq!(d.status, Status::InProgress);
+    }
+
+    #[test]
+    fn leaving_closed_makes_the_decision_proposed() {
+        for to in [
+            Status::New,
+            Status::Open,
+            Status::InProgress,
+            Status::Review,
+            Status::Deferred,
+        ] {
+            let mut d = decision();
+            d.status = Status::Closed;
+            d.validity = Some(Validity::Accepted);
+            assert_eq!(
+                d.set_status(to.clone()),
+                Some((Validity::Accepted, Validity::Proposed)),
+                "{to:?}"
+            );
+            assert_eq!(d.validity, Some(Validity::Proposed));
+        }
+    }
+
+    #[test]
+    fn the_other_status_changes_leave_the_validity_alone() {
+        let mut d = decision();
+        d.validity = Some(Validity::Accepted);
+        d.status = Status::Open;
+        for to in [
+            Status::New,
+            Status::InProgress,
+            Status::Review,
+            Status::Deferred,
+            Status::Open,
+        ] {
+            assert_eq!(d.set_status(to), None);
+            assert_eq!(d.validity, Some(Validity::Accepted));
+        }
+    }
+
+    #[test]
+    fn only_a_decision_is_concerned() {
+        let mut t = Item::new(
+            "IT-0002".into(),
+            "T".into(),
+            ItemType::Task,
+            Priority::Low,
+            vec![],
+        );
+        assert_eq!(t.set_status(Status::Closed), None);
+        assert_eq!(t.validity, None);
+        assert_eq!(t.set_validity(Some(Validity::Accepted)), None);
+        assert_eq!(
+            (t.status, t.validity),
+            (Status::Closed, Some(Validity::Accepted))
+        );
+    }
+
     #[test]
     fn is_active_checks() {
         let mut item = Item::new(
@@ -811,7 +1022,6 @@ mod tests {
         item.job = Some(JobSpec {
             scope: vec!["IT-0001".into()],
             budget: None,
-            window: None,
             feedback: Some(JobFeedback::Awaited),
             activity: Vec::new(),
             base_branch: None,

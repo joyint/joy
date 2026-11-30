@@ -312,7 +312,6 @@ mod tests {
         item.job = Some(JobSpec {
             scope: vec!["J-0001".into()],
             budget: None,
-            window: None,
             feedback,
             activity: last.map(|o| vec![activity(o, 0)]).unwrap_or_default(),
             base_branch: None,
