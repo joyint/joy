@@ -38,6 +38,9 @@ pub enum OpKind {
     NotFound,
     /// The store could not be read or written.
     Store,
+    /// An edit that asks for nothing to be changed: not a fault, a host
+    /// says so in its own way (the CLI prints a line and exits well).
+    Unchanged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +153,13 @@ pub struct FilterWords {
 }
 
 impl FilterWords {
+    /// Whether the members say `me`: the caller must be named for it.
+    pub fn wants_me(&self) -> bool {
+        self.members
+            .iter()
+            .any(|t| t.trim().eq_ignore_ascii_case("me"))
+    }
+
     /// What a stored filter says, in words.
     pub fn of_stored(filter: &StoredFilter) -> FilterWords {
         use crate::saved_board::{MembersKeyword, StoredMembers};
@@ -185,6 +195,29 @@ fn member_key_for(project: &Project, given: &str) -> Option<String> {
         .or_else(|| boards::member_key_of(project, given))
 }
 
+/// What `me` stands for, symmetrically across the (human, AI) delegation
+/// pair: the caller, the human who delegated to the caller where the
+/// caller is an AI member, and every AI member that human delegated to.
+fn me_and_delegated(project: &Project, me: &str) -> Vec<String> {
+    let mut keys = vec![me.to_string()];
+    let human = project
+        .members()
+        .find(|(_, m)| m.delegation_to(me).is_some())
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| me.to_string());
+    if !keys.contains(&human) {
+        keys.push(human.clone());
+    }
+    if let Some(member) = project.member_by_key(&human) {
+        for ai in member.ai_delegations.keys() {
+            if !keys.contains(ai) {
+                keys.push(ai.clone());
+            }
+        }
+    }
+    keys
+}
+
 /// The member part of a filter, as `--members` reads its tokens.
 pub fn members_filter(
     tokens: &[String],
@@ -208,11 +241,11 @@ pub fn members_filter(
         }
     }
     if unassigned && any_assigned {
-        return Err(invalid("members 'none' and '*' are mutually exclusive"));
+        return Err(invalid("--members 'none' and '*' are mutually exclusive"));
     }
     if (unassigned || any_assigned) && (wants_self || !explicit.is_empty()) {
         return Err(invalid(
-            "members 'none'/'unassigned' and '*' cannot be combined with member IDs or 'me'",
+            "--members 'none'/'unassigned' and '*' cannot be combined with member IDs or 'me'",
         ));
     }
     if unassigned {
@@ -231,11 +264,7 @@ pub fn members_filter(
     }
     if wants_self {
         let me = caller_key.ok_or_else(|| invalid("'me' needs a member of this project"))?;
-        let mut mine = vec![me.to_string()];
-        if let Some(member) = project.member_by_key(me) {
-            mine.extend(member.ai_delegations.keys().cloned());
-        }
-        for key in mine {
+        for key in me_and_delegated(project, me) {
             if !keys.contains(&key) {
                 keys.push(key);
             }
@@ -349,7 +378,7 @@ fn free_all() -> FilterSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub entry: Entry,
-    /// How many people see it: the project's members for a board shown to
+    /// How many people see it: the project's people for a board shown to
     /// everyone, the listed ones otherwise, 0 for a fixed board.
     pub members: u32,
     /// The caller may change the board.
@@ -416,7 +445,20 @@ fn what_you_see(all: &[SavedBoard], viewer: &Viewer) -> String {
     out
 }
 
-fn ambiguous(key: &str, several: &[&SavedBoard]) -> OpError {
+/// The refusal for a name that is a fixed board, where a saved board is
+/// needed: `what` is the verb (edited, removed, shared, pinned).
+pub fn refuse_fixed(key: &str, what: &str) -> OpResult<()> {
+    match Board::fixed(key) {
+        Some(fixed) => Err(invalid(format!(
+            "{} is a fixed board and cannot be {what}",
+            fixed.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The refusal for a name that fits several boards.
+pub fn ambiguous(key: &str, several: &[&SavedBoard]) -> OpError {
     let mut out = format!("{key} fits several boards, give one ID:");
     for b in several {
         out.push_str(&format!("\n  {}  {}", b.id, b.name));
@@ -424,7 +466,8 @@ fn ambiguous(key: &str, several: &[&SavedBoard]) -> OpError {
     invalid(out)
 }
 
-fn unknown(key: &str, all: &[SavedBoard], viewer: &Viewer) -> OpError {
+/// The refusal for a board the caller does not see, with what they do.
+pub fn unknown(key: &str, all: &[SavedBoard], viewer: &Viewer) -> OpError {
     OpError {
         kind: OpKind::NotFound,
         message: format!("unknown board: {key}\n{}", what_you_see(all, viewer)),
@@ -435,12 +478,7 @@ fn unknown(key: &str, all: &[SavedBoard], viewer: &Viewer) -> OpError {
 /// writes. A fixed board is refused with its words; a board the caller may
 /// not read is not told apart from one that does not exist.
 fn saved_by_id(all: &[SavedBoard], viewer: &Viewer, id: &str, what: &str) -> OpResult<SavedBoard> {
-    if let Some(fixed) = Board::fixed(id) {
-        return Err(invalid(format!(
-            "{} is a fixed board and cannot be {what}",
-            fixed.name
-        )));
-    }
+    refuse_fixed(id, what)?;
     match boards::find_by_id(all, viewer, id) {
         Found::Saved(b) => Ok(b.clone()),
         Found::Several(several) => Err(ambiguous(id, &several)),
@@ -711,12 +749,7 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
     let member = identity.member.id();
     let viewer = Viewer::of(&project, member);
     // A fixed board is refused before the guard speaks, as the CLI does.
-    if let Some(fixed) = Board::fixed(&req.id) {
-        return Err(invalid(format!(
-            "{} is a fixed board and cannot be edited",
-            fixed.name
-        )));
-    }
+    refuse_fixed(&req.id, "edited")?;
     gate(&Action::ChangeBoard, &req.id)?;
     if req.everyone.is_some() {
         gate(&Action::OpenBoardToAll, &req.id)?;
@@ -769,7 +802,7 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
         }
         if list.is_empty() {
             return Err(invalid(
-                "a board needs at least one group: send groups empty for every value",
+                "a board needs at least one group: use --groups none for every value",
             ));
         }
         saved.groups = list;
@@ -796,15 +829,27 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
     if let Some(words) = &req.unpin {
         let filter = stored_filter(words, &project, Some(member))?;
         if filter.is_empty() {
-            return Err(invalid(
-                "nothing to unpin: name the filter options to take back",
-            ));
+            let name_of = |id: &str| {
+                boards::member_key_of(&project, id)
+                    .map(|key| crate::member_ref::MemberRef::new(&key).display())
+                    .unwrap_or_else(|| id.to_string())
+            };
+            let pinned = saved.filter.describe(&name_of);
+            if pinned.is_empty() {
+                return Err(invalid("nothing to unpin: the board pins nothing"));
+            }
+            return Err(invalid(format!(
+                "nothing to unpin: name the filter options to take back (pinned: {pinned})"
+            )));
         }
         saved.filter.unpin(&filter).map_err(invalid)?;
         changed = true;
     }
     if !changed {
-        return Err(invalid("nothing to change"));
+        return Err(OpError {
+            kind: OpKind::Unchanged,
+            message: "nothing to change".into(),
+        });
     }
     saved.validate().map_err(refused)?;
     boards::check_milestones(&saved, &known_milestones(root)?).map_err(refused)?;
@@ -815,27 +860,49 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
 
 /// `joy board rm`: the ID of the board that is gone.
 pub fn delete(root: &Path, identity: &Identity, gate: Gate, id: &str) -> OpResult<String> {
+    Ok(delete_asking(root, identity, gate, id, &|_| true)?
+        .map(|gone| gone.id)
+        .unwrap_or_default())
+}
+
+/// [`delete`] for a host that asks the person first: `confirm` sees the
+/// board once the caller is known to may remove it, and the board stays
+/// where it is (None) if it says no.
+pub fn delete_asking(
+    root: &Path,
+    identity: &Identity,
+    gate: Gate,
+    id: &str,
+    confirm: &dyn Fn(&SavedBoard) -> bool,
+) -> OpResult<Option<SavedBoard>> {
     let project = crate::store::load_project(root).map_err(store)?;
     needs_member_ids(&project)?;
-    if let Some(fixed) = Board::fixed(id) {
-        return Err(invalid(format!(
-            "{} is a fixed board and cannot be removed",
-            fixed.name
-        )));
-    }
+    refuse_fixed(id, "removed")?;
     gate(&Action::ChangeBoard, id)?;
     let all = boards::load_all(root).map_err(store)?;
     let viewer = Viewer::of(&project, identity.member.id());
     let saved = saved_by_id(&all, &viewer, id, "removed")?;
     saved.ensure_writable(&viewer).map_err(refused)?;
+    if !confirm(&saved) {
+        return Ok(None);
+    }
     boards::delete(root, &saved.id).map_err(store)?;
     log(root, EventType::BoardDeleted, &saved.id, identity);
-    Ok(saved.id)
+    Ok(Some(saved))
+}
+
+/// What a change of a board's members came to.
+#[derive(Debug, Clone)]
+pub struct MembersChanged {
+    pub board: SavedBoard,
+    /// The ID the board's file holds for the member.
+    pub member_id: String,
+    /// False where the member was listed already: nothing was written.
+    pub changed: bool,
 }
 
 /// `joy board share` (`add`) and `joy board unshare`: a member is listed or
-/// taken off. Sharing with a member who is listed already changes nothing
-/// and answers with the board.
+/// taken off. Sharing with a member who is listed already changes nothing.
 pub fn change_members(
     root: &Path,
     identity: &Identity,
@@ -843,15 +910,10 @@ pub fn change_members(
     id: &str,
     member: &str,
     add: bool,
-) -> OpResult<SavedBoard> {
+) -> OpResult<MembersChanged> {
     let project = crate::store::load_project(root).map_err(store)?;
     needs_member_ids(&project)?;
-    if let Some(fixed) = Board::fixed(id) {
-        return Err(invalid(format!(
-            "{} is a fixed board and cannot be shared",
-            fixed.name
-        )));
-    }
+    refuse_fixed(id, "shared")?;
     gate(&Action::ChangeBoard, id)?;
     let all = boards::load_all(root).map_err(store)?;
     let viewer = Viewer::of(&project, identity.member.id());
@@ -860,14 +922,22 @@ pub fn change_members(
     let member_id = boards::member_id_of(&project, member).map_err(invalid)?;
     if add {
         if !saved.share(&member_id, &viewer).map_err(refused)? {
-            return Ok(saved);
+            return Ok(MembersChanged {
+                board: saved,
+                member_id,
+                changed: false,
+            });
         }
     } else {
         saved.unshare(&member_id, &viewer).map_err(refused)?;
     }
     boards::update(root, &saved).map_err(store)?;
     log(root, EventType::BoardUpdated, &saved.id, identity);
-    Ok(saved)
+    Ok(MembersChanged {
+        board: saved,
+        member_id,
+        changed: true,
+    })
 }
 
 // ---------------------------------------------------------------------
@@ -1105,12 +1175,14 @@ mod tests {
         let dir = project("share");
         let made = create(&dir, &who(TROI), &open, &new_board("Mine", "status")).unwrap();
         let shared = change_members(&dir, &who(TROI), &open, &made.id, RIKER, true).unwrap();
-        assert_eq!(shared.members.len(), 2);
+        assert!(shared.changed);
+        assert_eq!(shared.board.members.len(), 2);
         // a second share changes nothing
         let again = change_members(&dir, &who(TROI), &open, &made.id, RIKER, true).unwrap();
-        assert_eq!(again.members.len(), 2);
+        assert!(!again.changed);
+        assert_eq!(again.board.members.len(), 2);
         let left = change_members(&dir, &who(TROI), &open, &made.id, RIKER, false).unwrap();
-        assert_eq!(left.members.len(), 1);
+        assert_eq!(left.board.members.len(), 1);
         // the last member cannot go
         let err = change_members(&dir, &who(TROI), &open, &made.id, TROI, false).unwrap_err();
         assert!(err.message.contains("last member"));
@@ -1137,6 +1209,13 @@ mod tests {
         assert_eq!(spec(&["none"]).unwrap().members, MemberFilter::Unassigned);
         assert_eq!(spec(&["*"]).unwrap().members, MemberFilter::AnyAssigned);
         assert!(spec(&["none", "*"]).is_err());
+        assert!(spec(&["none", RIKER])
+            .unwrap_err()
+            .message
+            .contains("cannot be combined"));
+        assert!(spec(&["*", "me"]).is_err());
+        assert_eq!(spec(&[" ", ""]).unwrap().members, MemberFilter::Any);
+        assert_eq!(spec(&["NONE"]).unwrap().members, MemberFilter::Unassigned);
         assert!(spec(&["nobody@example.com"]).is_err());
         assert_eq!(
             spec(&["me"]).unwrap().members,

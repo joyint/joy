@@ -392,15 +392,13 @@ pub fn run(args: EditArgs) -> Result<()> {
     );
     // Both changed values are said: the status the validity brought with it
     // reads like a status change.
-    if let Some((was, now)) = &status_followed {
-        joy_core::event_log::log_event_as(
-            &ctx.root,
-            joy_core::event_log::EventType::ItemStatusChanged,
-            &item.id,
-            Some(&format!("{was} -> {now}")),
-            &log_user,
-        );
-    }
+    joy_core::board_ops::log_followed(
+        &ctx.root,
+        joy_core::event_log::EventType::ItemStatusChanged,
+        &item.id,
+        status_followed.clone(),
+        &log_user,
+    );
 
     if crate::output::is_json() {
         crate::output::emit(&item)?;

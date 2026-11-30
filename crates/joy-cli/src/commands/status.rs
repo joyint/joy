@@ -306,15 +306,13 @@ pub fn run(args: StatusArgs) -> Result<()> {
     );
     // Both changed values are said: the validity the status brought with it
     // reads like a status change, one line each.
-    if let Some((was, now)) = validity_followed {
-        joy_core::event_log::log_event_as(
-            &ctx.root,
-            joy_core::event_log::EventType::ItemUpdated,
-            &item.id,
-            Some(&format!("{was} -> {now}")),
-            &log_user,
-        );
-    }
+    joy_core::board_ops::log_followed(
+        &ctx.root,
+        joy_core::event_log::EventType::ItemUpdated,
+        &item.id,
+        validity_followed,
+        &log_user,
+    );
 
     if !crate::output::is_json() {
         println!(

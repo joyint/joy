@@ -6,15 +6,18 @@
 //! `joy milestone`. What a person may read and write is decided in
 //! joy-core ([`joy_core::saved_board`]); this file asks and says.
 
+use std::cell::RefCell;
+
 use anyhow::{bail, Result};
 use clap::Args;
 
-use joy_core::board::{self, Board, GroupBy};
-use joy_core::event_log::{log_event_as, EventType};
+use joy_core::board_ops::{self as ops, OpError, OpKind, OpResult};
+use joy_core::context::Context;
 use joy_core::guard::Action;
+use joy_core::identity::Identity;
 use joy_core::member_ref::MemberRef;
 use joy_core::model::project::Project;
-use joy_core::saved_board::{self as boards, Found, NewBoard, SavedBoard, StoredFilter, Viewer};
+use joy_core::saved_board::{self as boards, Found, SavedBoard, Viewer};
 use joy_core::store;
 
 use crate::color;
@@ -132,20 +135,6 @@ pub struct ShareArgs {
     member: String,
 }
 
-fn parse_group(s: &str) -> Result<GroupBy> {
-    s.parse::<GroupBy>().map_err(|e| anyhow::anyhow!(e))
-}
-
-/// The IDs of the project's milestones in the order boards show them.
-fn known_milestones(root: &std::path::Path) -> Result<Vec<String>> {
-    Ok(
-        joy_core::milestones::in_board_order(joy_core::milestones::load_milestones(root)?)
-            .into_iter()
-            .map(|m| m.id)
-            .collect(),
-    )
-}
-
 /// The project root, from where the command runs.
 fn root() -> Result<std::path::PathBuf> {
     let cwd = std::env::current_dir()?;
@@ -164,55 +153,28 @@ fn viewer_of(root: &std::path::Path) -> Viewer {
     }
 }
 
-/// The error for a name that is a fixed board, where a saved board is
-/// needed.
-fn refuse_fixed(key: &str, what: &str) -> Result<()> {
-    if let Some(fixed) = Board::fixed(key) {
-        bail!("{} is a fixed board and cannot be {what}", fixed.name);
+/// A refusal of joy-core's board calls as this command reports it.
+fn failed(e: OpError) -> anyhow::Error {
+    if e.kind == OpKind::Unchanged {
+        return NothingToChange.into();
     }
-    Ok(())
+    anyhow::anyhow!(e.message)
 }
 
-/// The lines that list what the caller sees, after an error.
-fn what_you_see(all: &[SavedBoard], viewer: &Viewer) -> String {
-    let mut out = String::from("Boards you can see:");
-    for e in boards::list(all, viewer) {
-        out.push_str(&format!(
-            "\n  {}  {}",
-            e.id.as_deref().unwrap_or(&e.name),
-            e.name
-        ));
-    }
-    out
-}
+/// An edit that asked for nothing: said in a line, not a failure.
+#[derive(Debug)]
+struct NothingToChange;
 
-fn ambiguous(key: &str, several: &[&SavedBoard]) -> anyhow::Error {
-    let mut out = format!("{key} fits several boards, give one ID:");
-    for b in several {
-        out.push_str(&format!("\n  {}  {}", b.id, b.name));
-    }
-    anyhow::anyhow!(out)
-}
-
-/// The saved board `id` names among those the caller sees, for a
-/// command that writes.
-fn saved_by_id(all: &[SavedBoard], viewer: &Viewer, id: &str) -> Result<SavedBoard> {
-    match boards::find_by_id(all, viewer, id) {
-        Found::Saved(b) => Ok(b.clone()),
-        Found::Several(several) => Err(ambiguous(id, &several)),
-        _ => bail!("unknown board: {id}\n{}", what_you_see(all, viewer)),
+impl std::fmt::Display for NothingToChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("nothing to change")
     }
 }
 
-fn log(root: &std::path::Path, kind: EventType, id: &str, user: &str) {
-    log_event_as(root, kind, id, None, user);
-}
+impl std::error::Error for NothingToChange {}
 
-/// The filter options of a call as the file holds them: members as IDs.
-fn pinned(filter: &FilterArgs, root: &std::path::Path, project: &Project) -> Result<StoredFilter> {
-    StoredFilter::from_spec(&filter.to_spec(root, true)?)
-        .with_member_ids(project)
-        .map_err(|e| anyhow::anyhow!(e))
+fn is_unchanged(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<NothingToChange>().is_some()
 }
 
 /// A project whose members are still in project.yaml has no member IDs,
@@ -220,70 +182,79 @@ fn pinned(filter: &FilterArgs, root: &std::path::Path, project: &Project) -> Res
 /// way every command that needs the update asks for it.
 fn needs_member_ids(root: &std::path::Path) -> Result<()> {
     let project = store::load_project(root)?;
-    if project.member_layout() == joy_core::model::project::MemberLayout::InProject {
+    if ops::needs_member_ids(&project).is_err() {
         crate::migrations::needed_for(root, "Saved boards")?;
     }
     Ok(())
 }
 
-/// The groups of a board as the file holds them: on an assignee board
-/// the members as IDs.
-fn stored_groups(group: GroupBy, given: &[String], project: &Project) -> Result<Vec<String>> {
-    if group == GroupBy::Assignee {
-        boards::ids_of(project, given).map_err(|e| anyhow::anyhow!(e))
+/// A write of joy-core's board calls, with this command's guard gate: the
+/// authentication the guard asks for and its refusal as the CLI reports it
+/// stay here, everything a board is and refuses lives in joy-core.
+fn write<T>(
+    ctx: &mut Context,
+    call: impl FnOnce(&std::path::Path, &Identity, ops::Gate) -> OpResult<T>,
+) -> Result<T> {
+    let root = ctx.root.clone();
+    let identity = ctx.identity.clone();
+    let refused: RefCell<Option<anyhow::Error>> = RefCell::new(None);
+    let ctx = RefCell::new(ctx);
+    let gate = |action: &Action, target: &str| -> OpResult<()> {
+        crate::auth_gate::enforce(&mut ctx.borrow_mut(), action, target).map_err(|e| {
+            let message = e.to_string();
+            *refused.borrow_mut() = Some(e);
+            OpError {
+                kind: OpKind::Guard,
+                message,
+            }
+        })
+    };
+    match call(&root, &identity, &gate) {
+        Ok(done) => Ok(done),
+        Err(e) => Err(refused.into_inner().unwrap_or_else(|| failed(e))),
+    }
+}
+
+/// The name of the groups option's "none" as joy-core takes it: the empty
+/// list shows every value.
+fn groups_given(given: &[String]) -> Vec<String> {
+    if given == ["none"] {
+        Vec::new()
     } else {
-        Ok(given.to_vec())
+        given.to_vec()
     }
 }
 
 pub fn add(args: AddArgs) -> Result<()> {
     let mut ctx = crate::crypt_session::load_context()?;
     needs_member_ids(&ctx.root)?;
-    crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, "board")?;
-    if args.everyone {
-        crate::auth_gate::enforce(&mut ctx, &Action::OpenBoardToAll, "board")?;
-    }
 
-    let project = store::load_project(&ctx.root)?;
-    let viewer = Viewer::of(&project, ctx.identity.member.id());
-    let group = parse_group(&args.group)?;
-    let items = joy_core::items::load_items(&ctx.root)?;
-    let groups = if args.groups == ["none"] {
-        Vec::new()
-    } else if args.groups.is_empty() {
-        boards::starting_groups(group, ctx.identity.member.id(), &items, &|key| {
-            MemberRef::new(key).display()
-        })
-    } else {
-        args.groups.clone()
-    };
-    let new = NewBoard {
-        name: args.name.clone(),
-        group,
-        groups: stored_groups(group, &groups, &project)?,
-        filter: pinned(&args.filter, &ctx.root, &project)?,
-        list: args.list,
-        everyone: args.everyone,
-    };
-
-    let acronym = store::load_acronym(&ctx.root)?;
-    let id = boards::next_id(&ctx.root, &acronym, &args.name)?;
-    let saved = SavedBoard::create(id.clone(), new, &viewer)?;
-    boards::check_milestones(&saved, &known_milestones(&ctx.root)?)?;
-    boards::save(&ctx.root, &saved)?;
+    let saved = write(&mut ctx, |root, identity, gate| {
+        ops::create(
+            root,
+            identity,
+            gate,
+            &ops::CreateBoard {
+                name: args.name.clone(),
+                group: args.group.clone(),
+                groups: (!args.groups.is_empty()).then(|| groups_given(&args.groups)),
+                pin: Some(args.filter.words()),
+                list: args.list,
+                everyone: args.everyone,
+            },
+        )
+    })?;
 
     let log_user = ctx.log_user();
-    log(&ctx.root, EventType::BoardCreated, &id, &log_user);
-
     if crate::output::is_json() {
         crate::output::emit(&saved)?;
     } else {
-        println!("Created {} {}", color::id(&id), saved.name);
+        println!("Created {} {}", color::id(&saved.id), saved.name);
     }
 
     joy_core::git_ops::auto_git_post_command(
         &ctx.root,
-        &format!("board add {id} {}", saved.name),
+        &format!("board add {} {}", saved.id, saved.name),
         &log_user,
     );
     Ok(())
@@ -373,37 +344,38 @@ pub fn show(args: crate::BoardShowArgs) -> Result<()> {
     let (mut saved, fixed) = match found {
         Found::Fixed(b) => (None, Some(*b)),
         Found::Saved(b) => (Some(b.clone()), None),
-        Found::Several(several) => return Err(ambiguous(&args.board, &several)),
-        Found::Unknown => bail!(
-            "unknown board: {}\n{}",
-            args.board,
-            what_you_see(&all, &viewer)
-        ),
+        Found::Several(several) => return Err(failed(ops::ambiguous(&args.board, &several))),
+        Found::Unknown => return Err(failed(ops::unknown(&args.board, &all, &viewer))),
     };
 
     if args.pin {
-        let Some(board) = saved.as_mut() else {
-            bail!("{} is a fixed board and cannot be pinned", args.board);
+        let Some(board) = saved.as_ref() else {
+            ops::refuse_fixed(&args.board, "pinned").map_err(failed)?;
+            unreachable!("a fixed board was refused");
         };
+        let id = board.id.clone();
         needs_member_ids(&root)?;
-        let project = store::load_project(&root)?;
-        let filter = pinned(&args.options.filter, &root, &project)?;
-        if filter.is_empty() {
-            bail!("nothing to pin: name the filter options to write into the board");
-        }
         let mut ctx = crate::crypt_session::load_context()?;
-        crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &board.id)?;
-        board.ensure_writable(&Viewer::of(&project, ctx.identity.member.id()))?;
-        board.filter.pin(&filter);
-        boards::update(&ctx.root, board)?;
+        let pinned = write(&mut ctx, |root, identity, gate| {
+            ops::edit(
+                root,
+                identity,
+                gate,
+                &ops::EditBoard {
+                    id: id.clone(),
+                    pin: Some(args.options.filter.words()),
+                    ..Default::default()
+                },
+            )
+        })?;
         let log_user = ctx.log_user();
-        log(&ctx.root, EventType::BoardUpdated, &board.id, &log_user);
-        eprintln!("Pinned the filter to {} {}", board.id, board.name);
+        eprintln!("Pinned the filter to {} {}", pinned.id, pinned.name);
         joy_core::git_ops::auto_git_post_command(
             &ctx.root,
-            &format!("board edit {} {}", board.id, board.name),
+            &format!("board edit {} {}", pinned.id, pinned.name),
             &log_user,
         );
+        saved = Some(pinned);
     }
 
     match (saved, fixed) {
@@ -446,123 +418,44 @@ pub fn edit(args: EditArgs) -> Result<()> {
     if args.groups.as_ref().is_some_and(|g| g.is_empty()) {
         return ls_groups(&args);
     }
-    refuse_fixed(&args.id, "edited")?;
+    ops::refuse_fixed(&args.id, "edited").map_err(failed)?;
     let mut ctx = crate::crypt_session::load_context()?;
     needs_member_ids(&ctx.root)?;
-    crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &args.id)?;
-    if args.everyone || args.no_everyone {
-        crate::auth_gate::enforce(&mut ctx, &Action::OpenBoardToAll, &args.id)?;
-    }
-
-    let project = store::load_project(&ctx.root)?;
-    let viewer = Viewer::of(&project, ctx.identity.member.id());
-    let all = boards::load_all(&ctx.root)?;
-    let mut saved = saved_by_id(&all, &viewer, &args.id)?;
-    saved.ensure_writable(&viewer)?;
-
-    let mut changed = false;
-    if let Some(name) = args.name {
-        saved.name = name.trim().to_string();
-        changed = true;
-    }
-    if let Some(group) = &args.group {
-        saved.group = parse_group(group)?;
-        changed = true;
-    }
-    if let Some(given) = &args.groups {
-        saved.groups = if given == &["none"] {
-            Vec::new()
-        } else {
-            stored_groups(saved.group, given, &project)?
-        };
-        changed = true;
-    }
-    if !args.add_group.is_empty() || !args.rm_group.is_empty() {
-        // A board with no listed groups shows every value: adding or
-        // removing starts from that list.
-        let known = known_milestones(&ctx.root)?;
-        let mut list = if saved.groups.is_empty() {
-            let items = joy_core::items::load_items(&ctx.root)?;
-            let every = board::all_groups(saved.group, &items, &known);
-            if saved.group == GroupBy::Assignee {
-                // A member who left has no ID and no group of their own.
-                every
-                    .iter()
-                    .filter_map(|key| boards::member_id_of(&project, key).ok())
-                    .collect()
-            } else {
-                every
-            }
-        } else {
-            saved.groups.clone()
-        };
-        for value in stored_groups(saved.group, &args.add_group, &project)? {
-            if !list.contains(&value) {
-                list.push(value);
-            }
-        }
-        for value in stored_groups(saved.group, &args.rm_group, &project)? {
-            if !list.contains(&value) {
-                bail!("{value} is not a group of this board");
-            }
-            list.retain(|v| *v != value);
-        }
-        if list.is_empty() {
-            bail!("a board needs at least one group: use --groups none for every value");
-        }
-        saved.groups = list;
-        changed = true;
-    }
-    if args.tiles || args.list {
-        saved.list = args.list;
-        changed = true;
-    }
-    if args.everyone || args.no_everyone {
-        saved.set_everyone(args.everyone, &viewer)?;
-        changed = true;
-    }
-    let filter = pinned(&args.filter, &ctx.root, &project)?;
-    let name_of = |id: &str| {
-        boards::member_key_of(&project, id)
-            .map(|key| MemberRef::new(&key).display())
-            .unwrap_or_else(|| id.to_string())
-    };
-    if args.pin {
-        if filter.is_empty() {
-            bail!("nothing to pin: name the filter options to write into the board");
-        }
-        saved.filter.pin(&filter);
-        changed = true;
-    } else if args.unpin {
-        if filter.is_empty() {
-            let pinned = saved.filter.describe(&name_of);
-            if pinned.is_empty() {
-                bail!("nothing to unpin: the board pins nothing");
-            }
-            bail!("nothing to unpin: name the filter options to take back (pinned: {pinned})");
-        }
-        saved
-            .filter
-            .unpin(&filter)
-            .map_err(|e| anyhow::anyhow!(e))?;
-        changed = true;
-    } else if !filter.is_empty() {
+    if !args.pin && !args.unpin && !FilterArgs::is_empty(&args.filter) {
         bail!("filter options are written into the board with --pin and taken back with --unpin");
     }
 
-    if !changed {
-        println!(
-            "Nothing to change. Use flags like --name, --group, --groups, --add-group, --list."
-        );
-        return Ok(());
-    }
-    saved.validate()?;
-    boards::check_milestones(&saved, &known_milestones(&ctx.root)?)?;
-    boards::update(&ctx.root, &saved)?;
+    let saved = write(&mut ctx, |root, identity, gate| {
+        ops::edit(
+            root,
+            identity,
+            gate,
+            &ops::EditBoard {
+                id: args.id.clone(),
+                name: args.name.clone(),
+                group: args.group.clone(),
+                groups: args.groups.as_deref().map(groups_given),
+                add_groups: args.add_group.clone(),
+                rm_groups: args.rm_group.clone(),
+                list: (args.tiles || args.list).then_some(args.list),
+                everyone: (args.everyone || args.no_everyone).then_some(args.everyone),
+                pin: args.pin.then(|| args.filter.words()),
+                unpin: args.unpin.then(|| args.filter.words()),
+            },
+        )
+    });
+    let saved = match saved {
+        Ok(saved) => saved,
+        Err(e) if is_unchanged(&e) => {
+            println!(
+                "Nothing to change. Use flags like --name, --group, --groups, --add-group, --list."
+            );
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
 
     let log_user = ctx.log_user();
-    log(&ctx.root, EventType::BoardUpdated, &saved.id, &log_user);
-
     if crate::output::is_json() {
         crate::output::emit(&saved)?;
     } else {
@@ -604,46 +497,38 @@ fn ls_groups(args: &EditArgs) -> Result<()> {
             let project = store::load_project(&root)?;
             crate::commands::board::list_groups(&b.to_board(&project), Some(&b.id))
         }
-        Found::Several(several) => Err(ambiguous(&args.id, &several)),
-        Found::Unknown => bail!(
-            "unknown board: {}\n{}",
-            args.id,
-            what_you_see(&all, &viewer)
-        ),
+        Found::Several(several) => Err(failed(ops::ambiguous(&args.id, &several))),
+        Found::Unknown => Err(failed(ops::unknown(&args.id, &all, &viewer))),
     }
 }
 
 pub fn rm(args: RmArgs) -> Result<()> {
-    refuse_fixed(&args.id, "removed")?;
+    ops::refuse_fixed(&args.id, "removed").map_err(failed)?;
     let mut ctx = crate::crypt_session::load_context()?;
     needs_member_ids(&ctx.root)?;
-    crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &args.id)?;
 
-    let project = store::load_project(&ctx.root)?;
-    let viewer = Viewer::of(&project, ctx.identity.member.id());
-    let all = boards::load_all(&ctx.root)?;
-    let saved = saved_by_id(&all, &viewer, &args.id)?;
-    saved.ensure_writable(&viewer)?;
-
-    if !args.force {
+    let ask = |saved: &SavedBoard| {
+        if args.force {
+            return true;
+        }
         eprint!(
             "Delete board {} {}? (y/N): ",
             color::id(&saved.id),
             saved.name
         );
         let mut input = String::new();
-        std::io::stdin().read_line(&mut input)?;
-        if !input.trim().eq_ignore_ascii_case("y") {
-            println!("Cancelled.");
-            return Ok(());
-        }
-    }
-
-    boards::delete(&ctx.root, &saved.id)?;
+        let _ = std::io::stdin().read_line(&mut input);
+        input.trim().eq_ignore_ascii_case("y")
+    };
+    let gone = write(&mut ctx, |root, identity, gate| {
+        ops::delete_asking(root, identity, gate, &args.id, &ask)
+    })?;
+    let Some(saved) = gone else {
+        println!("Cancelled.");
+        return Ok(());
+    };
 
     let log_user = ctx.log_user();
-    log(&ctx.root, EventType::BoardDeleted, &saved.id, &log_user);
-
     if crate::output::is_json() {
         crate::output::emit(&saved)?;
     } else {
@@ -659,12 +544,12 @@ pub fn rm(args: RmArgs) -> Result<()> {
 }
 
 pub fn share(args: ShareArgs) -> Result<()> {
-    refuse_fixed(&args.id, "shared")?;
+    ops::refuse_fixed(&args.id, "shared").map_err(failed)?;
     change_members(args, true)
 }
 
 pub fn unshare(args: ShareArgs) -> Result<()> {
-    refuse_fixed(&args.id, "shared")?;
+    ops::refuse_fixed(&args.id, "shared").map_err(failed)?;
     change_members(args, false)
 }
 
@@ -679,33 +564,22 @@ fn who(project: &Project, member_id: &str) -> String {
 fn change_members(args: ShareArgs, add: bool) -> Result<()> {
     let mut ctx = crate::crypt_session::load_context()?;
     needs_member_ids(&ctx.root)?;
-    crate::auth_gate::enforce(&mut ctx, &Action::ChangeBoard, &args.id)?;
 
-    let project = store::load_project(&ctx.root)?;
-    let viewer = Viewer::of(&project, ctx.identity.member.id());
-    let all = boards::load_all(&ctx.root)?;
-    let mut saved = saved_by_id(&all, &viewer, &args.id)?;
-    saved.ensure_writable(&viewer)?;
+    let done = write(&mut ctx, |root, identity, gate| {
+        ops::change_members(root, identity, gate, &args.id, &args.member, add)
+    })?;
+    let saved = done.board;
+    let name = who(&store::load_project(&ctx.root)?, &done.member_id);
 
-    let member_id = boards::member_id_of(&project, &args.member).map_err(|e| anyhow::anyhow!(e))?;
-    let name = who(&project, &member_id);
-
-    if add {
-        if !saved.share(&member_id, &viewer)? {
-            if crate::output::is_json() {
-                return crate::output::emit(&saved);
-            }
-            println!("{} is already a member of {}.", name, color::id(&saved.id));
-            return Ok(());
+    if !done.changed {
+        if crate::output::is_json() {
+            return crate::output::emit(&saved);
         }
-    } else {
-        saved.unshare(&member_id, &viewer)?;
+        println!("{} is already a member of {}.", name, color::id(&saved.id));
+        return Ok(());
     }
-    boards::update(&ctx.root, &saved)?;
 
     let log_user = ctx.log_user();
-    log(&ctx.root, EventType::BoardUpdated, &saved.id, &log_user);
-
     if crate::output::is_json() {
         crate::output::emit(&saved)?;
     } else if add {
