@@ -701,10 +701,13 @@ pub struct Entry {
     pub whose: Whose,
 }
 
-/// The boards `by` sees: the fixed boards first, then the saved boards
-/// that are read by them.
+/// The boards `by` sees: the fixed boards (they have no ID: by name), then
+/// the saved boards that are read by them, in the order of their files like
+/// every other list.
 pub fn list(boards: &[SavedBoard], by: &Viewer) -> Vec<Entry> {
-    let mut out: Vec<Entry> = Board::fixed_boards()
+    let mut fixed = Board::fixed_boards();
+    fixed.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out: Vec<Entry> = fixed
         .into_iter()
         .map(|b| Entry {
             id: None,
@@ -1274,11 +1277,11 @@ mod tests {
         assert_eq!(
             names,
             [
+                "decisions",
+                "ideas",
+                "jobs",
                 "kanban",
                 "roadmap",
-                "ideas",
-                "decisions",
-                "jobs",
                 "Mine",
                 "Open"
             ]

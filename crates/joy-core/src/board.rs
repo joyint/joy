@@ -152,7 +152,7 @@ impl Board {
         }
     }
 
-    /// All fixed boards, in the order they are listed.
+    /// All fixed boards.
     pub fn fixed_boards() -> Vec<Board> {
         vec![
             Board::kanban(),
