@@ -51,10 +51,6 @@ pub struct AddArgs {
     #[arg(long)]
     list: bool,
 
-    /// Show children under their parents
-    #[arg(long)]
-    tree: bool,
-
     /// Show the board to everyone
     #[arg(long)]
     everyone: bool,
@@ -95,14 +91,6 @@ pub struct EditArgs {
     /// Show the groups below each other
     #[arg(long)]
     list: bool,
-
-    /// Show children under their parents
-    #[arg(long, conflicts_with = "no_tree")]
-    tree: bool,
-
-    /// Show items flat
-    #[arg(long)]
-    no_tree: bool,
 
     /// Show the board to everyone
     #[arg(long, conflicts_with = "no_everyone")]
@@ -275,7 +263,6 @@ pub fn add(args: AddArgs) -> Result<()> {
         groups: stored_groups(group, &groups, &project)?,
         filter: pinned(&args.filter, &ctx.root, &project)?,
         list: args.list,
-        tree: args.tree,
         everyone: args.everyone,
     };
 
@@ -530,10 +517,6 @@ pub fn edit(args: EditArgs) -> Result<()> {
         saved.list = args.list;
         changed = true;
     }
-    if args.tree || args.no_tree {
-        saved.tree = args.tree;
-        changed = true;
-    }
     if args.everyone || args.no_everyone {
         saved.set_everyone(args.everyone, &viewer)?;
         changed = true;
@@ -569,7 +552,7 @@ pub fn edit(args: EditArgs) -> Result<()> {
 
     if !changed {
         println!(
-            "Nothing to change. Use flags like --name, --group, --groups, --add-group, --list, --tree."
+            "Nothing to change. Use flags like --name, --group, --groups, --add-group, --list."
         );
         return Ok(());
     }
@@ -605,8 +588,6 @@ fn ls_groups(args: &EditArgs) -> Result<()> {
         || !args.rm_group.is_empty()
         || args.tiles
         || args.list
-        || args.tree
-        || args.no_tree
         || args.everyone
         || args.no_everyone
         || args.pin

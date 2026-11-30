@@ -119,9 +119,9 @@ board_id() {
     setup_human_auth
     joy board add "Old" --group tag
     ID=$(board_id "Old")
-    run joy board edit "$ID" --name "New" --group type --list --tree --json
+    run joy board edit "$ID" --name "New" --group type --list --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.name == "New" and .data.group == "type" and .data.list == true and .data.tree == true' >/dev/null
+    echo "$output" | jq -e '.data.name == "New" and .data.group == "type" and .data.list == true' >/dev/null
     ls .joy/config/boards/*-new.yaml
     [ ! -e .joy/config/boards/*-old.yaml ]
     run joy board edit "$ID"
@@ -313,19 +313,21 @@ board_id() {
     [ "$status" -ne 0 ]
 }
 
-@test "--tiles and --list, --tree and --no-tree switch the layout" {
+@test "--tiles and --list switch the layout, a board stores no tree" {
     setup_human_auth
-    joy board add "Lay" --group tag --list --tree
+    joy board add "Lay" --group tag --list
     ID=$(board_id "Lay")
     grep -q "^list: true" .joy/config/boards/*.yaml
-    grep -q "^tree: true" .joy/config/boards/*.yaml
-    run joy board edit "$ID" --tiles --no-tree --json
+    run joy board edit "$ID" --tiles --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.list == false and .data.tree == false' >/dev/null
+    echo "$output" | jq -e '.data.list == false' >/dev/null
     run joy board edit "$ID" --tiles --list
     [ "$status" -ne 0 ]
-    run joy board edit "$ID" --tree --no-tree
+    run joy board edit "$ID" --tree
     [ "$status" -ne 0 ]
+    run joy board add "Tr" --group tag --tree
+    [ "$status" -ne 0 ]
+    ! grep -q "tree" .joy/config/boards/*.yaml
 }
 
 @test "the old option names are gone" {

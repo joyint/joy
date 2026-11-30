@@ -6,7 +6,7 @@
 //! A saved board is a board of step 1 that a person set up: one file
 //! under `.joy/config/boards/`, named by ID and the slug of its name the
 //! way item files are. The file holds the ID, the name, the definition
-//! (group, groups, pinned filter, list, tree), the IDs of the members it
+//! (group, groups, pinned filter, list), the IDs of the members it
 //! belongs to, and `everyone`.
 //!
 //! Who reads and who writes is decided here, so the CLI and the platform
@@ -404,9 +404,6 @@ pub struct SavedBoard {
     /// tiles).
     #[serde(default)]
     pub list: bool,
-    /// Children under their parents instead of flat.
-    #[serde(default)]
-    pub tree: bool,
     /// Member IDs of the members the board belongs to.
     pub members: Vec<String>,
     /// Shown to all members of the project.
@@ -522,7 +519,6 @@ pub struct NewBoard {
     pub groups: Vec<String>,
     pub filter: StoredFilter,
     pub list: bool,
-    pub tree: bool,
     pub everyone: bool,
 }
 
@@ -541,7 +537,6 @@ impl SavedBoard {
             groups: new.groups,
             filter: new.filter,
             list: new.list,
-            tree: new.tree,
             created_by: Some(me.clone()),
             members: vec![me],
             everyone: new.everyone,
@@ -598,11 +593,7 @@ impl SavedBoard {
             } else {
                 Direction::SideBySide
             },
-            nesting: if self.tree {
-                Nesting::ByParent
-            } else {
-                Nesting::Flat
-            },
+            nesting: Nesting::Flat,
         }
     }
 
@@ -1009,7 +1000,6 @@ mod tests {
             groups: vec![],
             filter: StoredFilter::default(),
             list: false,
-            tree: false,
             everyone: false,
         }
     }
@@ -1185,7 +1175,6 @@ mod tests {
         b.groups = vec!["ui".into(), "api".into()];
         b.filter.status = vec![Status::Open];
         b.list = true;
-        b.tree = true;
         b.members.push("m-two".into());
         let yaml = serde_yaml_ng::to_string(&b).unwrap();
         let back: SavedBoard = serde_yaml_ng::from_str(&yaml).unwrap();
@@ -1591,20 +1580,20 @@ mod tests {
     }
 
     #[test]
-    fn list_and_tree_choose_direction_and_nesting() {
+    fn list_chooses_the_direction_and_a_saved_board_stores_no_tree() {
         let project = team();
         let mut b = board("T-BD-01-AA", "Layout", "m-lead");
         let drawn = b.to_board(&project);
         assert_eq!(drawn.direction, Direction::SideBySide);
         assert_eq!(drawn.nesting, Nesting::Flat);
         b.list = true;
-        b.tree = true;
         let drawn = b.to_board(&project);
         assert_eq!(drawn.direction, Direction::Below);
-        assert_eq!(drawn.nesting, Nesting::ByParent);
+        // what is nested is the call's to say, never the file's
+        assert_eq!(drawn.nesting, Nesting::Flat);
         let yaml = serde_yaml_ng::to_string(&b).unwrap();
         assert!(
-            yaml.contains("list: true") && yaml.contains("tree: true"),
+            yaml.contains("list: true") && !yaml.contains("tree"),
             "{yaml}"
         );
     }

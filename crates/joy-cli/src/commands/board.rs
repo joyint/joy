@@ -53,11 +53,15 @@ pub fn roadmap(options: &crate::BoardOptions) -> Result<()> {
 
 /// Draw `board`. `id` is the ID of a saved board, None for a fixed one.
 pub(crate) fn show_board(
-    board: Board,
+    mut board: Board,
     options: &crate::BoardOptions,
     welcome_outside: bool,
     id: Option<&str>,
 ) -> Result<()> {
+    // Children under their parents is a way of showing, of this call only.
+    if options.tree {
+        board.nesting = Nesting::ByParent;
+    }
     let cwd = std::env::current_dir()?;
 
     let root = match store::find_project_root(&cwd) {

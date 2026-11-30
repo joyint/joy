@@ -294,6 +294,10 @@ pub(crate) struct BoardOptions {
     /// Reverse sort order (oldest first instead of newest first)
     #[arg(short, long)]
     pub reverse: bool,
+
+    /// Show children under their parents
+    #[arg(long)]
+    pub tree: bool,
 }
 
 /// Rewrite `joy <cmd...> help` to `joy <cmd...> --help` so users coming
@@ -1016,10 +1020,13 @@ mod tests {
         };
         assert!(edit(&["--add-group", "a", "--rm-group", "b"]).is_ok());
         assert!(edit(&["--groups", "a", "--add-group", "b"]).is_err());
-        assert!(edit(&["--tiles", "--tree"]).is_ok());
-        assert!(edit(&["--list", "--no-tree"]).is_ok());
+        assert!(edit(&["--tiles"]).is_ok());
+        assert!(edit(&["--list"]).is_ok());
+        // a saved board stores no tree: it is an option of showing one
+        assert!(edit(&["--tree"]).is_err());
+        assert!(parse(&["joy", "board", "show", "ID", "--tree"]).is_ok());
+        assert!(parse(&["joy", "kanban", "--tree"]).is_ok());
         assert!(edit(&["--tiles", "--list"]).is_err());
-        assert!(edit(&["--tree", "--no-tree"]).is_err());
         assert!(edit(&["--pin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--unpin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--pin", "--unpin"]).is_err());
@@ -1028,9 +1035,7 @@ mod tests {
         assert!(edit(&["--groups", "a,b"]).is_ok());
         assert!(edit(&["--groups", "--add-group", "a"]).is_err());
         assert!(edit(&["--ls-groups"]).is_err());
-        assert!(
-            parse(&["joy", "board", "add", "Mine", "--group", "tag", "--list", "--tree"]).is_ok()
-        );
+        assert!(parse(&["joy", "board", "add", "Mine", "--group", "tag", "--list"]).is_ok());
         assert!(
             parse(&["joy", "board", "add", "Mine", "--group", "tag", "--tiles", "--list"]).is_err()
         );
