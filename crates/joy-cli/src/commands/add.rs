@@ -9,7 +9,6 @@ use joy_core::items;
 use joy_core::model::item::{Capability, ItemType, Priority, Status};
 use joy_core::store;
 use joy_core::templates;
-use joy_core::when::Role;
 
 #[derive(Args)]
 #[command(
@@ -254,14 +253,13 @@ pub fn run(args: AddArgs) -> Result<()> {
     if args.from.is_some() || args.until.is_some() {
         crate::migrations::needed_for(&ctx.root, "A start or an end on an item")?;
     }
-    for (given, flag, role, slot) in [
-        (&args.from, "--from", Role::From, &mut item.from),
-        (&args.until, "--until", Role::Until, &mut item.until),
+    for (given, flag, slot) in [
+        (&args.from, "--from", &mut item.from),
+        (&args.until, "--until", &mut item.until),
     ] {
         if let Some(text) = given {
             *slot = Some(
-                joy_core::when::read(text, role)
-                    .map_err(|e| anyhow::anyhow!("invalid {flag}: {e}"))?,
+                joy_core::when::read(text).map_err(|e| anyhow::anyhow!("invalid {flag}: {e}"))?,
             );
         }
     }

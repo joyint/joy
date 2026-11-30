@@ -9,7 +9,6 @@ use joy_core::items;
 use joy_core::model::item::{
     Capability, Item, ItemType, JobBudget, JobFeedback, JobSpec, Priority, Validity,
 };
-use joy_core::when::Role;
 
 #[derive(Args)]
 pub struct EditArgs {
@@ -171,11 +170,11 @@ pub fn run(args: EditArgs) -> Result<()> {
         crate::migrations::needed_for(&ctx.root, "A start or an end on an item")?;
     }
     if let Some(ref when) = args.from {
-        item.from = parse_when(when, "--from", Role::From)?;
+        item.from = parse_when(when, "--from")?;
         changed = true;
     }
     if let Some(ref when) = args.until {
-        item.until = parse_when(when, "--until", Role::Until)?;
+        item.until = parse_when(when, "--until")?;
         changed = true;
     }
 
@@ -443,15 +442,14 @@ fn parse_decimal_cents(s: &str) -> Result<u64> {
     Ok(whole * 100 + frac_cents)
 }
 
-/// Parse `YYYY-MM-DD` (midnight UTC) or a full RFC3339 timestamp.
-/// A date or an instant, in the words the reader knows, or `none` to take
-/// it away. What is stored is the instant: a day typed as `from` is its
-/// first local second, as `until` its last (JOY-02E9-C5).
-fn parse_when(s: &str, flag: &str, role: Role) -> Result<Option<joy_core::when::When>> {
+/// A day or a moment, in the words the reader knows, or `none` to take
+/// it away. A day stays a day; only a given time makes a moment
+/// (JOY-02E9-C5).
+fn parse_when(s: &str, flag: &str) -> Result<Option<joy_core::when::When>> {
     if s == "none" {
         return Ok(None);
     }
-    joy_core::when::read(s, role)
+    joy_core::when::read(s)
         .map(Some)
         .map_err(|e| anyhow::anyhow!("invalid {flag}: {e}"))
 }

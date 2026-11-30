@@ -23,6 +23,9 @@
 //! surface a useful hint. See JOT-0032-69 (weekdays/offsets) and
 //! JYN-000C-B5 (optional time-of-day).
 //!
+//! A day stays a day and an instant stays an instant: what the person
+//! gave decides, and nothing adds a time they did not give (JOY-02E9-C5).
+//!
 //! Rendering produces short human-readable labels for a list view,
 //! with a side-channel severity so the CLI can colorise consistently.
 
@@ -32,7 +35,7 @@ use chrono::{
 };
 use serde::{Deserialize, Serialize};
 
-/// A calendar date or an instant: the value of an item's `from` and
+/// A calendar day or an instant: the value of an item's `from` and
 /// `until` (JOY-02E9-C5), and of a jyn task's recurrence anchors. Moved
 /// here from jyn, where it was `Due`.
 /// Mirrors iCalendar's `DUE`/`DTSTART` `VALUE=DATE` vs `VALUE=DATE-TIME`
@@ -80,11 +83,11 @@ impl When {
     }
 
     /// The instant this stands for as the `role` of an item, in the zone
-    /// `tz`. An instant is itself. A date is the whole local day: as a
-    /// `from` its first second, as an `until` its last, 23:59:59 local, so
-    /// a job that may run until "1 December" runs through all of it
-    /// (JOY-02E9-C5). A date without a time is only ever READ this way;
-    /// what a person types is stored as the instant (see [`read_in`]).
+    /// `tz`. An instant is itself. A day is the whole local day: as a
+    /// `from` its first second, as an `until` its last, so a job that may
+    /// run until "1 December" runs through all of it (JOY-02E9-C5). That
+    /// boundary is worked out when two values are compared and never
+    /// stored or shown.
     pub fn instant_in<Tz: TimeZone>(self, role: Role, tz: &Tz) -> DateTime<Utc> {
         match self {
             When::DateTime(dt) => dt,
@@ -100,36 +103,22 @@ impl When {
         self.instant_in(role, &Local)
     }
 
-    /// The same value as the instant it stands for ([`When::instant_in`]).
-    pub fn resolved_in<Tz: TimeZone>(self, role: Role, tz: &Tz) -> When {
-        When::DateTime(self.instant_in(role, tz))
-    }
-
-    /// How a value is shown, in the zone `tz`: a date alone when it is
-    /// the whole day (an `until` at the last second of its local day, a
-    /// `from` at the first second of its local day, a date without a
-    /// time), otherwise the local day and time.
-    pub fn label_in<Tz: TimeZone>(self, role: Role, tz: &Tz) -> String {
+    /// How a value is shown, in the zone `tz`: a day as `YYYY-MM-DD`, an
+    /// instant as the local day and time.
+    pub fn label_in<Tz: TimeZone>(self, tz: &Tz) -> String {
         match self {
             When::Date(d) => d.to_string(),
-            When::DateTime(dt) => {
-                let local = dt.with_timezone(tz).naive_local();
-                let whole_day_edge = match role {
-                    Role::From => local.time() == NaiveTime::MIN,
-                    Role::Until => local.time() == last_second(),
-                };
-                if whole_day_edge {
-                    local.date().to_string()
-                } else {
-                    local.format("%Y-%m-%d %H:%M").to_string()
-                }
-            }
+            When::DateTime(dt) => dt
+                .with_timezone(tz)
+                .naive_local()
+                .format("%Y-%m-%d %H:%M")
+                .to_string(),
         }
     }
 
     /// [`When::label_in`] in this machine's zone.
-    pub fn label(self, role: Role) -> String {
-        self.label_in(role, &Local)
+    pub fn label(self) -> String {
+        self.label_in(&Local)
     }
 }
 
@@ -174,22 +163,21 @@ pub fn end_of_day_in<Tz: TimeZone>(day: NaiveDate, tz: &Tz) -> DateTime<Utc> {
     local_to_utc(day.and_time(last_second()), tz, false)
 }
 
-/// What a person types as the `role` of an item, read in the zone `tz`
-/// against the local day `today`: the words and dates of
-/// [`parse_when_in`], and a day (typed or a word) resolved to the instant
-/// that ends or starts that local day. This is the value to store.
+/// What a person types as an item's `from` or `until`, read in the zone
+/// `tz` against the local day `today`: a day (a word, an offset or a date)
+/// stays a day, an input with a time of day is that moment. This is the
+/// value to store.
 pub fn read_in<Tz: TimeZone>(
     input: &str,
-    role: Role,
     today: NaiveDate,
     tz: &Tz,
 ) -> Result<When, ParseWhenError> {
-    Ok(parse_when_in(input, today, tz)?.resolved_in(role, tz))
+    parse_when_in(input, today, tz)
 }
 
 /// [`read_in`] in this machine's zone and on its local day.
-pub fn read(input: &str, role: Role) -> Result<When, ParseWhenError> {
-    read_in(input, role, today(), &Local)
+pub fn read(input: &str) -> Result<When, ParseWhenError> {
+    read_in(input, today(), &Local)
 }
 
 impl From<NaiveDate> for When {
@@ -608,43 +596,30 @@ mod tests {
     }
 
     #[test]
-    fn a_day_typed_as_until_is_the_end_of_that_local_day() {
+    fn a_day_typed_stays_a_day_in_any_zone() {
         let today = d(2026, 11, 20);
-        let read = |tz: &FixedOffset| read_in("2026-12-01", Role::Until, today, tz).unwrap();
-        assert_eq!(read(&east()), When::DateTime(utc(2026, 12, 1, 14, 59, 59)));
-        assert_eq!(read(&west()), When::DateTime(utc(2026, 12, 2, 7, 59, 59)));
-        assert_eq!(read(&zero()), When::DateTime(utc(2026, 12, 1, 23, 59, 59)));
-    }
-
-    #[test]
-    fn a_day_typed_as_from_is_the_start_of_that_local_day() {
-        let today = d(2026, 11, 20);
-        let read = |tz: &FixedOffset| read_in("2026-12-01", Role::From, today, tz).unwrap();
-        assert_eq!(read(&east()), When::DateTime(utc(2026, 11, 30, 15, 0, 0)));
-        assert_eq!(read(&west()), When::DateTime(utc(2026, 12, 1, 8, 0, 0)));
-    }
-
-    #[test]
-    fn words_are_days_and_follow_the_same_rule() {
-        let today = d(2026, 12, 1); // a Tuesday
-        for (word, day) in [
-            ("today", 1),
-            ("tomorrow", 2),
-            ("+3d", 4),
-            ("fri", 4),
-            ("yesterday", 30),
-        ] {
-            let month = if day == 30 { 11 } else { 12 };
-            let until = read_in(word, Role::Until, today, &east()).unwrap();
+        for tz in [east(), west(), zero()] {
             assert_eq!(
-                until,
-                When::DateTime(end_of_day_in(d(2026, month, day), &east())),
-                "{word}"
+                read_in("2026-12-01", today, &tz).unwrap(),
+                When::Date(d(2026, 12, 1))
             );
-            let from = read_in(word, Role::From, today, &west()).unwrap();
+        }
+    }
+
+    #[test]
+    fn words_and_offsets_are_days() {
+        let today = d(2026, 12, 1); // a Tuesday
+        for (word, month, day) in [
+            ("today", 12, 1),
+            ("tomorrow", 12, 2),
+            ("+3d", 12, 4),
+            ("fri", 12, 4),
+            ("yesterday", 11, 30),
+            ("-3d", 11, 28),
+        ] {
             assert_eq!(
-                from,
-                When::DateTime(start_of_day_in(d(2026, month, day), &west())),
+                read_in(word, today, &east()).unwrap(),
+                When::Date(d(2026, month, day)),
                 "{word}"
             );
         }
@@ -654,22 +629,22 @@ mod tests {
     fn an_input_with_a_time_is_that_local_time_stored_in_utc() {
         let today = d(2026, 11, 20);
         assert_eq!(
-            read_in("2026-12-01 10:30", Role::Until, today, &east()).unwrap(),
+            read_in("2026-12-01 10:30", today, &east()).unwrap(),
             When::DateTime(utc(2026, 12, 1, 1, 30, 0))
         );
         assert_eq!(
-            read_in("2026-12-01T10:30", Role::From, today, &west()).unwrap(),
+            read_in("2026-12-01T10:30", today, &west()).unwrap(),
             When::DateTime(utc(2026, 12, 1, 18, 30, 0))
         );
         // an instant with its own offset is that instant
         assert_eq!(
-            read_in("2026-12-01T10:30:00+01:00", Role::Until, today, &west()).unwrap(),
+            read_in("2026-12-01T10:30:00+01:00", today, &west()).unwrap(),
             When::DateTime(utc(2026, 12, 1, 9, 30, 0))
         );
     }
 
     #[test]
-    fn an_old_date_without_a_time_is_read_as_the_whole_local_day() {
+    fn a_day_is_the_whole_local_day_when_compared() {
         let day = When::Date(d(2026, 12, 1));
         assert_eq!(
             day.instant_in(Role::From, &west()),
@@ -707,40 +682,25 @@ mod tests {
     }
 
     #[test]
-    fn a_value_is_shown_in_local_time_and_a_whole_day_as_the_day() {
-        let last = When::DateTime(utc(2026, 12, 1, 14, 59, 59)); // 23:59:59 east
-        assert_eq!(last.label_in(Role::Until, &east()), "2026-12-01");
-        // the same instant elsewhere is no day edge
-        assert_eq!(last.label_in(Role::Until, &west()), "2026-12-01 06:59");
-        // a from is a day alone only at the first second
-        let first = When::DateTime(utc(2026, 11, 30, 15, 0, 0)); // 00:00:00 east
-        assert_eq!(first.label_in(Role::From, &east()), "2026-12-01");
-        assert_eq!(first.label_in(Role::Until, &east()), "2026-12-01 00:00");
-        // a last second is no from, a first second is no until
-        assert_eq!(last.label_in(Role::From, &east()), "2026-12-01 23:59");
-        // anything else is day and local time
+    fn a_day_is_shown_as_the_day_and_a_moment_in_local_time() {
+        assert_eq!(When::Date(d(2026, 12, 1)).label_in(&west()), "2026-12-01");
         let mid = When::DateTime(utc(2026, 12, 1, 1, 30, 0));
-        assert_eq!(mid.label_in(Role::Until, &east()), "2026-12-01 10:30");
-        assert_eq!(mid.label_in(Role::From, &west()), "2026-11-30 17:30");
-        // a date without a time is the day
-        assert_eq!(
-            When::Date(d(2026, 12, 1)).label_in(Role::Until, &west()),
-            "2026-12-01"
-        );
-        // a whole second short of the last is still a time
-        let nearly = When::DateTime(utc(2026, 12, 1, 14, 59, 58));
-        assert_eq!(nearly.label_in(Role::Until, &east()), "2026-12-01 23:59");
+        assert_eq!(mid.label_in(&east()), "2026-12-01 10:30");
+        assert_eq!(mid.label_in(&west()), "2026-11-30 17:30");
+        // a moment at midnight or 23:59 is still shown with its time
+        let first = When::DateTime(utc(2026, 11, 30, 15, 0, 0));
+        assert_eq!(first.label_in(&east()), "2026-12-01 00:00");
+        let last = When::DateTime(utc(2026, 12, 1, 14, 59, 59));
+        assert_eq!(last.label_in(&east()), "2026-12-01 23:59");
     }
 
     #[test]
     fn what_is_typed_and_shown_comes_back_the_same_in_any_zone() {
         for tz in [east(), west(), zero()] {
-            let until = read_in("2026-12-01", Role::Until, d(2026, 11, 1), &tz).unwrap();
-            assert_eq!(until.label_in(Role::Until, &tz), "2026-12-01");
-            let from = read_in("2026-12-01", Role::From, d(2026, 11, 1), &tz).unwrap();
-            assert_eq!(from.label_in(Role::From, &tz), "2026-12-01");
-            let timed = read_in("2026-12-01 10:30", Role::Until, d(2026, 11, 1), &tz).unwrap();
-            assert_eq!(timed.label_in(Role::Until, &tz), "2026-12-01 10:30");
+            let day = read_in("2026-12-01", d(2026, 11, 1), &tz).unwrap();
+            assert_eq!(day.label_in(&tz), "2026-12-01");
+            let timed = read_in("2026-12-01 10:30", d(2026, 11, 1), &tz).unwrap();
+            assert_eq!(timed.label_in(&tz), "2026-12-01 10:30");
         }
     }
 }
