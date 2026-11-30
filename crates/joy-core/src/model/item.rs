@@ -445,6 +445,55 @@ impl Item {
         }
     }
 
+    /// Set the status. A decision's validity follows by the one rule of
+    /// the workflow that status and validity form (it lives here, so the
+    /// CLI, the platform and the apps behave alike):
+    ///
+    /// - closed while the validity is proposed (or unset): accepted;
+    /// - leaving closed: proposed;
+    /// - every other change of status leaves the validity alone.
+    ///
+    /// Returns the validity change, as (before, after), when there was one.
+    /// Only an item of type decision is concerned.
+    pub fn set_status(&mut self, to: Status) -> Option<(Validity, Validity)> {
+        let from = std::mem::replace(&mut self.status, to.clone());
+        if self.item_type != ItemType::Decision {
+            return None;
+        }
+        let before = self.effective_validity()?;
+        let after = match (&from, &to) {
+            (_, Status::Closed) if before == Validity::Proposed => Validity::Accepted,
+            (Status::Closed, other) if *other != Status::Closed => Validity::Proposed,
+            _ => return None,
+        };
+        if after == before {
+            return None;
+        }
+        self.validity = Some(after);
+        Some((before, after))
+    }
+
+    /// Set the validity (`None` clears it, and an unset validity reads as
+    /// proposed). A decision's status follows: accepted, rejected, replaced
+    /// or retired close it, proposed makes it new (see [`Item::set_status`]).
+    ///
+    /// Returns the status change, as (before, after), when there was one.
+    pub fn set_validity(&mut self, to: Option<Validity>) -> Option<(Status, Status)> {
+        self.validity = to;
+        if self.item_type != ItemType::Decision {
+            return None;
+        }
+        let follows = match to.unwrap_or(Validity::Proposed) {
+            Validity::Proposed => Status::New,
+            _ => Status::Closed,
+        };
+        if self.status == follows {
+            return None;
+        }
+        let before = std::mem::replace(&mut self.status, follows.clone());
+        Some((before, follows))
+    }
+
     /// Whether this item is active (not closed or deferred).
     pub fn is_active(&self) -> bool {
         !matches!(self.status, Status::Closed | Status::Deferred)
@@ -725,6 +774,138 @@ mod tests {
         assert_eq!(
             item_filename("IT-0001", "Login page"),
             "IT-0001-login-page.yaml"
+        );
+    }
+
+    fn decision() -> Item {
+        Item::new(
+            "IT-0001".into(),
+            "A rule".into(),
+            ItemType::Decision,
+            Priority::Medium,
+            vec![],
+        )
+    }
+
+    #[test]
+    fn a_validity_that_decides_closes_the_decision() {
+        for v in [
+            Validity::Accepted,
+            Validity::Rejected,
+            Validity::Replaced,
+            Validity::Retired,
+        ] {
+            let mut d = decision();
+            d.status = Status::InProgress;
+            assert_eq!(
+                d.set_validity(Some(v)),
+                Some((Status::InProgress, Status::Closed))
+            );
+            assert_eq!((d.status.clone(), d.validity), (Status::Closed, Some(v)));
+        }
+    }
+
+    #[test]
+    fn proposed_validity_makes_the_decision_new() {
+        let mut d = decision();
+        d.status = Status::Closed;
+        d.validity = Some(Validity::Accepted);
+        assert_eq!(
+            d.set_validity(Some(Validity::Proposed)),
+            Some((Status::Closed, Status::New))
+        );
+        assert_eq!(d.validity, Some(Validity::Proposed));
+        // an unset validity reads as proposed
+        let mut d = decision();
+        d.status = Status::Review;
+        assert_eq!(d.set_validity(None), Some((Status::Review, Status::New)));
+    }
+
+    #[test]
+    fn a_validity_that_changes_nothing_in_the_status_reports_none() {
+        let mut d = decision();
+        d.status = Status::Closed;
+        assert_eq!(d.set_validity(Some(Validity::Rejected)), None);
+        let mut d = decision();
+        assert_eq!(d.set_validity(Some(Validity::Proposed)), None);
+    }
+
+    #[test]
+    fn closing_a_proposed_decision_accepts_it() {
+        let mut d = decision();
+        assert_eq!(
+            d.set_status(Status::Closed),
+            Some((Validity::Proposed, Validity::Accepted))
+        );
+        assert_eq!(d.validity, Some(Validity::Accepted));
+        // an explicit proposed counts like an unset one
+        let mut d = decision();
+        d.validity = Some(Validity::Proposed);
+        assert!(d.set_status(Status::Closed).is_some());
+        assert_eq!(d.validity, Some(Validity::Accepted));
+    }
+
+    #[test]
+    fn closing_keeps_a_validity_that_was_decided() {
+        let mut d = decision();
+        d.validity = Some(Validity::Rejected);
+        assert_eq!(d.set_status(Status::Closed), None);
+        assert_eq!(d.validity, Some(Validity::Rejected));
+    }
+
+    #[test]
+    fn leaving_closed_makes_the_decision_proposed() {
+        for to in [
+            Status::New,
+            Status::Open,
+            Status::InProgress,
+            Status::Review,
+            Status::Deferred,
+        ] {
+            let mut d = decision();
+            d.status = Status::Closed;
+            d.validity = Some(Validity::Accepted);
+            assert_eq!(
+                d.set_status(to.clone()),
+                Some((Validity::Accepted, Validity::Proposed)),
+                "{to:?}"
+            );
+            assert_eq!(d.validity, Some(Validity::Proposed));
+        }
+    }
+
+    #[test]
+    fn the_other_status_changes_leave_the_validity_alone() {
+        let mut d = decision();
+        d.validity = Some(Validity::Accepted);
+        d.status = Status::Open;
+        for to in [
+            Status::New,
+            Status::InProgress,
+            Status::Review,
+            Status::Deferred,
+            Status::Open,
+        ] {
+            assert_eq!(d.set_status(to), None);
+            assert_eq!(d.validity, Some(Validity::Accepted));
+        }
+    }
+
+    #[test]
+    fn only_a_decision_is_concerned() {
+        let mut t = Item::new(
+            "IT-0002".into(),
+            "T".into(),
+            ItemType::Task,
+            Priority::Low,
+            vec![],
+        );
+        assert_eq!(t.set_status(Status::Closed), None);
+        assert_eq!(t.validity, None);
+        assert_eq!(t.set_validity(Some(Validity::Accepted)), None);
+        assert_eq!(
+            (t.status, t.validity),
+            (Status::Closed, Some(Validity::Accepted))
         );
     }
 

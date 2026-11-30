@@ -8,7 +8,7 @@ use clap::Args;
 
 use joy_core::guard::Action;
 use joy_core::items;
-use joy_core::model::item::{Assignee, ItemType, Status, Validity};
+use joy_core::model::item::{Assignee, ItemType, Status};
 use joy_core::releases;
 use joy_core::store;
 
@@ -268,7 +268,8 @@ pub fn run(args: StatusArgs) -> Result<()> {
 
     let log_user = ctx.log_user();
     let before = item.clone();
-    item.status = new_status.clone();
+    // A decision's validity follows its status (the workflow in joy-core).
+    let validity_followed = item.set_status(new_status.clone());
     // A job handed to its AI assignee gets its token here, in the write
     // that hands it over.
     if matches!(item.item_type, ItemType::Job) {
@@ -281,14 +282,6 @@ pub fn run(args: StatusArgs) -> Result<()> {
         )?;
     } else if args.platform.is_some() {
         anyhow::bail!("--platform is only valid for job items");
-    }
-    // A decision that is properly closed becomes the binding rule. Default its
-    // validity to accepted unless it was set explicitly (e.g. rejected).
-    if matches!(new_status, Status::Closed)
-        && matches!(item.item_type, ItemType::Decision)
-        && item.validity.is_none()
-    {
-        item.validity = Some(Validity::Accepted);
     }
     // Setting the status it already has is a no-op: no touch, no history
     // entry, no commit, and nothing more to do.
@@ -311,6 +304,17 @@ pub fn run(args: StatusArgs) -> Result<()> {
         Some(&format!("{old_status} -> {new_status}")),
         &log_user,
     );
+    // Both changed values are said: the validity the status brought with it
+    // reads like a status change, one line each.
+    if let Some((was, now)) = validity_followed {
+        joy_core::event_log::log_event_as(
+            &ctx.root,
+            joy_core::event_log::EventType::ItemUpdated,
+            &item.id,
+            Some(&format!("{was} -> {now}")),
+            &log_user,
+        );
+    }
 
     if !crate::output::is_json() {
         println!(
@@ -319,6 +323,14 @@ pub fn run(args: StatusArgs) -> Result<()> {
             color::status(&old_status),
             color::status(&new_status)
         );
+        if let Some((was, now)) = validity_followed {
+            println!(
+                "{} {} -> {}",
+                color::id(&item.id),
+                color::validity(&was),
+                color::validity(&now)
+            );
+        }
     }
 
     if args.via_stop && matches!(item.item_type, ItemType::Job) {

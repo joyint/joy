@@ -214,8 +214,13 @@ pub fn run(args: EditArgs) -> Result<()> {
         changed = true;
     }
 
+    // A decision's status follows its validity (the workflow in joy-core).
+    let mut status_followed: Option<(
+        joy_core::model::item::Status,
+        joy_core::model::item::Status,
+    )> = None;
     if let Some(ref validity) = args.validity {
-        item.validity = if validity == "none" {
+        let to = if validity == "none" {
             None
         } else {
             Some(
@@ -224,6 +229,7 @@ pub fn run(args: EditArgs) -> Result<()> {
                     .map_err(|e: String| anyhow::anyhow!("{}", e))?,
             )
         };
+        status_followed = item.set_validity(to);
         changed = true;
     }
 
@@ -239,7 +245,9 @@ pub fn run(args: EditArgs) -> Result<()> {
             }
             item.replaced_by = Some(replaced.clone());
             // A successor implies this item is no longer the current one.
-            item.validity = Some(Validity::Replaced);
+            status_followed = item
+                .set_validity(Some(Validity::Replaced))
+                .or(status_followed);
         }
         changed = true;
     }
@@ -382,11 +390,30 @@ pub fn run(args: EditArgs) -> Result<()> {
         None,
         &log_user,
     );
+    // Both changed values are said: the status the validity brought with it
+    // reads like a status change.
+    if let Some((was, now)) = &status_followed {
+        joy_core::event_log::log_event_as(
+            &ctx.root,
+            joy_core::event_log::EventType::ItemStatusChanged,
+            &item.id,
+            Some(&format!("{was} -> {now}")),
+            &log_user,
+        );
+    }
 
     if crate::output::is_json() {
         crate::output::emit(&item)?;
     } else {
         println!("Updated {} {}", item.id, item.title);
+        if let Some((was, now)) = &status_followed {
+            println!(
+                "{} {} -> {}",
+                crate::color::id(&item.id),
+                crate::color::status(was),
+                crate::color::status(now)
+            );
+        }
     }
 
     joy_core::git_ops::auto_git_post_command(

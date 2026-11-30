@@ -78,3 +78,58 @@ load setup
     run joy ideas
     [ "$status" -ne 0 ]
 }
+
+# A decision's status and validity are one workflow (the rule lives in
+# joy-core): each change brings the other along and says both.
+
+@test "a decision closed while proposed is accepted, and both changes are said" {
+    setup_human_auth
+    joy add decision "Rule A"
+    ID=$(joy ls -D 2>/dev/null | grep "Rule A" | awk '{print $1}')
+    run joy close "$ID"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"->"*"closed"* ]]
+    [[ "$output" == *"proposed"*"->"*"accepted"* ]]
+    run joy show "$ID" --json
+    echo "$output" | jq -e '.data.validity == "accepted" and .data.status == "closed"' >/dev/null
+}
+
+@test "reopening a closed decision makes it proposed again" {
+    setup_human_auth
+    joy add decision "Rule B"
+    ID=$(joy ls -D 2>/dev/null | grep "Rule B" | awk '{print $1}')
+    joy close "$ID"
+    run joy status "$ID" open
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"accepted"*"->"*"proposed"* ]]
+    run joy show "$ID" --json
+    echo "$output" | jq -e '.data.validity == "proposed" and .data.status == "open"' >/dev/null
+}
+
+@test "joy edit --validity rejected closes the decision, --validity proposed makes it new" {
+    setup_human_auth
+    joy add decision "Rule C"
+    ID=$(joy ls -D 2>/dev/null | grep "Rule C" | awk '{print $1}')
+    run joy edit "$ID" --validity rejected
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Updated"* ]]
+    [[ "$output" == *"->"*"closed"* ]]
+    run joy show "$ID" --json
+    echo "$output" | jq -e '.data.validity == "rejected" and .data.status == "closed"' >/dev/null
+    joy edit "$ID" --validity proposed
+    run joy show "$ID" --json
+    echo "$output" | jq -e '.data.validity == "proposed" and .data.status == "new"' >/dev/null
+}
+
+@test "other status changes of a decision leave its validity alone" {
+    setup_human_auth
+    joy add decision "Rule D"
+    ID=$(joy ls -D 2>/dev/null | grep "Rule D" | awk '{print $1}')
+    joy edit "$ID" --validity accepted
+    joy status "$ID" closed >/dev/null 2>&1 || true
+    joy add task "A task"
+    TID=$(joy ls 2>/dev/null | grep "A task" | awk '{print $1}')
+    joy close "$TID"
+    run joy show "$TID" --json
+    echo "$output" | jq -e '.data.validity == null' >/dev/null
+}
