@@ -684,6 +684,9 @@ pub struct CreateBoard {
     pub pin: Option<FilterWords>,
     pub list: bool,
     pub everyone: bool,
+    /// Who the board is listed with, as `joy board share` reads a member;
+    /// people only. None: its creator alone.
+    pub members: Option<Vec<String>>,
 }
 
 /// `joy board edit`: what is None stays as it is.
@@ -700,6 +703,23 @@ pub struct EditBoard {
     pub everyone: Option<bool>,
     pub pin: Option<FilterWords>,
     pub unpin: Option<FilterWords>,
+}
+
+/// The member IDs a board is listed with: people only, as `joy board
+/// share` reads them, each once and in the order given.
+fn people_ids(project: &Project, given: &[String]) -> OpResult<Vec<String>> {
+    let mut ids: Vec<String> = Vec::new();
+    for member in given {
+        let id = boards::member_id_of(project, member).map_err(invalid)?;
+        let is_ai = boards::member_key_of(project, &id).is_some_and(|key| project.is_ai(&key));
+        if is_ai {
+            return Err(refused(BoardError::AiMember(member.trim().to_string())));
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }
 
 pub fn create(
@@ -734,6 +754,10 @@ pub fn create(
         },
         list: req.list,
         everyone: req.everyone,
+        members: match &req.members {
+            Some(given) => Some(people_ids(&project, given)?),
+            None => None,
+        },
     };
     let acronym = crate::store::load_acronym(root).map_err(store)?;
     let id = boards::next_id(root, &acronym, &req.name).map_err(store)?;
@@ -1242,6 +1266,35 @@ mod tests {
         both.pin = Some(FilterWords::default());
         both.unpin = Some(FilterWords::default());
         assert!(edit(&dir, &who(TROI), &open, &both).is_err());
+    }
+
+    #[test]
+    fn a_new_board_lists_the_members_it_is_made_with() {
+        let dir = project("members");
+        // none named: its creator alone
+        let alone = create(&dir, &who(TROI), &open, &new_board("Alone", "status")).unwrap();
+        assert_eq!(alone.members.len(), 1);
+        // the list given is the list stored, each once, in the order given
+        let mut req = new_board("Together", "status");
+        req.members = Some(vec![TROI.into(), RIKER.into(), RIKER.into()]);
+        let together = create(&dir, &who(TROI), &open, &req).unwrap();
+        assert_eq!(together.members.len(), 2);
+        assert_eq!(together.created_by, alone.created_by);
+        let stored = boards::load_all(&dir).unwrap();
+        assert_eq!(
+            stored.iter().find(|b| b.id == together.id).unwrap().members,
+            together.members
+        );
+        // people only: an AI member is refused, nothing is written
+        let before = boards::load_all(&dir).unwrap().len();
+        let mut ai = new_board("With AI", "status");
+        ai.members = Some(vec![TROI.into(), "claude".into()]);
+        assert!(create(&dir, &who(TROI), &open, &ai).is_err());
+        // a board keeps at least one member
+        let mut none = new_board("Nobody", "status");
+        none.members = Some(vec![]);
+        assert!(create(&dir, &who(TROI), &open, &none).is_err());
+        assert_eq!(boards::load_all(&dir).unwrap().len(), before);
     }
 
     #[test]

@@ -241,6 +241,7 @@ pub fn add(args: AddArgs) -> Result<()> {
                 pin: Some(args.filter.words()),
                 list: args.list,
                 everyone: args.everyone,
+                members: None,
             },
         )
     })?;

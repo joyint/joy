@@ -522,11 +522,14 @@ pub struct NewBoard {
     pub filter: StoredFilter,
     pub list: bool,
     pub everyone: bool,
+    /// Who the board is shared with (member IDs, people only). None: the
+    /// caller alone.
+    pub members: Option<Vec<String>>,
 }
 
 impl SavedBoard {
-    /// A new board with the caller as its one member. `everyone` needs
-    /// the manage capability.
+    /// A new board with the caller as its one member, or with the members
+    /// the caller names. `everyone` needs the manage capability.
     pub fn create(id: String, new: NewBoard, by: &Viewer) -> Result<SavedBoard, BoardError> {
         let me = by.member_id.clone().ok_or(BoardError::NoMemberId)?;
         if new.everyone && !by.manage {
@@ -540,7 +543,11 @@ impl SavedBoard {
             filter: new.filter,
             list: new.list,
             created_by: Some(me.clone()),
-            members: vec![me],
+            members: match new.members {
+                Some(list) if list.is_empty() => return Err(BoardError::LastMember),
+                Some(list) => list,
+                None => vec![me],
+            },
             everyone: new.everyone,
             created: Some(chrono::Utc::now()),
         };
@@ -1003,6 +1010,7 @@ mod tests {
             filter: StoredFilter::default(),
             list: false,
             everyone: false,
+            members: None,
         }
     }
 
