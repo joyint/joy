@@ -1114,7 +1114,7 @@ mod tests {
 
     #[test]
     fn a_name_of_a_fixed_board_is_refused_whatever_its_case() {
-        for name in ["kanban", "Roadmap", "JOBS", "decisions"] {
+        for name in ["kanban", "Roadmap", "JOBS", "decisions", "Ideas"] {
             let err =
                 SavedBoard::create("T-BD-01-AA".into(), new_board(name), &viewer("m-1", false))
                     .unwrap_err();
@@ -1273,12 +1273,20 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(
             names,
-            ["kanban", "roadmap", "jobs", "decisions", "Mine", "Open"]
+            [
+                "kanban",
+                "roadmap",
+                "jobs",
+                "decisions",
+                "ideas",
+                "Mine",
+                "Open"
+            ]
         );
-        assert!(entries[..4].iter().all(|e| e.id.is_none()));
-        assert_eq!(entries[4].id.as_deref(), Some("T-BD-01-AA"));
-        assert_eq!(entries[4].whose, Whose::Own);
-        assert_eq!(entries[5].whose, Whose::Everyone);
+        assert!(entries[..5].iter().all(|e| e.id.is_none()));
+        assert_eq!(entries[5].id.as_deref(), Some("T-BD-01-AA"));
+        assert_eq!(entries[5].whose, Whose::Own);
+        assert_eq!(entries[6].whose, Whose::Everyone);
     }
 
     #[test]

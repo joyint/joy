@@ -67,3 +67,14 @@ load setup
     run joy board -D
     [ "$status" -ne 0 ]
 }
+
+@test "joy board show ideas groups ideas by status and joy ideas does not exist" {
+    setup_human_auth
+    joy add idea "A thought"
+    joy add task "Not an idea"
+    run joy board show ideas --json
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
+    run joy ideas
+    [ "$status" -ne 0 ]
+}

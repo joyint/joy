@@ -8,7 +8,7 @@
 //! out. [`group`] turns items into groups; every front end draws from
 //! that one grouping.
 //!
-//! The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`) are
+//! The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`, `ideas`) are
 //! definitions in code with reserved names, never files.
 
 use std::collections::{BTreeSet, HashSet};
@@ -30,9 +30,11 @@ pub const ROADMAP: &str = "roadmap";
 pub const JOBS: &str = "jobs";
 /// Name of the fixed board of decisions by validity.
 pub const DECISIONS: &str = "decisions";
+/// Name of the fixed board of ideas by status.
+pub const IDEAS: &str = "ideas";
 
 /// The names no saved board may take.
-pub const RESERVED_NAMES: &[&str] = &[KANBAN, ROADMAP, JOBS, DECISIONS];
+pub const RESERVED_NAMES: &[&str] = &[KANBAN, ROADMAP, JOBS, DECISIONS, IDEAS];
 
 /// True if `name` is the name of a fixed board (case does not matter).
 pub fn is_reserved(name: &str) -> bool {
@@ -145,6 +147,7 @@ impl Board {
             ROADMAP => Some(Board::roadmap()),
             JOBS => Some(Board::jobs()),
             DECISIONS => Some(Board::decisions()),
+            IDEAS => Some(Board::ideas()),
             _ => None,
         }
     }
@@ -156,6 +159,7 @@ impl Board {
             Board::roadmap(),
             Board::jobs(),
             Board::decisions(),
+            Board::ideas(),
         ]
     }
 
@@ -207,6 +211,21 @@ impl Board {
             groups: VALIDITY_VALUES.iter().map(|s| s.to_string()).collect(),
             filter: FilterSpec {
                 item_type: vec![ItemType::Decision],
+                ..pinned_all()
+            },
+            direction: Direction::SideBySide,
+            nesting: Nesting::Flat,
+        }
+    }
+
+    /// Ideas by status.
+    pub fn ideas() -> Board {
+        Board {
+            name: IDEAS.into(),
+            group_by: GroupBy::Status,
+            groups: STATUS_VALUES.iter().map(|s| s.to_string()).collect(),
+            filter: FilterSpec {
+                item_type: vec![ItemType::Idea],
                 ..pinned_all()
             },
             direction: Direction::SideBySide,
@@ -775,6 +794,10 @@ mod tests {
         let decisions = Board::fixed("decisions").unwrap();
         assert_eq!(decisions.group_by, GroupBy::Validity);
         assert_eq!(decisions.filter.item_type, vec![ItemType::Decision]);
+
+        let ideas = Board::fixed("ideas").unwrap();
+        assert_eq!(ideas.group_by, GroupBy::Status);
+        assert_eq!(ideas.filter.item_type, vec![ItemType::Idea]);
 
         assert!(Board::fixed("nothing").is_none());
         assert_eq!(Board::fixed_boards().len(), RESERVED_NAMES.len());

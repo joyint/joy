@@ -266,7 +266,7 @@ pub(crate) enum BoardCommand {
 
 #[derive(clap::Args)]
 pub(crate) struct BoardShowArgs {
-    /// Board ID or name (fixed boards: kanban, roadmap, jobs, decisions)
+    /// Board ID or name (fixed boards: kanban, roadmap, jobs, decisions, ideas)
     pub board: String,
 
     #[command(flatten)]
@@ -996,6 +996,8 @@ mod tests {
         assert!(parse(&["joy", "kanban", "-S", "-a", "--reverse"]).is_ok());
         assert!(parse(&["joy", "roadmap", "-S", "-T", "bug", "-r"]).is_ok());
         assert!(parse(&["joy", "board", "show", "decisions", "-a", "-s", "closed"]).is_ok());
+        assert!(parse(&["joy", "board", "show", "ideas"]).is_ok());
+        assert!(parse(&["joy", "ideas"]).is_err());
         assert!(parse(&["joy", "board", "show"]).is_err());
 
         // The saved boards (JOY-02E8-AC): the subcommands of joy milestone,

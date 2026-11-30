@@ -211,7 +211,7 @@ Tags are comma-separated. Using `--tags` replaces all existing tags. Use `--tags
 
 ### Saved boards
 
-A saved board is a board you set up: what its groups are formed by (`--group`), the groups shown and their order (`--groups`), a pinned filter, and how it is laid out (`--tiles` or `--list`, `--tree`). A new board starts with every value of its group; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most. Each board is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`; the file names members by member ID, never by address. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`) are code, not files, and their names are reserved. A project whose members are not brought over yet has to be updated first (`joy update`).
+A saved board is a board you set up: what its groups are formed by (`--group`), the groups shown and their order (`--groups`), a pinned filter, and how it is laid out (`--tiles` or `--list`, `--tree`). A new board starts with every value of its group; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most. Each board is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`; the file names members by member ID, never by address. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`, `ideas`) are code, not files, and their names are reserved. A project whose members are not brought over yet has to be updated first (`joy update`).
 
 ```sh
 joy board add "By tag" --group tag --groups ui,api       # You become its member
@@ -236,6 +236,7 @@ joy kanban                       # The same, by name
 joy roadmap                      # Roadmap board (items grouped by milestone)
 joy board show decisions         # Decisions grouped by validity
 joy board show jobs              # Jobs grouped by status
+joy board show ideas             # Ideas grouped by status
 joy board ls                     # The boards you see: fixed ones and saved ones
 joy ls --tree                    # Hierarchy view (parent/child tree)
 joy show CB-0002                 # Full detail view with comments
@@ -1333,7 +1334,7 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy comment rm <ID> <N> [--force]` | Delete comment #N |
 | `joy deps <ID>` | Manage dependencies |
 | `joy milestone` | Manage milestones |
-| `joy board [show <ID\|NAME>]` | The kanban, or a board by ID or name: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one |
+| `joy board [show <ID\|NAME>]` | The kanban, or a board by ID or name: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, `ideas`, or a saved one |
 | `joy board add <NAME> --group <GROUP>` | Create a saved board (`--groups`, `--tiles` or `--list`, `--tree`, filter options, `--everyone` with manage) |
 | `joy board ls` | List the boards you see, ID first, and whose they are |
 | `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` and `show` take `--pin` to write filter options into it, `edit` takes `--unpin` to take them back, and `--groups` without a value lists the groups) |

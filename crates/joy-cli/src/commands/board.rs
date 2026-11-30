@@ -235,6 +235,8 @@ impl<'a> Look<'a> {
             "job"
         } else if board.filter.item_type == [joy_core::model::item::ItemType::Decision] {
             "decision"
+        } else if board.filter.item_type == [joy_core::model::item::ItemType::Idea] {
+            "idea"
         } else {
             "item"
         };
@@ -249,6 +251,7 @@ impl<'a> Look<'a> {
         match self.noun {
             "job" => "No jobs. Run `joy add job \"Title\" <SCOPE>` to create one.".to_string(),
             "decision" => "No decisions. Run `joy add decision \"...\"` to create one.".to_string(),
+            "idea" => "No ideas. Run `joy add idea \"...\"` to create one.".to_string(),
             _ => "No items. Run `joy add` to create one.".to_string(),
         }
     }
@@ -1071,6 +1074,7 @@ mod tests {
         assert_eq!(look(&Board::kanban()).noun, "item");
         assert_eq!(look(&Board::jobs()).noun, "job");
         assert_eq!(look(&Board::decisions()).noun, "decision");
+        assert_eq!(look(&Board::ideas()).noun, "idea");
         assert!(look(&Board::jobs()).empty_message().starts_with("No jobs."));
     }
 
