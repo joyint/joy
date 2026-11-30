@@ -572,7 +572,7 @@ pub fn show<Tz: TimeZone>(
         .map(|g| {
             // The children of every item stand ready for every board: the
             // app opens a row in place, whatever the board stores.
-            let nested = board::nest(&g.items, &all_items);
+            let nested = board::nest_family(&g.items, &all_items);
             let mut ids = Vec::new();
             context_ids(&nested, &mut ids);
             let context: Vec<Item> = all_items
@@ -1014,6 +1014,21 @@ mod tests {
         assert!(api.nodes[0].context && api.nodes[0].id == parent.id);
         assert_eq!(api.nodes[0].children[0].id, child.id);
         assert_eq!(api.context_items.len(), 1);
+        // and a tile shows its children that stand in another group, as
+        // context: the parent's group holds the child greyed
+        let ui = shown
+            .groups
+            .iter()
+            .find(|g| g.value.as_deref() == Some("ui"))
+            .unwrap();
+        assert_eq!(ui.nodes.len(), 1);
+        assert!(!ui.nodes[0].context && ui.nodes[0].id == parent.id);
+        assert_eq!(ui.nodes[0].children.len(), 1);
+        assert!(
+            ui.nodes[0].children[0].context,
+            "the child is of the api group"
+        );
+        assert_eq!(ui.context_items[0].id, child.id);
         // a free filter narrows on top of the pinned one
         let free = FilterWords {
             tag: Some("ui".into()),

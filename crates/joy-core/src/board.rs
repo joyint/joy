@@ -464,6 +464,19 @@ pub struct Node<'a> {
 /// roots and children keep the order of `items`, context after them in
 /// the order of `all_items`.
 pub fn nest<'a>(items: &[&'a Item], all_items: &'a [Item]) -> Vec<Node<'a>> {
+    nest_with(items, all_items, false)
+}
+
+/// [`nest`] with the children of the group's items as well: a child that
+/// is not in the group (another status, another value) stands under its
+/// parent as context, so a tile with children can be opened in place
+/// whatever group its children belong to. The ancestors come as in
+/// [`nest`]; the other children of an ancestor that is only context do not.
+pub fn nest_family<'a>(items: &[&'a Item], all_items: &'a [Item]) -> Vec<Node<'a>> {
+    nest_with(items, all_items, true)
+}
+
+fn nest_with<'a>(items: &[&'a Item], all_items: &'a [Item], with_children: bool) -> Vec<Node<'a>> {
     let in_group: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
     let mut visible: HashSet<&str> = in_group.clone();
     let mut context: HashSet<&str> = HashSet::new();
@@ -475,6 +488,18 @@ pub fn nest<'a>(items: &[&'a Item], all_items: &'a [Item]) -> Vec<Node<'a>> {
                     visible.insert(ancestor.id.as_str());
                     context.insert(ancestor.id.as_str());
                     walk.push(ancestor);
+                }
+            }
+        }
+    }
+    if with_children {
+        // the descendants of the group's own items, whatever their group
+        let mut down: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        while let Some(id) = down.pop() {
+            for child in all_items.iter().filter(|c| c.parent.as_deref() == Some(id)) {
+                if visible.insert(child.id.as_str()) {
+                    context.insert(child.id.as_str());
+                    down.push(child.id.as_str());
                 }
             }
         }
