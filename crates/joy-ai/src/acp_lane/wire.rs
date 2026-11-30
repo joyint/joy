@@ -71,7 +71,6 @@ impl Wire {
                 return;
             }
         }
-        tracing::info!(target: "joy_ai::acp_wire", way = %way, what = %what, "acp wire");
         let seq = facts.next;
         facts.next += 1;
         facts.kept.push_back(Fact {
