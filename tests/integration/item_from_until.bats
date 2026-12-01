@@ -43,7 +43,8 @@ item_id() {
     grep -q "^until: 2027-01-31$" "$FILE"
     ! grep -q "23:59" "$FILE"
     run joy show "$ID"
-    [[ "$output" == *"Until:"*"2027-01-31"* && "$output" != *"2027-01-31 "* ]]
+    SPAN=$(span_lines)
+    [[ "$SPAN" == *"Until:"*"2027-01-31"* && "$SPAN" != *"2027-01-31 "* ]]
     joy edit "$ID" --from none --until none
     ! grep -q "^from:" "$FILE"
     ! grep -q "^until:" "$FILE"
@@ -201,6 +202,12 @@ item_id() {
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
 }
 
+# The From and Until lines of a `joy show` output: what these checks read,
+# so the item's own Created and Updated stamps (today's date) never count.
+span_lines() {
+    echo "$output" | grep -E '^(From|Until):'
+}
+
 @test "a day stays a day in any zone, a moment is local time stored in UTC" {
     setup_human_auth
     TZ=JST-9 joy add task "East" --from 2026-12-01 --until 2026-12-01
@@ -212,7 +219,8 @@ item_id() {
     for zone in JST-9 PST8 UTC; do
         TZ=$zone run joy show "$(item_id East)"
         [[ "$output" == *"From:"*"2026-12-01"* && "$output" == *"Until:"*"2026-12-01"* ]]
-        [[ "$output" != *"2026-12-01 "* && "$output" != *"23:59"* ]]
+        SPAN=$(span_lines)
+        [[ "$SPAN" != *"2026-12-01 "* && "$SPAN" != *"23:59"* ]]
     done
     TZ=PST8 run joy show "$(item_id East)" --json
     echo "$output" | jq -e '.data.until == "2026-12-01"' >/dev/null
@@ -242,7 +250,8 @@ item_id() {
     FILE=$(find .joy/items -name "$ID-*.yaml")
     sed -i 's/^created:/until: 2026-12-01\ncreated:/' "$FILE"
     TZ=PST8 run joy show "$ID"
-    [[ "$output" == *"Until:"*"2026-12-01"* && "$output" != *"2026-12-01 "* ]]
+    SPAN=$(span_lines)
+    [[ "$SPAN" == *"Until:"*"2026-12-01"* && "$SPAN" != *"2026-12-01 "* ]]
     # it ends on 1 December local: inside the span in the west and east
     TZ=PST8 run joy ls --until 2026-12-01..2026-12-01
     [[ "$output" == *"Day"* ]]
