@@ -11,7 +11,7 @@ capabilities:
 - implement
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T08:18:33.305957798Z
-updated: 2026-12-01T09:10:48.003801903Z
+updated: 2026-12-01T10:07:25.895204760Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: Part of JI-01AC-24 (owner decision 2026-12-01). just check remembers a green run under a key of the committed tree without .joy/, the sibling checkouts it builds against, the toolchain and the recipe, and skips with a one-line notice when that key passed before; uncommitted changes always run; just check force or JOYINT_CHECK_FORCE=1 runs it anyway. The Rust tests run under cargo nextest (cargo test --doc beside it where a library has doctests). Also the CI Test jobs (ubuntu, windows) use nextest.
 comments:
@@ -21,3 +21,6 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-01T09:10:47.975798049Z
   text: 'Result: check *ARGS with --force over the private _once (byte-identical in every Joyint justfile); test-unit, test-cmd, test-snap, test-watch, test-coverage on nextest, doctests via cargo test --doc; CI Test jobs (ubuntu, windows) on nextest via taiki-e/install-action. On zara: just check full 58.7 s, again 0.1 s (skipped), after a .joy-only commit 0.1 s (skipped), --force 49.0 s. cargo test 103.9 s vs nextest 23.1 s + doc 1.8 s, 1767 tests each. Open: forge_connector a_pasted_token_at_an_unreachable_forge_is_not_a_refused_token failed once in 11 nextest runs (no-login instead of offline), cause not proven. Windows leg not run.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T10:07:25.895204119Z
+  text: 'Result 2: the red forge_connector case, cause proven: it freed its fake''s port and pointed the connector at it; under nextest the release case''s fake forge in another process was given that port (both forges.yaml under /tmp name 127.0.0.1:37827, pids 2235690 and 2235704) and its 404 read as a refused token. Fix at the mechanism: joy_test_env::ClosedPort binds a port and never listens (connect refused, no other socket is given it); used by all three cases that freed a port (forge_connector, sign_in_against_fakes, chat_ref). Full workspace nextest 50 of 50 green afterwards (1769 tests). just test-int now remembers a green run like just check (--force), just test still runs the bats every time; test-int 201 s, again 0.1 s. Seen beside it, not changed: the forge_connector setup dir temp/joy-forge-connector-<pid> is never removed and forges.yaml is appended to, 1026 such directories in /tmp.'
