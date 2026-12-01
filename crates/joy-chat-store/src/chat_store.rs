@@ -588,6 +588,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         }
     }
@@ -1140,6 +1141,7 @@ mod attachment_tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: vec![MessagePart::Image {
                 mime: "image/png".into(),
                 attachment: aid.clone(),

@@ -629,6 +629,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         }
     }
@@ -827,6 +828,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         };
         let reply = ChatMessage {
@@ -898,6 +900,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         };
         let retry = ChatMessage {
@@ -947,6 +950,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         };
         let reply = ChatMessage {

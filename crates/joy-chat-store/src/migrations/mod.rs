@@ -147,6 +147,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         });
         crate::chat_ref::save_legacy_chat_for_tests(root, &chat);
@@ -221,6 +222,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         });
         crate::chat_ref::save_legacy_chat_for_tests(root, &chat);

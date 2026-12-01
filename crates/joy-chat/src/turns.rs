@@ -415,6 +415,7 @@ mod tests {
                 payload: None,
                 details: None,
                 attempt: 0,
+                reason: None,
                 parts: Vec::new(),
                 at: now,
                 author: MemberRef::new(author),
@@ -644,6 +645,7 @@ mod tests {
                 payload: None,
                 details: None,
                 attempt: 0,
+                reason: None,
                 parts: Vec::new(),
             });
         }
@@ -796,6 +798,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
             at: chat.updated,
             author: MemberRef::new("claude"),

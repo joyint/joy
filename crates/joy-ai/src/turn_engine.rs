@@ -34,6 +34,7 @@ use std::path::Path;
 use std::pin::Pin;
 
 use joy_chat::model::AgentMode;
+use joy_core::member_ref::MemberRef;
 use joy_core::model::config::InteractionLevel;
 
 /// Live activity of a RUNNING turn (JI-0172-EE): the agent's streamed
@@ -225,6 +226,22 @@ pub enum Usability {
     NotActivated,
 }
 
+impl Usability {
+    /// Why the member cannot run, as the one kebab-case word the notice
+    /// message carries (`ChatMessage::reason`): the client picks its
+    /// short head by it and keeps the sentence as the details. None: the
+    /// member is usable.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Usability::Usable => None,
+            Usability::NoKey => Some("no-key"),
+            Usability::NotDelegated => Some("not-delegated"),
+            Usability::NotInstalled { .. } => Some("not-installed"),
+            Usability::NotActivated => Some("not-activated"),
+        }
+    }
+}
+
 /// One agent turn, as the core requests it from the host's agent
 /// plumbing (docker lane on the platform, PATH lane on the desktop).
 pub struct TurnRequest<'a> {
@@ -317,6 +334,9 @@ pub struct HostTurnOutcome {
     pub details: String,
     /// The model the agent reported, for the host's postmortem line.
     pub model: String,
+    /// A refusal before the turn ran: [`Usability::reason`], for the
+    /// client to write onto the notice message. Empty otherwise.
+    pub reason: String,
 }
 
 /// Run ONE host turn: resolve the level, run the agent, assemble the
@@ -380,9 +400,28 @@ pub fn run_host_turn(
     }
 }
 
+/// The refusal a host answers with when the member cannot run: the
+/// sentence as the notice and the word for it as the reason, set in this
+/// one place for both hosts. None: the member is usable.
+pub fn usability_refusal(
+    alias: &str,
+    usability: &Usability,
+    sender: &MemberRef,
+) -> Option<HostTurnOutcome> {
+    Some(HostTurnOutcome {
+        notice: usability_notice(alias, usability, sender)?,
+        reason: usability.reason()?.to_string(),
+        ..Default::default()
+    })
+}
+
 /// The one sentence per unusable condition. None: the member is usable.
-/// `sender` is the person the turn would act for.
-pub fn usability_notice(alias: &str, usability: &Usability, sender: &str) -> Option<String> {
+/// `sender` is the person the turn would act for. Every member in it is
+/// shown the way joy shows a member ([`MemberRef::display`], through the
+/// resolver the host installed), never by its raw ref.
+pub fn usability_notice(alias: &str, usability: &Usability, sender: &MemberRef) -> Option<String> {
+    let alias = MemberRef::new(alias).display();
+    let sender = sender.display();
     match usability {
         Usability::Usable => None,
         // One short line each (Horst 2026-09-30: nobody reads a paragraph
@@ -495,6 +534,64 @@ pub fn humanize_turn_error(alias: &str, raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every condition that refuses a turn carries its word, and a usable
+    /// member none: the client's head is chosen by it (JOY-02EE-B7).
+    #[test]
+    fn each_refusal_carries_its_reason() {
+        let sender = MemberRef::new("dev@example.com");
+        let cases = [
+            (Usability::NoKey, "no-key"),
+            (Usability::NotDelegated, "not-delegated"),
+            (
+                Usability::NotInstalled {
+                    hint: "vibe-acp not on PATH".into(),
+                },
+                "not-installed",
+            ),
+            (Usability::NotActivated, "not-activated"),
+        ];
+        for (usability, word) in cases {
+            assert_eq!(usability.reason(), Some(word));
+            let refusal = usability_refusal("vibe", &usability, &sender).expect("refused");
+            assert_eq!(refusal.reason, word);
+            // the sentence stays what it was: it becomes the details
+            assert_eq!(
+                Some(refusal.notice),
+                usability_notice("vibe", &usability, &sender)
+            );
+            assert!(refusal.reply.is_empty());
+        }
+        assert_eq!(Usability::Usable.reason(), None);
+        assert!(usability_refusal("vibe", &Usability::Usable, &sender).is_none());
+    }
+
+    /// The person in the sentence is shown the way joy shows a member:
+    /// through the installed resolver, never by the raw ref. In an
+    /// anonymous project the opaque id resolves to the name.
+    #[test]
+    fn the_notice_names_the_sender_through_the_resolver() {
+        use joy_core::members_file::{MemberInfo, MembersFile};
+        let mut members = MembersFile::default();
+        members.members.insert(
+            "m-7f3a".into(),
+            MemberInfo {
+                email: "ada@example.com".into(),
+                name: Some("Ada".into()),
+            },
+        );
+        joy_core::member_ref::install(joy_core::member_ref::MemberResolver::anonymous(Some(
+            members,
+        )));
+        let notice = usability_notice("vibe", &Usability::NoKey, &MemberRef::new("m-7f3a"));
+        joy_core::member_ref::uninstall();
+        let notice = notice.expect("refused");
+        assert_eq!(
+            notice,
+            "@vibe has no API key for Ada. Settings → AI members."
+        );
+        assert!(!notice.contains("m-7f3a"), "{notice}");
+    }
 
     #[test]
     fn a_host_turn_assembles_the_record() {
