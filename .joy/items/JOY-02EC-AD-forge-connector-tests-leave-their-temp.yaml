@@ -1,0 +1,13 @@
+id: JOY-02EC-AD
+title: forge_connector tests leave their temp directory behind
+type: bug
+status: new
+priority: medium
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-01T13:13:33.930683234Z
+updated: 2026-12-01T13:13:33.930683234Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: The test setup in crates/joy-cli/tests/forge_connector.rs (fn setup) creates joy-forge-connector-<pid> under the system temp dir and never removes it. 1026 such directories were found in /tmp (1588 now). Every case appends its host to config/joy/forges.yaml in that directory (write_forges_yaml), so a reused PID makes a test read the entries of an earlier run. Each run should get its own empty directory and remove it when the test binary ends.
