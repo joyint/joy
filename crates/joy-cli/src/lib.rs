@@ -214,7 +214,7 @@ enum Commands {
     /// Sign in to a forge, and see which connector answers
     Forge(commands::forge::ForgeArgs),
     /// Show or manage boards (the kanban when no command given)
-    Board(Box<BoardArgs>),
+    Board(Box<commands::board::BoardArgs>),
     /// Show or modify configuration
     Config(commands::config::ConfigArgs),
     /// AI tool integration
@@ -237,46 +237,6 @@ enum Commands {
     Update(commands::update::UpdateArgs),
 }
 
-#[derive(clap::Args)]
-pub(crate) struct BoardArgs {
-    #[command(subcommand)]
-    pub command: Option<BoardCommand>,
-
-    #[command(flatten)]
-    pub options: BoardOptions,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum BoardCommand {
-    /// Create a saved board
-    Add(commands::saved_board::AddArgs),
-    /// List boards
-    Ls,
-    /// Show a board
-    Show(BoardShowArgs),
-    /// Modify a saved board
-    Edit(commands::saved_board::EditArgs),
-    /// Delete a saved board
-    Rm(commands::saved_board::RmArgs),
-    /// Add a member to a saved board
-    Share(commands::saved_board::ShareArgs),
-    /// Remove a member from a saved board
-    Unshare(commands::saved_board::ShareArgs),
-}
-
-#[derive(clap::Args)]
-pub(crate) struct BoardShowArgs {
-    /// Board ID or name (fixed boards: kanban, roadmap, jobs, decisions, ideas)
-    pub board: String,
-
-    #[command(flatten)]
-    pub options: BoardOptions,
-
-    /// Write the filter options into the board
-    #[arg(long)]
-    pub pin: bool,
-}
-
 /// What every board takes, whichever way it is called.
 #[derive(clap::Args, Default)]
 pub(crate) struct BoardOptions {
@@ -295,7 +255,7 @@ pub(crate) struct BoardOptions {
     #[arg(short, long)]
     pub reverse: bool,
 
-    /// Show children under their parents
+    /// Show hierarchical tree view
     #[arg(long)]
     pub tree: bool,
 }
@@ -697,7 +657,7 @@ pub fn cli_main() -> anyhow::Result<()> {
     let short_override = match &cli.command {
         None => false, // default board uses cli-level args handled below
         Some(Commands::Board(a)) => match &a.command {
-            Some(BoardCommand::Show(show)) => show.options.short,
+            Some(commands::board::BoardCommand::Show(show)) => show.options.short,
             None => a.options.short,
             Some(_) => false,
         },
@@ -1010,8 +970,22 @@ mod tests {
         assert!(parse(&["joy", "board", "add", "Mine"]).is_err());
         assert!(parse(&["joy", "board", "add", "Mine", "--group", "colour"]).is_err());
         assert!(parse(&["joy", "board", "ls"]).is_ok());
-        assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_ok());
-        assert!(parse(&["joy", "board", "edit", "ID", "--name", "x", "--no-everyone"]).is_ok());
+        // a show only reads: the filter is pinned with `edit --pin`
+        assert!(parse(&["joy", "board", "show", "ID", "-s", "open"]).is_ok());
+        assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_err());
+        assert!(parse(&[
+            "joy",
+            "board",
+            "edit",
+            "ID",
+            "--title",
+            "x",
+            "--no-everyone"
+        ])
+        .is_ok());
+        assert!(parse(&["joy", "board", "edit", "ID", "-t", "x"]).is_ok());
+        // boards say title like milestones; the first word is gone, with no alias
+        assert!(parse(&["joy", "board", "edit", "ID", "--name", "x"]).is_err());
         assert!(parse(&["joy", "board", "edit", "ID", "--everyone", "--no-everyone"]).is_err());
         let edit = |rest: &[&str]| {
             let mut a = vec!["joy", "board", "edit", "ID"];
@@ -1030,8 +1004,8 @@ mod tests {
         assert!(edit(&["--pin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--unpin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--pin", "--unpin"]).is_err());
-        // --groups without a value lists, with a value replaces.
-        assert!(edit(&["--groups"]).is_ok());
+        // --groups always replaces: the groups are listed by `show`.
+        assert!(edit(&["--groups"]).is_err());
         assert!(edit(&["--groups", "a,b"]).is_ok());
         assert!(edit(&["--groups", "--add-group", "a"]).is_err());
         assert!(edit(&["--ls-groups"]).is_err());
@@ -1055,7 +1029,8 @@ mod tests {
         assert!(parse(&["joy", "board", "unshare", "ID", "a@b.c"]).is_ok());
         assert!(parse(&["joy", "board", "share", "ID"]).is_err());
 
-        // -D and -J left `joy` and `joy board`; --group left `joy ls`.
+        // -D and -J left `joy`, `joy board` and `joy ls`: decisions and
+        // jobs are `joy board show decisions|jobs`; --group left `joy ls`.
         assert!(parse(&["joy", "-D"]).is_err());
         assert!(parse(&["joy", "-J"]).is_err());
         assert!(parse(&["joy", "--decisions"]).is_err());
@@ -1064,8 +1039,9 @@ mod tests {
         assert!(parse(&["joy", "ls", "--tree", "--group", "milestone"]).is_err());
         assert!(parse(&["joy", "ls", "-g", "milestone"]).is_err());
 
-        // `ls` keeps its own -D and -J views.
-        assert!(parse(&["joy", "ls", "-D"]).is_ok());
-        assert!(parse(&["joy", "ls", "-Ja"]).is_ok());
+        assert!(parse(&["joy", "ls", "-D"]).is_err());
+        assert!(parse(&["joy", "ls", "-Ja"]).is_err());
+        assert!(parse(&["joy", "ls", "--decisions"]).is_err());
+        assert!(parse(&["joy", "ls", "--jobs"]).is_err());
     }
 }

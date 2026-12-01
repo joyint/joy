@@ -60,7 +60,7 @@ load setup
 @test "joy show always shows validity for a decision; unset reads as proposed" {
     setup_human_auth
     joy add decision "Still undecided"
-    ID=$(joy ls -D 2>/dev/null | grep "Still undecided" | awk '{print $1}')
+    ID=$(joy ls -T decision 2>/dev/null | grep "Still undecided" | awk '{print $1}')
     run joy show "$ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Validity"* ]]

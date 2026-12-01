@@ -40,7 +40,11 @@ pub struct LogArgs {
 
 /// Parse a duration shorthand like "7d", "2w" into a YYYY-MM-DD date string.
 fn parse_since(s: &str) -> Result<String> {
-    let days = joy_core::filter::parse_days(s).map_err(|e| anyhow::anyhow!(e))?;
+    // A duration, the last days: digits and d or w, no sign (a sign makes
+    // it a point, which `--since` does not take).
+    let days = joy_core::when::parse_offset(s)
+        .filter(|_| !s.trim().starts_with(['+', '-']))
+        .ok_or_else(|| anyhow::anyhow!("invalid duration format: {s} (use e.g. 7d, 2w)"))?;
     let since_date = Utc::now() - chrono::Duration::days(days);
     Ok(since_date.format("%Y-%m-%d").to_string())
 }

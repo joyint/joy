@@ -57,7 +57,7 @@ pub struct FilterSpec {
 
 /// The two forms a span is written in, named for a person who got one
 /// wrong.
-pub const SPAN_FORMS: &str = "FROM..TO with dates as YYYY-MM-DD or words like yesterday, fri, +3d (either side may be left out), or a duration like 7d or 2w";
+pub const SPAN_FORMS: &str = "FROM..TO with dates as YYYY-MM-DD or words like yesterday, fri, +3d, -1w (either side may be left out), or a duration like 7d or 2w";
 
 /// A time span an item's `created`, `updated`, `from` or `until` falls
 /// in (JOY-02E9-74, JOY-02E9-C5).
@@ -125,22 +125,6 @@ impl std::fmt::Display for Edge {
     }
 }
 
-/// Read a duration shorthand like `7d` or `2w` as a number of days. This
-/// is the one reader of durations: `joy log --since` uses it too.
-pub fn parse_days(s: &str) -> Result<i64, String> {
-    let s = s.trim();
-    if let Some(d) = s.strip_suffix('d') {
-        d.parse::<i64>()
-            .map_err(|_| format!("invalid duration: {s}"))
-    } else if let Some(w) = s.strip_suffix('w') {
-        w.parse::<i64>()
-            .map(|w| w * 7)
-            .map_err(|_| format!("invalid duration: {s}"))
-    } else {
-        Err(format!("invalid duration format: {s} (use e.g. 7d, 2w)"))
-    }
-}
-
 impl Span {
     /// True if `moment` falls in the span, read on the day `today`.
     /// Days are local days; words are read against `today`.
@@ -177,12 +161,12 @@ impl Span {
 impl FromStr for Span {
     type Err = String;
 
-    /// A span with `..` is `FROM..TO`, each side a date or a word the
-    /// reader knows, either side optional. A span without `..` is a
-    /// duration alone, digits and `d` or `w` (`7d`, `2w`): the last N
-    /// days. So `3d..` starts three days from now, and `3d` alone is the
-    /// last three days; a word or a signed offset alone (`+3d`, `fri`)
-    /// is neither and is refused.
+    /// A span with `..` is `FROM..TO`, each side a point the reader of
+    /// dates knows (a date, `today`, `fri`, `+3d`, `-1w`), either side
+    /// optional. A span without `..` is a duration alone, digits and `d`
+    /// or `w` without a sign (`7d`, `2w`): the last N days. So `+3d..`
+    /// starts three days from now, `3d..` is refused, and `3d` alone is
+    /// the last three days; a point alone (`+3d`, `fri`) is no span.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
         let refused = |why: &str| format!("cannot read the span '{s}' ({why}): use {SPAN_FORMS}");
@@ -208,7 +192,7 @@ impl FromStr for Span {
             return Ok(Span::Between { from, to });
         }
         if s.starts_with(|c: char| c.is_ascii_digit()) {
-            if let Ok(days) = parse_days(s) {
+            if let Some(days) = crate::when::parse_offset(s) {
                 return Ok(Span::Last(days));
             }
         }
@@ -881,7 +865,7 @@ mod tests {
         // `until` is in no span.
         assert_eq!(ids(&until), ["ENDS"]);
         let next_week = FilterSpec {
-            from: Some("7d".parse().unwrap()),
+            from: Some("+7d..".parse().unwrap()),
             ..Default::default()
         };
         assert!(ids(&next_week).is_empty());
@@ -935,9 +919,12 @@ mod tests {
 
     #[test]
     fn a_duration_alone_and_an_offset_in_a_span_are_kept_apart() {
-        // `3d` alone: the last three days. `3d..`: from three days ahead.
+        // `3d` alone: the last three days. `+3d..`: from three days ahead;
+        // an end without its sign is no point.
         assert_eq!("3d".parse::<Span>().unwrap(), Span::Last(3));
-        let ahead: Span = "3d..".parse().unwrap();
+        assert!("3d..".parse::<Span>().is_err());
+        assert!("..2w".parse::<Span>().is_err());
+        let ahead: Span = "+3d..".parse().unwrap();
         assert!(matches!(ahead, Span::Between { .. }));
         let today = day(2026, 11, 18);
         assert!(!ahead.in_utc(at(2026, 11, 20, 0, 0), today));
@@ -971,7 +958,7 @@ mod tests {
             err,
             format!("cannot read the span 'soon..later' (soon is no date): use {SPAN_FORMS}")
         );
-        assert!(err.contains("yesterday, fri, +3d"));
+        assert!(err.contains("yesterday, fri, +3d, -1w"));
         assert!("nonsense"
             .parse::<Span>()
             .unwrap_err()

@@ -11,7 +11,7 @@ make_job() {
     joy add task "Scoped work"
     SCOPE_ID=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
     joy add job "Deliver scoped work" "$SCOPE_ID"
-    JOB_ID=$(joy ls -J 2>/dev/null | grep "Deliver scoped work" | awk '{print $1}')
+    JOB_ID=$(job_id "Deliver scoped work")
 }
 
 @test "--feedback awaited sets the dialog field" {
@@ -62,22 +62,20 @@ make_job() {
     echo "$output" | jq -e '.data.job == null' >/dev/null
 }
 
-@test "ls -J has an FBK column showing the feedback value" {
+@test "the jobs board marks the feedback value" {
     setup_human_auth
     make_job
     joy edit "$JOB_ID" --feedback awaited
-    run joy ls -J
+    run joy board show jobs
     [ "$status" -eq 0 ]
-    [[ "$output" == *"FBK"* ]]
-    [[ "$output" == *"awaited"* ]]
+    [[ "$output" == *"[awaited]"* ]]
 }
 
-@test "ls -J leaves the FBK cell empty while no dialog is open" {
+@test "the jobs board marks nothing while no dialog is open" {
     setup_human_auth
     make_job
-    run joy ls -J
+    run joy board show jobs
     [ "$status" -eq 0 ]
-    [[ "$output" == *"FBK"* ]]
     [[ "$output" != *"awaited"* ]]
     [[ "$output" != *"received"* ]]
 }

@@ -160,7 +160,7 @@ More on [joyint.com/joy/docs](https://joyint.com/joy/docs/):
 - [Plugins](https://joyint.com/joy/docs/plugins/) - writing `joy-<name>` plugins (joy-bi is the reference)
 - [Applications](https://joyint.com/joy/docs/applications/) - the CLI, the Joyint app and VS Code
 
-Architecture decisions are tracked as Joy decision items in this repository; run `joy ls -D` to list them.
+Architecture decisions are tracked as Joy decision items in this repository; run `joy board show decisions` to list them.
 
 ## Status
 

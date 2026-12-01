@@ -44,11 +44,11 @@ pub struct EditArgs {
     #[arg(short = 'm', long)]
     milestone: Option<String>,
 
-    /// Earliest start: a date, an instant, or a word like tomorrow, fri, +3d ("none" removes)
+    /// Earliest start (date, time or word like +3d, use "none" to remove)
     #[arg(long)]
     from: Option<String>,
 
-    /// End: a date, an instant, or a word like tomorrow, fri, +3d ("none" removes)
+    /// End (date, time or word like +3d, use "none" to remove)
     #[arg(long)]
     until: Option<String>,
 
@@ -392,7 +392,7 @@ pub fn run(args: EditArgs) -> Result<()> {
     );
     // Both changed values are said: the status the validity brought with it
     // reads like a status change.
-    joy_core::board_ops::log_followed(
+    joy_core::items::log_followed(
         &ctx.root,
         joy_core::event_log::EventType::ItemStatusChanged,
         &item.id,

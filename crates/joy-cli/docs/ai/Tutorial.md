@@ -47,10 +47,10 @@ Re-read each file on every new session, because the contents may have changed si
 After the three docs, list the project's decisions at session start so you know what policy items exist:
 
 ```
-joy ls -D -a
+joy board show decisions -a
 ```
 
-The `-D` / `--decisions` view filters to decisions and adds a `val` (validity) column; `joy board show decisions` shows the same set grouped by validity, a decision without a stored validity is proposed. Decisions are project-wide policy choices that apply to all subsequent work unless the decision body restricts its scope. Read the body of a specific decision via `joy show <ID>` when your activity touches its topic.
+The decisions board shows the decisions grouped by validity, a decision without a stored validity is proposed; `joy ls -T decision -c val` lists them with a `val` (validity) column. Decisions are project-wide policy choices that apply to all subsequent work unless the decision body restricts its scope. Read the body of a specific decision via `joy show <ID>` when your activity touches its topic.
 
 A decision **binds** when its status is `closed` **and** its validity is `accepted`. These are two orthogonal axes: `status` tracks the work of deciding (a `closed` decision means the deciding is finished, which is the precondition for the rule to take force), while `validity` tracks the rule itself. The validity values are:
 
@@ -266,8 +266,8 @@ Joy ships exactly one intentionally minimal workflow, not a templated or selecta
 | `joy milestone link <ID> <MILESTONE>` | Link an item to a milestone. |
 | `joy roadmap` | Roadmap board: items by milestone, nested by parent, with progress. |
 | `joy kanban` | Kanban board: items by status (same as `joy board`). |
-| `joy board show <ID\|NAME>` | A board: the fixed `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one; filter options with `--pin` are written into a saved board (`edit --unpin` takes them back). |
-| `joy board ls` | Boards you see, ID first. `joy board edit <BOARD> --groups` (no value) lists a board's groups with their counts. |
+| `joy board show <ID\|TITLE>` | A board: the fixed `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one; filter options apply to the call (`edit --pin` writes them into a saved board, `edit --unpin` takes them back). |
+| `joy board ls` | Boards you see, ID first; `joy board show <BOARD>` lists a board's groups with their counts. |
 | `joy board add\|edit\|rm\|share\|unshare` | Manage saved boards (`.joy/config/boards/`); only a board's members change it, `--everyone` needs manage. |
 
 Run `joy <command> --help` for the full surface.
@@ -285,7 +285,7 @@ Effort, both numeric and t-shirt size accepted: `1=xxs`, `2=xs`, `3=s`, `4=m`, `
 A `job` is an assignment of work over a scope of items, executed by its assignee (an AI member or a human) once a human approves it. Jobs use the normal six statuses and verbs; they live in `.joy/jobs/` with IDs like `JOY-JOB-0001-A3` and never appear in default views.
 
 - Create: `joy add job "Title" JOY-0001,JOY-0002` — the comma-separated scope is a third positional that only jobs accept and require. A container reference (epic) means its subtree.
-- List: `joy ls -J` (open jobs), `joy ls -Ja` (including closed), `joy board show jobs`.
+- List: `joy board show jobs` (open jobs), `joy board show jobs -a` (including closed).
 - `joy show <JOB-ID>` shows scope, budget, feedback, and the recorded activity (its `From` and `Until` are the item's); `joy show <ITEM-ID>` shows which jobs an item belongs to.
 - Edit: `joy edit <JOB-ID> --scope +ID,-ID`, `--max-cost`, `--max-tokens`, `--feedback awaited|received|none`; the job's start and end are the item's `--from` and `--until` (a day, a word like `tomorrow`, or a moment with a time; a day is kept as the day, a moment is read in local time and stored in UTC, `none` removes), the same on every item. For a job `until` is the hard limit; on any other item both are plain dates, and nothing sets or derives them for you. The `feedback` field is the job's dialog axis, orthogonal to status like `validity` on decisions: to ask the operator a question mid-job, post it as a normal comment and run `joy edit <JOB-ID> --feedback awaited`; the operator answers with a comment plus `--feedback received`; absent means no dialog is open.
 - You may propose jobs (`joy add job` leaves them in `new`), but approving a job (`new -> open`) and accepting its result (`review -> closed`) are always a human's steps: no status rule opens them to an AI member. Do not try to approve or close your own jobs.

@@ -1,62 +1,585 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Draws a board (JOY-02E7-1A, ADR JI-01AA-CE). The grouping comes from
-//! joy-core; this file only lays the groups out, side by side or below
+//! `joy board` (JOY-02E7-1A, JOY-02E8-AC, ADR JI-01AA-CE): the kanban
+//! when no command is given, `joy board add|ls|show|edit|rm|share|unshare`
+//! for the saved boards, shaped like `joy milestone`, and the drawing of a
+//! board. What a board is, what a person may read and write, and the
+//! grouping come from joy-core ([`joy_core::boards`], [`joy_core::board`]);
+//! this file asks, says and lays the groups out, side by side or below
 //! each other.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use anyhow::Result;
+use anyhow::{bail, Result};
+use clap::{Args, Subcommand};
 
 use joy_core::board::{self, Board, Direction, Group, GroupBy, Nesting, Node};
+use joy_core::boards::{self, Found};
+use joy_core::context::Context;
+use joy_core::error::JoyError;
 use joy_core::event_log;
+use joy_core::guard::Action;
+use joy_core::identity::Identity;
 use joy_core::member_ref::MemberRef;
 use joy_core::milestones;
 use joy_core::model::item::{Item, Status, Validity};
+use joy_core::model::project::Project;
+use joy_core::model::saved_board::{SavedBoard, Viewer, Whose};
 use joy_core::store;
 
 use crate::color;
 use crate::commands::ai as ai_cmd;
+use crate::commands::filter_args::FilterArgs;
 use crate::commands::init::{self as init_cmd, InitArgs};
-use crate::commands::saved_board as saved;
 use crate::prompt;
+use crate::BoardOptions;
+
+#[derive(Args)]
+pub(crate) struct BoardArgs {
+    #[command(subcommand)]
+    pub command: Option<BoardCommand>,
+
+    #[command(flatten)]
+    pub options: BoardOptions,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum BoardCommand {
+    /// Create a saved board
+    Add(AddArgs),
+    /// List boards
+    Ls,
+    /// Show a board
+    Show(ShowArgs),
+    /// Modify a saved board
+    Edit(EditArgs),
+    /// Delete a saved board
+    Rm(RmArgs),
+    /// Add a member to a saved board
+    Share(ShareArgs),
+    /// Remove a member from a saved board
+    Unshare(ShareArgs),
+}
+
+const GROUPS: [&str; 7] = [
+    "status",
+    "type",
+    "priority",
+    "assignee",
+    "milestone",
+    "tag",
+    "validity",
+];
+
+#[derive(Args)]
+pub struct AddArgs {
+    /// Board title
+    title: String,
+
+    /// Group by: status|type|priority|assignee|milestone|tag|validity
+    #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
+    group: String,
+
+    /// Groups shown, in order (CSV, "none" for every value)
+    #[arg(long, value_delimiter = ',')]
+    groups: Vec<String>,
+
+    /// Show the groups side by side (the default)
+    #[arg(long, conflicts_with = "list")]
+    tiles: bool,
+
+    /// Show the groups below each other
+    #[arg(long)]
+    list: bool,
+
+    /// Show the board to everyone
+    #[arg(long)]
+    everyone: bool,
+
+    #[command(flatten)]
+    filter: FilterArgs,
+}
+
+#[derive(Args)]
+pub(crate) struct ShowArgs {
+    /// Board ID or title (fixed boards: kanban, roadmap, jobs, decisions, ideas)
+    pub board: String,
+
+    #[command(flatten)]
+    pub options: BoardOptions,
+}
+
+#[derive(Args)]
+pub struct EditArgs {
+    /// Board ID
+    id: String,
+
+    /// New title
+    #[arg(short, long)]
+    title: Option<String>,
+
+    /// New group by: status|type|priority|assignee|milestone|tag|validity
+    #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
+    group: Option<String>,
+
+    /// Replace the groups (CSV, "none" for every value)
+    #[arg(long, value_delimiter = ',', conflicts_with_all = ["add_group", "rm_group"])]
+    groups: Option<Vec<String>>,
+
+    /// Add one group, keeping the rest (repeatable)
+    #[arg(long = "add-group", value_name = "GROUP")]
+    add_group: Vec<String>,
+
+    /// Remove one group, keeping the rest (repeatable)
+    #[arg(long = "rm-group", value_name = "GROUP")]
+    rm_group: Vec<String>,
+
+    /// Show the groups side by side
+    #[arg(long, conflicts_with = "list")]
+    tiles: bool,
+
+    /// Show the groups below each other
+    #[arg(long)]
+    list: bool,
+
+    /// Show the board to everyone
+    #[arg(long, conflicts_with = "no_everyone")]
+    everyone: bool,
+
+    /// Show the board to its members only
+    #[arg(long)]
+    no_everyone: bool,
+
+    /// Write the filter options into the board
+    #[arg(long, conflicts_with = "unpin")]
+    pin: bool,
+
+    /// Remove the filter options from the board
+    #[arg(long)]
+    unpin: bool,
+
+    #[command(flatten)]
+    filter: FilterArgs,
+}
+
+#[derive(Args)]
+pub struct RmArgs {
+    /// Board ID
+    id: String,
+
+    /// Skip confirmation
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Args)]
+pub struct ShareArgs {
+    /// Board ID
+    id: String,
+
+    /// Member (email)
+    #[arg(add = clap_complete::engine::ArgValueCompleter::new(crate::complete::complete_member))]
+    member: String,
+}
+
+pub fn run(args: BoardArgs) -> Result<()> {
+    match args.command {
+        None => kanban(&args.options),
+        Some(BoardCommand::Add(a)) => run_add(a),
+        Some(BoardCommand::Ls) => run_ls(),
+        Some(BoardCommand::Show(a)) => run_show(a),
+        Some(BoardCommand::Edit(a)) => run_edit(a),
+        Some(BoardCommand::Rm(a)) => run_rm(a),
+        Some(BoardCommand::Share(a)) => run_share(a),
+        Some(BoardCommand::Unshare(a)) => run_unshare(a),
+    }
+}
+
+/// The project root, from where the command runs.
+fn root() -> Result<std::path::PathBuf> {
+    let cwd = std::env::current_dir()?;
+    store::find_project_root(&cwd).ok_or_else(|| JoyError::NotInitialized.into())
+}
+
+/// Who is asking, for a command that only reads: a caller joy cannot
+/// name sees what is shown to everyone.
+fn viewer_of(root: &std::path::Path) -> Viewer {
+    let Ok(project) = store::load_project(root) else {
+        return Viewer::default();
+    };
+    match joy_core::identity::resolve_identity(root) {
+        Ok(identity) => Viewer::of(&project, identity.member.id()),
+        Err(_) => Viewer::default(),
+    }
+}
+
+/// A project whose members are still in project.yaml has no member IDs,
+/// and a board belongs to member IDs: the project is updated first, the
+/// way every command that needs the update asks for it.
+fn needs_member_ids(root: &std::path::Path) -> Result<()> {
+    let project = store::load_project(root)?;
+    if boards::needs_member_ids(&project).is_err() {
+        crate::migrations::needed_for(root, "Saved boards")?;
+    }
+    Ok(())
+}
+
+/// A write of joy-core's board calls, with this command's guard gate: the
+/// authentication the guard asks for and its refusal as the CLI reports it
+/// stay here, everything a board is and refuses lives in joy-core.
+fn write<T>(
+    ctx: &mut Context,
+    call: impl FnOnce(&std::path::Path, &Identity, boards::Gate) -> Result<T, JoyError>,
+) -> Result<T> {
+    let root = ctx.root.clone();
+    let identity = ctx.identity.clone();
+    let refused: RefCell<Option<anyhow::Error>> = RefCell::new(None);
+    let ctx = RefCell::new(ctx);
+    let gate = |action: &Action, target: &str| -> Result<(), JoyError> {
+        crate::auth_gate::enforce(&mut ctx.borrow_mut(), action, target).map_err(|e| {
+            let message = e.to_string();
+            *refused.borrow_mut() = Some(e);
+            JoyError::GuardDenied(message)
+        })
+    };
+    match call(&root, &identity, &gate) {
+        Ok(done) => Ok(done),
+        Err(e) => Err(refused.into_inner().unwrap_or_else(|| e.into())),
+    }
+}
+
+/// The name of the groups option's "none" as joy-core takes it: the empty
+/// list shows every value.
+fn groups_given(given: &[String]) -> Vec<String> {
+    if given == ["none"] {
+        Vec::new()
+    } else {
+        given.to_vec()
+    }
+}
+
+fn run_add(args: AddArgs) -> Result<()> {
+    let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
+
+    let saved = write(&mut ctx, |root, identity, gate| {
+        boards::create(
+            root,
+            identity,
+            gate,
+            &boards::CreateBoard {
+                title: args.title.clone(),
+                group: args.group.clone(),
+                groups: (!args.groups.is_empty()).then(|| groups_given(&args.groups)),
+                pin: Some(args.filter.words()),
+                list: args.list,
+                everyone: args.everyone,
+                members: None,
+            },
+        )
+    })?;
+
+    let log_user = ctx.log_user();
+    if crate::output::is_json() {
+        crate::output::emit(&saved)?;
+    } else {
+        println!("Created {} {}", color::id(&saved.id), saved.title);
+    }
+
+    joy_core::git_ops::auto_git_post_command(
+        &ctx.root,
+        &format!("board add {} {}", saved.id, saved.title),
+        &log_user,
+    );
+    Ok(())
+}
+
+fn run_ls() -> Result<()> {
+    let root = root()?;
+    let all = boards::load_boards(&root)?;
+    let viewer = viewer_of(&root);
+    let entries = boards::list_entries(&all, &viewer);
+
+    if crate::output::is_json() {
+        let list: Vec<BoardListEntry> = entries
+            .iter()
+            .map(|e| BoardListEntry {
+                id: e.id.clone(),
+                title: e.title.clone(),
+                group: e.group.to_string(),
+                whose: match e.whose {
+                    Whose::Fixed => "fixed",
+                    Whose::Everyone => "everyone",
+                    Whose::Own => "own",
+                    Whose::Shared(_) => "shared",
+                },
+                members: all
+                    .iter()
+                    .find(|b| Some(&b.id) == e.id.as_ref())
+                    .map(|b| b.members.len()),
+            })
+            .collect();
+        return crate::output::emit(BoardListPayload {
+            total: list.len(),
+            boards: list,
+        });
+    }
+
+    if entries.is_empty() {
+        println!("No boards.");
+        return Ok(());
+    }
+
+    let w = color::terminal_width();
+    println!("{}", color::header("Boards"));
+
+    for e in &entries {
+        // A fixed board has no ID: it stands by its name alone.
+        let lead = match &e.id {
+            Some(id) => format!("{} {}", color::id(id), e.title),
+            None => e.title.clone(),
+        };
+        println!(
+            "  {}{} [{}]",
+            lead,
+            color::label(&format!(" ({})", e.group)),
+            e.whose
+        );
+    }
+
+    println!("{}", color::label(&"-".repeat(w)));
+    println!("{}", color::label(&color::plural(entries.len(), "board")));
+
+    Ok(())
+}
+
+fn run_show(args: ShowArgs) -> Result<()> {
+    let root = root()?;
+    let all = boards::load_boards(&root)?;
+    let viewer = viewer_of(&root);
+
+    match boards::find(&all, &viewer, &args.board) {
+        Found::Fixed(b) => show_board(*b, &args.options, false, None, true),
+        Found::Saved(b) => {
+            let project = store::load_project(&root)?;
+            show_board(
+                b.to_board(&project),
+                &args.options,
+                false,
+                Some(&b.id),
+                true,
+            )?;
+            if crate::output::is_json() {
+                return Ok(());
+            }
+            // when and by whom, as `joy show` says it for an item
+            let date = color::label(&b.created.format("%Y-%m-%d %H:%M").to_string());
+            match b.created_by.as_deref() {
+                Some(id) => println!(
+                    "{} {} by {}",
+                    color::label("Created:"),
+                    date,
+                    color::user(&who(&project, id))
+                ),
+                None => println!("{} {}", color::label("Created:"), date),
+            }
+            Ok(())
+        }
+        Found::Several(several) => Err(boards::ambiguous(&several).into()),
+        Found::Unknown => Err(JoyError::BoardNotFound(args.board.clone()).into()),
+    }
+}
+
+fn run_edit(args: EditArgs) -> Result<()> {
+    boards::refuse_fixed(&args.id, "edited")?;
+    let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
+    if !args.pin && !args.unpin && !FilterArgs::is_empty(&args.filter) {
+        bail!("filter options are written into the board with --pin and taken back with --unpin");
+    }
+
+    let asked = args.title.is_some()
+        || args.group.is_some()
+        || args.groups.is_some()
+        || !args.add_group.is_empty()
+        || !args.rm_group.is_empty()
+        || args.tiles
+        || args.list
+        || args.everyone
+        || args.no_everyone
+        || args.pin
+        || args.unpin;
+    if !asked {
+        let all = boards::load_boards(&ctx.root)?;
+        let saved = match boards::find_by_id(&all, &viewer_of(&ctx.root), &args.id) {
+            Found::Saved(b) => b.clone(),
+            Found::Several(several) => return Err(boards::ambiguous(&several).into()),
+            _ => return Err(JoyError::BoardNotFound(args.id.clone()).into()),
+        };
+        if crate::output::is_json() {
+            return crate::output::emit(&saved);
+        }
+        println!(
+            "Nothing to change. Use flags like --title, --group, --groups, --add-group, --list."
+        );
+        return Ok(());
+    }
+
+    let saved = write(&mut ctx, |root, identity, gate| {
+        boards::edit(
+            root,
+            identity,
+            gate,
+            &boards::EditBoard {
+                id: args.id.clone(),
+                title: args.title.clone(),
+                group: args.group.clone(),
+                groups: args.groups.as_deref().map(groups_given),
+                add_groups: args.add_group.clone(),
+                rm_groups: args.rm_group.clone(),
+                list: (args.tiles || args.list).then_some(args.list),
+                everyone: (args.everyone || args.no_everyone).then_some(args.everyone),
+                pin: args.pin.then(|| args.filter.words()),
+                unpin: args.unpin.then(|| args.filter.words()),
+            },
+        )
+    })?;
+
+    let log_user = ctx.log_user();
+    if crate::output::is_json() {
+        crate::output::emit(&saved)?;
+    } else {
+        println!("Updated {} {}", color::id(&saved.id), saved.title);
+    }
+
+    joy_core::git_ops::auto_git_post_command(
+        &ctx.root,
+        &format!("board edit {} {}", saved.id, saved.title),
+        &log_user,
+    );
+    Ok(())
+}
+
+fn run_rm(args: RmArgs) -> Result<()> {
+    boards::refuse_fixed(&args.id, "removed")?;
+    let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
+
+    let ask = |saved: &SavedBoard| {
+        if args.force {
+            return true;
+        }
+        eprint!(
+            "Delete board {} {}? (y/N): ",
+            color::id(&saved.id),
+            saved.title
+        );
+        let mut input = String::new();
+        let _ = std::io::stdin().read_line(&mut input);
+        input.trim().eq_ignore_ascii_case("y")
+    };
+    let gone = write(&mut ctx, |root, identity, gate| {
+        boards::delete_asking(root, identity, gate, &args.id, &ask)
+    })?;
+    let Some(saved) = gone else {
+        println!("Cancelled.");
+        return Ok(());
+    };
+
+    let log_user = ctx.log_user();
+    if crate::output::is_json() {
+        crate::output::emit(&saved)?;
+    } else {
+        println!("Deleted {} {}", color::id(&saved.id), saved.title);
+    }
+
+    joy_core::git_ops::auto_git_post_command(
+        &ctx.root,
+        &format!("board rm {} {}", saved.id, saved.title),
+        &log_user,
+    );
+    Ok(())
+}
+
+fn run_share(args: ShareArgs) -> Result<()> {
+    boards::refuse_fixed(&args.id, "shared")?;
+    change_members(args, true)
+}
+
+fn run_unshare(args: ShareArgs) -> Result<()> {
+    boards::refuse_fixed(&args.id, "shared")?;
+    change_members(args, false)
+}
+
+/// The member as a person reads them: address or name, never the ID.
+fn who(project: &Project, member_id: &str) -> String {
+    match boards::member_key_of(project, member_id) {
+        Some(key) => MemberRef::new(&key).display(),
+        None => member_id.to_string(),
+    }
+}
+
+fn change_members(args: ShareArgs, add: bool) -> Result<()> {
+    let mut ctx = crate::crypt_session::load_context()?;
+    needs_member_ids(&ctx.root)?;
+
+    let done = write(&mut ctx, |root, identity, gate| {
+        boards::change_members(root, identity, gate, &args.id, &args.member, add)
+    })?;
+    let saved = done.board;
+    let name = who(&store::load_project(&ctx.root)?, &done.member_id);
+
+    if !done.changed {
+        if crate::output::is_json() {
+            return crate::output::emit(&saved);
+        }
+        println!("{} is already a member of {}.", name, color::id(&saved.id));
+        return Ok(());
+    }
+
+    let log_user = ctx.log_user();
+    if crate::output::is_json() {
+        crate::output::emit(&saved)?;
+    } else if add {
+        println!("Shared {} with {}", color::id(&saved.id), name);
+    } else {
+        println!("Removed {} from {}", name, color::id(&saved.id));
+    }
+
+    let verb = if add { "share" } else { "unshare" };
+    joy_core::git_ops::auto_git_post_command(
+        &ctx.root,
+        &format!("board {verb} {} {}", saved.id, saved.title),
+        &log_user,
+    );
+    Ok(())
+}
 
 const MIN_COL_WIDTH: usize = 12;
 const COL_GAP: usize = 1;
 
-/// `joy board`, `joy board show` and the commands that manage saved boards.
-pub fn run(args: crate::BoardArgs) -> Result<()> {
-    use crate::BoardCommand as C;
-    match args.command {
-        None => kanban(&args.options),
-        Some(C::Add(a)) => saved::add(a),
-        Some(C::Ls) => saved::ls(),
-        Some(C::Show(a)) => saved::show(a),
-        Some(C::Edit(a)) => saved::edit(a),
-        Some(C::Rm(a)) => saved::rm(a),
-        Some(C::Share(a)) => saved::share(a),
-        Some(C::Unshare(a)) => saved::unshare(a),
-    }
-}
-
 /// The kanban: what `joy`, `joy board` and `joy kanban` show. Outside a
 /// project it offers to start one.
-pub fn kanban(options: &crate::BoardOptions) -> Result<()> {
-    show_board(Board::kanban(), options, true, None)
+pub fn kanban(options: &BoardOptions) -> Result<()> {
+    show_board(Board::kanban(), options, true, None, false)
 }
 
 /// `joy roadmap`.
-pub fn roadmap(options: &crate::BoardOptions) -> Result<()> {
-    show_board(Board::roadmap(), options, false, None)
+pub fn roadmap(options: &BoardOptions) -> Result<()> {
+    show_board(Board::roadmap(), options, false, None, false)
 }
 
 /// Draw `board`. `id` is the ID of a saved board, None for a fixed one.
+/// `with_groups`: list the groups below, each with its open and closed
+/// count (`joy board show`).
 pub(crate) fn show_board(
     mut board: Board,
-    options: &crate::BoardOptions,
+    options: &BoardOptions,
     welcome_outside: bool,
     id: Option<&str>,
+    with_groups: bool,
 ) -> Result<()> {
     // Children under their parents is a way of showing, of this call only.
     if options.tree {
@@ -92,6 +615,8 @@ pub(crate) fn show_board(
     let known: Vec<String> = milestone_list.iter().map(|m| m.id.clone()).collect();
     let groups = board::group(&board, &visible, &all_items, &known);
 
+    let look = Look::new(&board, &milestone_list);
+
     if crate::output::is_json() {
         return crate::output::emit(BoardPayload {
             id: id.map(str::to_string),
@@ -101,6 +626,7 @@ pub(crate) fn show_board(
                 .iter()
                 .map(|g| GroupPayload {
                     value: g.value.clone(),
+                    name: look.name(g),
                     count: g.items.len(),
                     open: g.open,
                     closed: g.closed,
@@ -110,7 +636,6 @@ pub(crate) fn show_board(
         });
     }
 
-    let look = Look::new(&board, &milestone_list);
     // Closed and deferred items are listed by boards whose groups say
     // so; the others hide them unless asked (--all or a status filter).
     let hide_inactive =
@@ -125,30 +650,30 @@ pub(crate) fn show_board(
         Direction::SideBySide => {
             if groups.iter().all(|g| g.items.is_empty()) {
                 println!("{}", look.empty_message());
-                return Ok(());
-            }
-            // The size the board header names: what the board pins, before
-            // anything is filtered on top of it.
-            let pinned = board
-                .select(
+            } else {
+                // The size the board header names: what the board pins, before
+                // anything is filtered on top of it.
+                let pinned = board
+                    .select(
+                        &all_items,
+                        &joy_core::filter::FilterSpec {
+                            all: true,
+                            ..Default::default()
+                        },
+                    )
+                    .len();
+                render_columns(
+                    &board,
+                    &groups,
                     &all_items,
-                    &joy_core::filter::FilterSpec {
-                        all: true,
-                        ..Default::default()
-                    },
-                )
-                .len();
-            render_columns(
-                &board,
-                &groups,
-                &all_items,
-                &look,
-                options,
-                &root,
-                &project_name,
-                project.as_ref(),
-                pinned,
-            );
+                    &look,
+                    options,
+                    &root,
+                    &project_name,
+                    project.as_ref(),
+                    pinned,
+                );
+            }
         }
         Direction::Below => render_sections(
             &board,
@@ -160,69 +685,13 @@ pub(crate) fn show_board(
             &project_name,
         ),
     }
-    Ok(())
-}
-
-/// List the groups of `board` in their order, each with its open and
-/// closed count, and change nothing (`joy board edit <board> --groups`).
-pub(crate) fn list_groups(board: &Board, id: Option<&str>) -> Result<()> {
-    let cwd = std::env::current_dir()?;
-    let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
-    crate::crypt_session::ensure_zone_keys()?;
-    let all_items = board::load_items_for(&root, board)?;
-    let visible: Vec<&Item> = board.select(
-        &all_items,
-        &joy_core::filter::FilterSpec {
-            all: true,
-            ..Default::default()
-        },
-    );
-    let milestone_list = if board.group_by == GroupBy::Milestone {
-        milestones::in_board_order(milestones::load_milestones(&root)?)
-    } else {
-        Vec::new()
-    };
-    let known: Vec<String> = milestone_list.iter().map(|m| m.id.clone()).collect();
-    let groups = board::group(board, &visible, &all_items, &known);
-    let look = Look::new(board, &milestone_list);
-
-    if crate::output::is_json() {
-        return crate::output::emit(GroupListPayload {
-            id: id.map(str::to_string),
-            board: board.name.clone(),
-            group: board.group_by.to_string(),
-            groups: groups
-                .iter()
-                .map(|g| GroupCount {
-                    value: g.value.clone(),
-                    name: look.name(g),
-                    open: g.open,
-                    closed: g.closed,
-                })
-                .collect(),
-        });
-    }
-    for g in &groups {
-        println!("{}  {} open, {} closed", look.name(g), g.open, g.closed);
+    if with_groups {
+        println!("\n{}:", color::label("Groups"));
+        for g in &groups {
+            println!("  {}  {} open, {} closed", look.name(g), g.open, g.closed);
+        }
     }
     Ok(())
-}
-
-#[derive(serde::Serialize)]
-struct GroupListPayload {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
-    board: String,
-    group: String,
-    groups: Vec<GroupCount>,
-}
-
-#[derive(serde::Serialize)]
-struct GroupCount {
-    value: Option<String>,
-    name: String,
-    open: usize,
-    closed: usize,
 }
 
 /// Words and marks of a board's groups: how a group is named and what
@@ -367,7 +836,7 @@ fn render_columns(
     groups: &[Group],
     all_items: &[Item],
     look: &Look,
-    options: &crate::BoardOptions,
+    options: &BoardOptions,
     root: &std::path::Path,
     project_name: &str,
     project: Option<&joy_core::model::Project>,
@@ -654,7 +1123,7 @@ fn render_sections(
     groups: &[Group],
     all_items: &[Item],
     look: &Look,
-    options: &crate::BoardOptions,
+    options: &BoardOptions,
     hide_inactive: bool,
     project_name: &str,
 ) {
@@ -1033,6 +1502,8 @@ struct BoardPayload {
 #[derive(serde::Serialize)]
 struct GroupPayload {
     value: Option<String>,
+    /// The group as a person reads it.
+    name: String,
     count: usize,
     open: usize,
     closed: usize,
@@ -1119,4 +1590,21 @@ mod tests {
             "(no milestone) [0/1]"
         );
     }
+}
+
+#[derive(serde::Serialize)]
+struct BoardListPayload {
+    total: usize,
+    boards: Vec<BoardListEntry>,
+}
+
+#[derive(serde::Serialize)]
+struct BoardListEntry {
+    /// None for a fixed board.
+    id: Option<String>,
+    title: String,
+    group: String,
+    whose: &'static str,
+    /// How many members a saved board has.
+    members: Option<usize>,
 }

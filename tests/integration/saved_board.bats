@@ -4,10 +4,6 @@
 
 load setup
 
-board_id() {
-    joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.name == $n) | .id' | head -1
-}
-
 @test "joy board add creates one file under .joy/config/boards" {
     setup_human_auth
     run joy board add "By tag" --group tag --groups ui,api
@@ -18,7 +14,7 @@ board_id() {
     [ "$output" = "0" ]
 }
 
-@test "joy board add needs a group and refuses the name of a fixed board" {
+@test "joy board add needs a group and refuses the name of a fixed board as its title" {
     setup_human_auth
     run joy board add "No group"
     [ "$status" -ne 0 ]
@@ -44,11 +40,11 @@ board_id() {
     run joy board ls --json
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.version == 1 and .data.total == 6' >/dev/null
-    echo "$output" | jq -e '[.data.boards[0:5][] | select(.id == null and .whose == "fixed") | .name] == ["decisions","ideas","jobs","kanban","roadmap"]' >/dev/null
-    echo "$output" | jq -e '.data.boards[5] | (.name == "Mine" and .whose == "own" and .members == 1)' >/dev/null
+    echo "$output" | jq -e '[.data.boards[0:5][] | select(.id == null and .whose == "fixed") | .title] == ["decisions","ideas","jobs","kanban","roadmap"]' >/dev/null
+    echo "$output" | jq -e '.data.boards[5] | (.title == "Mine" and .whose == "own" and .members == 1)' >/dev/null
 }
 
-@test "joy board show draws a saved board by ID and by name" {
+@test "joy board show draws a saved board by ID and by title" {
     setup_human_auth
     joy add task "Tagged" --tags ui
     joy board add "By tag" --group tag --groups ui,api
@@ -62,25 +58,24 @@ board_id() {
     [ "$status" -eq 0 ]
 }
 
-@test "a name that fits several boards lists their IDs and asks for one" {
+@test "a title that fits several boards is ambiguous and names their IDs" {
     setup_human_auth
     joy board add "Sprint" --group tag
     joy board add "Sprint" --group type
     run joy board show Sprint
     [ "$status" -ne 0 ]
     [[ "$output" == *"TP-BD-01-"* && "$output" == *"TP-BD-02-"* ]]
-    [[ "$output" == *"give one ID"* ]]
+    [[ "$output" == *"ambiguous board"* ]]
 }
 
-@test "an unknown board says so and lists what the caller sees" {
+@test "an unknown board says board not found" {
     setup_human_auth
     run joy board show nothing-here
     [ "$status" -ne 0 ]
-    [[ "$output" == *"unknown board"* ]]
-    [[ "$output" == *"kanban"* ]]
+    [[ "$output" == *"board not found: nothing-here"* ]]
 }
 
-@test "--pin writes the filter into the board, without it the filter is for the call" {
+@test "edit --pin writes the filter into the board, show takes it for the call" {
     setup_human_auth
     joy add task "Open one"
     joy add task "New one"
@@ -92,7 +87,9 @@ board_id() {
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
     run grep -c "status" .joy/config/boards/*.yaml
     [ "$output" = "0" ]
-    run joy board show "$ID" -s open --pin --json
+    run joy board show "$ID" -s open --pin
+    [ "$status" -ne 0 ]
+    run joy board edit "$ID" -s open --pin --json
     [ "$status" -eq 0 ]
     grep -q "status" .joy/config/boards/*.yaml
     run joy board show "$ID" --json
@@ -101,10 +98,10 @@ board_id() {
 
 @test "a fixed board cannot be pinned, edited, shared or removed" {
     setup_human_auth
-    run joy board show kanban -s open --pin
+    run joy board edit kanban -s open --pin
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
-    run joy board edit kanban --name x
+    run joy board edit kanban --title x
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
     run joy board share kanban test@example.com
@@ -119,9 +116,9 @@ board_id() {
     setup_human_auth
     joy board add "Old" --group tag
     ID=$(board_id "Old")
-    run joy board edit "$ID" --name "New" --group type --list --json
+    run joy board edit "$ID" --title "New" --group type --list --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.name == "New" and .data.group == "type" and .data.list == true' >/dev/null
+    echo "$output" | jq -e '.data.title == "New" and .data.group == "type" and .data.list == true' >/dev/null
     ls .joy/config/boards/*-new.yaml
     [ ! -e .joy/config/boards/*-old.yaml ]
     run joy board edit "$ID"
@@ -140,7 +137,7 @@ board_id() {
     [ -n "$(ls .joy/config/boards)" ]
     run joy board rm "$ID" --force --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.name == "Gone"' >/dev/null
+    echo "$output" | jq -e '.data.title == "Gone"' >/dev/null
     [ -z "$(ls .joy/config/boards 2>/dev/null)" ]
 }
 
@@ -153,7 +150,7 @@ board_id() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"shared with people only"* ]]
     run joy board ls --json
-    echo "$output" | jq -e '.data.boards[] | select(.name == "Pair") | .members == 1' >/dev/null
+    echo "$output" | jq -e '.data.boards[] | select(.title == "Pair") | .members == 1' >/dev/null
 }
 
 @test "share and unshare: members only, and the last member stays" {
@@ -183,8 +180,8 @@ board_id() {
     act_as dev@example.com "$DEV_PASSPHRASE"
     run joy board show "$ID"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"unknown board"* ]]
-    run joy board edit "$ID" --name x
+    [[ "$output" == *"board not found"* ]]
+    run joy board edit "$ID" --title x
     [ "$status" -ne 0 ]
     run joy board add "Mine too" --group tag --everyone
     [ "$status" -ne 0 ]
@@ -196,7 +193,7 @@ board_id() {
     run joy board show "$ID" --json
     [ "$status" -eq 0 ]
     # Read yes, write no: only the members change it.
-    run joy board edit "$ID" --name x
+    run joy board edit "$ID" --title x
     [ "$status" -ne 0 ]
     [[ "$output" == *"member of this board"* ]]
 }
@@ -292,37 +289,38 @@ board_id() {
     [[ "$output" == *"Sooner"* ]]
 }
 
-@test "--groups without a value lists the groups and changes nothing" {
+@test "joy board show lists the groups with their counts and changes nothing" {
     setup_human_auth
     joy add task "One"
     joy board add "By status" --group status --groups new,open
     ID=$(board_id "By status")
     before=$(cat .joy/config/boards/*.yaml)
-    run joy board edit "$ID" --groups
+    run joy board show "$ID"
     [ "$status" -eq 0 ]
+    [[ "$output" == *"Groups:"* ]]
     [[ "$output" == *"NEW  1 open, 0 closed"* ]]
     [[ "$output" == *"OPEN  0 open, 0 closed"* ]]
-    run joy board edit "$ID" --groups --json
-    echo "$output" | jq -e '.data.id != null and .data.group == "status" and (.data.groups | map(.value) == ["new","open"]) and .data.groups[0].open == 1' >/dev/null
+    run joy board show "$ID" --json
+    echo "$output" | jq -e '.data.id != null and .data.group == "status" and (.data.groups | map(.value) == ["new","open"]) and (.data.groups | map(.name) == ["NEW","OPEN"]) and .data.groups[0].open == 1' >/dev/null
     [ "$before" = "$(cat .joy/config/boards/*.yaml)" ]
+    # --groups always takes a value
+    run joy board edit "$ID" --groups
+    [ "$status" -ne 0 ]
 }
 
-@test "--groups works on a fixed board and nothing else does" {
+@test "a fixed board lists its groups in show and is not edited" {
     setup_human_auth
-    run joy board edit kanban --groups
+    run joy board show kanban
     [ "$status" -eq 0 ]
     [[ "$output" == *"DEFERRED  0 open, 0 closed"* ]]
-    run joy board edit kanban --groups --json
-    echo "$output" | jq -e '(.data.id == null) and .data.board == "kanban" and (.data.groups | length == 6)' >/dev/null
+    run joy board show kanban --json
+    echo "$output" | jq -e '(.data | has("id") | not) and .data.board == "kanban" and (.data.groups | length == 6)' >/dev/null
     run joy board edit kanban --list
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
-    joy board add "X" --group tag
-    ID=$(board_id "X")
-    run joy board edit "$ID" --groups --tag ui
+    run joy board edit kanban --groups new
     [ "$status" -ne 0 ]
-    run joy board edit "$ID" --groups --name y
-    [ "$status" -ne 0 ]
+    [[ "$output" == *"fixed board"* ]]
 }
 
 @test "--tiles and --list switch the layout, a board stores no tree" {
@@ -366,8 +364,6 @@ board_id() {
     # Drawn with the keys the items carry: the item is found.
     run joy board show "$ID" --json
     echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me and .data.groups[0].count == 1' >/dev/null
-    run joy board edit "$ID" --groups --json
-    echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me' >/dev/null
     # An address given on input is translated, a stranger is refused.
     run joy board edit "$ID" --add-group "$FOUNDER_EMAIL"
     ! grep -q "@" .joy/config/boards/*.yaml
@@ -414,7 +410,7 @@ board_id() {
     run joy board share TST-BD-01-AA founder@example.com
     [ "$status" -ne 0 ]
     [[ "$output" == *"needs an update"* ]]
-    run joy board edit TST-BD-01-AA --name x
+    run joy board edit TST-BD-01-AA --title x
     [ "$status" -ne 0 ]
     [[ "$output" == *"needs an update"* ]]
     # Reading the fixed boards keeps working.
@@ -423,7 +419,7 @@ board_id() {
     run joy board ls
     [ "$status" -eq 0 ]
     [[ "$output" == *"kanban"* ]]
-    run joy board edit kanban --groups
+    run joy board show kanban --json
     [ "$status" -eq 0 ]
 }
 
@@ -449,7 +445,7 @@ board_id() {
     [ "$status" -ne 0 ]
 }
 
-@test "--ls-groups is gone and --groups with another change is refused" {
+@test "--ls-groups is gone and --groups needs its value" {
     setup_human_auth
     joy board add "X" --group tag
     ID=$(board_id "X")
@@ -457,7 +453,6 @@ board_id() {
     [ "$status" -ne 0 ]
     run joy board edit "$ID" --groups --list
     [ "$status" -ne 0 ]
-    [[ "$output" == *"--groups alone"* ]]
 }
 
 @test "joy board show says when and by whom a saved board was made" {
@@ -467,4 +462,18 @@ board_id() {
     run joy board show "$ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Created:"*"by"* ]]
+}
+
+@test "a board file from before says name: it is read as the title and saved with it" {
+    setup_human_auth
+    joy board add "Mine" --group tag
+    FILE=$(ls .joy/config/boards/*.yaml)
+    sed_inplace 's/^title:/name:/' "$FILE"
+    grep -q "^name: Mine" "$FILE"
+    run joy board ls --json
+    echo "$output" | jq -e '.data.boards[5].title == "Mine"' >/dev/null
+    ID=$(board_id Mine)
+    joy board edit "$ID" --list
+    grep -q "^title: Mine" .joy/config/boards/*.yaml
+    ! grep -q "^name:" .joy/config/boards/*.yaml
 }

@@ -121,6 +121,10 @@ teardown() {
     unset XDG_CONFIG_HOME
 }
 
+# Days are the person's local days: every case reads them in one zone,
+# not the machine's.
+export TZ=UTC
+
 # Setup human auth and return to authenticated state.
 setup_human_auth() {
     joy init --name "Test Project" 2>/dev/null
@@ -322,4 +326,14 @@ PY
 add_platform() {
     start_platform "${1:-one}"
     joy project member add --platform "https://$PLATFORM" --passphrase "$TEST_PASSPHRASE" >/dev/null
+}
+
+# The ID of the saved board titled "$1", as `joy board ls` lists it.
+board_id() {
+    joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.title == $n) | .id' | head -1
+}
+
+# The ID of the job titled "$1", as the jobs board lists it.
+job_id() {
+    joy board show jobs --json | jq -r --arg t "$1" '.data.groups[].items[] | select(.title == $t) | .id' | head -1
 }
