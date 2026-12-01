@@ -226,18 +226,37 @@ pub enum Usability {
     NotActivated,
 }
 
+/// The words a notice of a turn that did not run carries as its reason
+/// (`ChatMessage::reason`, JOY-02EE-B7): one kebab-case word per cause,
+/// the client's short head is picked by it and the sentence stays the
+/// details. Every host sets them from here.
+pub mod reason {
+    /// The sender has no usable API key for the member.
+    pub const NO_KEY: &str = "no-key";
+    /// The sender has not delegated to the member.
+    pub const NOT_DELEGATED: &str = "not-delegated";
+    /// The tool is not installed on this machine.
+    pub const NOT_INSTALLED: &str = "not-installed";
+    /// The tool is not activated in this project.
+    pub const NOT_ACTIVATED: &str = "not-activated";
+    /// The member's monthly budget is spent.
+    pub const BUDGET_USED_UP: &str = "budget-used-up";
+    /// The member's grants do not allow the turn.
+    pub const NOT_ALLOWED: &str = "not-allowed";
+    /// The provider rejected the API key the turn ran on.
+    pub const KEY_REJECTED: &str = "key-rejected";
+}
+
 impl Usability {
     /// Why the member cannot run, as the one kebab-case word the notice
-    /// message carries (`ChatMessage::reason`): the client picks its
-    /// short head by it and keeps the sentence as the details. None: the
-    /// member is usable.
+    /// message carries ([`reason`]). None: the member is usable.
     pub fn reason(&self) -> Option<&'static str> {
         match self {
             Usability::Usable => None,
-            Usability::NoKey => Some("no-key"),
-            Usability::NotDelegated => Some("not-delegated"),
-            Usability::NotInstalled { .. } => Some("not-installed"),
-            Usability::NotActivated => Some("not-activated"),
+            Usability::NoKey => Some(reason::NO_KEY),
+            Usability::NotDelegated => Some(reason::NOT_DELEGATED),
+            Usability::NotInstalled { .. } => Some(reason::NOT_INSTALLED),
+            Usability::NotActivated => Some(reason::NOT_ACTIVATED),
         }
     }
 }
@@ -363,6 +382,7 @@ pub fn run_host_turn(
         Err(why) => {
             return HostTurnOutcome {
                 notice: format!("@{alias} did not run: {why}"),
+                reason: reason::NOT_ALLOWED.to_string(),
                 ..Default::default()
             }
         }
@@ -393,10 +413,14 @@ pub fn run_host_turn(
         },
         // The adapter's raw text is container-prefixed and tag-wrapped;
         // this module owns the wording both hosts show (JP-00A8-C9).
-        Err(raw) => HostTurnOutcome {
-            notice: humanize_turn_error(alias, &raw),
-            ..Default::default()
-        },
+        Err(raw) => {
+            let (notice, reason) = humanized(alias, &raw);
+            HostTurnOutcome {
+                notice,
+                reason: reason.unwrap_or_default().to_string(),
+                ..Default::default()
+            }
+        }
     }
 }
 
@@ -463,6 +487,16 @@ pub fn budget_notice(alias: &str) -> String {
     format!("@{alias} is over its monthly budget. Settings → AI members.")
 }
 
+/// The refusal a host answers with when the member's money is spent: the
+/// sentence as the notice, [`reason::BUDGET_USED_UP`] as the reason.
+pub fn budget_refusal(alias: &str) -> HostTurnOutcome {
+    HostTurnOutcome {
+        notice: budget_notice(alias),
+        reason: reason::BUDGET_USED_UP.to_string(),
+        ..Default::default()
+    }
+}
+
 /// Turn a raw adapter error into a human chat notice (operator
 /// 2026-07-20). The adapter emits container-prefixed, tag-wrapped text
 /// like `acp chat turn in joyint-project-…: <vibe_stop_event>Price limit
@@ -470,6 +504,13 @@ pub fn budget_notice(alias: &str) -> String {
 /// chat. A spend/budget stop points at Settings without inventing a
 /// figure; anything else becomes a short honest line.
 pub fn humanize_turn_error(alias: &str, raw: &str) -> String {
+    humanized(alias, raw).0
+}
+
+/// [`humanize_turn_error`] with the word for the one cause a notice of a
+/// failed run names: [`reason::KEY_REJECTED`] when the provider refused
+/// the key, None for everything else.
+fn humanized(alias: &str, raw: &str) -> (String, Option<&'static str>) {
     // drop the "…chat turn in <container>: " prefix
     let after = raw
         .find("chat turn in ")
@@ -510,7 +551,7 @@ pub fn humanize_turn_error(alias: &str, raw: &str) -> String {
                     .to_string()
             })
             .filter(|p| !p.is_empty());
-        return match provider {
+        let sentence = match provider {
             Some(p) => format!(
                 "@{alias}: API key for {p} invalid or expired. Renew in Settings → AI members."
             ),
@@ -518,16 +559,20 @@ pub fn humanize_turn_error(alias: &str, raw: &str) -> String {
                 format!("@{alias}: API key invalid or expired. Renew in Settings → AI members.")
             }
         };
+        return (sentence, Some(reason::KEY_REJECTED));
     }
     if lower.contains("limit exceeded") || lower.contains("price limit") || lower.contains("budget")
     {
-        return format!("@{alias} stopped at its spend limit. Settings → AI members.");
+        return (
+            format!("@{alias} stopped at its spend limit. Settings → AI members."),
+            None,
+        );
     }
     let short: String = cleaned.chars().take(120).collect();
     if short.is_empty() {
-        format!("@{alias} could not finish. Try again.")
+        (format!("@{alias} could not finish. Try again."), None)
     } else {
-        format!("@{alias} could not finish: {short}")
+        (format!("@{alias} could not finish: {short}"), None)
     }
 }
 
@@ -651,6 +696,28 @@ mod tests {
             outcome.notice,
             "@vibe could not finish: connection reset by peer"
         );
+        // a failure that is no key rejection names no reason
+        assert!(outcome.reason.is_empty(), "{}", outcome.reason);
+    }
+
+    /// A key the provider rejects ends the run with the sentence that says
+    /// so and the word for it (JOY-02EE-B7).
+    #[test]
+    fn a_rejected_key_ends_the_run_with_its_reason() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spec = HostTurnSpec {
+            root: dir.path(),
+            member: "vibe",
+            turn_id: "m-4",
+            prompt: "full".into(),
+            prompt_delta: None,
+            level_override: None,
+            delegator: "dev@example.com",
+        };
+        let raw = "acp prompt: API error from mistral (401): Invalid API key";
+        let outcome = run_host_turn(spec, |_req| Err(raw.into()));
+        assert_eq!(outcome.notice, humanize_turn_error("vibe", raw));
+        assert_eq!(outcome.reason, "key-rejected");
     }
 
     /// An expired or invalid provider key is not the turn's fault and no
@@ -730,6 +797,7 @@ mod tests {
             Ok(TurnOutcome::default())
         });
         assert!(outcome.notice.is_empty(), "{}", outcome.notice);
+        assert!(outcome.reason.is_empty(), "{}", outcome.reason);
         // and for less: as asked
         run_host_turn(spec(Some(InteractionLevel::Proposing)), |req| {
             assert_eq!(req.level, InteractionLevel::Proposing);
@@ -747,6 +815,7 @@ mod tests {
             "{}",
             outcome.notice
         );
+        assert_eq!(outcome.reason, "not-allowed");
     }
 
     #[test]
@@ -857,6 +926,11 @@ mod tests {
         let note = budget_notice("vibe");
         assert!(note.starts_with("@vibe "), "{note}");
         assert!(note.contains("Settings"), "{note}");
+        // the refusal carries the sentence unchanged and its word
+        let refusal = budget_refusal("vibe");
+        assert_eq!(refusal.notice, note);
+        assert_eq!(refusal.reason, "budget-used-up");
+        assert!(refusal.reply.is_empty());
     }
 
     #[test]

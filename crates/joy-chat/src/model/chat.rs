@@ -177,7 +177,7 @@ pub struct ChatMessage {
     pub attempt: u32,
     /// Notices of an AI turn that did not run: why, as one kebab-case
     /// word the client turns into its short head (the text is the
-    /// details). The words are joy-ai's `Usability::reason`. A string,
+    /// details). The words are joy-ai's `turn_engine::reason`. A string,
     /// not an enum: a reader that does not know a word keeps the message
     /// and shows the text, as it does for every message without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
