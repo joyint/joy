@@ -585,7 +585,9 @@ fn put_format_first(value: &mut serde_yaml_ng::Value, format: u32) {
 /// Member files without a type (a project of joy 0.23, format 2 or 3) are
 /// read as such only below format 4, so a project in that shape cannot say
 /// 6 until `joy update` has brought it over. `what` is the feature that
-/// asks, as in [`crate::migrations::needs_an_update`].
+/// asks, as in [`crate::migrations::needs_an_update`]. The command line asks
+/// for the update before it gets here (`migrations::needed_for`), so this
+/// says only what needs it, as `auth::grants` does.
 pub fn ensure_member_files_current(root: &Path, what: &str) -> Result<(), crate::error::JoyError> {
     let Ok(text) = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)) else {
         return Ok(());
@@ -598,10 +600,7 @@ pub fn ensure_member_files_current(root: &Path, what: &str) -> Result<(), crate:
         Some(serde_yaml_ng::Value::Sequence(_))
     );
     if in_files && format_of(&value) < FORMAT_MEMBER_IDENTITY {
-        return Err(JoyError::Other(format!(
-            "{} Run joy update.",
-            crate::migrations::needs_an_update(what)
-        )));
+        return Err(JoyError::Other(crate::migrations::needs_an_update(what)));
     }
     Ok(())
 }
@@ -1017,8 +1016,11 @@ mod tests {
         let err = crate::items::save_item(root, &task)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("needs an update of this project"), "{err}");
-        assert!(err.contains("joy update"), "{err}");
+        // what needs the update, and no more: the command line asks for it
+        assert_eq!(
+            err,
+            "A start or an end on an item needs an update of this project."
+        );
         assert_eq!(said_in(root), FORMAT_MEMBER_FILES);
         assert!(load_project(root).is_ok());
     }
