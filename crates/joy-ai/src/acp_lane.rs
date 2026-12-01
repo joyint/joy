@@ -697,36 +697,55 @@ pub struct TurnRequest {
     pub present: Option<PresentPerson>,
 }
 
+/// What a lane answers a queued turn. The reason a lane failed travels
+/// with the answer to the turns that waited on THAT lane, never through
+/// state shared between lanes (JOY-02ED-B4).
+enum Answer {
+    /// The turn ran: its outcome or its own error, returned as is.
+    Turn(anyhow::Result<TurnOutcome>),
+    /// The lane failed before it ran the turn, or while running it: the
+    /// turn may respawn the lane once; the text names why.
+    LaneDown(String),
+}
+
 struct QueuedTurn {
     request: TurnRequest,
-    respond: oneshot::Sender<anyhow::Result<TurnOutcome>>,
-    /// The turn's pulse: the lane touches it on every message the agent
-    /// sends, the waiter reads it (JP-0133-82).
-    liveness: Arc<Liveness>,
+    respond: oneshot::Sender<Answer>,
+    /// The longest silence the agent may keep once the lane has taken
+    /// the turn (JP-0133-82); the lane measures it, not the waiter.
+    idle: std::time::Duration,
 }
 
 /// A running turn's pulse. Silence, not the wall clock, ends a turn: a
 /// live analysis streaming tool calls ran past a fixed 180 s and was cut
 /// off with its result thrown away, while an agent stuck on a decision
-/// sat equally silent for 180 s -- only the second is a timeout. The lane
-/// touches the pulse on every notification and request from the agent;
-/// the waiter cancels the turn once the pulse has been still for the
-/// idle span and takes what streamed.
+/// sat equally silent for 180 s -- only the second is a timeout. The LANE
+/// makes it when it takes the turn from its queue and measures it across
+/// every step of the turn (JOY-02ED-B4): initialize on a fresh lane,
+/// session/new, model and mode (each step's answer touches it), then the
+/// prompt, during which every notification and request of the agent's
+/// session touches it. Notifications during the setup steps do NOT touch
+/// it: they are matched to a turn by session id, and a new chat has none
+/// before session/new answers. Waiting in the queue is never silence.
+/// Deliveries to the live view are bounded on their own: each one in the
+/// prompt within one idle span, the whole tail after the prompt (drain
+/// and plan) within one idle span, never past TURN_HARD_LIMIT.
 pub struct Liveness {
+    taken: std::time::Instant,
     last: Mutex<std::time::Instant>,
-    cancel: tokio::sync::Notify,
     /// Flipped once the lane cancels the agent's turn (idle span or spend
-    /// cap), so a question waiting for its person ends with it. A watch,
-    /// not the Notify above: any number of waiters read it, late ones
-    /// included. One Liveness per turn attempt, so it never carries over.
+    /// cap), so a question waiting for its person ends with it. A watch:
+    /// any number of waiters read it, late ones included. One Liveness
+    /// per taken turn, so it never carries over.
     cancelled: tokio::sync::watch::Sender<bool>,
 }
 
 impl Liveness {
     fn new() -> Self {
+        let now = std::time::Instant::now();
         Self {
-            last: Mutex::new(std::time::Instant::now()),
-            cancel: tokio::sync::Notify::new(),
+            taken: now,
+            last: Mutex::new(now),
             cancelled: tokio::sync::watch::channel(false).0,
         }
     }
@@ -739,6 +758,68 @@ impl Liveness {
             .unwrap_or_else(|e| e.into_inner())
             .elapsed()
     }
+    /// When the turn will have been silent for `idle`, or will have run
+    /// for TURN_HARD_LIMIT, as of the last touch: whichever comes first.
+    fn deadline(&self, idle: std::time::Duration) -> tokio::time::Instant {
+        let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let hard = self.taken + TURN_HARD_LIMIT;
+        // an idle span past what an Instant can hold is the hard limit
+        tokio::time::Instant::from_std(
+            last.checked_add(idle)
+                .map_or(hard, |silent| silent.min(hard)),
+        )
+    }
+    fn expired(&self, idle: std::time::Duration) -> bool {
+        self.deadline(idle) <= tokio::time::Instant::now()
+    }
+    /// One idle span from now, never past TURN_HARD_LIMIT: the bound of
+    /// a delivery to the live view.
+    fn span_from_now(&self, idle: std::time::Duration) -> tokio::time::Instant {
+        let hard = self.taken + TURN_HARD_LIMIT;
+        tokio::time::Instant::from_std(
+            std::time::Instant::now()
+                .checked_add(idle)
+                .map_or(hard, |span| span.min(hard)),
+        )
+    }
+}
+
+/// Work of a turn awaited while the lane's deadline for it holds: None
+/// once `deadline` has passed, the work dropped. The deadline is read
+/// again whenever it was reached, so a touch in between moves it. Work
+/// that is ready wins over a deadline that passed meanwhile.
+async fn before<T>(
+    deadline: impl Fn() -> tokio::time::Instant,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            biased;
+            done = &mut work => return Some(done),
+            _ = tokio::time::sleep_until(deadline()) => {
+                if deadline() <= tokio::time::Instant::now() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// One setup step of a turn (initialize, session/new, model, mode),
+/// awaited while the agent is heard: None once it has been silent for
+/// `idle` (or the turn ran past TURN_HARD_LIMIT). The answer counts as
+/// the agent speaking.
+async fn while_heard<T>(
+    liveness: &Liveness,
+    idle: std::time::Duration,
+    step: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let answered = before(|| liveness.deadline(idle), step).await;
+    if answered.is_some() {
+        liveness.touch();
+    }
+    answered
 }
 
 /// How long the lane waits for the agent to answer an idle cancel with
@@ -760,19 +841,12 @@ struct Lane {
 /// turn.
 pub struct LaneSet<K: std::hash::Hash + Eq + Clone> {
     lanes: Mutex<HashMap<K, Lane>>,
-    /// The last reason a lane failed to come up (spawn error, refused
-    /// initialize, dead transport). Written by the lane thread, read by
-    /// [`LaneSet::turn`] when both attempts died: without it every real
-    /// failure collapsed into "could not be established" with no trace
-    /// (JAPP-01A0-1C).
-    last_error: Arc<Mutex<Option<String>>>,
 }
 
 impl<K: std::hash::Hash + Eq + Clone> Default for LaneSet<K> {
     fn default() -> Self {
         Self {
             lanes: Mutex::new(HashMap::new()),
-            last_error: Arc::default(),
         }
     }
 }
@@ -784,10 +858,13 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
     ///
     /// `idle` is the longest SILENCE a turn may have, not its length: as
     /// long as the agent sends anything (thoughts, tool calls, usage), the
-    /// turn is alive. Past the idle span the lane cancels the agent's turn
-    /// and returns what streamed, marked `ended: idle-timeout` in the
-    /// record; a lane that does not even answer the cancel within the
-    /// grace is dead and dropped (JP-0133-82).
+    /// turn is alive. The lane measures it from the moment it takes the
+    /// turn, across every step. Past the idle span in the prompt the lane
+    /// cancels the agent's turn and returns what streamed, marked `ended:
+    /// idle-timeout` in the record; an agent that does not answer the
+    /// cancel within the grace, or stays silent in a setup step, ends the
+    /// lane, and the turns queued behind it move on (JP-0133-82,
+    /// JOY-02ED-B4).
     pub async fn turn(
         &self,
         key: K,
@@ -796,10 +873,11 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
         request: TurnRequest,
         idle: std::time::Duration,
     ) -> anyhow::Result<TurnOutcome> {
-        for attempt in 0..2 {
-            let tx = self.lane(key.clone(), fingerprint, config, attempt > 0);
+        // why the latest attempt's lane failed, from that lane's own
+        // answer (JAPP-01A0-1C: never "could not be established" alone)
+        let mut reason = String::new();
+        for _attempt in 0..2 {
             let (respond, rx) = oneshot::channel();
-            let liveness = Arc::new(Liveness::new());
             let queued = QueuedTurn {
                 request: TurnRequest {
                     chat_id: request.chat_id.clone(),
@@ -812,64 +890,26 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                     present: request.present.clone(),
                 },
                 respond,
-                liveness: liveness.clone(),
+                idle,
             };
-            if tx.send(queued).is_err() {
-                // lane closed between lookup and send: retry respawns
+            if let Err(why) = self.enqueue(key.clone(), fingerprint, config, queued) {
+                reason = why;
                 continue;
             }
-            let started = std::time::Instant::now();
-            let mut cancelled_at: Option<std::time::Instant> = None;
-            tokio::pin!(rx);
-            loop {
-                tokio::select! {
-                    r = &mut rx => match r {
-                        Ok(result) => return result,
-                        Err(_recv_dropped) => {
-                            // the lane died mid-turn: drop it and retry once
-                            self.drop_lane(&key);
-                            break;
-                        }
-                    },
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
-                        if let Some(at) = cancelled_at {
-                            if at.elapsed() > IDLE_CANCEL_GRACE {
-                                self.drop_lane(&key);
-                                anyhow::bail!(
-                                    "acp chat turn was silent for {}s and did not answer the cancel",
-                                    idle.as_secs()
-                                );
-                            }
-                        } else if liveness.silent_for() >= idle || started.elapsed() >= TURN_HARD_LIMIT {
-                            tracing::warn!(
-                                silent_s = liveness.silent_for().as_secs(),
-                                total_s = started.elapsed().as_secs(),
-                                "acp chat turn idle; cancelling the agent's turn and keeping what streamed"
-                            );
-                            liveness.cancel.notify_one();
-                            cancelled_at = Some(std::time::Instant::now());
-                        }
-                    }
-                }
+            // The lane owns the clock: it cancels a silent agent, and ends
+            // itself on one that does not answer, answering this turn
+            // either way. A failed lane closes its queue BEFORE it
+            // answers, so the next attempt never joins the dying lane: it
+            // replaces it, or joins the one another turn already started.
+            match rx.await {
+                Ok(Answer::Turn(result)) => return result,
+                Ok(Answer::LaneDown(why)) => reason = why,
+                // every lane end answers its turns; a responder dropped
+                // unanswered means the thread itself was torn down
+                Err(_recv_dropped) => reason = "the lane ended without answering".into(),
             }
         }
-        let reason = self
-            .last_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .map(|e| format!(": {e}"))
-            .unwrap_or_default();
-        anyhow::bail!("acp chat lane could not be established{reason}")
-    }
-
-    /// Forget a lane (project close, undelegate, config change): the
-    /// child ends when its channel closes.
-    pub fn drop_lane(&self, key: &K) {
-        self.lanes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(key);
+        anyhow::bail!("acp chat lane could not be established: {reason}")
     }
 
     /// Forget every lane whose key fails the predicate (the desktop drops
@@ -881,100 +921,120 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
             .retain(|key, _| keep(key));
     }
 
-    /// The live lane sender, (re)spawning when absent, stale-keyed,
-    /// closed, or when the caller forces it after a failed attempt.
-    fn lane(
+    /// Put the turn on the keyed lane, spawning a new one only when it is
+    /// absent, stale-keyed or closed: a failed lane closes its queue
+    /// before it answers, so a retry never replaces a healthy lane that
+    /// another turn just started. A fresh lane gets the turn into its
+    /// queue BEFORE its thread starts, so a lane that fails at once still
+    /// answers it with its reason. Err is a thread that could not even be
+    /// started, and why.
+    fn enqueue(
         &self,
         key: K,
         fingerprint: u64,
         config: &LaneConfig,
-        force_respawn: bool,
-    ) -> mpsc::UnboundedSender<QueuedTurn> {
+        mut queued: QueuedTurn,
+    ) -> Result<(), String> {
         let mut lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
-        if !force_respawn {
-            if let Some(lane) = lanes.get(&key) {
-                if lane.fingerprint == fingerprint && !lane.tx.is_closed() {
-                    return lane.tx.clone();
+        if let Some(lane) = lanes.get(&key) {
+            if lane.fingerprint == fingerprint {
+                match lane.tx.send(queued) {
+                    Ok(()) => return Ok(()),
+                    // the lane closed after it answered its last
+                    // turns: this turn goes to a fresh one
+                    Err(mpsc::error::SendError(back)) => queued = back,
                 }
             }
         }
+        lanes.remove(&key);
         let (tx, rx) = mpsc::unbounded_channel();
-        // NEVER cleared here: a reset raced the dying lane's write and
-        // turn() read None instead of the reason (seen in the test). New
-        // failures overwrite; turn() TAKES the value, so a stale reason
-        // cannot leak into an unrelated later error.
-        spawn_lane_thread(
-            config.command.clone(),
-            config.adapter.clone(),
-            config.cwd.clone(),
-            config.client_name.clone(),
-            config.client_version.clone(),
-            config.fresh_preamble.clone(),
-            config.model.clone(),
-            config.prepare.clone(),
-            self.last_error.clone(),
-            rx,
-        );
-        lanes.insert(
-            key,
-            Lane {
-                fingerprint,
-                tx: tx.clone(),
-            },
-        );
-        tx
+        // cannot fail: the receiver is still here
+        let _ = tx.send(queued);
+        spawn_lane_thread(config, rx)?;
+        lanes.insert(key, Lane { fingerprint, tx });
+        Ok(())
     }
 }
 
 /// The lane lives on its own thread with its own single-threaded runtime,
 /// so the machine works identically under the platform's tokio runtime
 /// and the desktop's Tauri process — no executor assumption leaks out.
-#[allow(clippy::too_many_arguments)]
+/// Every way the lane ends answers the running turn and every queued one
+/// with the lane's reason (JOY-02ED-B4), a panic and a runtime that
+/// cannot be made included; a thread that cannot be started is the Err.
+/// The runtime is made and dropped on the lane thread only: dropping one
+/// inside the caller's async context panics.
 fn spawn_lane_thread(
-    command: String,
-    adapter: String,
-    cwd: PathBuf,
-    client_name: String,
-    client_version: String,
-    fresh_preamble: Option<String>,
-    model: Option<String>,
-    prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
-    errors: Arc<Mutex<Option<String>>>,
-    rx: mpsc::UnboundedReceiver<QueuedTurn>,
-) {
+    config: &LaneConfig,
+    mut rx: mpsc::UnboundedReceiver<QueuedTurn>,
+) -> Result<(), String> {
+    let command = config.command.clone();
+    let adapter = config.adapter.clone();
+    let cwd = config.cwd.clone();
+    let client_name = config.client_name.clone();
+    let client_version = config.client_version.clone();
+    let fresh_preamble = config.fresh_preamble.clone();
+    let model = config.model.clone();
+    let prepare = config.prepare.clone();
+    let program = agent_program(&command);
+    let shown = program.clone();
     std::thread::Builder::new()
         .name("acp-lane".into())
         .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
+            let mut answering: Option<oneshot::Sender<Answer>> = None;
+            let ended = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
-                Ok(rt) => rt,
-                Err(e) => {
-                    *errors.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(format!("lane runtime: {e}"));
-                    return;
+                Err(e) => Ok(Err(format!("lane runtime: {e} (agent '{program}')"))),
+                Ok(runtime) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runtime.block_on(run_lane(
+                        command,
+                        adapter,
+                        cwd,
+                        client_name,
+                        client_version,
+                        fresh_preamble,
+                        model,
+                        prepare,
+                        &mut rx,
+                        &mut answering,
+                    ))
+                })),
+            };
+            let reason = match ended {
+                // the queue closed with nobody left to answer
+                Ok(Ok(())) => "the lane closed".to_string(),
+                Ok(Err(reason)) => reason,
+                // the panic's own text went to stderr through the panic
+                // hook; it may carry anything, so the reason names the
+                // program only
+                Err(_panic) => {
+                    let reason = format!("the lane crashed (agent '{program}')");
+                    eprintln!("joyint: acp lane ended: {reason}");
+                    reason
                 }
             };
-            runtime.block_on(run_lane(
-                command,
-                adapter,
-                cwd,
-                client_name,
-                client_version,
-                fresh_preamble,
-                model,
-                prepare,
-                errors,
-                rx,
-            ));
+            // closed BEFORE anyone is answered: a turn that learns the lane
+            // failed and retries can no longer reach this queue, its send
+            // fails and it goes to a fresh lane. Then drained to the end:
+            // a turn sent before the close is answered here.
+            rx.close();
+            if let Some(respond) = answering.take() {
+                let _ = respond.send(Answer::LaneDown(reason.clone()));
+            }
+            while let Some(queued) = rx.blocking_recv() {
+                let _ = queued.respond.send(Answer::LaneDown(reason.clone()));
+            }
         })
-        .ok();
+        .map(|_| ())
+        .map_err(|e| format!("lane thread: {e} (agent '{shown}')"))
 }
 
 /// The lane body: one ACP connection, sessions per chat, turns in
 /// arrival order. Ends when the turn channel closes or the transport
-/// dies; pending turns learn it through their dropped responders.
+/// dies; the Err is the reason, which the lane thread hands to the
+/// running turn and every queued one.
 #[allow(clippy::too_many_arguments)]
 async fn run_lane(
     command: String,
@@ -985,9 +1045,9 @@ async fn run_lane(
     fresh_preamble: Option<String>,
     model: Option<String>,
     prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
-    errors: Arc<Mutex<Option<String>>>,
-    mut rx: mpsc::UnboundedReceiver<QueuedTurn>,
-) {
+    rx: &mut mpsc::UnboundedReceiver<QueuedTurn>,
+    answering: &mut Option<oneshot::Sender<Answer>>,
+) -> Result<(), String> {
     // what THIS tool does differently from the protocol, normalised
     // once per turn when it ends (`crate::adapter_behaviour`)
     let behaviour = crate::adapter_behaviour::behaviour_for(&adapter);
@@ -996,8 +1056,7 @@ async fn run_lane(
         Err(e) => {
             let reason = format!("{e} (agent '{}')", agent_program(&command));
             eprintln!("joyint: acp lane refused: {reason}");
-            *errors.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
-            return;
+            return Err(reason);
         }
     };
     let agent = match prepare {
@@ -1041,7 +1100,16 @@ async fn run_lane(
     let perm_present = present.clone();
     let perm_live = live.clone();
 
+    // The turn channel and the responder of the running turn are the
+    // lane thread's, not the connection's: the connection drops what it
+    // owns before it hands back its error, and the thread answers both
+    // with the reason once the lane has ended (JOY-02ED-B4).
     let command_shown = command.clone();
+    let program = agent_program(&command);
+    // the turn whose failure or login ended a lane that was up: the
+    // turns still queued behind it get this as their reason
+    let mut closed_by: Option<String> = None;
+    let closed_by_turn = &mut closed_by;
     let connect = agent_client_protocol::Client
         .builder()
         .on_receive_notification(
@@ -1204,13 +1272,9 @@ async fn run_lane(
             agent_client_protocol::on_receive_request!(),
         )
         .connect_with(agent, |connection: ConnectionTo<Agent>| async move {
-            connection
-                .send_request(
-                    InitializeRequest::new(ProtocolVersion::V1)
-                        .client_info(Implementation::new(client_name, client_version)),
-                )
-                .block_task()
-                .await?;
+            // initialize runs under the clock of the first turn the lane
+            // takes: a lane is only ever started with a turn queued
+            let mut initialized = false;
             // chat id -> live agent session
             let mut sessions: HashMap<String, agent_client_protocol::schema::v1::SessionId> =
                 HashMap::new();
@@ -1222,13 +1286,59 @@ async fn run_lane(
             // SESSION, not half a cent per turn.
             let mut session_billed_cents: HashMap<String, u64> = HashMap::new();
             let mut session_tokens: HashMap<String, u64> = HashMap::new();
+            // the lane ends itself on an agent that stays silent: the turns
+            // queued behind it move on instead of waiting for ever
+            let went_silent = |liveness: &Liveness, cancel_unanswered: bool| {
+                if liveness.taken.elapsed() >= TURN_HARD_LIMIT {
+                    format!(
+                        "the turn ran past its limit of {} s (agent '{program}')",
+                        TURN_HARD_LIMIT.as_secs()
+                    )
+                } else if cancel_unanswered {
+                    format!(
+                        "the agent did not answer the cancel within {} s (agent '{program}')",
+                        IDLE_CANCEL_GRACE.as_secs()
+                    )
+                } else {
+                    format!(
+                        "the agent did not answer for {} s (agent '{program}')",
+                        liveness.silent_for().as_secs()
+                    )
+                }
+            };
             while let Some(QueuedTurn {
                 request: turn,
                 respond,
-                liveness,
-            }) = rx.recv().await
+                idle,
+            }) = next_waited(rx).await
             {
-                liveness.touch();
+                *answering = Some(respond);
+                // the clock starts here, when the lane takes the turn
+                let liveness = Arc::new(Liveness::new());
+                if !initialized {
+                    let init = while_heard(
+                        &liveness,
+                        idle,
+                        connection
+                            .send_request(
+                                InitializeRequest::new(ProtocolVersion::V1).client_info(
+                                    Implementation::new(client_name.clone(), client_version.clone()),
+                                ),
+                            )
+                            .block_task(),
+                    )
+                    .await;
+                    match init {
+                        None => {
+                            *closed_by_turn = Some(went_silent(&liveness, false));
+                            break;
+                        }
+                        Some(init) => {
+                            init?;
+                        }
+                    }
+                    initialized = true;
+                }
                 let wire_mark = wire.mark();
                 let turn_started = std::time::Instant::now();
                 let (session_id, prompt) = match sessions.get(&turn.chat_id) {
@@ -1241,21 +1351,38 @@ async fn run_lane(
                             .unwrap_or_else(|| turn.prompt_full.clone()),
                     ),
                     None => {
-                        let created = match connection
-                            .send_request(NewSessionRequest::new(cwd.clone()))
-                            .block_task()
-                            .await
+                        let created = match while_heard(
+                            &liveness,
+                            idle,
+                            connection
+                                .send_request(NewSessionRequest::new(cwd.clone()))
+                                .block_task(),
+                        )
+                        .await
                         {
-                            Ok(created) => created,
+                            None => {
+                                *closed_by_turn = Some(went_silent(&liveness, false));
+                                break;
+                            }
+                            Some(Ok(created)) => created,
                             // Not a broken lane: the agent wants its login
                             // first. The turn ends without a reply and says
                             // so; the login happens outside this lane, so
                             // the next turn starts a fresh one (JAPP-02C8-56).
-                            Err(e) if wants_login(&e) => {
-                                let _ = respond.send(Ok(login_required_outcome()));
+                            Some(Err(e)) if wants_login(&e) => {
+                                // closed before the answer: a turn that
+                                // arrives now goes to a fresh lane
+                                rx.close();
+                                if let Some(respond) = answering.take() {
+                                    let _ = respond.send(Answer::Turn(Ok(login_required_outcome())));
+                                }
+                                *closed_by_turn = Some(
+                                    "an earlier turn on this lane needed a login and closed it"
+                                        .into(),
+                                );
                                 break;
                             }
-                            Err(e) => Err(e)?,
+                            Some(Err(e)) => Err(e)?,
                         };
                         // The pinned model is SESSION config, set before the
                         // first prompt: the spawn env only suggests a default,
@@ -1264,14 +1391,27 @@ async fn run_lane(
                         // the person must see, never a silently different
                         // model.
                         if let Some(model) = &model {
-                            connection
-                                .send_request(SetSessionConfigOptionRequest::new(
-                                    created.session_id.clone(),
-                                    "model",
-                                    model.as_str(),
-                                ))
-                                .block_task()
-                                .await?;
+                            let pinned = while_heard(
+                                &liveness,
+                                idle,
+                                connection
+                                    .send_request(SetSessionConfigOptionRequest::new(
+                                        created.session_id.clone(),
+                                        "model",
+                                        model.as_str(),
+                                    ))
+                                    .block_task(),
+                            )
+                            .await;
+                            match pinned {
+                                None => {
+                                    *closed_by_turn = Some(went_silent(&liveness, false));
+                                    break;
+                                }
+                                Some(pinned) => {
+                                    pinned?;
+                                }
+                            }
                         }
                         if let Some(state) = &created.modes {
                             advertised.insert(
@@ -1309,13 +1449,21 @@ async fn run_lane(
                     turn.mode,
                 ) {
                     Some(mode_id) => {
-                        match connection
-                            .send_request(SetSessionModeRequest::new(session_id.clone(), mode_id))
-                            .block_task()
-                            .await
+                        match while_heard(
+                            &liveness,
+                            idle,
+                            connection
+                                .send_request(SetSessionModeRequest::new(session_id.clone(), mode_id))
+                                .block_task(),
+                        )
+                        .await
                         {
-                            Ok(_) => tracing::info!(mode = mode_id, "session mode set for the turn"),
-                            Err(e) => tracing::warn!(
+                            None => {
+                                *closed_by_turn = Some(went_silent(&liveness, false));
+                                break;
+                            }
+                            Some(Ok(_)) => tracing::info!(mode = mode_id, "session mode set for the turn"),
+                            Some(Err(e)) => tracing::warn!(
                                 mode = mode_id,
                                 error = %e,
                                 "the agent refused the session mode; permission answers govern"
@@ -1382,21 +1530,36 @@ async fn run_lane(
                 tokio::pin!(prompt_fut);
                 let mut capped = false;
                 let mut idle_cancelled = false;
+                // when the grace for the idle cancel runs out: set ONCE,
+                // when the cancel goes out, so no other branch of the loop
+                // can restart it
+                let mut grace_ends: Option<tokio::time::Instant> = None;
+                // The live view that did not take a delivery in time
+                // (JOY-02ED-B4): nothing more goes to it, and the record
+                // ends as timed out unless an end is already named. During
+                // the prompt (one idle span per delivery) it counts as
+                // silence and cancels the prompt; in the tail after the
+                // prompt (one shared span) nothing is left to cancel.
+                let mut view_stuck = false;
                 // None: the agent never answered the idle cancel within the
                 // grace; the turn ends with what streamed and the lane dies
                 let prompted = loop {
+                    let mut cancel_now = false;
                     tokio::select! {
                         r = &mut prompt_fut => break Some(r),
-                        _ = liveness.cancel.notified(), if !idle_cancelled => {
-                            idle_cancelled = true;
-                            let _ = connection.send_notification(
-                                CancelNotification::new(session_id.clone()),
-                            );
-                            // a question still waiting for its person ends
-                            // with the turn
-                            liveness.cancelled.send_replace(true);
+                        _ = tokio::time::sleep_until(liveness.deadline(idle)), if !idle_cancelled => {
+                            if liveness.expired(idle) {
+                                tracing::warn!(
+                                    silent_s = liveness.silent_for().as_secs(),
+                                    total_s = liveness.taken.elapsed().as_secs(),
+                                    "acp chat turn idle; cancelling the agent's turn and keeping what streamed"
+                                );
+                                cancel_now = true;
+                            }
                         }
-                        _ = tokio::time::sleep(IDLE_CANCEL_GRACE), if idle_cancelled => {
+                        _ = tokio::time::sleep_until(grace_ends.unwrap_or_else(tokio::time::Instant::now)),
+                            if grace_ends.is_some() =>
+                        {
                             tracing::warn!("acp agent did not answer the idle cancel; ending the turn with what streamed");
                             break None;
                         }
@@ -1404,7 +1567,21 @@ async fn run_lane(
                             match queued {
                                 Some(event) => {
                                     if let Some(sink) = &turn.activity {
-                                        sink.deliver(WireActivity::of(&turn.turn_id, &event)).await;
+                                        // a delivery gets the idle span like
+                                        // every other step, so it holds the
+                                        // loop (and the spend tick) no longer
+                                        let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
+                                        if tokio::time::timeout_at(liveness.span_from_now(idle), delivery)
+                                            .await
+                                            .is_err()
+                                        {
+                                            tracing::warn!(
+                                                "the live view did not take the turn's activity; cancelling the turn"
+                                            );
+                                            view_stuck = true;
+                                            live_open = false;
+                                            cancel_now = true;
+                                        }
                                     }
                                 }
                                 None => live_open = false,
@@ -1433,6 +1610,14 @@ async fn run_lane(
                             }
                         }
                     }
+                    if cancel_now && !idle_cancelled {
+                        idle_cancelled = true;
+                        grace_ends = Some(tokio::time::Instant::now() + IDLE_CANCEL_GRACE);
+                        let _ = connection.send_notification(CancelNotification::new(session_id.clone()));
+                        // a question still waiting for its person ends with
+                        // the turn
+                        liveness.cancelled.send_replace(true);
+                    }
                 };
                 // A capped turn is a DELIBERATE stop, not a lane failure:
                 // the agent may answer the cancel with Ok or a JSON-RPC
@@ -1442,6 +1627,10 @@ async fn run_lane(
                 // the queue, then DRAIN what already streamed — every
                 // event of this turn is delivered before its result
                 // returns, so nothing can overtake the reply (JOY-0249-D2).
+                // A view that does not take the tail within its one shared
+                // span gets nothing more; the record ends as timed out
+                // unless an end is already named, so the person sees that
+                // something is missing (JOY-02ED-B4).
                 live.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&sid_key);
@@ -1458,9 +1647,21 @@ async fn run_lane(
                 if let Some((person, turn_id)) = person {
                     person.gate.settle_turn(&turn_id);
                 }
-                if let Some(sink) = &turn.activity {
+                // the tail (drain and plan) shares one idle span from here,
+                // cut at the turn's hard limit: a view that takes the whole
+                // tail within that loses nothing, also after an unanswered
+                // cancel; at the hard limit the span may already be over
+                // and the tail is not delivered. A slow view cannot
+                // stretch the turn.
+                let tail_until = liveness.span_from_now(idle);
+                if let (Some(sink), false) = (&turn.activity, view_stuck) {
                     while let Some(event) = act_rx.recv().await {
-                        sink.deliver(WireActivity::of(&turn.turn_id, &event)).await;
+                        let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
+                        if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
+                            tracing::warn!("the live view did not take the turn's activity");
+                            view_stuck = true;
+                            break;
+                        }
                     }
                 }
                 // The agent refused the prompt until its login: a turn
@@ -1492,6 +1693,9 @@ async fn run_lane(
                     Some("idle-timeout".to_string())
                 } else if capped && truncated {
                     Some("capped".to_string())
+                } else if view_stuck {
+                    // the live view missed events: the person must see it
+                    Some("idle-timeout".to_string())
                 } else {
                     None
                 };
@@ -1532,12 +1736,16 @@ async fn run_lane(
                     // goes onto the wire as the turn's last event, so a
                     // live view shows it before the reply lands.
                     crate::adapter_behaviour::finish_turn(behaviour, &cwd, &mut state);
-                    if let (Some(sink), Some(plan)) = (&turn.activity, &state.plan) {
-                        sink.deliver(WireActivity::of(
+                    if let (Some(sink), Some(plan), false) = (&turn.activity, &state.plan, view_stuck) {
+                        let delivery = sink.deliver(WireActivity::of(
                             &turn.turn_id,
                             &TurnActivity::Plan { text: plan.clone() },
-                        ))
-                        .await;
+                        ));
+                        if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
+                            tracing::warn!("the live view did not take the turn's plan");
+                            // a cause already named (capped, auth) stays
+                            state.ended.get_or_insert_with(|| "idle-timeout".to_string());
+                        }
                     }
                     let mut output = state.into_outcome();
                     output.cost_cents = cost_cents;
@@ -1569,11 +1777,30 @@ async fn run_lane(
                         "acp turn ended without the agent's answer"
                     );
                 }
-                let _ = respond.send(result);
-                if failed || login_required {
+                let closing = if login_required {
+                    Some("an earlier turn on this lane needed a login and closed it".to_string())
+                } else if let Err(e) = &result {
+                    Some(format!("an earlier turn on this lane failed and closed it: {e}"))
+                } else if unanswered {
+                    // the running turn keeps what streamed; the turns
+                    // queued behind it learn why the lane ended
+                    Some(went_silent(&liveness, true))
+                } else {
+                    None
+                };
+                if closing.is_some() {
+                    // closed before the answer: a turn that arrives now
+                    // goes to a fresh lane instead of this dying queue
+                    rx.close();
+                }
+                if let Some(respond) = answering.take() {
+                    let _ = respond.send(Answer::Turn(result));
+                }
+                if let Some(closing) = closing {
                     // a failed prompt poisons the connection state, and a
                     // login happens outside this lane: end the lane; the
                     // next turn respawns and replays
+                    *closed_by_turn = Some(closing);
                     break;
                 }
             }
@@ -1581,7 +1808,7 @@ async fn run_lane(
         })
         .await;
     // A lane that never came up, or died: NAME it. The child's own last
-    // words went to stderr already; this line plus the stored reason is
+    // words went to stderr already; this line plus the returned reason is
     // what turn() and the person get instead of a bare sammelsatz
     // (JAPP-01A0-1C: "could not be established" with no trace).
     if let Err(e) = &connect {
@@ -1599,8 +1826,21 @@ async fn run_lane(
             agent_program(&command_shown)
         );
         eprintln!("joyint: acp lane ended: {reason}");
-        *errors.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+        return Err(reason);
     }
+    closed_by.map_or(Ok(()), Err)
+}
+
+/// The next queued turn somebody still waits for: a turn whose waiter
+/// has left (its receiver dropped) is skipped, no prompt goes to the
+/// agent for it (JOY-02ED-B4).
+async fn next_waited(rx: &mut mpsc::UnboundedReceiver<QueuedTurn>) -> Option<QueuedTurn> {
+    while let Some(queued) = rx.recv().await {
+        if !queued.respond.is_closed() {
+            return Some(queued);
+        }
+    }
+    None
 }
 
 /// The one word of an agent command a failure may name: its program.
@@ -1923,6 +2163,61 @@ async fn list_models_inner(config: &LaneConfig) -> anyhow::Result<AgentModels> {
 mod lane_error_tests {
     use super::*;
 
+    fn queued(chat: &str) -> (QueuedTurn, oneshot::Receiver<Answer>) {
+        let (respond, rx) = oneshot::channel();
+        let turn = QueuedTurn {
+            request: TurnRequest {
+                chat_id: chat.into(),
+                turn_id: "t".into(),
+                prompt_full: "hi".into(),
+                prompt_delta: None,
+                mode: joy_chat::model::AgentMode::Plan,
+                max_price_cents: 0,
+                activity: None,
+                present: None,
+            },
+            respond,
+            idle: std::time::Duration::from_secs(20),
+        };
+        (turn, rx)
+    }
+
+    /// JOY-02ED-B4: the lane's clock for a taken turn ends at the idle
+    /// span after the agent last spoke, and never later than the hard
+    /// limit after the take. (Waiting in the queue cannot count: the lane
+    /// makes the Liveness only when it takes the turn.)
+    #[test]
+    fn the_turn_clock_ends_at_the_idle_span_or_the_hard_limit() {
+        let liveness = Liveness::new();
+        assert!(liveness.expired(std::time::Duration::ZERO));
+        assert!(!liveness.expired(std::time::Duration::from_secs(60)));
+        assert_eq!(
+            liveness.deadline(TURN_HARD_LIMIT * 2),
+            tokio::time::Instant::from_std(liveness.taken + TURN_HARD_LIMIT)
+        );
+    }
+
+    /// JOY-02ED-B4: a turn whose waiter has left is never taken, so no
+    /// prompt goes to the agent for it; the queue moves on to the next.
+    #[test]
+    fn a_turn_nobody_waits_for_is_skipped() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (left, left_rx) = queued("left");
+            let (waited, _waited_rx) = queued("waited");
+            assert!(tx.send(left).is_ok());
+            assert!(tx.send(waited).is_ok());
+            drop(left_rx);
+            drop(tx);
+            let next = next_waited(&mut rx).await.expect("the waited turn");
+            assert_eq!(next.request.chat_id, "waited");
+            assert!(next_waited(&mut rx).await.is_none());
+        });
+    }
+
     /// JAPP-01A0-1C: a lane that cannot come up must NAME the reason.
     /// Before, a spawn failure ended in a bare "could not be
     /// established" and the real cause (here: the binary does not
@@ -1989,6 +2284,67 @@ mod lane_error_tests {
             assert!(
                 msg.contains("joyint-missing-binary-xyz"),
                 "the reason names the program: {msg}"
+            );
+        });
+    }
+
+    /// A lane's reason reaches only the turns that waited on THAT lane
+    /// (JOY-02ED-B4): two keys failing at the same time each name their
+    /// own program, and a later failure never carries an earlier one.
+    #[test]
+    fn a_lane_reason_never_shows_up_on_another_key() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let lanes: LaneSet<u32> = LaneSet::default();
+            let config = |program: &str| LaneConfig {
+                command: program.into(),
+                adapter: String::new(),
+                cwd: std::env::temp_dir(),
+                client_name: "test".into(),
+                client_version: "1".into(),
+                fresh_preamble: None,
+                model: None,
+                prepare: None,
+            };
+            let request = || TurnRequest {
+                chat_id: "c1".into(),
+                turn_id: "t1".into(),
+                prompt_full: "hi".into(),
+                prompt_delta: None,
+                mode: joy_chat::model::AgentMode::Plan,
+                max_price_cents: 0,
+                activity: None,
+                present: None,
+            };
+            let idle = std::time::Duration::from_secs(20);
+            let said = |r: anyhow::Result<TurnOutcome>| match r {
+                Err(e) => format!("{e}"),
+                Ok(_) => panic!("a missing binary cannot make a lane"),
+            };
+            let (a, b) = (config("joyint-missing-a"), config("joyint-missing-b"));
+            let (ra, rb) = tokio::join!(
+                lanes.turn(1, 0, &a, request(), idle),
+                lanes.turn(2, 0, &b, request(), idle),
+            );
+            let (ma, mb) = (said(ra), said(rb));
+            assert!(
+                ma.contains("joyint-missing-a") && !ma.contains("joyint-missing-b"),
+                "{ma}"
+            );
+            assert!(
+                mb.contains("joyint-missing-b") && !mb.contains("joyint-missing-a"),
+                "{mb}"
+            );
+            let c = config("joyint-missing-c");
+            let mc = said(lanes.turn(1, 1, &c, request(), idle).await);
+            assert!(
+                mc.contains("joyint-missing-c")
+                    && !mc.contains("joyint-missing-a")
+                    && !mc.contains("joyint-missing-b"),
+                "{mc}"
             );
         });
     }
