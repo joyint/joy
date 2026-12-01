@@ -116,6 +116,50 @@ fn resolve_for_display(raw: &str) -> String {
     })
 }
 
+/// Resolve every `@ref` in a text for display (a chat notice "@x left", a
+/// mention in a message, a host's sentence about a member): each ref
+/// becomes `@` and its resolved value, so a stored line, old or new, names
+/// the person and never the address or the opaque id. The text itself
+/// keeps the refs; only its display resolves them, the app's MemberText
+/// and Markdown mentions alike (same pattern: the `@` not inside a word or
+/// an address, the ref ending on a word character so a full stop stays
+/// outside).
+pub fn resolve_mentions(text: &str) -> String {
+    fn word(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_'
+    }
+    fn inner(b: u8) -> bool {
+        word(b) || matches!(b, b'.' | b'@' | b'+' | b'-')
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let starts = bytes[i] == b'@'
+            && (i == 0 || !(word(bytes[i - 1]) || matches!(bytes[i - 1], b'.' | b'+' | b'-')))
+            && bytes.get(i + 1).is_some_and(|b| word(*b));
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let mut end = i + 1;
+        while end < bytes.len() && inner(bytes[end]) {
+            end += 1;
+        }
+        while !word(bytes[end - 1]) {
+            end -= 1;
+        }
+        out.push_str(&text[last..i]);
+        out.push('@');
+        out.push_str(&resolve_for_display(&text[i + 1..end]));
+        last = end;
+        i = end;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 /// A member identity that resolves to a display value on output and never
 /// exposes the raw at-rest id except via [`MemberRef::id`].
 #[derive(Debug, Clone, Default)]
@@ -296,6 +340,25 @@ mod tests {
         ]));
         let m = MemberRef::new("claude delegated-by:m-human");
         assert_eq!(m.to_string(), "claude delegated-by:human@joydev.com");
+        uninstall();
+    }
+
+    #[test]
+    fn mentions_in_a_text_resolve_and_the_refs_never_show() {
+        install(table(&[("horst@joydev.com", "Horst"), ("vibe", "vibe")]));
+        assert_eq!(resolve_mentions("@horst@joydev.com left"), "@Horst left");
+        assert_eq!(
+            resolve_mentions("@vibe has no API key for @horst@joydev.com."),
+            "@vibe has no API key for @Horst."
+        );
+        // an opaque id the resolver cannot name asks for authentication
+        let shown = resolve_mentions("@m-7f3a9c left this chat");
+        assert_eq!(shown, format!("@{AUTH_REQUIRED} left this chat"));
+        // an address in a sentence is no mention; a lone @ neither
+        assert_eq!(
+            resolve_mentions("mail horst@joydev.com @ noon"),
+            "mail horst@joydev.com @ noon"
+        );
         uninstall();
     }
 

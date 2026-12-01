@@ -18,8 +18,8 @@ use crate::members_file::MembersFile;
 use crate::model::project::PrivacyMode;
 
 pub use joy_model::member_ref::{
-    presentation_active, resolve_str, uninstall, with_presentation, MemberRef, Resolved,
-    AUTH_REQUIRED,
+    presentation_active, resolve_mentions, resolve_str, uninstall, with_presentation, MemberRef,
+    Resolved, AUTH_REQUIRED,
 };
 
 /// Resolves opaque member ids to a display value for the current command.

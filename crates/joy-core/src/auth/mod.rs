@@ -70,17 +70,24 @@ pub fn change_passphrase(
     new: &str,
 ) -> Result<(), JoyError> {
     check_new_passphrase(current, new)?;
-    let member = project
-        .member_by_key(member_key)
-        .ok_or_else(|| JoyError::AuthFailed(format!("{member_key} is not a project member")))?;
-    let salt_hex = member
-        .kdf_nonce
-        .as_deref()
-        .ok_or_else(|| JoyError::AuthFailed(format!("{member_key} has no identity key yet")))?;
-    let wrap_hex = member
-        .seed_wrap
-        .as_deref()
-        .ok_or_else(|| JoyError::AuthFailed(format!("{member_key} has no passphrase wrap")))?;
+    let member = project.member_by_key(member_key).ok_or_else(|| {
+        JoyError::AuthFailed(format!(
+            "{} is not a project member",
+            crate::member_ref::resolve_str(member_key)
+        ))
+    })?;
+    let salt_hex = member.kdf_nonce.as_deref().ok_or_else(|| {
+        JoyError::AuthFailed(format!(
+            "{} has no identity key yet",
+            crate::member_ref::resolve_str(member_key)
+        ))
+    })?;
+    let wrap_hex = member.seed_wrap.as_deref().ok_or_else(|| {
+        JoyError::AuthFailed(format!(
+            "{} has no passphrase wrap",
+            crate::member_ref::resolve_str(member_key)
+        ))
+    })?;
     let salt = Salt::from_hex(salt_hex)?;
     let new_wrap = joy_crypt::seed::rewrap_seed_with_passphrase(wrap_hex, current, new, &salt)?;
     project

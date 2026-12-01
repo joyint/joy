@@ -510,6 +510,9 @@ pub fn group_name(
                 .find(|m| m.id == v)
                 .map(|m| m.title.clone())
                 .unwrap_or_else(|| v.to_string()),
+            // a member group names the member through the installed
+            // resolver, never by its ref (ADR-042)
+            GroupBy::Assignee => crate::member_ref::resolve_str(v),
             _ => v.to_string(),
         },
     }
@@ -806,8 +809,14 @@ pub fn edit(
         }
         for value in stored_groups(saved.group, &req.rm_groups, &project)? {
             if !list.contains(&value) {
+                // a member group says the member, never its ref
+                let shown = if saved.group == GroupBy::Assignee {
+                    crate::member_ref::resolve_str(&value)
+                } else {
+                    value.clone()
+                };
                 return Err(JoyError::Other(format!(
-                    "{value} is not a group of this board"
+                    "{shown} is not a group of this board"
                 )));
             }
             list.retain(|v| *v != value);
@@ -1356,6 +1365,20 @@ mod tests {
 
     const TROI: &str = "troi@example.com";
     const RIKER: &str = "riker@example.com";
+
+    #[test]
+    fn an_assignee_group_names_the_member_never_the_ref() {
+        crate::member_ref::install(crate::member_ref::MemberResolver::anonymous(None));
+        let group = Group {
+            value: Some("m-7f3a9c".into()),
+            items: Vec::new(),
+            open: 0,
+            closed: 0,
+        };
+        let name = group_name(GroupBy::Assignee, &group, &[]);
+        crate::member_ref::uninstall();
+        assert_eq!(name, crate::member_ref::AUTH_REQUIRED);
+    }
 
     fn project(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("jc-board-ops-{}-{}", tag, std::process::id()));

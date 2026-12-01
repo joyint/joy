@@ -296,8 +296,8 @@ fn ensure_human_auth_initialized(root: &Path) -> anyhow::Result<Option<String>> 
     let member = project.member_by_key(&member_key).ok_or_else(|| {
         anyhow::anyhow!(
             "{} is not a registered project member. Run `joy project member add {}` first.",
-            member_key,
-            member_key
+            joy_core::member_ref::resolve_str(&member_key),
+            joy_core::member_ref::resolve_str(&member_key)
         )
     })?;
     if member.verify_key.is_some() {

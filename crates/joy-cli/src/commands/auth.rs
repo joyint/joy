@@ -330,8 +330,8 @@ pub(crate) fn run_init(
     if member.is_none() {
         anyhow::bail!(
             "{} is not a registered project member. Run `joy project member add {}`.",
-            email,
-            email
+            joy_core::member_ref::resolve_str(&email),
+            joy_core::member_ref::resolve_str(&email)
         );
     }
     let member = member.unwrap();
@@ -499,8 +499,8 @@ fn auth_with_passphrase(
     let member = project.member_by_key(&member_key).ok_or_else(|| {
         anyhow::anyhow!(
             "{} is not a registered project member. Run `joy project member add {}`.",
-            email,
-            email
+            joy_core::member_ref::resolve_str(email),
+            joy_core::member_ref::resolve_str(email)
         )
     })?;
 
@@ -1250,9 +1250,12 @@ pub(crate) fn create_delegation_token(
         // command that reported success. A member the map cannot find is
         // an error here now, so the next shape of this mistake cannot be
         // a silent one.
-        let m = project_mut
-            .member_by_key_mut(&member_key)
-            .ok_or_else(|| anyhow::anyhow!("{member_key} is not a registered project member."))?;
+        let m = project_mut.member_by_key_mut(&member_key).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{} is not a registered project member.",
+                joy_core::member_ref::resolve_str(&member_key)
+            )
+        })?;
         m.put_delegation(
             ai_member.to_string(),
             joy_core::model::project::AiDelegationEntry {
@@ -1644,18 +1647,24 @@ pub fn run_ai_rotate(member: &str) -> Result<()> {
         anyhow::bail!(not_an_ai_member(member));
     }
     if !project.has_member_key(member) {
-        anyhow::bail!("{} is not a registered project member.", member);
+        anyhow::bail!(
+            "{} is not a registered project member.",
+            joy_core::member_ref::resolve_str(member)
+        );
     }
 
     crate::auth_gate::enforce_at(&root, &joy_core::guard::Action::ManageProject, "project")?;
 
-    let human = project
-        .member_by_key(&acting)
-        .ok_or_else(|| anyhow::anyhow!("{} is not a registered project member.", acting))?;
+    let human = project.member_by_key(&acting).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{} is not a registered project member.",
+            joy_core::member_ref::resolve_str(&acting)
+        )
+    })?;
     if human.verify_key.is_none() {
         anyhow::bail!(
             "Authentication not initialized for {}. Run `joy auth init`.",
-            acting
+            joy_core::member_ref::resolve_str(&acting)
         );
     }
 

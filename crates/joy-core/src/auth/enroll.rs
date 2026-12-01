@@ -97,8 +97,9 @@ pub fn apply_enrollment(
     let (stored, already_enrolled) = {
         let member = project.member_by_key(member_key).ok_or_else(|| {
             JoyError::AuthFailed(format!(
-                "{member_key} is not a registered project member. \
-                 A member with manage capability must add you first."
+                "{} is not a registered project member. \
+                 A member with manage capability must add you first.",
+                crate::member_ref::resolve_str(member_key)
             ))
         })?;
         (
@@ -120,14 +121,16 @@ pub fn apply_enrollment(
         }
         (Some(_), Proof::FirstContact) => {
             return Err(JoyError::AuthFailed(format!(
-                "{member_key} was invited: the one-time password is required. \
-                 Redeem it instead of setting up a fresh identity."
+                "{} was invited: the one-time password is required. \
+                 Redeem it instead of setting up a fresh identity.",
+                crate::member_ref::resolve_str(member_key)
             )));
         }
         (None, Proof::Otp(_)) => {
             return Err(JoyError::AuthFailed(format!(
-                "no pending invitation for {member_key}. Either setup is already done \
-                 or the member was added without an OTP."
+                "no pending invitation for {}. Either setup is already done \
+                 or the member was added without an OTP.",
+                crate::member_ref::resolve_str(member_key)
             )));
         }
         (None, Proof::FirstContact) => false,

@@ -69,11 +69,15 @@ pub fn redeem_ai_session(
         .member_by_key(human)
         .or_else(|| project.member_by_email(human))
         .ok_or_else(|| {
-            JoyError::AuthFailed(format!("delegating member {human} is not registered"))
+            JoyError::AuthFailed(format!(
+                "delegating member {} is not registered",
+                crate::member_ref::resolve_str(human)
+            ))
         })?;
     let human_pk_hex = human_member.verify_key.as_ref().ok_or_else(|| {
         JoyError::AuthFailed(format!(
-            "delegating member {human} has no public key registered"
+            "delegating member {} has no public key registered",
+            crate::member_ref::resolve_str(human)
         ))
     })?;
     let human_pk = PublicKey::from_hex(human_pk_hex)?;

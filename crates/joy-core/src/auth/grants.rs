@@ -187,9 +187,12 @@ pub fn personal_payload(
     capabilities: Option<&[Capability]>,
     level: Option<InteractionLevel>,
 ) -> Result<(Vec<u8>, Vec<Capability>, InteractionLevel), JoyError> {
-    let delegator = project
-        .member_by_key(delegator_key)
-        .ok_or_else(|| JoyError::Other(format!("{delegator_key} is not a member")))?;
+    let delegator = project.member_by_key(delegator_key).ok_or_else(|| {
+        JoyError::Other(format!(
+            "{} is not a member",
+            crate::member_ref::resolve_str(delegator_key)
+        ))
+    })?;
     if delegator.delegation_to(ai_key).is_none() {
         return Err(not_delegated(&ai_member_name::read(ai_key)));
     }
@@ -208,9 +211,12 @@ pub fn apply_personal(
     level: InteractionLevel,
     signature: &[u8],
 ) -> Result<(), JoyError> {
-    let delegator = project
-        .member_by_key_mut(delegator_key)
-        .ok_or_else(|| JoyError::Other(format!("{delegator_key} is not a member")))?;
+    let delegator = project.member_by_key_mut(delegator_key).ok_or_else(|| {
+        JoyError::Other(format!(
+            "{} is not a member",
+            crate::member_ref::resolve_str(delegator_key)
+        ))
+    })?;
     let entry = delegator
         .delegation_to_mut(ai_key)
         .ok_or_else(|| not_delegated(&ai_member_name::read(ai_key)))?;
@@ -277,9 +283,12 @@ pub fn set_personal_model(
     }
     let person_key = match project.member_by_key(person_key) {
         Some(_) => person_key.to_string(),
-        None => project
-            .member_key_for_email(person_key)
-            .ok_or_else(|| JoyError::Other(format!("{person_key} is not a project member")))?,
+        None => project.member_key_for_email(person_key).ok_or_else(|| {
+            JoyError::Other(format!(
+                "{} is not a project member",
+                crate::member_ref::resolve_str(person_key)
+            ))
+        })?,
     };
     let entry = project
         .member_by_key_mut(&person_key)
@@ -613,7 +622,10 @@ pub fn job_assignee(
         return if holds {
             Ok(None)
         } else {
-            Err(format!("{member} does not hold the jobs capability"))
+            Err(format!(
+                "{} does not hold the jobs capability",
+                crate::member_ref::resolve_str(member)
+            ))
         };
     }
     if !applies(project) {
