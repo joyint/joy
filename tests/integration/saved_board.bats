@@ -289,37 +289,38 @@ load setup
     [[ "$output" == *"Sooner"* ]]
 }
 
-@test "--groups without a value lists the groups and changes nothing" {
+@test "joy board show lists the groups with their counts and changes nothing" {
     setup_human_auth
     joy add task "One"
     joy board add "By status" --group status --groups new,open
     ID=$(board_id "By status")
     before=$(cat .joy/config/boards/*.yaml)
-    run joy board edit "$ID" --groups
+    run joy board show "$ID"
     [ "$status" -eq 0 ]
+    [[ "$output" == *"Groups:"* ]]
     [[ "$output" == *"NEW  1 open, 0 closed"* ]]
     [[ "$output" == *"OPEN  0 open, 0 closed"* ]]
-    run joy board edit "$ID" --groups --json
-    echo "$output" | jq -e '.data.id != null and .data.group == "status" and (.data.groups | map(.value) == ["new","open"]) and .data.groups[0].open == 1' >/dev/null
+    run joy board show "$ID" --json
+    echo "$output" | jq -e '.data.id != null and .data.group == "status" and (.data.groups | map(.value) == ["new","open"]) and (.data.groups | map(.name) == ["NEW","OPEN"]) and .data.groups[0].open == 1' >/dev/null
     [ "$before" = "$(cat .joy/config/boards/*.yaml)" ]
+    # --groups always takes a value
+    run joy board edit "$ID" --groups
+    [ "$status" -ne 0 ]
 }
 
-@test "--groups works on a fixed board and nothing else does" {
+@test "a fixed board lists its groups in show and is not edited" {
     setup_human_auth
-    run joy board edit kanban --groups
+    run joy board show kanban
     [ "$status" -eq 0 ]
     [[ "$output" == *"DEFERRED  0 open, 0 closed"* ]]
-    run joy board edit kanban --groups --json
-    echo "$output" | jq -e '(.data.id == null) and .data.board == "kanban" and (.data.groups | length == 6)' >/dev/null
+    run joy board show kanban --json
+    echo "$output" | jq -e '(.data | has("id") | not) and .data.board == "kanban" and (.data.groups | length == 6)' >/dev/null
     run joy board edit kanban --list
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
-    joy board add "X" --group tag
-    ID=$(board_id "X")
-    run joy board edit "$ID" --groups --tag ui
+    run joy board edit kanban --groups new
     [ "$status" -ne 0 ]
-    run joy board edit "$ID" --groups --name y
-    [ "$status" -ne 0 ]
+    [[ "$output" == *"fixed board"* ]]
 }
 
 @test "--tiles and --list switch the layout, a board stores no tree" {
@@ -363,8 +364,6 @@ load setup
     # Drawn with the keys the items carry: the item is found.
     run joy board show "$ID" --json
     echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me and .data.groups[0].count == 1' >/dev/null
-    run joy board edit "$ID" --groups --json
-    echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me' >/dev/null
     # An address given on input is translated, a stranger is refused.
     run joy board edit "$ID" --add-group "$FOUNDER_EMAIL"
     ! grep -q "@" .joy/config/boards/*.yaml
@@ -420,7 +419,7 @@ load setup
     run joy board ls
     [ "$status" -eq 0 ]
     [[ "$output" == *"kanban"* ]]
-    run joy board edit kanban --groups
+    run joy board show kanban --json
     [ "$status" -eq 0 ]
 }
 
@@ -446,7 +445,7 @@ load setup
     [ "$status" -ne 0 ]
 }
 
-@test "--ls-groups is gone and --groups with another change is refused" {
+@test "--ls-groups is gone and --groups needs its value" {
     setup_human_auth
     joy board add "X" --group tag
     ID=$(board_id "X")
@@ -454,7 +453,6 @@ load setup
     [ "$status" -ne 0 ]
     run joy board edit "$ID" --groups --list
     [ "$status" -ne 0 ]
-    [[ "$output" == *"--groups alone"* ]]
 }
 
 @test "joy board show says when and by whom a saved board was made" {

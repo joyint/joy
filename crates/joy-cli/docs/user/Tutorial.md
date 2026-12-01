@@ -185,8 +185,8 @@ joy ls --members '*'             # Has at least one assignee
 joy ls --milestone CB-MS-01      # In a specific milestone
 joy ls --blocked                 # Items with unfinished dependencies
 joy ls -c from,until             # Their start and end as columns
-joy ls --until ..2026-12-31      # Ending by the end of the year (--from likewise; spans as for --created)
-joy ls --until today..+1w        # Ends take the same words; a duration alone (7d) is the last N days
+joy ls --until ..2026-12-31      # Ending by the end of the year (--from likewise: a span, never a duration alone)
+joy ls --until today..+1w        # Ends are points, read like --until on joy add: today, fri, +3d, -1w
 joy ls --updated 7d              # Changed in the last 7 days (--created likewise)
 joy ls --created 2026-11-01..2026-11-30   # Created in November, both days included; either side may be left out
 joy ls --tag ui                  # Items tagged with "ui"
@@ -215,18 +215,17 @@ A saved board is a board you set up: what its groups are formed by (`--group`), 
 
 ```sh
 joy board add "By tag" --group tag --groups ui,api       # You become its member
-joy board show CB-BD-01-7C -s open                       # The filter applies to this call
-joy board show CB-BD-01-7C -s open --pin                 # Now it is written into the board
+joy board show CB-BD-01-7C -s open                       # The filter applies to this call; the groups are listed with their counts
+joy board edit CB-BD-01-7C -s open --pin                 # Now it is written into the board
 joy board edit CB-BD-01-7C --unpin --status open         # And taken back
-joy board show CB-BD-01-7C --updated 14d --pin           # A pinned duration moves with the day it is shown on
+joy board edit CB-BD-01-7C --updated 14d --pin           # A pinned duration moves with the day it is shown on
 joy board edit CB-BD-01-7C --add-group docs              # One more group; --rm-group takes one away, --groups sets the order
-joy board edit CB-BD-01-7C --groups                      # List the groups with their open and closed counts
 joy board share CB-BD-01-7C dev@example.com
 ```
 
 ### From and until
 
-Every item can say when it starts and when it ends: `joy add task "..." --from 2026-12-01 --until 2026-12-24` and `joy edit <ID> --until none`. Each is a day, a word that resolves to a day, or an instant (RFC 3339 or a date with a time): the words are `today`, `yesterday`, `tomorrow`, a weekday (`fri`, `next monday`, always the next such day), an offset (`+3d`, `2w`, `-3d`, `-1w`), `MM-DD`, `DD.MM` and `DD.MM.YYYY`. What you type decides what is kept: a day (a word, an offset or a date) is kept as the day, with no time, and shown as `YYYY-MM-DD`; a time you type makes a moment, read in your local time, stored in UTC and shown in your local time. Nothing adds a time you did not give. Compared, a day is the whole local day: an `until` that is 1 December runs through all of 1 December, a `from` that is 1 December starts at its beginning. `--json` shows a day as `YYYY-MM-DD` and a moment as the stored UTC instant. A negative offset needs the equals sign (`--from=-3d`). For a job they are the times it may run in, and its `until` is a hard limit; for any other item they are plain dates with no effect of their own. Nothing fills them in for you: an item without `until` takes nothing from its milestone, and a child takes nothing from its parent. In a filter, "today" and every day are your local days, and an instant belongs to the local day it falls on.
+Every item can say when it starts and when it ends: `joy add task "..." --from 2026-12-01 --until 2026-12-24` and `joy edit <ID> --until none`. Each is a day, a word that resolves to a day, or an instant (RFC 3339 or a date with a time): the words are `today`, `yesterday`, `tomorrow`, a weekday (`fri`, `next monday`, always the next such day), an offset (`+3d`, `+2w`, `-3d`, `-1w`; without its sign `3d` is a duration, the last three days, which only the filters `--created` and `--updated` take), `MM-DD`, `DD.MM` and `DD.MM.YYYY`. What you type decides what is kept: a day (a word, an offset or a date) is kept as the day, with no time, and shown as `YYYY-MM-DD`; a time you type makes a moment, read in your local time, stored in UTC and shown in your local time. Nothing adds a time you did not give. Compared, a day is the whole local day: an `until` that is 1 December runs through all of 1 December, a `from` that is 1 December starts at its beginning. `--json` shows a day as `YYYY-MM-DD` and a moment as the stored UTC instant. A negative offset needs the equals sign (`--from=-3d`). For a job they are the times it may run in, and its `until` is a hard limit; for any other item they are plain dates with no effect of their own. Nothing fills them in for you: an item without `until` takes nothing from its milestone, and a child takes nothing from its parent. In a filter, "today" and every day are your local days, and an instant belongs to the local day it falls on.
 
 ### Views
 
@@ -1337,7 +1336,7 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy board [show <ID\|NAME>]` | The kanban, or a board by ID or name: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, `ideas`, or a saved one |
 | `joy board add <NAME> --group <GROUP>` | Create a saved board (`--groups`, `--tiles` or `--list`, filter options, `--everyone` with manage) |
 | `joy board ls` | List the boards you see, ID first, and whose they are |
-| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` and `show` take `--pin` to write filter options into it, `edit` takes `--unpin` to take them back, and `--groups` without a value lists the groups) |
+| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` takes `--pin` to write filter options into it and `--unpin` to take them back) |
 | `joy board share <ID> <MEMBER>` / `unshare <ID> <MEMBER>` | Add or remove a member; the last member stays |
 | `joy kanban` | The kanban board (items by status) |
 | `joy roadmap` | The roadmap board (items by milestone, nested by parent) |

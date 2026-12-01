@@ -267,7 +267,7 @@ Joy ships exactly one intentionally minimal workflow, not a templated or selecta
 | `joy roadmap` | Roadmap board: items by milestone, nested by parent, with progress. |
 | `joy kanban` | Kanban board: items by status (same as `joy board`). |
 | `joy board show <ID\|NAME>` | A board: the fixed `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one; filter options apply to the call (`edit --pin` writes them into a saved board, `edit --unpin` takes them back). |
-| `joy board ls` | Boards you see, ID first. `joy board edit <BOARD> --groups` (no value) lists a board's groups with their counts. |
+| `joy board ls` | Boards you see, ID first; `joy board show <BOARD>` lists a board's groups with their counts. |
 | `joy board add\|edit\|rm\|share\|unshare` | Manage saved boards (`.joy/config/boards/`); only a board's members change it, `--everyone` needs manage. |
 
 Run `joy <command> --help` for the full surface.

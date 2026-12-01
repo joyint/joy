@@ -992,8 +992,8 @@ mod tests {
         assert!(edit(&["--pin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--unpin", "--tag", "ui"]).is_ok());
         assert!(edit(&["--pin", "--unpin"]).is_err());
-        // --groups without a value lists, with a value replaces.
-        assert!(edit(&["--groups"]).is_ok());
+        // --groups always replaces: the groups are listed by `show`.
+        assert!(edit(&["--groups"]).is_err());
         assert!(edit(&["--groups", "a,b"]).is_ok());
         assert!(edit(&["--groups", "--add-group", "a"]).is_err());
         assert!(edit(&["--ls-groups"]).is_err());
