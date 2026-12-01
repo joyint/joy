@@ -722,8 +722,9 @@ struct QueuedTurn {
 /// sat equally silent for 180 s -- only the second is a timeout. The LANE
 /// makes it when it takes the turn from its queue, touches it on every
 /// notification, request and answer from the agent, and measures it
-/// across every step of the turn (JOY-02ED-B4): waiting in the queue is
-/// never silence.
+/// across every step of the turn (JOY-02ED-B4): initialize on a fresh
+/// lane, session/new, model, mode, the prompt, and the delivery of the
+/// turn's activity. Waiting in the queue is never silence.
 pub struct Liveness {
     taken: std::time::Instant,
     last: Mutex<std::time::Instant>,
@@ -756,36 +757,54 @@ impl Liveness {
     /// for TURN_HARD_LIMIT, as of the last touch: whichever comes first.
     fn deadline(&self, idle: std::time::Duration) -> tokio::time::Instant {
         let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
-        tokio::time::Instant::from_std((last + idle).min(self.taken + TURN_HARD_LIMIT))
+        let hard = self.taken + TURN_HARD_LIMIT;
+        // an idle span past what an Instant can hold is the hard limit
+        tokio::time::Instant::from_std(
+            last.checked_add(idle)
+                .map_or(hard, |silent| silent.min(hard)),
+        )
     }
     fn expired(&self, idle: std::time::Duration) -> bool {
         self.deadline(idle) <= tokio::time::Instant::now()
     }
 }
 
-/// One setup step of a turn (session/new, model, mode), awaited while
-/// the agent is heard: None once it has been silent for `idle` (or the
-/// turn ran past TURN_HARD_LIMIT). The answer counts as the agent
-/// speaking.
-async fn while_heard<T>(
-    liveness: &Liveness,
-    idle: std::time::Duration,
-    step: impl std::future::Future<Output = T>,
+/// Work of a turn awaited while the lane's deadline for it holds: None
+/// once `deadline` has passed, the work dropped. The deadline is read
+/// again whenever it was reached, so a touch in between moves it. Work
+/// that is ready wins over a deadline that passed meanwhile.
+async fn before<T>(
+    deadline: impl Fn() -> tokio::time::Instant,
+    work: impl std::future::Future<Output = T>,
 ) -> Option<T> {
-    tokio::pin!(step);
+    tokio::pin!(work);
     loop {
         tokio::select! {
-            answered = &mut step => {
-                liveness.touch();
-                return Some(answered);
-            }
-            _ = tokio::time::sleep_until(liveness.deadline(idle)) => {
-                if liveness.expired(idle) {
+            biased;
+            done = &mut work => return Some(done),
+            _ = tokio::time::sleep_until(deadline()) => {
+                if deadline() <= tokio::time::Instant::now() {
                     return None;
                 }
             }
         }
     }
+}
+
+/// One setup step of a turn (initialize, session/new, model, mode),
+/// awaited while the agent is heard: None once it has been silent for
+/// `idle` (or the turn ran past TURN_HARD_LIMIT). The answer counts as
+/// the agent speaking.
+async fn while_heard<T>(
+    liveness: &Liveness,
+    idle: std::time::Duration,
+    step: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let answered = before(|| liveness.deadline(idle), step).await;
+    if answered.is_some() {
+        liveness.touch();
+    }
+    answered
 }
 
 /// How long the lane waits for the agent to answer an idle cancel with
@@ -1246,13 +1265,9 @@ async fn run_lane(
             agent_client_protocol::on_receive_request!(),
         )
         .connect_with(agent, |connection: ConnectionTo<Agent>| async move {
-            connection
-                .send_request(
-                    InitializeRequest::new(ProtocolVersion::V1)
-                        .client_info(Implementation::new(client_name, client_version)),
-                )
-                .block_task()
-                .await?;
+            // initialize runs under the clock of the first turn the lane
+            // takes: a lane is only ever started with a turn queued
+            let mut initialized = false;
             // chat id -> live agent session
             let mut sessions: HashMap<String, agent_client_protocol::schema::v1::SessionId> =
                 HashMap::new();
@@ -1281,6 +1296,30 @@ async fn run_lane(
                 *answering = Some(respond);
                 // the clock starts here, when the lane takes the turn
                 let liveness = Arc::new(Liveness::new());
+                if !initialized {
+                    let init = while_heard(
+                        &liveness,
+                        idle,
+                        connection
+                            .send_request(
+                                InitializeRequest::new(ProtocolVersion::V1).client_info(
+                                    Implementation::new(client_name.clone(), client_version.clone()),
+                                ),
+                            )
+                            .block_task(),
+                    )
+                    .await;
+                    match init {
+                        None => {
+                            *closed_by_turn = Some(went_silent(&liveness));
+                            break;
+                        }
+                        Some(init) => {
+                            init?;
+                        }
+                    }
+                    initialized = true;
+                }
                 let wire_mark = wire.mark();
                 let turn_started = std::time::Instant::now();
                 let (session_id, prompt) = match sessions.get(&turn.chat_id) {
@@ -1505,7 +1544,14 @@ async fn run_lane(
                             match queued {
                                 Some(event) => {
                                     if let Some(sink) = &turn.activity {
-                                        sink.deliver(WireActivity::of(&turn.turn_id, &event)).await;
+                                        // a delivery that blocks must not
+                                        // stop the clock: past the deadline
+                                        // it is dropped and the loop acts
+                                        let _ = before(
+                                            || grace_ends.unwrap_or_else(|| liveness.deadline(idle)),
+                                            sink.deliver(WireActivity::of(&turn.turn_id, &event)),
+                                        )
+                                        .await;
                                     }
                                 }
                                 None => live_open = false,
@@ -1559,10 +1605,19 @@ async fn run_lane(
                 if let Some((person, turn_id)) = person {
                     person.gate.settle_turn(&turn_id);
                 }
+                // the answer is the agent speaking; the drain runs on the
+                // same clock, so a sink that blocks cannot hold the lane
+                if prompted.is_some() {
+                    liveness.touch();
+                }
+                let turn_deadline = || grace_ends.unwrap_or_else(|| liveness.deadline(idle));
                 if let Some(sink) = &turn.activity {
-                    while let Some(event) = act_rx.recv().await {
-                        sink.deliver(WireActivity::of(&turn.turn_id, &event)).await;
-                    }
+                    let drain = async {
+                        while let Some(event) = act_rx.recv().await {
+                            sink.deliver(WireActivity::of(&turn.turn_id, &event)).await;
+                        }
+                    };
+                    let _ = before(turn_deadline, drain).await;
                 }
                 // The agent refused the prompt until its login: a turn
                 // that ended without a reply for a named cause, not a
@@ -1634,10 +1689,13 @@ async fn run_lane(
                     // live view shows it before the reply lands.
                     crate::adapter_behaviour::finish_turn(behaviour, &cwd, &mut state);
                     if let (Some(sink), Some(plan)) = (&turn.activity, &state.plan) {
-                        sink.deliver(WireActivity::of(
-                            &turn.turn_id,
-                            &TurnActivity::Plan { text: plan.clone() },
-                        ))
+                        let _ = before(
+                            turn_deadline,
+                            sink.deliver(WireActivity::of(
+                                &turn.turn_id,
+                                &TurnActivity::Plan { text: plan.clone() },
+                            )),
+                        )
                         .await;
                     }
                     let mut output = state.into_outcome();

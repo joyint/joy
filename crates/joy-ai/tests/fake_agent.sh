@@ -3,8 +3,15 @@
 # chat turn sends and writes every session mode it is set to, one per
 # line, into $FAKE_AGENT_LOG. It offers the mode ids Claude Code offers.
 # $FAKE_AGENT_SILENT names one method it never answers (an agent that is
-# alive but silent); a silent session/prompt is answered as cancelled
-# once the cancel arrives.
+# alive but silent). A silent session/prompt first streams the text
+# "partial answer" and is answered as cancelled once the cancel arrives.
+# $FAKE_AGENT_PIDS collects the pid of every start; only the first
+# $FAKE_AGENT_SILENT_STARTS starts (default: all) are silent.
+pids=${FAKE_AGENT_PIDS:-/dev/null}
+echo $$ >> "$pids"
+if [ -n "$FAKE_AGENT_SILENT_STARTS" ] && [ "$(wc -l < "$pids")" -gt "$FAKE_AGENT_SILENT_STARTS" ]; then
+    FAKE_AGENT_SILENT=
+fi
 pending=
 while IFS= read -r line; do
     case "$line" in
@@ -20,6 +27,10 @@ while IFS= read -r line; do
     case "$line" in
         *"\"method\":\"${FAKE_AGENT_SILENT:-none}\""*)
             pending=$id
+            case "$line" in
+                *'"method":"session/prompt"'*)
+                    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"partial answer"}}}}' ;;
+            esac
             continue ;;
     esac
     case "$line" in

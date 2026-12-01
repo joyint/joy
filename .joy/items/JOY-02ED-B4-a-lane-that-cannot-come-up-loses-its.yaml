@@ -10,7 +10,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T16:32:28.869288456Z
-updated: 2026-12-01T17:10:57.938939590Z
+updated: 2026-12-01T17:22:53.380285740Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: 'In the CI gate (nextest) acp_lane::lane_error_tests::a_lane_that_cannot_spawn_names_the_reason failed once with ''acp chat lane could not be established'' and no reason, while the lane printed its reason to stderr. Cause: the turn channel receiver and the running turn''s responder were owned by the connection''s main closure. connect_with drops that closure (with the queued turns and the responder) before it hands back its error, and the lane thread stored the reason only after that. LaneSet::turn wakes on the closed channel and can read last_error before the write. Reproduced 5 of 40000 runs under load. Fix: the lane body owns the receiver and the responder slot, so both close only after the reason is stored. Follow-up to JAPP-01A0-1C.'
 comments:
@@ -32,3 +32,6 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-01T17:10:57.938938699Z
   text: 'Fifth commit (third review): the lane owns the turn clock. It makes the Liveness when it takes the turn and measures the agent''s silence (idle span, TURN_HARD_LIMIT) across session/new, model set, mode set and prompt. A silent setup step ends the lane (child killed with the connection) and answers the running and all queued turns with ''the agent did not answer for N s (agent <program>)''. A silent prompt is cancelled; the cancel grace is set once and can no longer be restarted by the cost tick or activity; an unanswered cancel keeps what streamed for the running turn (ended: idle-timeout, as before) and ends the lane with that reason for the queued ones. turn() only awaits the answer: no clock, no drop_lane (F3 gone). The lane closes its queue before answering anyone (F2). No cancel crosses steps any more (F4 cannot occur). Tests: the_turn_clock_ends_at_the_idle_span_or_the_hard_limit, lane_silence.rs with the fake agent (silent session/new, silent prompt answered on cancel); load and just check --force green.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T17:22:53.380284829Z
+  text: 'Sixth commit (fourth review): initialize now runs under the clock of the first turn the lane takes, so a silent initialize ends the lane and answers running and queued turns with the reason. Every delivery to the live view (activity in the prompt loop, the drain, the plan) is raced against the turn''s own deadline: a stuck sink no longer stops the clock; a blocked delivery is dropped (TurnSink contract notes it). Liveness::deadline uses checked arithmetic (a huge idle is the hard limit). Tests: lane_silence.rs covers silent initialize and session/new (both turns get the reason, both agents gone, a later turn on the key runs), silent prompt keeps the streamed text, a stuck live view does not stop the clock. Load and just check --force green. Not changed: a respawn with a stale fingerprint can replace a newer lane (pre-existing).'
