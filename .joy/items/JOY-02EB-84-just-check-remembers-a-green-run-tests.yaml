@@ -11,6 +11,10 @@ capabilities:
 - implement
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T08:18:33.305957798Z
-updated: 2026-12-01T08:18:38.179184588Z
+updated: 2026-12-01T08:53:39.907270732Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: Part of JI-01AC-24 (owner decision 2026-12-01). just check remembers a green run under a key of the committed tree without .joy/, the sibling checkouts it builds against, the toolchain and the recipe, and skips with a one-line notice when that key passed before; uncommitted changes always run; just check force or JOYINT_CHECK_FORCE=1 runs it anyway. The Rust tests run under cargo nextest (cargo test --doc beside it where a library has doctests). Also the CI Test jobs (ubuntu, windows) use nextest.
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T08:53:39.907269801Z
+  text: 'Plan: just check remembers a green run (key: committed tree without .joy/, the siblings it builds against, toolchain, recipe), --force runs it anyway; the Rust tests under cargo nextest, doctests via cargo test --doc.'
