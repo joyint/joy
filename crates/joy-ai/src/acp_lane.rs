@@ -1041,6 +1041,14 @@ async fn run_lane(
     let perm_present = present.clone();
     let perm_live = live.clone();
 
+    // The turn channel and the responder of the running turn live HERE,
+    // not inside the connection: the connection drops what it owns before
+    // it hands back its error, and a waiting turn() that saw its channel
+    // close first read the reason before it was stored. Owned by the lane
+    // body, both close only after the reason is written below.
+    let mut answering: Option<oneshot::Sender<anyhow::Result<TurnOutcome>>> = None;
+    let answering = &mut answering;
+    let rx = &mut rx;
     let command_shown = command.clone();
     let connect = agent_client_protocol::Client
         .builder()
@@ -1228,6 +1236,7 @@ async fn run_lane(
                 liveness,
             }) = rx.recv().await
             {
+                *answering = Some(respond);
                 liveness.touch();
                 let wire_mark = wire.mark();
                 let turn_started = std::time::Instant::now();
@@ -1252,7 +1261,9 @@ async fn run_lane(
                             // so; the login happens outside this lane, so
                             // the next turn starts a fresh one (JAPP-02C8-56).
                             Err(e) if wants_login(&e) => {
-                                let _ = respond.send(Ok(login_required_outcome()));
+                                if let Some(respond) = answering.take() {
+                                    let _ = respond.send(Ok(login_required_outcome()));
+                                }
                                 break;
                             }
                             Err(e) => Err(e)?,
@@ -1569,7 +1580,9 @@ async fn run_lane(
                         "acp turn ended without the agent's answer"
                     );
                 }
-                let _ = respond.send(result);
+                if let Some(respond) = answering.take() {
+                    let _ = respond.send(result);
+                }
                 if failed || login_required {
                     // a failed prompt poisons the connection state, and a
                     // login happens outside this lane: end the lane; the
