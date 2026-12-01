@@ -722,9 +722,13 @@ struct QueuedTurn {
 /// sat equally silent for 180 s -- only the second is a timeout. The lane
 /// touches the pulse on every notification and request from the agent;
 /// the waiter cancels the turn once the pulse has been still for the
-/// idle span and takes what streamed.
+/// idle span and takes what streamed. Both clocks start when the lane
+/// TAKES the turn from its queue: waiting behind a long turn is not
+/// silence (JOY-02ED-B4).
 pub struct Liveness {
-    last: Mutex<std::time::Instant>,
+    /// When the lane took the turn and when the agent last spoke; None
+    /// while the turn still waits in the queue.
+    clock: Mutex<Option<(std::time::Instant, std::time::Instant)>>,
     cancel: tokio::sync::Notify,
     /// Flipped once the lane cancels the agent's turn (idle span or spend
     /// cap), so a question waiting for its person ends with it. A watch,
@@ -736,19 +740,33 @@ pub struct Liveness {
 impl Liveness {
     fn new() -> Self {
         Self {
-            last: Mutex::new(std::time::Instant::now()),
+            clock: Mutex::new(None),
             cancel: tokio::sync::Notify::new(),
             cancelled: tokio::sync::watch::channel(false).0,
         }
     }
-    fn touch(&self) {
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = std::time::Instant::now();
+    /// The lane took the turn: both clocks start.
+    fn take(&self) {
+        let now = std::time::Instant::now();
+        *self.clock.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, now));
     }
-    fn silent_for(&self) -> std::time::Duration {
-        self.last
+    fn touch(&self) {
+        if let Some((_, last)) = self
+            .clock
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .elapsed()
+            .as_mut()
+        {
+            *last = std::time::Instant::now();
+        }
+    }
+    /// How long the taken turn has run and been silent; None while it
+    /// waits in the queue.
+    fn running_and_silent(&self) -> Option<(std::time::Duration, std::time::Duration)> {
+        self.clock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|(taken, last)| (taken.elapsed(), last.elapsed()))
     }
 }
 
@@ -824,7 +842,6 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                 reason = why;
                 continue;
             }
-            let started = std::time::Instant::now();
             let mut cancelled_at: Option<std::time::Instant> = None;
             tokio::pin!(rx);
             loop {
@@ -855,10 +872,13 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                                     idle.as_secs()
                                 );
                             }
-                        } else if liveness.silent_for() >= idle || started.elapsed() >= TURN_HARD_LIMIT {
+                        } else if let Some((running, silent)) = liveness
+                            .running_and_silent()
+                            .filter(|(running, silent)| *silent >= idle || *running >= TURN_HARD_LIMIT)
+                        {
                             tracing::warn!(
-                                silent_s = liveness.silent_for().as_secs(),
-                                total_s = started.elapsed().as_secs(),
+                                silent_s = silent.as_secs(),
+                                total_s = running.as_secs(),
                                 "acp chat turn idle; cancelling the agent's turn and keeping what streamed"
                             );
                             liveness.cancel.notify_one();
@@ -1259,10 +1279,10 @@ async fn run_lane(
                 request: turn,
                 respond,
                 liveness,
-            }) = rx.recv().await
+            }) = next_waited(rx).await
             {
                 *answering = Some(respond);
-                liveness.touch();
+                liveness.take();
                 let wire_mark = wire.mark();
                 let turn_started = std::time::Instant::now();
                 let (session_id, prompt) = match sessions.get(&turn.chat_id) {
@@ -1659,6 +1679,18 @@ async fn run_lane(
     closed_by.map_or(Ok(()), Err)
 }
 
+/// The next queued turn somebody still waits for: a turn whose waiter
+/// has left (its receiver dropped) is skipped, no prompt goes to the
+/// agent for it (JOY-02ED-B4).
+async fn next_waited(rx: &mut mpsc::UnboundedReceiver<QueuedTurn>) -> Option<QueuedTurn> {
+    while let Some(queued) = rx.recv().await {
+        if !queued.respond.is_closed() {
+            return Some(queued);
+        }
+    }
+    None
+}
+
 /// The one word of an agent command a failure may name: its program.
 /// Never the command itself (JOY-02BC-C8): its arguments and environment
 /// carry the provider key and the session of the member, and a failure
@@ -1978,6 +2010,58 @@ async fn list_models_inner(config: &LaneConfig) -> anyhow::Result<AgentModels> {
 #[cfg(test)]
 mod lane_error_tests {
     use super::*;
+
+    fn queued(chat: &str) -> (QueuedTurn, oneshot::Receiver<Answer>) {
+        let (respond, rx) = oneshot::channel();
+        let turn = QueuedTurn {
+            request: TurnRequest {
+                chat_id: chat.into(),
+                turn_id: "t".into(),
+                prompt_full: "hi".into(),
+                prompt_delta: None,
+                mode: joy_chat::model::AgentMode::Plan,
+                max_price_cents: 0,
+                activity: None,
+                present: None,
+            },
+            respond,
+            liveness: Arc::new(Liveness::new()),
+        };
+        (turn, rx)
+    }
+
+    /// JOY-02ED-B4: waiting in the queue is not silence. Neither clock
+    /// runs before the lane takes the turn, and a touch while queued
+    /// starts nothing.
+    #[test]
+    fn a_queued_turn_has_no_clock_until_the_lane_takes_it() {
+        let liveness = Liveness::new();
+        liveness.touch();
+        assert!(liveness.running_and_silent().is_none());
+        liveness.take();
+        assert!(liveness.running_and_silent().is_some());
+    }
+
+    /// JOY-02ED-B4: a turn whose waiter has left is never taken, so no
+    /// prompt goes to the agent for it; the queue moves on to the next.
+    #[test]
+    fn a_turn_nobody_waits_for_is_skipped() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (left, left_rx) = queued("left");
+            let (waited, _waited_rx) = queued("waited");
+            assert!(tx.send(left).is_ok());
+            assert!(tx.send(waited).is_ok());
+            drop(left_rx);
+            drop(tx);
+            let next = next_waited(&mut rx).await.expect("the waited turn");
+            assert_eq!(next.request.chat_id, "waited");
+            assert!(next_waited(&mut rx).await.is_none());
+        });
+    }
 
     /// JAPP-01A0-1C: a lane that cannot come up must NAME the reason.
     /// Before, a spawn failure ended in a bare "could not be
