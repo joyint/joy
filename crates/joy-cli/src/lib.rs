@@ -255,7 +255,7 @@ pub(crate) struct BoardOptions {
     #[arg(short, long)]
     pub reverse: bool,
 
-    /// Show children under their parents
+    /// Show hierarchical tree view
     #[arg(long)]
     pub tree: bool,
 }

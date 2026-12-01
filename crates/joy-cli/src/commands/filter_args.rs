@@ -62,19 +62,19 @@ pub struct FilterArgs {
     #[arg(short = 'v', long)]
     pub version: Option<String>,
 
-    /// Created in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
+    /// Filter by creation date (FROM..TO or a duration like 7d)
     #[arg(long, value_name = "SPAN")]
     pub created: Option<String>,
 
-    /// Changed in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
+    /// Filter by last change (FROM..TO or a duration like 7d)
     #[arg(long, value_name = "SPAN")]
     pub updated: Option<String>,
 
-    /// Starting in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
+    /// Filter by start (FROM..TO)
     #[arg(long, value_name = "SPAN")]
     pub from: Option<String>,
 
-    /// Ending in a span: FROM..TO (dates or words like yesterday, +3d) or a duration like 7d, 2w
+    /// Filter by end (FROM..TO)
     #[arg(long, value_name = "SPAN")]
     pub until: Option<String>,
 

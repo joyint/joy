@@ -44,11 +44,11 @@ pub struct EditArgs {
     #[arg(short = 'm', long)]
     milestone: Option<String>,
 
-    /// Earliest start: a date, an instant, or a word like tomorrow, fri, +3d ("none" removes)
+    /// Earliest start (date, time or word like +3d, use "none" to remove)
     #[arg(long)]
     from: Option<String>,
 
-    /// End: a date, an instant, or a word like tomorrow, fri, +3d ("none" removes)
+    /// End (date, time or word like +3d, use "none" to remove)
     #[arg(long)]
     until: Option<String>,
 
