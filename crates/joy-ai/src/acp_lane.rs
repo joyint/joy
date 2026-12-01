@@ -697,9 +697,20 @@ pub struct TurnRequest {
     pub present: Option<PresentPerson>,
 }
 
+/// What a lane answers a queued turn. The reason a lane failed travels
+/// with the answer to the turns that waited on THAT lane, never through
+/// state shared between lanes (JOY-02ED-B4).
+enum Answer {
+    /// The turn ran: its outcome or its own error, returned as is.
+    Turn(anyhow::Result<TurnOutcome>),
+    /// The lane failed before it ran the turn, or while running it: the
+    /// turn may respawn the lane once; the text names why.
+    LaneDown(String),
+}
+
 struct QueuedTurn {
     request: TurnRequest,
-    respond: oneshot::Sender<anyhow::Result<TurnOutcome>>,
+    respond: oneshot::Sender<Answer>,
     /// The turn's pulse: the lane touches it on every message the agent
     /// sends, the waiter reads it (JP-0133-82).
     liveness: Arc<Liveness>,
@@ -760,19 +771,12 @@ struct Lane {
 /// turn.
 pub struct LaneSet<K: std::hash::Hash + Eq + Clone> {
     lanes: Mutex<HashMap<K, Lane>>,
-    /// The last reason a lane failed to come up (spawn error, refused
-    /// initialize, dead transport). Written by the lane thread, read by
-    /// [`LaneSet::turn`] when both attempts died: without it every real
-    /// failure collapsed into "could not be established" with no trace
-    /// (JAPP-01A0-1C).
-    last_error: Arc<Mutex<Option<String>>>,
 }
 
 impl<K: std::hash::Hash + Eq + Clone> Default for LaneSet<K> {
     fn default() -> Self {
         Self {
             lanes: Mutex::new(HashMap::new()),
-            last_error: Arc::default(),
         }
     }
 }
@@ -796,8 +800,10 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
         request: TurnRequest,
         idle: std::time::Duration,
     ) -> anyhow::Result<TurnOutcome> {
+        // why the latest attempt's lane failed, from that lane's own
+        // answer (JAPP-01A0-1C: never "could not be established" alone)
+        let mut reason = String::new();
         for attempt in 0..2 {
-            let tx = self.lane(key.clone(), fingerprint, config, attempt > 0);
             let (respond, rx) = oneshot::channel();
             let liveness = Arc::new(Liveness::new());
             let queued = QueuedTurn {
@@ -814,8 +820,8 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                 respond,
                 liveness: liveness.clone(),
             };
-            if tx.send(queued).is_err() {
-                // lane closed between lookup and send: retry respawns
+            if let Err(why) = self.enqueue(key.clone(), fingerprint, config, attempt > 0, queued) {
+                reason = why;
                 continue;
             }
             let started = std::time::Instant::now();
@@ -824,10 +830,19 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
             loop {
                 tokio::select! {
                     r = &mut rx => match r {
-                        Ok(result) => return result,
-                        Err(_recv_dropped) => {
-                            // the lane died mid-turn: drop it and retry once
+                        Ok(Answer::Turn(result)) => return result,
+                        Ok(Answer::LaneDown(why)) => {
+                            // the lane failed: drop it and retry once
                             self.drop_lane(&key);
+                            reason = why;
+                            break;
+                        }
+                        Err(_recv_dropped) => {
+                            // every lane end answers its turns; a responder
+                            // dropped unanswered means the thread itself
+                            // was torn down
+                            self.drop_lane(&key);
+                            reason = "the lane ended without answering".into();
                             break;
                         }
                     },
@@ -853,14 +868,7 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                 }
             }
         }
-        let reason = self
-            .last_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .map(|e| format!(": {e}"))
-            .unwrap_or_default();
-        anyhow::bail!("acp chat lane could not be established{reason}")
+        anyhow::bail!("acp chat lane could not be established: {reason}")
     }
 
     /// Forget a lane (project close, undelegate, config change): the
@@ -881,100 +889,116 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
             .retain(|key, _| keep(key));
     }
 
-    /// The live lane sender, (re)spawning when absent, stale-keyed,
-    /// closed, or when the caller forces it after a failed attempt.
-    fn lane(
+    /// Put the turn on the keyed lane, (re)spawning it when absent,
+    /// stale-keyed, closed, or when the caller forces it after a failed
+    /// attempt. A fresh lane gets the turn into its queue BEFORE its
+    /// thread starts, so a lane that fails at once still answers it with
+    /// its reason. Err is a lane that could not even be started, and why.
+    fn enqueue(
         &self,
         key: K,
         fingerprint: u64,
         config: &LaneConfig,
         force_respawn: bool,
-    ) -> mpsc::UnboundedSender<QueuedTurn> {
+        mut queued: QueuedTurn,
+    ) -> Result<(), String> {
         let mut lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
         if !force_respawn {
             if let Some(lane) = lanes.get(&key) {
-                if lane.fingerprint == fingerprint && !lane.tx.is_closed() {
-                    return lane.tx.clone();
+                if lane.fingerprint == fingerprint {
+                    match lane.tx.send(queued) {
+                        Ok(()) => return Ok(()),
+                        // the lane closed after it answered its last
+                        // turns: this turn goes to a fresh one
+                        Err(mpsc::error::SendError(back)) => queued = back,
+                    }
                 }
             }
         }
+        lanes.remove(&key);
         let (tx, rx) = mpsc::unbounded_channel();
-        // NEVER cleared here: a reset raced the dying lane's write and
-        // turn() read None instead of the reason (seen in the test). New
-        // failures overwrite; turn() TAKES the value, so a stale reason
-        // cannot leak into an unrelated later error.
-        spawn_lane_thread(
-            config.command.clone(),
-            config.adapter.clone(),
-            config.cwd.clone(),
-            config.client_name.clone(),
-            config.client_version.clone(),
-            config.fresh_preamble.clone(),
-            config.model.clone(),
-            config.prepare.clone(),
-            self.last_error.clone(),
-            rx,
-        );
-        lanes.insert(
-            key,
-            Lane {
-                fingerprint,
-                tx: tx.clone(),
-            },
-        );
-        tx
+        // cannot fail: the receiver is still here
+        let _ = tx.send(queued);
+        spawn_lane_thread(config, rx)?;
+        lanes.insert(key, Lane { fingerprint, tx });
+        Ok(())
     }
 }
 
 /// The lane lives on its own thread with its own single-threaded runtime,
 /// so the machine works identically under the platform's tokio runtime
 /// and the desktop's Tauri process — no executor assumption leaks out.
-#[allow(clippy::too_many_arguments)]
+/// Every way the lane ends answers the running turn and every queued one
+/// with the lane's reason (JOY-02ED-B4), a panic included; a runtime or
+/// thread that cannot be made is the Err.
 fn spawn_lane_thread(
-    command: String,
-    adapter: String,
-    cwd: PathBuf,
-    client_name: String,
-    client_version: String,
-    fresh_preamble: Option<String>,
-    model: Option<String>,
-    prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
-    errors: Arc<Mutex<Option<String>>>,
-    rx: mpsc::UnboundedReceiver<QueuedTurn>,
-) {
+    config: &LaneConfig,
+    mut rx: mpsc::UnboundedReceiver<QueuedTurn>,
+) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("lane runtime: {e}"))?;
+    let command = config.command.clone();
+    let adapter = config.adapter.clone();
+    let cwd = config.cwd.clone();
+    let client_name = config.client_name.clone();
+    let client_version = config.client_version.clone();
+    let fresh_preamble = config.fresh_preamble.clone();
+    let model = config.model.clone();
+    let prepare = config.prepare.clone();
     std::thread::Builder::new()
         .name("acp-lane".into())
         .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    *errors.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(format!("lane runtime: {e}"));
-                    return;
+            let program = agent_program(&command);
+            let mut answering: Option<oneshot::Sender<Answer>> = None;
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                runtime.block_on(run_lane(
+                    command,
+                    adapter,
+                    cwd,
+                    client_name,
+                    client_version,
+                    fresh_preamble,
+                    model,
+                    prepare,
+                    &mut rx,
+                    &mut answering,
+                ))
+            }));
+            let reason = match ended {
+                Ok(Ok(())) => "the lane closed after the turn before this one ended it".to_string(),
+                Ok(Err(reason)) => reason,
+                Err(panic) => {
+                    let said = panic
+                        .downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "no message".into());
+                    let reason = format!("the lane crashed: {said} (agent '{program}')");
+                    eprintln!("joyint: acp lane ended: {reason}");
+                    reason
                 }
             };
-            runtime.block_on(run_lane(
-                command,
-                adapter,
-                cwd,
-                client_name,
-                client_version,
-                fresh_preamble,
-                model,
-                prepare,
-                errors,
-                rx,
-            ));
+            if let Some(respond) = answering.take() {
+                let _ = respond.send(Answer::LaneDown(reason.clone()));
+            }
+            // closed first, then drained to the end: a turn sent before the
+            // close is answered here, one after it fails to send and goes
+            // to a fresh lane
+            rx.close();
+            while let Some(queued) = rx.blocking_recv() {
+                let _ = queued.respond.send(Answer::LaneDown(reason.clone()));
+            }
         })
-        .ok();
+        .map(|_| ())
+        .map_err(|e| format!("lane thread: {e}"))
 }
 
 /// The lane body: one ACP connection, sessions per chat, turns in
 /// arrival order. Ends when the turn channel closes or the transport
-/// dies; pending turns learn it through their dropped responders.
+/// dies; the Err is the reason, which the lane thread hands to the
+/// running turn and every queued one.
 #[allow(clippy::too_many_arguments)]
 async fn run_lane(
     command: String,
@@ -985,9 +1009,9 @@ async fn run_lane(
     fresh_preamble: Option<String>,
     model: Option<String>,
     prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
-    errors: Arc<Mutex<Option<String>>>,
-    mut rx: mpsc::UnboundedReceiver<QueuedTurn>,
-) {
+    rx: &mut mpsc::UnboundedReceiver<QueuedTurn>,
+    answering: &mut Option<oneshot::Sender<Answer>>,
+) -> Result<(), String> {
     // what THIS tool does differently from the protocol, normalised
     // once per turn when it ends (`crate::adapter_behaviour`)
     let behaviour = crate::adapter_behaviour::behaviour_for(&adapter);
@@ -996,8 +1020,7 @@ async fn run_lane(
         Err(e) => {
             let reason = format!("{e} (agent '{}')", agent_program(&command));
             eprintln!("joyint: acp lane refused: {reason}");
-            *errors.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
-            return;
+            return Err(reason);
         }
     };
     let agent = match prepare {
@@ -1041,14 +1064,10 @@ async fn run_lane(
     let perm_present = present.clone();
     let perm_live = live.clone();
 
-    // The turn channel and the responder of the running turn live HERE,
-    // not inside the connection: the connection drops what it owns before
-    // it hands back its error, and a waiting turn() that saw its channel
-    // close first read the reason before it was stored. Owned by the lane
-    // body, both close only after the reason is written below.
-    let mut answering: Option<oneshot::Sender<anyhow::Result<TurnOutcome>>> = None;
-    let answering = &mut answering;
-    let rx = &mut rx;
+    // The turn channel and the responder of the running turn are the
+    // lane thread's, not the connection's: the connection drops what it
+    // owns before it hands back its error, and the thread answers both
+    // with the reason once the lane has ended (JOY-02ED-B4).
     let command_shown = command.clone();
     let connect = agent_client_protocol::Client
         .builder()
@@ -1262,7 +1281,7 @@ async fn run_lane(
                             // the next turn starts a fresh one (JAPP-02C8-56).
                             Err(e) if wants_login(&e) => {
                                 if let Some(respond) = answering.take() {
-                                    let _ = respond.send(Ok(login_required_outcome()));
+                                    let _ = respond.send(Answer::Turn(Ok(login_required_outcome())));
                                 }
                                 break;
                             }
@@ -1581,7 +1600,7 @@ async fn run_lane(
                     );
                 }
                 if let Some(respond) = answering.take() {
-                    let _ = respond.send(result);
+                    let _ = respond.send(Answer::Turn(result));
                 }
                 if failed || login_required {
                     // a failed prompt poisons the connection state, and a
@@ -1594,7 +1613,7 @@ async fn run_lane(
         })
         .await;
     // A lane that never came up, or died: NAME it. The child's own last
-    // words went to stderr already; this line plus the stored reason is
+    // words went to stderr already; this line plus the returned reason is
     // what turn() and the person get instead of a bare sammelsatz
     // (JAPP-01A0-1C: "could not be established" with no trace).
     if let Err(e) = &connect {
@@ -1612,8 +1631,9 @@ async fn run_lane(
             agent_program(&command_shown)
         );
         eprintln!("joyint: acp lane ended: {reason}");
-        *errors.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+        return Err(reason);
     }
+    Ok(())
 }
 
 /// The one word of an agent command a failure may name: its program.
@@ -2002,6 +2022,67 @@ mod lane_error_tests {
             assert!(
                 msg.contains("joyint-missing-binary-xyz"),
                 "the reason names the program: {msg}"
+            );
+        });
+    }
+
+    /// A lane's reason reaches only the turns that waited on THAT lane
+    /// (JOY-02ED-B4): two keys failing at the same time each name their
+    /// own program, and a later failure never carries an earlier one.
+    #[test]
+    fn a_lane_reason_never_shows_up_on_another_key() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let lanes: LaneSet<u32> = LaneSet::default();
+            let config = |program: &str| LaneConfig {
+                command: program.into(),
+                adapter: String::new(),
+                cwd: std::env::temp_dir(),
+                client_name: "test".into(),
+                client_version: "1".into(),
+                fresh_preamble: None,
+                model: None,
+                prepare: None,
+            };
+            let request = || TurnRequest {
+                chat_id: "c1".into(),
+                turn_id: "t1".into(),
+                prompt_full: "hi".into(),
+                prompt_delta: None,
+                mode: joy_chat::model::AgentMode::Plan,
+                max_price_cents: 0,
+                activity: None,
+                present: None,
+            };
+            let idle = std::time::Duration::from_secs(20);
+            let said = |r: anyhow::Result<TurnOutcome>| match r {
+                Err(e) => format!("{e}"),
+                Ok(_) => panic!("a missing binary cannot make a lane"),
+            };
+            let (a, b) = (config("joyint-missing-a"), config("joyint-missing-b"));
+            let (ra, rb) = tokio::join!(
+                lanes.turn(1, 0, &a, request(), idle),
+                lanes.turn(2, 0, &b, request(), idle),
+            );
+            let (ma, mb) = (said(ra), said(rb));
+            assert!(
+                ma.contains("joyint-missing-a") && !ma.contains("joyint-missing-b"),
+                "{ma}"
+            );
+            assert!(
+                mb.contains("joyint-missing-b") && !mb.contains("joyint-missing-a"),
+                "{mb}"
+            );
+            let c = config("joyint-missing-c");
+            let mc = said(lanes.turn(1, 1, &c, request(), idle).await);
+            assert!(
+                mc.contains("joyint-missing-c")
+                    && !mc.contains("joyint-missing-a")
+                    && !mc.contains("joyint-missing-b"),
+                "{mc}"
             );
         });
     }

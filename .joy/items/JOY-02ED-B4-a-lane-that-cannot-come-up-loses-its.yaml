@@ -10,10 +10,16 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T16:32:28.869288456Z
-updated: 2026-12-01T16:35:07.147542366Z
+updated: 2026-12-01T16:50:42.928182376Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: 'In the CI gate (nextest) acp_lane::lane_error_tests::a_lane_that_cannot_spawn_names_the_reason failed once with ''acp chat lane could not be established'' and no reason, while the lane printed its reason to stderr. Cause: the turn channel receiver and the running turn''s responder were owned by the connection''s main closure. connect_with drops that closure (with the queued turns and the responder) before it hands back its error, and the lane thread stored the reason only after that. LaneSet::turn wakes on the closed channel and can read last_error before the write. Reproduced 5 of 40000 runs under load. Fix: the lane body owns the receiver and the responder slot, so both close only after the reason is stored. Follow-up to JAPP-01A0-1C.'
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-01T16:35:07.123912928Z
   text: 'Result: run_lane now owns the turn receiver and the running turn''s responder (the connection closure borrows them), so both close only after the reason is written to last_error. Loop under load (20000 runs, 200 parallel, 24 busy cores): before 2 and 3 failures in two runs, after 0 and 0. just check --force green.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T16:50:32.019004248Z
+  text: 'Second commit on fix/lane-error-before-close: the shared LaneSet::last_error is removed. The reason a lane failed now travels with the answer to the turns that waited on that lane: the responder carries Answer::Turn(result) (the turn''s own outcome or error, returned as is, idle cancel unchanged) or Answer::LaneDown(reason) (lane failed, turn() respawns once; the second failure reads ''acp chat lane could not be established: <reason of that attempt>''). When a lane ends, its thread answers the running turn and every queued one with the reason; a panic is caught and named; a clean end after a failed turn names that. A fresh lane gets its first turn queued before its thread starts; a runtime or thread that cannot be made is returned as the reason. New test a_lane_reason_never_shows_up_on_another_key; under load 3000/3000 runs each for it and a_lane_that_cannot_spawn_names_the_reason; just check --force green.'
+  edits:
+  - date: 2026-12-01T16:50:42.928181835Z
+    by: claude delegated-by:horst.schwarz@joydev.com
