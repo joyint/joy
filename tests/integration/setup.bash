@@ -328,7 +328,7 @@ add_platform() {
     joy project member add --platform "https://$PLATFORM" --passphrase "$TEST_PASSPHRASE" >/dev/null
 }
 
-# The ID of the saved board named "$1", as `joy board ls` lists it.
+# The ID of the saved board titled "$1", as `joy board ls` lists it.
 board_id() {
-    joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.name == $n) | .id' | head -1
+    joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.title == $n) | .id' | head -1
 }

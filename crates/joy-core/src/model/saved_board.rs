@@ -6,8 +6,8 @@
 //! [`crate::boards`], as [`crate::milestones`] is for a milestone.
 //!
 //! A saved board is a board of step 1 that a person set up: one file
-//! under `.joy/config/boards/`, named by ID and the slug of its name the
-//! way item files are. The file holds the ID, the name, the definition
+//! under `.joy/config/boards/`, named by ID and the slug of its title the
+//! way item files are. The file holds the ID, the title, the definition
 //! (group, groups, pinned filter, list), the IDs of the members it
 //! belongs to, and `everyone`.
 //!
@@ -382,7 +382,7 @@ impl StoredFilter {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedBoard {
     pub id: String,
-    pub name: String,
+    pub title: String,
     /// What the groups are formed by.
     pub group: GroupBy,
     /// The groups shown, in order. Empty shows every value of the group.
@@ -434,7 +434,7 @@ impl Viewer {
 /// What the caller makes of a new board.
 #[derive(Debug, Clone)]
 pub struct NewBoard {
-    pub name: String,
+    pub title: String,
     pub group: GroupBy,
     pub groups: Vec<String>,
     pub filter: StoredFilter,
@@ -455,7 +455,7 @@ impl SavedBoard {
         }
         let board = SavedBoard {
             id,
-            name: new.name.trim().to_string(),
+            title: new.title.trim().to_string(),
             group: new.group,
             groups: new.groups,
             filter: new.filter,
@@ -473,16 +473,16 @@ impl SavedBoard {
         Ok(board)
     }
 
-    /// The rules a board keeps whatever way it was changed: a name that
+    /// The rules a board keeps whatever way it was changed: a title that
     /// is not a fixed board's, and values that fit the attribute.
     pub fn validate(&self) -> Result<(), JoyError> {
-        if self.name.trim().is_empty() {
-            return Err(JoyError::Other("a board needs a name".into()));
+        if self.title.trim().is_empty() {
+            return Err(JoyError::Other("a board needs a title".into()));
         }
-        if board::is_reserved(self.name.trim()) {
+        if board::is_reserved(self.title.trim()) {
             return Err(JoyError::Other(format!(
                 "{} is the name of a fixed board and cannot be used",
-                self.name.trim()
+                self.title.trim()
             )));
         }
         let allowed = board::allowed_groups(self.group);
@@ -512,7 +512,7 @@ impl SavedBoard {
             self.groups.clone()
         };
         Board {
-            name: self.name.clone(),
+            name: self.title.clone(),
             group_by: self.group,
             groups,
             filter: self.filter.with_member_keys(project).to_spec(),
@@ -622,9 +622,9 @@ impl std::fmt::Display for Whose {
     }
 }
 
-/// The file name of a board: its ID and the slug of its name.
-pub fn board_filename(id: &str, name: &str) -> String {
-    format!("{}-{}.yaml", id, slugify(name))
+/// The file name of a board: its ID and the slug of its title.
+pub fn board_filename(id: &str, title: &str) -> String {
+    format!("{}-{}.yaml", id, slugify(title))
 }
 
 #[cfg(test)]
@@ -646,7 +646,7 @@ mod tests {
 
     fn new_board(name: &str) -> NewBoard {
         NewBoard {
-            name: name.to_string(),
+            title: name.to_string(),
             group: GroupBy::Tag,
             groups: vec![],
             filter: StoredFilter::default(),
@@ -790,7 +790,7 @@ mod tests {
             SavedBoard::create("T-BD-01-AA".into(), new_board("  "), &viewer("m-1", false))
                 .unwrap_err()
                 .to_string(),
-            "a board needs a name"
+            "a board needs a title"
         );
     }
 
@@ -943,7 +943,7 @@ mod tests {
         open.everyone = true;
         let all = vec![mine, theirs, open];
         let entries = list_entries(&all, &viewer("m-one", false));
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        let names: Vec<&str> = entries.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(
             names,
             [
@@ -1031,11 +1031,31 @@ mod tests {
     }
 
     #[test]
+    fn a_board_file_from_before_says_name_and_is_read_with_its_title() {
+        let dir = tempdir().unwrap();
+        let boards = dir.path().join(".joy/config/boards");
+        std::fs::create_dir_all(&boards).unwrap();
+        std::fs::write(
+            boards.join("T-BD-01-AA-mine.yaml"),
+            "id: T-BD-01-AA\nname: Mine\ngroup: tag\nlist: false\nmembers: [m-one]\ncreated: 2026-11-30T10:00:00Z\ncreated_by: m-one\n",
+        )
+        .unwrap();
+        let loaded = load_boards(dir.path()).unwrap();
+        assert_eq!(loaded[0].title, "Mine");
+        update_board(dir.path(), &loaded[0]).unwrap();
+        let text = std::fs::read_to_string(boards.join("T-BD-01-AA-mine.yaml")).unwrap();
+        assert!(
+            text.contains("title: Mine") && !text.contains("name:"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_rename_moves_the_file_and_a_delete_removes_it() {
         let dir = tempdir().unwrap();
         let mut b = board("T-BD-01-AA", "Old", "m-one");
         save_board(dir.path(), &b).unwrap();
-        b.name = "New".into();
+        b.title = "New".into();
         update_board(dir.path(), &b).unwrap();
         let boards_dir = dir.path().join(".joy/config/boards");
         assert!(!boards_dir.join("T-BD-01-AA-old.yaml").exists());

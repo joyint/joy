@@ -973,7 +973,19 @@ mod tests {
         // a show only reads: the filter is pinned with `edit --pin`
         assert!(parse(&["joy", "board", "show", "ID", "-s", "open"]).is_ok());
         assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_err());
-        assert!(parse(&["joy", "board", "edit", "ID", "--name", "x", "--no-everyone"]).is_ok());
+        assert!(parse(&[
+            "joy",
+            "board",
+            "edit",
+            "ID",
+            "--title",
+            "x",
+            "--no-everyone"
+        ])
+        .is_ok());
+        assert!(parse(&["joy", "board", "edit", "ID", "-t", "x"]).is_ok());
+        // boards say title like milestones; the first word is gone, with no alias
+        assert!(parse(&["joy", "board", "edit", "ID", "--name", "x"]).is_err());
         assert!(parse(&["joy", "board", "edit", "ID", "--everyone", "--no-everyone"]).is_err());
         let edit = |rest: &[&str]| {
             let mut a = vec!["joy", "board", "edit", "ID"];

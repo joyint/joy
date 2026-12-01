@@ -401,7 +401,7 @@ pub fn list<Tz: TimeZone>(
             .and_then(|id| all.iter().find(|b| &b.id == id));
         let shown = match saved {
             Some(b) => b.to_board(&project),
-            None => Board::fixed(&entry.name).unwrap_or_else(Board::kanban),
+            None => Board::fixed(&entry.title).unwrap_or_else(Board::kanban),
         };
         let items = board::load_items_for(root, &shown)?;
         let seen = visible_items(&shown, &items, &free_all(), tz, now);
@@ -635,7 +635,7 @@ fn stored_groups(
 /// gives its attribute.
 #[derive(Debug, Clone, Default)]
 pub struct CreateBoard {
-    pub name: String,
+    pub title: String,
     pub group: String,
     pub groups: Option<Vec<String>>,
     pub pin: Option<FilterWords>,
@@ -650,7 +650,7 @@ pub struct CreateBoard {
 #[derive(Debug, Clone, Default)]
 pub struct EditBoard {
     pub id: String,
-    pub name: Option<String>,
+    pub title: Option<String>,
     pub group: Option<String>,
     /// Replaces the list of groups; empty shows every value.
     pub groups: Option<Vec<String>>,
@@ -710,7 +710,7 @@ pub fn create(
         }
     };
     let new = NewBoard {
-        name: req.name.clone(),
+        title: req.title.clone(),
         group,
         groups: stored_groups(group, &groups, &project)?,
         filter: match &req.pin {
@@ -725,7 +725,7 @@ pub fn create(
         },
     };
     let acronym = crate::store::load_acronym(root)?;
-    let id = next_id(root, &acronym, &req.name)?;
+    let id = next_id(root, &acronym, &req.title)?;
     let saved = SavedBoard::create(id.clone(), new, &viewer)?;
     check_milestones(&saved, &known_milestones(root)?)?;
     save_board(root, &saved)?;
@@ -768,8 +768,8 @@ pub fn edit(
     saved.ensure_writable(&viewer)?;
 
     let mut changed = false;
-    if let Some(name) = &req.name {
-        saved.name = name.trim().to_string();
+    if let Some(title) = &req.title {
+        saved.title = title.trim().to_string();
         changed = true;
     }
     if let Some(group) = &req.group {
@@ -1050,7 +1050,8 @@ pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), JoyE
 pub struct Entry {
     /// None for a fixed board: it has no ID.
     pub id: Option<String>,
-    pub name: String,
+    /// A saved board's title; a fixed board's name.
+    pub title: String,
     pub group: GroupBy,
     pub whose: Whose,
 }
@@ -1065,14 +1066,14 @@ pub fn list_entries(boards: &[SavedBoard], by: &Viewer) -> Vec<Entry> {
         .into_iter()
         .map(|b| Entry {
             id: None,
-            name: b.name,
+            title: b.name,
             group: b.group_by,
             whose: Whose::Fixed,
         })
         .collect();
     out.extend(visible(boards, by).into_iter().map(|b| Entry {
         id: Some(b.id.clone()),
-        name: b.name.clone(),
+        title: b.title.clone(),
         group: b.group,
         whose: b.whose(),
     }));
@@ -1097,7 +1098,7 @@ pub enum Found<'a> {
 
 /// Find the board `key` names among the fixed boards and those `by`
 /// reads: a fixed board by its reserved name, a saved board by its ID
-/// (the short form without the two hash characters too), else by name.
+/// (the short form without the two hash characters too), else by title.
 /// A board the caller may not read is not found, so it is not told apart
 /// from one that does not exist.
 pub fn find<'a>(boards: &'a [SavedBoard], by: &Viewer, key: &str) -> Found<'a> {
@@ -1112,7 +1113,7 @@ pub fn find<'a>(boards: &'a [SavedBoard], by: &Viewer, key: &str) -> Found<'a> {
     }
     let named: Vec<&SavedBoard> = seen
         .into_iter()
-        .filter(|b| b.name.eq_ignore_ascii_case(key))
+        .filter(|b| b.title.eq_ignore_ascii_case(key))
         .collect();
     match named.len() {
         0 => Found::Unknown,
@@ -1241,8 +1242,24 @@ pub fn load_boards(root: &Path) -> Result<Vec<SavedBoard>, JoyError> {
     entries.sort_by_key(|e| e.file_name());
     entries
         .into_iter()
-        .map(|e| store::read_yaml(&e.path()))
+        .map(|e| read_board_file(&e.path()))
         .collect()
+}
+
+/// Read one board file: YAML, then the board schema migrations
+/// (`migrations::board_yaml`), then the strict typed model, as
+/// `items::read_item_file` reads an item.
+fn read_board_file(path: &Path) -> Result<SavedBoard, JoyError> {
+    let bytes = std::fs::read(path).map_err(|e| JoyError::ReadFile {
+        path: path.to_path_buf(),
+        source: e,
+    })?;
+    let value: serde_yaml_ng::Value = store::yaml_from_bytes(path, bytes)?;
+    let (value, _migrated) = crate::migrations::board_yaml::apply(value);
+    serde_yaml_ng::from_value(value).map_err(|e| JoyError::YamlParse {
+        path: path.to_path_buf(),
+        source: e,
+    })
 }
 
 /// Write a board to its file and stage it.
@@ -1252,7 +1269,7 @@ pub fn save_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
         path: dir.clone(),
         source: e,
     })?;
-    let filename = board_filename(&board.id, &board.name);
+    let filename = board_filename(&board.id, &board.title);
     store::write_yaml(&dir.join(&filename), board)?;
     crate::git_ops::auto_git_add(root, &[&rel_path(&filename)]);
     Ok(())
@@ -1263,7 +1280,7 @@ pub fn save_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
 pub fn update_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
     let old = find_board_file(root, &board.id)?;
     save_board(root, board)?;
-    let new = boards_dir(root).join(board_filename(&board.id, &board.name));
+    let new = boards_dir(root).join(board_filename(&board.id, &board.title));
     if old != new {
         let old_name = old
             .file_name()
@@ -1305,9 +1322,9 @@ pub fn find_board_file(root: &Path, id: &str) -> Result<std::path::PathBuf, JoyE
 /// The next board ID by scanning the existing files: acronym, kind
 /// letters, a counter of two hex digits and two hash characters of the
 /// name, as milestone IDs are built.
-pub fn next_id(root: &Path, acronym: &str, name: &str) -> Result<String, JoyError> {
+pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyError> {
     let prefix = format!("{acronym}-{KIND}-");
-    let suffix = crate::items::title_hash_suffix(name);
+    let suffix = crate::items::title_hash_suffix(title);
     let dir = boards_dir(root);
     let mut max_num: u8 = 0;
     if dir.is_dir() {
@@ -1387,7 +1404,7 @@ mod tests {
 
     fn new_board(name: &str, group: &str) -> CreateBoard {
         CreateBoard {
-            name: name.into(),
+            title: name.into(),
             group: group.into(),
             ..Default::default()
         }
@@ -1456,7 +1473,7 @@ mod tests {
         req.everyone = true;
         create(&dir, &who(TROI), &open, &req).unwrap();
         let listed = list(&dir, Some(RIKER), true, &Utc, now()).unwrap();
-        let line = listed.iter().find(|l| l.entry.name == "All").unwrap();
+        let line = listed.iter().find(|l| l.entry.title == "All").unwrap();
         assert_eq!(line.members, 2, "troi and riker, not the AI member");
     }
 
@@ -1485,7 +1502,7 @@ mod tests {
         req.everyone = true;
         create(&dir, &who(TROI), &open, &req).unwrap();
         let listed = list(&dir, Some(RIKER), true, &Utc, now()).unwrap();
-        let line = listed.iter().find(|l| l.entry.name == "All").unwrap();
+        let line = listed.iter().find(|l| l.entry.title == "All").unwrap();
         assert_eq!(line.members, 2);
         assert!(!line.can_change, "riker is not on the board's list");
     }
@@ -1569,14 +1586,14 @@ mod tests {
         let dir = project("edit");
         let made = create(&dir, &who(TROI), &open, &new_board("Mine", "tag")).unwrap();
         let mut req = edit_of(&made.id);
-        req.name = Some("Renamed".into());
+        req.title = Some("Renamed".into());
         req.list = Some(true);
         req.pin = Some(FilterWords {
             priority: vec!["high".into()],
             ..Default::default()
         });
         let saved = edit(&dir, &who(TROI), &open, &req).unwrap();
-        assert_eq!(saved.name, "Renamed");
+        assert_eq!(saved.title, "Renamed");
         assert!(saved.list);
         assert_eq!(saved.filter.priority, vec![Priority::High]);
         let mut back = edit_of(&made.id);

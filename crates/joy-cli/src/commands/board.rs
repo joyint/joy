@@ -75,8 +75,8 @@ const GROUPS: [&str; 7] = [
 
 #[derive(Args)]
 pub struct AddArgs {
-    /// Board name
-    name: String,
+    /// Board title
+    title: String,
 
     /// Group by: status|type|priority|assignee|milestone|tag|validity
     #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
@@ -104,7 +104,7 @@ pub struct AddArgs {
 
 #[derive(Args)]
 pub(crate) struct ShowArgs {
-    /// Board ID or name (fixed boards: kanban, roadmap, jobs, decisions, ideas)
+    /// Board ID or title (fixed boards: kanban, roadmap, jobs, decisions, ideas)
     pub board: String,
 
     #[command(flatten)]
@@ -116,9 +116,9 @@ pub struct EditArgs {
     /// Board ID
     id: String,
 
-    /// New name
+    /// New title
     #[arg(short, long)]
-    name: Option<String>,
+    title: Option<String>,
 
     /// New group by: status|type|priority|assignee|milestone|tag|validity
     #[arg(long, value_parser = GROUPS, hide_possible_values = true)]
@@ -270,7 +270,7 @@ fn run_add(args: AddArgs) -> Result<()> {
             identity,
             gate,
             &boards::CreateBoard {
-                name: args.name.clone(),
+                title: args.title.clone(),
                 group: args.group.clone(),
                 groups: (!args.groups.is_empty()).then(|| groups_given(&args.groups)),
                 pin: Some(args.filter.words()),
@@ -285,12 +285,12 @@ fn run_add(args: AddArgs) -> Result<()> {
     if crate::output::is_json() {
         crate::output::emit(&saved)?;
     } else {
-        println!("Created {} {}", color::id(&saved.id), saved.name);
+        println!("Created {} {}", color::id(&saved.id), saved.title);
     }
 
     joy_core::git_ops::auto_git_post_command(
         &ctx.root,
-        &format!("board add {} {}", saved.id, saved.name),
+        &format!("board add {} {}", saved.id, saved.title),
         &log_user,
     );
     Ok(())
@@ -307,7 +307,7 @@ fn run_ls() -> Result<()> {
             .iter()
             .map(|e| BoardListEntry {
                 id: e.id.clone(),
-                name: e.name.clone(),
+                title: e.title.clone(),
                 group: e.group.to_string(),
                 whose: match e.whose {
                     Whose::Fixed => "fixed",
@@ -338,8 +338,8 @@ fn run_ls() -> Result<()> {
     for e in &entries {
         // A fixed board has no ID: it stands by its name alone.
         let lead = match &e.id {
-            Some(id) => format!("{} {}", color::id(id), e.name),
-            None => e.name.clone(),
+            Some(id) => format!("{} {}", color::id(id), e.title),
+            None => e.title.clone(),
         };
         println!(
             "  {}{} [{}]",
@@ -400,7 +400,7 @@ fn run_edit(args: EditArgs) -> Result<()> {
         bail!("filter options are written into the board with --pin and taken back with --unpin");
     }
 
-    let asked = args.name.is_some()
+    let asked = args.title.is_some()
         || args.group.is_some()
         || args.groups.is_some()
         || !args.add_group.is_empty()
@@ -422,7 +422,7 @@ fn run_edit(args: EditArgs) -> Result<()> {
             return crate::output::emit(&saved);
         }
         println!(
-            "Nothing to change. Use flags like --name, --group, --groups, --add-group, --list."
+            "Nothing to change. Use flags like --title, --group, --groups, --add-group, --list."
         );
         return Ok(());
     }
@@ -434,7 +434,7 @@ fn run_edit(args: EditArgs) -> Result<()> {
             gate,
             &boards::EditBoard {
                 id: args.id.clone(),
-                name: args.name.clone(),
+                title: args.title.clone(),
                 group: args.group.clone(),
                 groups: args.groups.as_deref().map(groups_given),
                 add_groups: args.add_group.clone(),
@@ -451,12 +451,12 @@ fn run_edit(args: EditArgs) -> Result<()> {
     if crate::output::is_json() {
         crate::output::emit(&saved)?;
     } else {
-        println!("Updated {} {}", color::id(&saved.id), saved.name);
+        println!("Updated {} {}", color::id(&saved.id), saved.title);
     }
 
     joy_core::git_ops::auto_git_post_command(
         &ctx.root,
-        &format!("board edit {} {}", saved.id, saved.name),
+        &format!("board edit {} {}", saved.id, saved.title),
         &log_user,
     );
     Ok(())
@@ -474,7 +474,7 @@ fn run_rm(args: RmArgs) -> Result<()> {
         eprint!(
             "Delete board {} {}? (y/N): ",
             color::id(&saved.id),
-            saved.name
+            saved.title
         );
         let mut input = String::new();
         let _ = std::io::stdin().read_line(&mut input);
@@ -492,12 +492,12 @@ fn run_rm(args: RmArgs) -> Result<()> {
     if crate::output::is_json() {
         crate::output::emit(&saved)?;
     } else {
-        println!("Deleted {} {}", color::id(&saved.id), saved.name);
+        println!("Deleted {} {}", color::id(&saved.id), saved.title);
     }
 
     joy_core::git_ops::auto_git_post_command(
         &ctx.root,
-        &format!("board rm {} {}", saved.id, saved.name),
+        &format!("board rm {} {}", saved.id, saved.title),
         &log_user,
     );
     Ok(())
@@ -551,7 +551,7 @@ fn change_members(args: ShareArgs, add: bool) -> Result<()> {
     let verb = if add { "share" } else { "unshare" };
     joy_core::git_ops::auto_git_post_command(
         &ctx.root,
-        &format!("board {verb} {} {}", saved.id, saved.name),
+        &format!("board {verb} {} {}", saved.id, saved.title),
         &log_user,
     );
     Ok(())
@@ -1602,7 +1602,7 @@ struct BoardListPayload {
 struct BoardListEntry {
     /// None for a fixed board.
     id: Option<String>,
-    name: String,
+    title: String,
     group: String,
     whose: &'static str,
     /// How many members a saved board has.

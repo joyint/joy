@@ -145,7 +145,7 @@ item_id() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"FROM..TO"* ]]
     joy board add "Ends" --group priority --until ..2026-12-31
-    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.name == "Ends") | .id')
+    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.title == "Ends") | .id')
     grep -q "until: ..2026-12-31" .joy/config/boards/*.yaml
     run joy board show "$ID" --json
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
@@ -194,7 +194,7 @@ item_id() {
     [ "$status" -ne 0 ]
     joy board add "Week" --group priority --until ..+1w
     grep -q "until: ..+1w" .joy/config/boards/*.yaml
-    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.name == "Week") | .id')
+    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.title == "Week") | .id')
     run joy board show "$ID" --json
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
 }

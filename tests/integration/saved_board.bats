@@ -14,7 +14,7 @@ load setup
     [ "$output" = "0" ]
 }
 
-@test "joy board add needs a group and refuses the name of a fixed board" {
+@test "joy board add needs a group and refuses the name of a fixed board as its title" {
     setup_human_auth
     run joy board add "No group"
     [ "$status" -ne 0 ]
@@ -40,11 +40,11 @@ load setup
     run joy board ls --json
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.version == 1 and .data.total == 6' >/dev/null
-    echo "$output" | jq -e '[.data.boards[0:5][] | select(.id == null and .whose == "fixed") | .name] == ["decisions","ideas","jobs","kanban","roadmap"]' >/dev/null
-    echo "$output" | jq -e '.data.boards[5] | (.name == "Mine" and .whose == "own" and .members == 1)' >/dev/null
+    echo "$output" | jq -e '[.data.boards[0:5][] | select(.id == null and .whose == "fixed") | .title] == ["decisions","ideas","jobs","kanban","roadmap"]' >/dev/null
+    echo "$output" | jq -e '.data.boards[5] | (.title == "Mine" and .whose == "own" and .members == 1)' >/dev/null
 }
 
-@test "joy board show draws a saved board by ID and by name" {
+@test "joy board show draws a saved board by ID and by title" {
     setup_human_auth
     joy add task "Tagged" --tags ui
     joy board add "By tag" --group tag --groups ui,api
@@ -58,7 +58,7 @@ load setup
     [ "$status" -eq 0 ]
 }
 
-@test "a name that fits several boards lists their IDs and asks for one" {
+@test "a title that fits several boards is ambiguous and names their IDs" {
     setup_human_auth
     joy board add "Sprint" --group tag
     joy board add "Sprint" --group type
@@ -101,7 +101,7 @@ load setup
     run joy board edit kanban -s open --pin
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
-    run joy board edit kanban --name x
+    run joy board edit kanban --title x
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
     run joy board share kanban test@example.com
@@ -116,9 +116,9 @@ load setup
     setup_human_auth
     joy board add "Old" --group tag
     ID=$(board_id "Old")
-    run joy board edit "$ID" --name "New" --group type --list --json
+    run joy board edit "$ID" --title "New" --group type --list --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.name == "New" and .data.group == "type" and .data.list == true' >/dev/null
+    echo "$output" | jq -e '.data.title == "New" and .data.group == "type" and .data.list == true' >/dev/null
     ls .joy/config/boards/*-new.yaml
     [ ! -e .joy/config/boards/*-old.yaml ]
     run joy board edit "$ID"
@@ -137,7 +137,7 @@ load setup
     [ -n "$(ls .joy/config/boards)" ]
     run joy board rm "$ID" --force --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '.data.name == "Gone"' >/dev/null
+    echo "$output" | jq -e '.data.title == "Gone"' >/dev/null
     [ -z "$(ls .joy/config/boards 2>/dev/null)" ]
 }
 
@@ -150,7 +150,7 @@ load setup
     [ "$status" -ne 0 ]
     [[ "$output" == *"shared with people only"* ]]
     run joy board ls --json
-    echo "$output" | jq -e '.data.boards[] | select(.name == "Pair") | .members == 1' >/dev/null
+    echo "$output" | jq -e '.data.boards[] | select(.title == "Pair") | .members == 1' >/dev/null
 }
 
 @test "share and unshare: members only, and the last member stays" {
@@ -181,7 +181,7 @@ load setup
     run joy board show "$ID"
     [ "$status" -ne 0 ]
     [[ "$output" == *"board not found"* ]]
-    run joy board edit "$ID" --name x
+    run joy board edit "$ID" --title x
     [ "$status" -ne 0 ]
     run joy board add "Mine too" --group tag --everyone
     [ "$status" -ne 0 ]
@@ -193,7 +193,7 @@ load setup
     run joy board show "$ID" --json
     [ "$status" -eq 0 ]
     # Read yes, write no: only the members change it.
-    run joy board edit "$ID" --name x
+    run joy board edit "$ID" --title x
     [ "$status" -ne 0 ]
     [[ "$output" == *"member of this board"* ]]
 }
@@ -410,7 +410,7 @@ load setup
     run joy board share TST-BD-01-AA founder@example.com
     [ "$status" -ne 0 ]
     [[ "$output" == *"needs an update"* ]]
-    run joy board edit TST-BD-01-AA --name x
+    run joy board edit TST-BD-01-AA --title x
     [ "$status" -ne 0 ]
     [[ "$output" == *"needs an update"* ]]
     # Reading the fixed boards keeps working.
@@ -462,4 +462,18 @@ load setup
     run joy board show "$ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Created:"*"by"* ]]
+}
+
+@test "a board file from before says name: it is read as the title and saved with it" {
+    setup_human_auth
+    joy board add "Mine" --group tag
+    FILE=$(ls .joy/config/boards/*.yaml)
+    sed_inplace 's/^title:/name:/' "$FILE"
+    grep -q "^name: Mine" "$FILE"
+    run joy board ls --json
+    echo "$output" | jq -e '.data.boards[5].title == "Mine"' >/dev/null
+    ID=$(board_id Mine)
+    joy board edit "$ID" --list
+    grep -q "^title: Mine" .joy/config/boards/*.yaml
+    ! grep -q "^name:" .joy/config/boards/*.yaml
 }
