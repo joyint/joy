@@ -8,9 +8,6 @@
 
 load setup
 
-# Days are the person's local days; the zone is fixed here, not the machine's.
-export TZ=UTC
-
 make_job() {
     joy add task "Scoped work"
     SCOPE_ID=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')

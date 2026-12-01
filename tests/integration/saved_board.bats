@@ -4,10 +4,6 @@
 
 load setup
 
-board_id() {
-    joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.name == $n) | .id' | head -1
-}
-
 @test "joy board add creates one file under .joy/config/boards" {
     setup_human_auth
     run joy board add "By tag" --group tag --groups ui,api
