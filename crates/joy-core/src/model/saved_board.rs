@@ -237,7 +237,11 @@ impl StoredFilter {
             (Some(StoredMembers::Named(have)), Some(StoredMembers::Named(give))) => {
                 for v in give {
                     if !have.contains(v) {
-                        return Err(format!("{v} is not pinned"));
+                        // a member, named through the resolver
+                        return Err(format!(
+                            "{} is not pinned",
+                            crate::member_ref::resolve_str(v)
+                        ));
                     }
                     have.retain(|h| h != v);
                 }
@@ -580,7 +584,8 @@ impl SavedBoard {
         self.ensure_writable(by)?;
         if !self.members.iter().any(|m| m == member_id) {
             return Err(JoyError::Other(format!(
-                "{member_id} is not a member of this board"
+                "{} is not a member of this board",
+                crate::member_ref::resolve_str(member_id)
             )));
         }
         if self.members.len() == 1 {

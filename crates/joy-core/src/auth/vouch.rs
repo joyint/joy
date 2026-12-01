@@ -261,16 +261,21 @@ pub fn signed_by(project: &Project, leaving: &str) -> Vec<String> {
 }
 
 fn signer_key(project: &Project, who: &str, signer: &str) -> Result<PublicKey, JoyError> {
+    // the words name both members through the resolver, never by the ref
+    let (who_shown, signer_shown) = (
+        crate::member_ref::resolve_str(who),
+        crate::member_ref::resolve_str(signer),
+    );
     let entry = project.member_by_key(signer).ok_or_else(|| {
         JoyError::AuthFailed(format!(
-            "the entry of {who} is signed by {signer}, who is not a member of this project. \
-             Ask a member with the manage capability to remove and re-add {who}."
+            "the entry of {who_shown} is signed by {signer_shown}, who is not a member of this project. \
+             Ask a member with the manage capability to remove and re-add {who_shown}."
         ))
     })?;
     let key = entry.verify_key.as_ref().ok_or_else(|| {
         JoyError::AuthFailed(format!(
-            "the entry of {who} is signed by {signer}, who has no public key. \
-             Ask a member with the manage capability to remove and re-add {who}."
+            "the entry of {who_shown} is signed by {signer_shown}, who has no public key. \
+             Ask a member with the manage capability to remove and re-add {who_shown}."
         ))
     })?;
     Ok(PublicKey::from_hex(key)?)

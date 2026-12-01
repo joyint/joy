@@ -234,6 +234,7 @@ pub fn append_kind_with_id(
         payload: None,
         details: None,
         attempt: 0,
+        reason: None,
         parts: Vec::new(),
     };
     chat.messages.push(message.clone());
@@ -1217,6 +1218,7 @@ mod channel_tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         };
         chat.messages.push(mk(2, "second"));

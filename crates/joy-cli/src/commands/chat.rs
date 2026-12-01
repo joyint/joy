@@ -708,12 +708,25 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                     if readers.is_empty() {
                         "(nobody yet)".to_string()
                     } else {
-                        readers.join(", ")
+                        readers
+                            .iter()
+                            .map(|r| color::user(r))
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     },
                 );
             }
             for p in &participants {
-                println!("  {:<28} {} unread", p.id(), chat.unread_count(p.id()));
+                // padded on the shown name, coloured after: the escape
+                // codes must not count into the column
+                let name = joy_core::member_ref::resolve_str(p.id());
+                let pad = 28usize.saturating_sub(name.chars().count());
+                println!(
+                    "  {}{} {} unread",
+                    color::user(p.id()),
+                    " ".repeat(pad),
+                    chat.unread_count(p.id())
+                );
             }
         }
         ChatCommand::Show {
@@ -754,18 +767,30 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                 total
             );
             for m in shown {
+                // members show through the resolver, never by their ref:
+                // the author, the delegator and every @ref in the text (a
+                // notice's "@x left", a mention), old lines included
                 let by = match &m.delegated_by {
-                    Some(by) => format!("{} (delegated by {by})", m.author.id()),
-                    None => m.author.id().to_string(),
+                    Some(by) => format!(
+                        "{} (delegated by {})",
+                        color::user(m.author.id()),
+                        color::user(by)
+                    ),
+                    None => color::user(m.author.id()),
                 };
-                println!("{}  {}  {}", m.at.format("%Y-%m-%d %H:%M"), by, m.text);
+                println!(
+                    "{}  {}  {}",
+                    m.at.format("%Y-%m-%d %H:%M"),
+                    by,
+                    joy_core::member_ref::resolve_mentions(&m.text)
+                );
                 // Non-text parts are named, never dropped (JOY-024C-97):
                 // the CLI cannot show an image, but it must say one is
                 // there.
                 for part in &m.parts {
                     use joy_chat::model::chat::MessagePart;
                     let label = match part {
-                        MessagePart::Text { text } => text.clone(),
+                        MessagePart::Text { text } => joy_core::member_ref::resolve_mentions(text),
                         MessagePart::Image { label, .. }
                         | MessagePart::Audio { label, .. }
                         | MessagePart::Resource { label, .. } => label.clone(),

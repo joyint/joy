@@ -175,6 +175,13 @@ pub struct ChatMessage {
     /// answer replaces a long first failure on every device.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub attempt: u32,
+    /// Notices of an AI turn that did not run: why, as one kebab-case
+    /// word the client turns into its short head (the text is the
+    /// details). The words are joy-ai's `turn_engine::reason`. A string,
+    /// not an enum: a reader that does not know a word keeps the message
+    /// and shows the text, as it does for every message without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -412,6 +419,31 @@ mod tests {
         assert!(!rewritten.contains("accept-edits"));
     }
 
+    /// A notice's reason rides the message as one word and survives the
+    /// round trip; a message from before it reads without one and writes
+    /// no empty field back.
+    #[test]
+    fn a_notice_reason_round_trips_and_old_messages_read_without_it() {
+        let json = r#"{"id":"t1","at":"2026-12-01T00:00:00Z","author":"vibe",
+            "text":"@vibe has no API key for Ada. Settings → AI members.",
+            "kind":"notice","reason":"no-key"}"#;
+        let msg: ChatMessage = serde_json::from_str(json).unwrap();
+        assert_eq!(msg.kind, MessageKind::Notice);
+        assert_eq!(msg.reason.as_deref(), Some("no-key"));
+        let back = serde_json::to_value(&msg).unwrap();
+        assert_eq!(back["reason"], "no-key");
+        let yaml: ChatMessage =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&msg).unwrap()).unwrap();
+        assert_eq!(yaml, msg);
+
+        let old = r#"{"id":"t0","at":"2026-11-01T00:00:00Z","author":"vibe",
+            "text":"@vibe is not delegated by Ada. Settings → AI members.","kind":"notice"}"#;
+        let msg: ChatMessage = serde_json::from_str(old).unwrap();
+        assert_eq!(msg.reason, None);
+        let back = serde_json::to_value(&msg).unwrap();
+        assert!(back.get("reason").is_none(), "{back}");
+    }
+
     #[test]
     fn read_by_and_unread_use_watermark_and_authorship() {
         let now: DateTime<Utc> = "2026-07-11T00:00:00Z".parse().unwrap();
@@ -437,6 +469,7 @@ mod tests {
             payload: None,
             details: None,
             attempt: 0,
+            reason: None,
             parts: Vec::new(),
         };
         chat.messages = vec![mk(1, "a@e"), mk(2, "b@e"), mk(3, "v")];

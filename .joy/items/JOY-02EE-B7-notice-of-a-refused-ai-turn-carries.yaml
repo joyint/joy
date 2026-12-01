@@ -1,0 +1,21 @@
+id: JOY-02EE-B7
+title: Notice of a refused AI turn carries its reason; the sender is named through the member resolver
+type: task
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-01T21:00:00.047460964Z
+updated: 2026-12-01T21:32:37.951624911Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Operator 2026-12-01: the chat box for how an AI turn ended shows a short head the app picks from the reason (No API key, Not delegated, Not set up); the host''s sentence goes unchanged into the details. joy-chat ChatMessage gets the optional reason field (kebab-case word, absent on old messages); joy-ai Usability::reason gives the words (no-key, not-delegated, not-installed, not-activated) and usability_refusal sets notice and reason for both hosts. The person in the sentence was the raw member ref (the e-mail); it is now shown through MemberRef::display with the host''s installed resolver.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T21:01:09.270439213Z
+  text: 'Done: ChatMessage.reason (joy-chat), Usability::reason + usability_refusal (joy-ai), sender via MemberRef::display. Unit tests: each_refusal_carries_its_reason, the_notice_names_the_sender_through_the_resolver, a_notice_reason_round_trips_and_old_messages_read_without_it. just check green.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T21:32:37.951624180Z
+  text: 'Follow-up (operator 2026-12-01): turn_engine::reason words budget-used-up (budget_refusal), not-allowed (grants refuse in run_host_turn), key-rejected (provider refused the key in a failed run). just check green.'

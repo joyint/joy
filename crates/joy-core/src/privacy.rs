@@ -418,21 +418,28 @@ pub fn switch_to_anonymous(
         let email = key;
         let verify_key = member.verify_key.clone().ok_or_else(|| {
             JoyError::Other(format!(
-                "member {email} has no verify_key; run joy auth init first"
+                "member {} has no verify_key; run joy auth init first",
+                crate::member_ref::resolve_str(&email)
             ))
         })?;
-        let kdf_nonce = member
-            .kdf_nonce
-            .clone()
-            .ok_or_else(|| JoyError::Other(format!("member {email} has no kdf_nonce")))?;
+        let kdf_nonce = member.kdf_nonce.clone().ok_or_else(|| {
+            JoyError::Other(format!(
+                "member {} has no kdf_nonce",
+                crate::member_ref::resolve_str(&email)
+            ))
+        })?;
 
         // With member files the id a person is known by from here on is
         // the one their file already has: random, derived from nothing
         // (JI-019D-46). A project from before derives it from the key.
         let id = match (&member.file_id, in_files) {
             (Some(file_id), true) => file_id.clone(),
-            _ => opaque_member_id(&verify_key)
-                .map_err(|e| JoyError::Other(format!("bad verify_key for {email}: {e}")))?,
+            _ => opaque_member_id(&verify_key).map_err(|e| {
+                JoyError::Other(format!(
+                    "bad verify_key for {}: {e}",
+                    crate::member_ref::resolve_str(&email)
+                ))
+            })?,
         };
         let verifier = email_tag(&email, &kdf_nonce)
             .map_err(|e| JoyError::Other(format!("bad kdf_nonce for {email}: {e}")))?;
