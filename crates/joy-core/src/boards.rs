@@ -1,87 +1,45 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The boards as a host asks for them (JOY-02E7-1A, JOY-02E8-AC, ADR
-//! JI-01AA-CE): the list with its numbers, a board with its groups formed
-//! and named, and the writes `joy board add|edit|rm|share|unshare`. The
-//! platform and the desktop app call these functions and put the answer on
-//! their own wire, so a board is formed, counted, shared and refused in one
-//! place and reads the same on every host. A host decides only what lies
-//! below the interface: the zone and the clock it reads days in, the guard
-//! gate it asks (and the refusal it turns into its own error), and how a
-//! write is committed and synced afterwards.
+//! The saved boards (JOY-02E7-1A, JOY-02E8-AC, ADR JI-01AA-CE), as
+//! [`crate::milestones`] is for the milestones: their files, and the
+//! boards as a host asks for them: the list with its numbers, a board with
+//! its groups formed and named, and the writes `joy board
+//! add|edit|rm|share|unshare`. The platform and the desktop app call these
+//! functions and put the answer on their own wire, so a board is formed,
+//! counted, shared and refused in one place and reads the same on every
+//! host. A host decides only what lies below the interface: the zone and
+//! the clock it reads days in, the guard gate it asks (and the refusal it
+//! turns into its own error), and how a write is committed and synced
+//! afterwards. The board itself, as its file holds it, is
+//! [`crate::model::saved_board`]; the grouping is [`crate::board`].
 
 use std::path::Path;
 
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::board::{self, Board, Direction, Group, GroupBy, Node};
+use crate::error::JoyError;
 use crate::event_log::{log_event_as, EventType};
 use crate::filter::{FilterSpec, MemberFilter, Span};
 use crate::guard::Action;
 use crate::identity::Identity;
 use crate::model::item::Item;
 use crate::model::project::{MemberLayout, Project};
-use crate::saved_board::{
-    self as boards, BoardError, Entry, Found, NewBoard, SavedBoard, StoredFilter, Viewer,
+use crate::model::saved_board::{
+    board_filename, no_member_id, unknown_group, NewBoard, SavedBoard, StoredFilter, Viewer, Whose,
+    KIND,
 };
+use crate::store;
 
-/// What kind of refusal a board call ends in. A host turns it into its own
-/// error type one to one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpKind {
-    /// Who may not: the guard or the board's membership.
-    Guard,
-    /// What is wrong with the input.
-    Invalid,
-    /// A board that is not there, or not shown to the caller.
-    NotFound,
-    /// The store could not be read or written.
-    Store,
-    /// An edit that asks for nothing to be changed: not a fault, a host
-    /// says so in its own way (the CLI prints a line and exits well).
-    Unchanged,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpError {
-    pub kind: OpKind,
-    pub message: String,
-}
-
-pub type OpResult<T> = Result<T, OpError>;
-
-fn invalid(message: impl Into<String>) -> OpError {
-    OpError {
-        kind: OpKind::Invalid,
-        message: message.into(),
-    }
-}
-
-fn store<E: std::fmt::Display>(e: E) -> OpError {
-    OpError {
-        kind: OpKind::Store,
-        message: e.to_string(),
-    }
-}
-
-/// A refusal of the board rules in [`crate::saved_board`]: who may not is a
-/// guard refusal, what is wrong with the input is invalid input.
-fn refused(e: BoardError) -> OpError {
-    let kind = match e {
-        BoardError::NotAMember | BoardError::NeedsManage => OpKind::Guard,
-        _ => OpKind::Invalid,
-    };
-    OpError {
-        kind,
-        message: e.to_string(),
-    }
-}
+/// How many groups a new board starts with where the attribute has too
+/// many values to list them all: the assignees and tags in use.
+pub const START_GROUPS: usize = 5;
 
 /// The guard's answer for an action on a target: Ok to go on, an error to
 /// stop. The host supplies it, as only it knows how the caller is named
 /// and how a refusal is recorded.
-pub type Gate<'a> = &'a dyn Fn(&Action, &str) -> OpResult<()>;
+pub type Gate<'a> = &'a dyn Fn(&Action, &str) -> Result<(), JoyError>;
 
 // ---------------------------------------------------------------------
 // The caller
@@ -90,16 +48,16 @@ pub type Gate<'a> = &'a dyn Fn(&Action, &str) -> OpResult<()>;
 /// The project and who is asking. `member` is the resolved at-rest key of
 /// the caller, None for an account that is no member: it sees what is shown
 /// to everyone, as `joy board ls` does for a caller joy cannot name.
-pub fn caller(root: &Path, member: Option<&str>) -> OpResult<(Project, Viewer)> {
-    let project = crate::store::load_project(root).map_err(store)?;
+pub fn caller(root: &Path, member: Option<&str>) -> Result<(Project, Viewer), JoyError> {
+    let project = crate::store::load_project(root)?;
     let viewer = member.map(|m| Viewer::of(&project, m)).unwrap_or_default();
     Ok((project, viewer))
 }
 
 /// The IDs of the project's milestones in the order boards show them.
-pub fn known_milestones(root: &Path) -> OpResult<Vec<String>> {
+pub fn known_milestones(root: &Path) -> Result<Vec<String>, JoyError> {
     Ok(
-        crate::milestones::in_board_order(crate::milestones::load_milestones(root).map_err(store)?)
+        crate::milestones::in_board_order(crate::milestones::load_milestones(root)?)
             .into_iter()
             .map(|m| m.id)
             .collect(),
@@ -116,11 +74,10 @@ pub fn may_change(viewer: &Viewer, saved: &SavedBoard, guard_allows: bool) -> bo
 /// A project whose members are still in project.yaml has no member IDs,
 /// and a board belongs to member IDs: nothing is written until the project
 /// has them (`joy update`).
-pub fn needs_member_ids(project: &Project) -> OpResult<()> {
+pub fn needs_member_ids(project: &Project) -> Result<(), JoyError> {
     if project.member_layout() == MemberLayout::InProject {
-        return Err(invalid(format!(
-            "{} Run joy update at a terminal.",
-            crate::migrations::needs_an_update("Saved boards")
+        return Err(JoyError::Other(crate::migrations::needs_an_update(
+            "Saved boards",
         )));
     }
     Ok(())
@@ -162,7 +119,7 @@ impl FilterWords {
 
     /// What a stored filter says, in words.
     pub fn of_stored(filter: &StoredFilter) -> FilterWords {
-        use crate::saved_board::{MembersKeyword, StoredMembers};
+        use crate::model::saved_board::{MembersKeyword, StoredMembers};
         FilterWords {
             parent: filter.parent.clone(),
             item_type: filter.item_type.iter().map(|t| t.to_string()).collect(),
@@ -192,7 +149,7 @@ fn member_key_for(project: &Project, given: &str) -> Option<String> {
     project
         .member_key(given)
         .or_else(|| project.member_key_for_email(given))
-        .or_else(|| boards::member_key_of(project, given))
+        .or_else(|| member_key_of(project, given))
 }
 
 /// What `me` stands for, symmetrically across the (human, AI) delegation
@@ -223,7 +180,7 @@ pub fn members_filter(
     tokens: &[String],
     project: &Project,
     caller_key: Option<&str>,
-) -> OpResult<MemberFilter> {
+) -> Result<MemberFilter, JoyError> {
     let mut wants_self = false;
     let mut unassigned = false;
     let mut any_assigned = false;
@@ -241,11 +198,14 @@ pub fn members_filter(
         }
     }
     if unassigned && any_assigned {
-        return Err(invalid("--members 'none' and '*' are mutually exclusive"));
+        return Err(JoyError::Other(
+            "--members 'none' and '*' are mutually exclusive".into(),
+        ));
     }
     if (unassigned || any_assigned) && (wants_self || !explicit.is_empty()) {
-        return Err(invalid(
-            "--members 'none'/'unassigned' and '*' cannot be combined with member IDs or 'me'",
+        return Err(JoyError::Other(
+            "--members 'none'/'unassigned' and '*' cannot be combined with member IDs or 'me'"
+                .into(),
         ));
     }
     if unassigned {
@@ -257,13 +217,14 @@ pub fn members_filter(
     let mut keys: Vec<String> = Vec::new();
     for given in &explicit {
         let key = member_key_for(project, given)
-            .ok_or_else(|| invalid(format!("{given} is not a member of this project")))?;
+            .ok_or_else(|| JoyError::Other(format!("{given} is not a member of this project")))?;
         if !keys.contains(&key) {
             keys.push(key);
         }
     }
     if wants_self {
-        let me = caller_key.ok_or_else(|| invalid("'me' needs a member of this project"))?;
+        let me = caller_key
+            .ok_or_else(|| JoyError::Other("'me' needs a member of this project".into()))?;
         for key in me_and_delegated(project, me) {
             if !keys.contains(&key) {
                 keys.push(key);
@@ -277,18 +238,18 @@ pub fn members_filter(
     })
 }
 
-fn span_of(text: &Option<String>) -> OpResult<Option<Span>> {
+fn span_of(text: &Option<String>) -> Result<Option<Span>, JoyError> {
     text.as_deref()
         .map(str::trim)
         .filter(|t| !t.is_empty())
-        .map(|t| t.parse::<Span>().map_err(invalid))
+        .map(|t| t.parse::<Span>().map_err(JoyError::Other))
         .transpose()
 }
 
-fn parse_all<T: std::str::FromStr<Err = String>>(values: &[String]) -> OpResult<Vec<T>> {
+fn parse_all<T: std::str::FromStr<Err = String>>(values: &[String]) -> Result<Vec<T>, JoyError> {
     values
         .iter()
-        .map(|v| v.parse::<T>().map_err(invalid))
+        .map(|v| v.parse::<T>().map_err(JoyError::Other))
         .collect()
 }
 
@@ -305,10 +266,10 @@ pub fn filter_spec(
     words: &FilterWords,
     project: &Project,
     caller_key: Option<&str>,
-) -> OpResult<FilterSpec> {
+) -> Result<FilterSpec, JoyError> {
     if words.jobs {
-        return Err(invalid(
-            "jobs is pinned by the fixed board jobs only: a request cannot name it",
+        return Err(JoyError::Other(
+            "jobs is pinned by the fixed board jobs only: a request cannot name it".into(),
         ));
     }
     Ok(FilterSpec {
@@ -335,10 +296,10 @@ pub fn stored_filter(
     words: &FilterWords,
     project: &Project,
     caller_key: Option<&str>,
-) -> OpResult<StoredFilter> {
+) -> Result<StoredFilter, JoyError> {
     StoredFilter::from_spec(&filter_spec(words, project, caller_key)?)
         .with_member_ids(project)
-        .map_err(invalid)
+        .map_err(JoyError::Other)
 }
 
 // ---------------------------------------------------------------------
@@ -347,7 +308,7 @@ pub fn stored_filter(
 
 /// The items of `board` that pass its pinned filter and the free filter
 /// `free`, with the days read in `tz` on the day of `now`.
-fn visible<'a, Tz: TimeZone>(
+fn visible_items<'a, Tz: TimeZone>(
     board: &Board,
     all_items: &'a [Item],
     free: &FilterSpec,
@@ -386,12 +347,12 @@ pub fn people_who_see(project: &Project, board: &SavedBoard) -> u32 {
         board
             .members
             .iter()
-            .filter(|id| !boards::member_key_of(project, id).is_some_and(|key| project.is_ai(&key)))
+            .filter(|id| !member_key_of(project, id).is_some_and(|key| project.is_ai(&key)))
             .count() as u32
     }
 }
 
-/// One line of the list of boards: the entry of [`boards::list`] and the
+/// One line of the list of boards: the entry of [`list`] and the
 /// numbers the board draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
@@ -415,12 +376,12 @@ pub fn list<Tz: TimeZone>(
     guard_allows: bool,
     tz: &Tz,
     now: DateTime<Utc>,
-) -> OpResult<Vec<Listed>> {
+) -> Result<Vec<Listed>, JoyError> {
     let (project, viewer) = caller(root, member)?;
-    let all = boards::load_all(root).map_err(store)?;
+    let all = load_boards(root)?;
     let known_ms = known_milestones(root)?;
     let mut out = Vec::new();
-    for entry in boards::list(&all, &viewer) {
+    for entry in list_entries(&all, &viewer) {
         let saved = entry
             .id
             .as_ref()
@@ -429,8 +390,8 @@ pub fn list<Tz: TimeZone>(
             Some(b) => b.to_board(&project),
             None => Board::fixed(&entry.name).unwrap_or_else(Board::kanban),
         };
-        let items = board::load_items_for(root, &shown).map_err(store)?;
-        let seen = visible(&shown, &items, &free_all(), tz, now);
+        let items = board::load_items_for(root, &shown)?;
+        let seen = visible_items(&shown, &items, &free_all(), tz, now);
         let groups = board::group(&shown, &seen, &items, &known_ms);
         out.push(Listed {
             members: saved.map(|b| people_who_see(&project, b)).unwrap_or(0),
@@ -443,23 +404,11 @@ pub fn list<Tz: TimeZone>(
     Ok(out)
 }
 
-fn what_you_see(all: &[SavedBoard], viewer: &Viewer) -> String {
-    let mut out = String::from("Boards you can see:");
-    for e in boards::list(all, viewer) {
-        out.push_str(&format!(
-            "\n  {}  {}",
-            e.id.as_deref().unwrap_or(&e.name),
-            e.name
-        ));
-    }
-    out
-}
-
 /// The refusal for a name that is a fixed board, where a saved board is
 /// needed: `what` is the verb (edited, removed, shared, pinned).
-pub fn refuse_fixed(key: &str, what: &str) -> OpResult<()> {
+pub fn refuse_fixed(key: &str, what: &str) -> Result<(), JoyError> {
     match Board::fixed(key) {
-        Some(fixed) => Err(invalid(format!(
+        Some(fixed) => Err(JoyError::Other(format!(
             "{} is a fixed board and cannot be {what}",
             fixed.name
         ))),
@@ -467,32 +416,27 @@ pub fn refuse_fixed(key: &str, what: &str) -> OpResult<()> {
     }
 }
 
-/// The refusal for a name that fits several boards.
-pub fn ambiguous(key: &str, several: &[&SavedBoard]) -> OpError {
-    let mut out = format!("{key} fits several boards, give one ID:");
-    for b in several {
-        out.push_str(&format!("\n  {}  {}", b.id, b.name));
-    }
-    invalid(out)
-}
-
-/// The refusal for a board the caller does not see, with what they do.
-pub fn unknown(key: &str, all: &[SavedBoard], viewer: &Viewer) -> OpError {
-    OpError {
-        kind: OpKind::NotFound,
-        message: format!("unknown board: {key}\n{}", what_you_see(all, viewer)),
-    }
+/// The refusal for a name that fits several boards, as an ambiguous
+/// item ID is refused.
+pub fn ambiguous(several: &[&SavedBoard]) -> JoyError {
+    let ids: Vec<&str> = several.iter().map(|b| b.id.as_str()).collect();
+    JoyError::Other(format!("ambiguous board: {}", ids.join(", ")))
 }
 
 /// The saved board `id` names among those the caller sees, for a call that
 /// writes. A fixed board is refused with its words; a board the caller may
 /// not read is not told apart from one that does not exist.
-fn saved_by_id(all: &[SavedBoard], viewer: &Viewer, id: &str, what: &str) -> OpResult<SavedBoard> {
+fn saved_by_id(
+    all: &[SavedBoard],
+    viewer: &Viewer,
+    id: &str,
+    what: &str,
+) -> Result<SavedBoard, JoyError> {
     refuse_fixed(id, what)?;
-    match boards::find_by_id(all, viewer, id) {
+    match find_by_id(all, viewer, id) {
         Found::Saved(b) => Ok(b.clone()),
-        Found::Several(several) => Err(ambiguous(id, &several)),
-        _ => Err(unknown(id, all, viewer)),
+        Found::Several(several) => Err(ambiguous(&several)),
+        _ => Err(JoyError::BoardNotFound(id.to_string())),
     }
 }
 
@@ -585,10 +529,10 @@ pub fn show<Tz: TimeZone>(
     free: Option<&FilterWords>,
     tz: &Tz,
     now: DateTime<Utc>,
-) -> OpResult<Shown> {
+) -> Result<Shown, JoyError> {
     let (project, viewer) = caller(root, member)?;
-    let all = boards::load_all(root).map_err(store)?;
-    let (definition, shown) = match boards::find(&all, &viewer, key) {
+    let all = load_boards(root)?;
+    let (definition, shown) = match find(&all, &viewer, key) {
         Found::Fixed(b) => (Definition::Fixed((*b).clone()), *b),
         Found::Saved(b) => (
             Definition::Saved {
@@ -597,18 +541,18 @@ pub fn show<Tz: TimeZone>(
             },
             b.to_board(&project),
         ),
-        Found::Several(several) => return Err(ambiguous(key, &several)),
-        Found::Unknown => return Err(unknown(key, &all, &viewer)),
+        Found::Several(several) => return Err(ambiguous(&several)),
+        Found::Unknown => return Err(JoyError::BoardNotFound(key.to_string())),
     };
 
     let free = match free {
         Some(words) => filter_spec(words, &project, member)?,
         None => free_all(),
     };
-    let all_items = board::load_items_for(root, &shown).map_err(store)?;
-    let seen = visible(&shown, &all_items, &free, tz, now);
+    let all_items = board::load_items_for(root, &shown)?;
+    let seen = visible_items(&shown, &all_items, &free, tz, now);
     let milestone_list = if shown.group_by == GroupBy::Milestone {
-        crate::milestones::in_board_order(crate::milestones::load_milestones(root).map_err(store)?)
+        crate::milestones::in_board_order(crate::milestones::load_milestones(root)?)
     } else {
         Vec::new()
     };
@@ -656,22 +600,22 @@ pub fn is_list(board: &Board) -> bool {
 // Writes
 // ---------------------------------------------------------------------
 
-fn parse_group(text: &str) -> OpResult<GroupBy> {
-    text.parse::<GroupBy>().map_err(invalid)
+fn parse_group(text: &str) -> Result<GroupBy, JoyError> {
+    text.parse::<GroupBy>().map_err(JoyError::Other)
 }
 
 /// The groups of a board as the file holds them: on an assignee board the
 /// members as IDs.
-fn stored_groups(group: GroupBy, given: &[String], project: &Project) -> OpResult<Vec<String>> {
+fn stored_groups(
+    group: GroupBy,
+    given: &[String],
+    project: &Project,
+) -> Result<Vec<String>, JoyError> {
     if group == GroupBy::Assignee {
-        boards::ids_of(project, given).map_err(invalid)
+        ids_of(project, given).map_err(JoyError::Other)
     } else {
         Ok(given.to_vec())
     }
-}
-
-fn log(root: &Path, kind: EventType, id: &str, identity: &Identity) {
-    log_event_as(root, kind, id, None, &identity.log_user());
 }
 
 /// `joy board add`. `groups` None starts the board with the groups joy
@@ -705,15 +649,23 @@ pub struct EditBoard {
     pub unpin: Option<FilterWords>,
 }
 
+/// The refusal for an AI member where a board is shared with people only.
+fn ai_member(given: &str) -> JoyError {
+    JoyError::Other(format!(
+        "{} is an AI member: a board is shared with people only",
+        given.trim()
+    ))
+}
+
 /// The member IDs a board is listed with: people only, as `joy board
 /// share` reads them, each once and in the order given.
-fn people_ids(project: &Project, given: &[String]) -> OpResult<Vec<String>> {
+fn people_ids(project: &Project, given: &[String]) -> Result<Vec<String>, JoyError> {
     let mut ids: Vec<String> = Vec::new();
     for member in given {
-        let id = boards::member_id_of(project, member).map_err(invalid)?;
-        let is_ai = boards::member_key_of(project, &id).is_some_and(|key| project.is_ai(&key));
+        let id = member_id_of(project, member).map_err(JoyError::Other)?;
+        let is_ai = member_key_of(project, &id).is_some_and(|key| project.is_ai(&key));
         if is_ai {
-            return Err(refused(BoardError::AiMember(member.trim().to_string())));
+            return Err(ai_member(member));
         }
         if !ids.contains(&id) {
             ids.push(id);
@@ -727,8 +679,8 @@ pub fn create(
     identity: &Identity,
     gate: Gate,
     req: &CreateBoard,
-) -> OpResult<SavedBoard> {
-    let project = crate::store::load_project(root).map_err(store)?;
+) -> Result<SavedBoard, JoyError> {
+    let project = crate::store::load_project(root)?;
     needs_member_ids(&project)?;
     gate(&Action::ChangeBoard, "board")?;
     if req.everyone {
@@ -740,8 +692,8 @@ pub fn create(
     let groups = match &req.groups {
         Some(list) => list.clone(),
         None => {
-            let items = crate::items::load_items(root).map_err(store)?;
-            boards::starting_groups(group, member, &items, &|key| key.to_string())
+            let items = crate::items::load_items(root)?;
+            starting_groups(group, member, &items, &|key| key.to_string())
         }
     };
     let new = NewBoard {
@@ -759,27 +711,38 @@ pub fn create(
             None => None,
         },
     };
-    let acronym = crate::store::load_acronym(root).map_err(store)?;
-    let id = boards::next_id(root, &acronym, &req.name).map_err(store)?;
-    let saved = SavedBoard::create(id.clone(), new, &viewer).map_err(refused)?;
-    boards::check_milestones(&saved, &known_milestones(root)?).map_err(refused)?;
-    boards::save(root, &saved).map_err(store)?;
-    log(root, EventType::BoardCreated, &id, identity);
+    let acronym = crate::store::load_acronym(root)?;
+    let id = next_id(root, &acronym, &req.name)?;
+    let saved = SavedBoard::create(id.clone(), new, &viewer)?;
+    check_milestones(&saved, &known_milestones(root)?)?;
+    save_board(root, &saved)?;
+    log_event_as(
+        root,
+        EventType::BoardCreated,
+        &id,
+        None,
+        &identity.log_user(),
+    );
     Ok(saved)
 }
 
-pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> OpResult<SavedBoard> {
-    let project = crate::store::load_project(root).map_err(store)?;
+pub fn edit(
+    root: &Path,
+    identity: &Identity,
+    gate: Gate,
+    req: &EditBoard,
+) -> Result<SavedBoard, JoyError> {
+    let project = crate::store::load_project(root)?;
     needs_member_ids(&project)?;
     if req.groups.is_some() && (!req.add_groups.is_empty() || !req.rm_groups.is_empty()) {
-        return Err(invalid(
-            "groups replaces the list: it cannot come with add_groups or rm_groups",
+        return Err(JoyError::Other(
+            "groups replaces the list: it cannot come with add_groups or rm_groups".into(),
         ));
     }
     if req.pin.is_some() && req.unpin.is_some() {
-        return Err(invalid("a call pins or unpins, not both"));
+        return Err(JoyError::Other("a call pins or unpins, not both".into()));
     }
-    let all = boards::load_all(root).map_err(store)?;
+    let all = load_boards(root)?;
     let member = identity.member.id();
     let viewer = Viewer::of(&project, member);
     // A fixed board is refused before the guard speaks, as the CLI does.
@@ -789,7 +752,7 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
         gate(&Action::OpenBoardToAll, &req.id)?;
     }
     let mut saved = saved_by_id(&all, &viewer, &req.id, "edited")?;
-    saved.ensure_writable(&viewer).map_err(refused)?;
+    saved.ensure_writable(&viewer)?;
 
     let mut changed = false;
     if let Some(name) = &req.name {
@@ -809,13 +772,13 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
         // removing starts from that list.
         let known = known_milestones(root)?;
         let mut list = if saved.groups.is_empty() {
-            let items = crate::items::load_items(root).map_err(store)?;
+            let items = crate::items::load_items(root)?;
             let every = board::all_groups(saved.group, &items, &known);
             if saved.group == GroupBy::Assignee {
                 // A member who left has no ID and no group of their own.
                 every
                     .iter()
-                    .filter_map(|key| boards::member_id_of(&project, key).ok())
+                    .filter_map(|key| member_id_of(&project, key).ok())
                     .collect()
             } else {
                 every
@@ -830,13 +793,15 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
         }
         for value in stored_groups(saved.group, &req.rm_groups, &project)? {
             if !list.contains(&value) {
-                return Err(invalid(format!("{value} is not a group of this board")));
+                return Err(JoyError::Other(format!(
+                    "{value} is not a group of this board"
+                )));
             }
             list.retain(|v| *v != value);
         }
         if list.is_empty() {
-            return Err(invalid(
-                "a board needs at least one group: use --groups none for every value",
+            return Err(JoyError::Other(
+                "a board needs at least one group: use --groups none for every value".into(),
             ));
         }
         saved.groups = list;
@@ -847,14 +812,14 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
         changed = true;
     }
     if let Some(everyone) = req.everyone {
-        saved.set_everyone(everyone, &viewer).map_err(refused)?;
+        saved.set_everyone(everyone, &viewer)?;
         changed = true;
     }
     if let Some(words) = &req.pin {
         let filter = stored_filter(words, &project, Some(member))?;
         if filter.is_empty() {
-            return Err(invalid(
-                "nothing to pin: name the filter options to write into the board",
+            return Err(JoyError::Other(
+                "nothing to pin: name the filter options to write into the board".into(),
             ));
         }
         saved.filter.pin(&filter);
@@ -864,36 +829,41 @@ pub fn edit(root: &Path, identity: &Identity, gate: Gate, req: &EditBoard) -> Op
         let filter = stored_filter(words, &project, Some(member))?;
         if filter.is_empty() {
             let name_of = |id: &str| {
-                boards::member_key_of(&project, id)
+                member_key_of(&project, id)
                     .map(|key| crate::member_ref::MemberRef::new(&key).display())
                     .unwrap_or_else(|| id.to_string())
             };
             let pinned = saved.filter.describe(&name_of);
             if pinned.is_empty() {
-                return Err(invalid("nothing to unpin: the board pins nothing"));
+                return Err(JoyError::Other(
+                    "nothing to unpin: the board pins nothing".into(),
+                ));
             }
-            return Err(invalid(format!(
+            return Err(JoyError::Other(format!(
                 "nothing to unpin: name the filter options to take back (pinned: {pinned})"
             )));
         }
-        saved.filter.unpin(&filter).map_err(invalid)?;
+        saved.filter.unpin(&filter).map_err(JoyError::Other)?;
         changed = true;
     }
     if !changed {
-        return Err(OpError {
-            kind: OpKind::Unchanged,
-            message: "nothing to change".into(),
-        });
+        return Err(JoyError::Other("nothing to change".into()));
     }
-    saved.validate().map_err(refused)?;
-    boards::check_milestones(&saved, &known_milestones(root)?).map_err(refused)?;
-    boards::update(root, &saved).map_err(store)?;
-    log(root, EventType::BoardUpdated, &saved.id, identity);
+    saved.validate()?;
+    check_milestones(&saved, &known_milestones(root)?)?;
+    update_board(root, &saved)?;
+    log_event_as(
+        root,
+        EventType::BoardUpdated,
+        &saved.id,
+        None,
+        &identity.log_user(),
+    );
     Ok(saved)
 }
 
 /// `joy board rm`: the ID of the board that is gone.
-pub fn delete(root: &Path, identity: &Identity, gate: Gate, id: &str) -> OpResult<String> {
+pub fn delete(root: &Path, identity: &Identity, gate: Gate, id: &str) -> Result<String, JoyError> {
     Ok(delete_asking(root, identity, gate, id, &|_| true)?
         .map(|gone| gone.id)
         .unwrap_or_default())
@@ -908,20 +878,26 @@ pub fn delete_asking(
     gate: Gate,
     id: &str,
     confirm: &dyn Fn(&SavedBoard) -> bool,
-) -> OpResult<Option<SavedBoard>> {
-    let project = crate::store::load_project(root).map_err(store)?;
+) -> Result<Option<SavedBoard>, JoyError> {
+    let project = crate::store::load_project(root)?;
     needs_member_ids(&project)?;
     refuse_fixed(id, "removed")?;
     gate(&Action::ChangeBoard, id)?;
-    let all = boards::load_all(root).map_err(store)?;
+    let all = load_boards(root)?;
     let viewer = Viewer::of(&project, identity.member.id());
     let saved = saved_by_id(&all, &viewer, id, "removed")?;
-    saved.ensure_writable(&viewer).map_err(refused)?;
+    saved.ensure_writable(&viewer)?;
     if !confirm(&saved) {
         return Ok(None);
     }
-    boards::delete(root, &saved.id).map_err(store)?;
-    log(root, EventType::BoardDeleted, &saved.id, identity);
+    delete_board(root, &saved.id)?;
+    log_event_as(
+        root,
+        EventType::BoardDeleted,
+        &saved.id,
+        None,
+        &identity.log_user(),
+    );
     Ok(Some(saved))
 }
 
@@ -945,23 +921,22 @@ pub fn change_members(
     id: &str,
     member: &str,
     add: bool,
-) -> OpResult<MembersChanged> {
-    let project = crate::store::load_project(root).map_err(store)?;
+) -> Result<MembersChanged, JoyError> {
+    let project = crate::store::load_project(root)?;
     needs_member_ids(&project)?;
     refuse_fixed(id, "shared")?;
     gate(&Action::ChangeBoard, id)?;
-    let all = boards::load_all(root).map_err(store)?;
+    let all = load_boards(root)?;
     let viewer = Viewer::of(&project, identity.member.id());
     let mut saved = saved_by_id(&all, &viewer, id, "shared")?;
-    saved.ensure_writable(&viewer).map_err(refused)?;
-    let member_id = boards::member_id_of(&project, member).map_err(invalid)?;
+    saved.ensure_writable(&viewer)?;
+    let member_id = member_id_of(&project, member).map_err(JoyError::Other)?;
     if add {
-        let is_ai =
-            boards::member_key_of(&project, &member_id).is_some_and(|key| project.is_ai(&key));
+        let is_ai = member_key_of(&project, &member_id).is_some_and(|key| project.is_ai(&key));
         if is_ai {
-            return Err(refused(BoardError::AiMember(member.trim().to_string())));
+            return Err(ai_member(member));
         }
-        if !saved.share(&member_id, &viewer).map_err(refused)? {
+        if !saved.share(&member_id, &viewer)? {
             return Ok(MembersChanged {
                 board: saved,
                 member_id,
@@ -969,10 +944,16 @@ pub fn change_members(
             });
         }
     } else {
-        saved.unshare(&member_id, &viewer).map_err(refused)?;
+        saved.unshare(&member_id, &viewer)?;
     }
-    boards::update(root, &saved).map_err(store)?;
-    log(root, EventType::BoardUpdated, &saved.id, identity);
+    update_board(root, &saved)?;
+    log_event_as(
+        root,
+        EventType::BoardUpdated,
+        &saved.id,
+        None,
+        &identity.log_user(),
+    );
     Ok(MembersChanged {
         board: saved,
         member_id,
@@ -981,28 +962,366 @@ pub fn change_members(
 }
 
 // ---------------------------------------------------------------------
-// The decision workflow's log lines
+// Lookups and files
 // ---------------------------------------------------------------------
 
-/// Say what a decision's workflow changed besides what was asked: the
-/// validity a status brought with it, or the status a validity brought.
-/// One line each, the CLI's wording (`from -> to`).
-pub fn log_followed<T: std::fmt::Display>(
-    root: &Path,
-    kind: EventType,
-    item_id: &str,
-    followed: Option<(T, T)>,
-    by: &str,
-) {
-    if let Some((was, now)) = followed {
-        log_event_as(root, kind, item_id, Some(&format!("{was} -> {now}")), by);
+/// The groups a new board starts with when it is given an attribute and
+/// no groups. Status, type, priority, validity and milestone start with
+/// every value, stored as an empty list so new values and milestones
+/// appear by themselves. An assignee board starts with the caller, then
+/// the other members assigned to at least one item, by name; a tag board
+/// with the first tags in use, alphabetically; both up to
+/// [`START_GROUPS`] groups, stored as a list. `name_of` gives the name a
+/// member key is sorted by.
+pub fn starting_groups(
+    group_by: GroupBy,
+    caller: &str,
+    items: &[crate::model::item::Item],
+    name_of: &dyn Fn(&str) -> String,
+) -> Vec<String> {
+    match group_by {
+        GroupBy::Assignee => {
+            let mut others: Vec<String> = Vec::new();
+            for item in items {
+                for key in board::values_of(GroupBy::Assignee, item, items) {
+                    if key != caller && !others.contains(&key) {
+                        others.push(key);
+                    }
+                }
+            }
+            others.sort_by_key(|key| (name_of(key), key.clone()));
+            let mut out: Vec<String> = Vec::new();
+            if !caller.trim().is_empty() {
+                out.push(caller.to_string());
+            }
+            out.extend(others);
+            out.truncate(START_GROUPS);
+            out
+        }
+        GroupBy::Tag => {
+            let mut tags = board::all_groups(GroupBy::Tag, items, &[]);
+            tags.truncate(START_GROUPS);
+            tags
+        }
+        GroupBy::Status
+        | GroupBy::Type
+        | GroupBy::Priority
+        | GroupBy::Validity
+        | GroupBy::Milestone => Vec::new(),
     }
+}
+
+/// Refuse a milestone group that is no milestone of the project,
+/// naming the ones that can be added. Other attributes are not checked
+/// here: [`SavedBoard::validate`] holds the fixed lists, and a tag or an
+/// assignee no item has yet is allowed.
+pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), JoyError> {
+    if board.group != GroupBy::Milestone {
+        return Ok(());
+    }
+    for value in &board.groups {
+        if !known.contains(value) {
+            let allowed = if known.is_empty() {
+                "the project has no milestones".to_string()
+            } else {
+                known.join(", ")
+            };
+            return Err(unknown_group(GroupBy::Milestone, value, &allowed));
+        }
+    }
+    Ok(())
+}
+
+/// One line of the list of boards the caller sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// None for a fixed board: it has no ID.
+    pub id: Option<String>,
+    pub name: String,
+    pub group: GroupBy,
+    pub whose: Whose,
+}
+
+/// The boards `by` sees: the fixed boards (they have no ID: by name), then
+/// the saved boards that are read by them, in the order of their files like
+/// every other list.
+pub fn list_entries(boards: &[SavedBoard], by: &Viewer) -> Vec<Entry> {
+    let mut fixed = Board::fixed_boards();
+    fixed.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out: Vec<Entry> = fixed
+        .into_iter()
+        .map(|b| Entry {
+            id: None,
+            name: b.name,
+            group: b.group_by,
+            whose: Whose::Fixed,
+        })
+        .collect();
+    out.extend(visible(boards, by).into_iter().map(|b| Entry {
+        id: Some(b.id.clone()),
+        name: b.name.clone(),
+        group: b.group,
+        whose: b.whose(),
+    }));
+    out
+}
+
+/// The saved boards `by` may read.
+pub fn visible<'a>(boards: &'a [SavedBoard], by: &Viewer) -> Vec<&'a SavedBoard> {
+    boards.iter().filter(|b| b.can_read(by)).collect()
+}
+
+/// What a reference to a board (an ID or a name) stands for.
+#[derive(Debug)]
+pub enum Found<'a> {
+    Fixed(Box<Board>),
+    Saved(&'a SavedBoard),
+    /// A name that fits several boards the caller sees.
+    Several(Vec<&'a SavedBoard>),
+    /// Nothing the caller sees.
+    Unknown,
+}
+
+/// Find the board `key` names among the fixed boards and those `by`
+/// reads: a fixed board by its reserved name, a saved board by its ID
+/// (the short form without the two hash characters too), else by name.
+/// A board the caller may not read is not found, so it is not told apart
+/// from one that does not exist.
+pub fn find<'a>(boards: &'a [SavedBoard], by: &Viewer, key: &str) -> Found<'a> {
+    if let Some(fixed) = Board::fixed(key) {
+        return Found::Fixed(Box::new(fixed));
+    }
+    let seen = visible(boards, by);
+    match by_id(&seen, key) {
+        IdMatch::One(b) => return Found::Saved(b),
+        IdMatch::Several(list) => return Found::Several(list),
+        IdMatch::None => {}
+    }
+    let named: Vec<&SavedBoard> = seen
+        .into_iter()
+        .filter(|b| b.name.eq_ignore_ascii_case(key))
+        .collect();
+    match named.len() {
+        0 => Found::Unknown,
+        1 => Found::Saved(named[0]),
+        _ => Found::Several(named),
+    }
+}
+
+/// Find the board `id` names among those `by` reads, by ID only. A
+/// fixed board is not a saved board and is not found here.
+pub fn find_by_id<'a>(boards: &'a [SavedBoard], by: &Viewer, id: &str) -> Found<'a> {
+    match by_id(&visible(boards, by), id) {
+        IdMatch::One(b) => Found::Saved(b),
+        IdMatch::Several(list) => Found::Several(list),
+        IdMatch::None => Found::Unknown,
+    }
+}
+
+enum IdMatch<'a> {
+    One(&'a SavedBoard),
+    Several(Vec<&'a SavedBoard>),
+    None,
+}
+
+fn by_id<'a>(seen: &[&'a SavedBoard], key: &str) -> IdMatch<'a> {
+    if let Some(b) = seen.iter().find(|b| b.id.eq_ignore_ascii_case(key)) {
+        return IdMatch::One(b);
+    }
+    let short = format!("{}-", key.to_uppercase());
+    let hits: Vec<&SavedBoard> = seen
+        .iter()
+        .copied()
+        .filter(|b| b.id.to_uppercase().starts_with(&short))
+        .collect();
+    match hits.len() {
+        0 => IdMatch::None,
+        1 => IdMatch::One(hits[0]),
+        _ => IdMatch::Several(hits),
+    }
+}
+
+/// The member ID of the project member `given` names: an address, the
+/// name of an AI member, or a member ID itself.
+pub fn member_id_of(project: &Project, given: &str) -> Result<String, String> {
+    let given = given.trim();
+    let key = project
+        .member_key(given)
+        .or_else(|| project.member_key_for_email(given))
+        .or_else(|| {
+            project
+                .members()
+                .find(|(_, m)| m.file_id.as_deref() == Some(given))
+                .map(|(key, _)| key.clone())
+        });
+    let Some(key) = key else {
+        return Err(format!("{given} is not a member of this project"));
+    };
+    project
+        .member_by_key(&key)
+        .and_then(|m| m.file_id.clone())
+        .ok_or_else(|| no_member_id().to_string())
+}
+
+/// The member IDs of the members `given` names (addresses, AI member
+/// names or member IDs), in order. A board file holds IDs only.
+pub fn ids_of(project: &Project, given: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for g in given {
+        let id = member_id_of(project, g)?;
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// The keys the items carry for the member IDs `ids`. An ID the project
+/// no longer knows (a member who left) stays as it is and matches
+/// nothing.
+pub fn keys_of_ids(project: &Project, ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .map(|id| member_key_of(project, id).unwrap_or_else(|| id.clone()))
+        .collect()
+}
+
+/// The at-rest key of the member with this member ID, if the project
+/// still has them.
+pub fn member_key_of(project: &Project, member_id: &str) -> Option<String> {
+    project
+        .members()
+        .find(|(_, m)| m.file_id.as_deref() == Some(member_id))
+        .map(|(key, _)| key.clone())
+}
+
+// ---------------------------------------------------------------------
+// The files
+// ---------------------------------------------------------------------
+
+fn boards_dir(root: &Path) -> std::path::PathBuf {
+    store::joy_dir(root).join(store::BOARDS_DIR)
+}
+
+fn rel_path(filename: &str) -> String {
+    format!("{}/{}/{}", store::JOY_DIR, store::BOARDS_DIR, filename)
+}
+
+/// Load every saved board, in the order of their files (the order of
+/// their IDs). Not filtered by who may read them: use [`visible`].
+pub fn load_boards(root: &Path) -> Result<Vec<SavedBoard>, JoyError> {
+    let dir = boards_dir(root);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries: Vec<_> = std::fs::read_dir(&dir)
+        .map_err(|e| JoyError::ReadFile {
+            path: dir.clone(),
+            source: e,
+        })?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|ext| ext == "yaml" || ext == "yml")
+        })
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    entries
+        .into_iter()
+        .map(|e| store::read_yaml(&e.path()))
+        .collect()
+}
+
+/// Write a board to its file and stage it.
+pub fn save_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
+    let dir = boards_dir(root);
+    std::fs::create_dir_all(&dir).map_err(|e| JoyError::CreateDir {
+        path: dir.clone(),
+        source: e,
+    })?;
+    let filename = board_filename(&board.id, &board.name);
+    store::write_yaml(&dir.join(&filename), board)?;
+    crate::git_ops::auto_git_add(root, &[&rel_path(&filename)]);
+    Ok(())
+}
+
+/// Write a changed board in place. The file follows the name: when the
+/// name changed, the old file goes.
+pub fn update_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
+    let old = find_board_file(root, &board.id)?;
+    save_board(root, board)?;
+    let new = boards_dir(root).join(board_filename(&board.id, &board.name));
+    if old != new {
+        let old_name = old
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let _ = std::fs::remove_file(&old);
+        crate::git_ops::auto_git_add(root, &[&rel_path(&old_name)]);
+    }
+    Ok(())
+}
+
+/// Delete the file of the board `id`.
+pub fn delete_board(root: &Path, id: &str) -> Result<(), JoyError> {
+    let path = find_board_file(root, id)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    std::fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
+    crate::git_ops::auto_git_add(root, &[&rel_path(&name)]);
+    Ok(())
+}
+
+pub fn find_board_file(root: &Path, id: &str) -> Result<std::path::PathBuf, JoyError> {
+    let dir = boards_dir(root);
+    let prefix = format!("{id}-");
+    let entries = std::fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
+        path: dir.clone(),
+        source: e,
+    })?;
+    for entry in entries.filter_map(|e| e.ok()) {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            return Ok(entry.path());
+        }
+    }
+    Err(JoyError::BoardNotFound(id.to_string()))
+}
+
+/// The next board ID by scanning the existing files: acronym, kind
+/// letters, a counter of two hex digits and two hash characters of the
+/// name, as milestone IDs are built.
+pub fn next_id(root: &Path, acronym: &str, name: &str) -> Result<String, JoyError> {
+    let prefix = format!("{acronym}-{KIND}-");
+    let suffix = crate::items::title_hash_suffix(name);
+    let dir = boards_dir(root);
+    let mut max_num: u8 = 0;
+    if dir.is_dir() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
+            path: dir.clone(),
+            source: e,
+        })?;
+        for entry in entries.filter_map(|e| e.ok()) {
+            let file = entry.file_name();
+            let file = file.to_string_lossy();
+            if let Some(hex) = file.strip_prefix(&prefix).and_then(|rest| rest.get(..2)) {
+                if let Ok(num) = u8::from_str_radix(hex, 16) {
+                    max_num = max_num.max(num);
+                }
+            }
+        }
+    }
+    let next = max_num
+        .checked_add(1)
+        .ok_or_else(|| JoyError::Other(format!("{prefix} ID space exhausted (max {prefix}FF)")))?;
+    Ok(format!("{prefix}{next:02X}-{suffix}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::item::{ItemType, Priority, Status, Validity};
+    use crate::model::item::{ItemType, Priority, Status};
     use std::path::PathBuf;
 
     const TROI: &str = "troi@example.com";
@@ -1049,7 +1368,7 @@ mod tests {
         Identity::new(email, None, true)
     }
 
-    fn open(_: &Action, _: &str) -> OpResult<()> {
+    fn open(_: &Action, _: &str) -> Result<(), JoyError> {
         Ok(())
     }
 
@@ -1110,13 +1429,9 @@ mod tests {
         with_ai(&dir);
         let made = create(&dir, &who(TROI), &open, &new_board("Mine", "status")).unwrap();
         let err = change_members(&dir, &who(TROI), &open, &made.id, "claude", true).unwrap_err();
-        assert_eq!(err.kind, OpKind::Invalid);
-        assert!(
-            err.message.contains("shared with people only"),
-            "{}",
-            err.message
-        );
-        let after = boards::load_all(&dir).unwrap();
+        assert!(matches!(err, JoyError::Other(_)));
+        assert!(err.to_string().contains("shared with people only"), "{err}");
+        let after = load_boards(&dir).unwrap();
         assert_eq!(after[0].members.len(), 1, "nothing was written");
     }
 
@@ -1208,36 +1523,32 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_board_is_found_by_name_and_an_unknown_one_says_what_is_there() {
+    fn a_fixed_board_is_found_by_name_and_an_unknown_one_is_not_found() {
         let dir = project("fixed");
         let shown = show(&dir, Some(TROI), true, "decisions", None, &Utc, now()).unwrap();
         assert!(matches!(shown.definition, Definition::Fixed(_)));
         let err = show(&dir, Some(TROI), true, "nothing", None, &Utc, now()).unwrap_err();
-        assert_eq!(err.kind, OpKind::NotFound);
-        assert!(err.message.contains("Boards you can see:"));
+        assert_eq!(err.to_string(), "board not found: nothing");
     }
 
     #[test]
     fn creating_and_editing_refuse_in_the_words_of_the_cli() {
         let dir = project("refuse");
         let err = create(&dir, &who(TROI), &open, &new_board("kanban", "status")).unwrap_err();
-        assert_eq!(err.kind, OpKind::Invalid);
+        assert!(matches!(err, JoyError::Other(_)));
         let err = create(&dir, &who(TROI), &open, &new_board("x", "colour")).unwrap_err();
-        assert_eq!(err.kind, OpKind::Invalid);
+        assert!(matches!(err, JoyError::Other(_)));
         let err = edit(&dir, &who(TROI), &open, &edit_of("kanban")).unwrap_err();
-        assert!(err.message.contains("fixed board and cannot be edited"));
+        assert!(err.to_string().contains("fixed board and cannot be edited"));
         let made = create(&dir, &who(TROI), &open, &new_board("Mine", "status")).unwrap();
         let err = edit(&dir, &who(TROI), &open, &edit_of(&made.id)).unwrap_err();
-        assert_eq!(err.message, "nothing to change");
+        assert_eq!(err.to_string(), "nothing to change");
         // a gate that says no stops the write
-        let closed = |_: &Action, _: &str| -> OpResult<()> {
-            Err(OpError {
-                kind: OpKind::Guard,
-                message: "no".into(),
-            })
+        let closed = |_: &Action, _: &str| -> Result<(), JoyError> {
+            Err(JoyError::GuardDenied("no".into()))
         };
         let err = edit(&dir, &who(TROI), &closed, &edit_of(&made.id)).unwrap_err();
-        assert_eq!(err.kind, OpKind::Guard);
+        assert!(matches!(err, JoyError::GuardDenied(_)));
     }
 
     #[test]
@@ -1280,13 +1591,13 @@ mod tests {
         let together = create(&dir, &who(TROI), &open, &req).unwrap();
         assert_eq!(together.members.len(), 2);
         assert_eq!(together.created_by, alone.created_by);
-        let stored = boards::load_all(&dir).unwrap();
+        let stored = load_boards(&dir).unwrap();
         assert_eq!(
             stored.iter().find(|b| b.id == together.id).unwrap().members,
             together.members
         );
         // people only: an AI member is refused, nothing is written
-        let before = boards::load_all(&dir).unwrap().len();
+        let before = load_boards(&dir).unwrap().len();
         let mut ai = new_board("With AI", "status");
         ai.members = Some(vec![TROI.into(), "claude".into()]);
         assert!(create(&dir, &who(TROI), &open, &ai).is_err());
@@ -1294,7 +1605,7 @@ mod tests {
         let mut none = new_board("Nobody", "status");
         none.members = Some(vec![]);
         assert!(create(&dir, &who(TROI), &open, &none).is_err());
-        assert_eq!(boards::load_all(&dir).unwrap().len(), before);
+        assert_eq!(load_boards(&dir).unwrap().len(), before);
     }
 
     #[test]
@@ -1312,11 +1623,11 @@ mod tests {
         assert_eq!(left.board.members.len(), 1);
         // the last member cannot go
         let err = change_members(&dir, &who(TROI), &open, &made.id, TROI, false).unwrap_err();
-        assert!(err.message.contains("last member"));
+        assert!(err.to_string().contains("last member"));
         let gone = delete(&dir, &who(TROI), &open, &made.id).unwrap();
         assert_eq!(gone, made.id);
         let err = delete(&dir, &who(TROI), &open, &made.id).unwrap_err();
-        assert_eq!(err.kind, OpKind::NotFound);
+        assert!(matches!(err, JoyError::BoardNotFound(_)));
     }
 
     #[test]
@@ -1338,7 +1649,7 @@ mod tests {
         assert!(spec(&["none", "*"]).is_err());
         assert!(spec(&["none", RIKER])
             .unwrap_err()
-            .message
+            .to_string()
             .contains("cannot be combined"));
         assert!(spec(&["*", "me"]).is_err());
         assert_eq!(spec(&[" ", ""]).unwrap().members, MemberFilter::Any);
@@ -1401,24 +1712,5 @@ mod tests {
             "an AI session reads me as its human does"
         );
         assert_eq!(mine(RIKER), vec![RIKER.to_string()]);
-    }
-
-    #[test]
-    fn a_followed_change_is_logged_as_one_line() {
-        let dir = project("followed");
-        let item = task(&dir, 1, &[], Status::Open);
-        log_followed(
-            &dir,
-            EventType::ItemStatusChanged,
-            &item.id,
-            Some((Status::Open, Status::Closed)),
-            TROI,
-        );
-        log_followed::<Validity>(&dir, EventType::ItemUpdated, &item.id, None, TROI);
-        let log = std::fs::read_dir(dir.join(".joy/logs"))
-            .unwrap()
-            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
-            .collect::<String>();
-        assert!(log.contains("open -> closed"), "{log}");
     }
 }

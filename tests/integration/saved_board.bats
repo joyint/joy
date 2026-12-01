@@ -69,18 +69,17 @@ board_id() {
     run joy board show Sprint
     [ "$status" -ne 0 ]
     [[ "$output" == *"TP-BD-01-"* && "$output" == *"TP-BD-02-"* ]]
-    [[ "$output" == *"give one ID"* ]]
+    [[ "$output" == *"ambiguous board"* ]]
 }
 
-@test "an unknown board says so and lists what the caller sees" {
+@test "an unknown board says board not found" {
     setup_human_auth
     run joy board show nothing-here
     [ "$status" -ne 0 ]
-    [[ "$output" == *"unknown board"* ]]
-    [[ "$output" == *"kanban"* ]]
+    [[ "$output" == *"board not found: nothing-here"* ]]
 }
 
-@test "--pin writes the filter into the board, without it the filter is for the call" {
+@test "edit --pin writes the filter into the board, show takes it for the call" {
     setup_human_auth
     joy add task "Open one"
     joy add task "New one"
@@ -92,7 +91,9 @@ board_id() {
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
     run grep -c "status" .joy/config/boards/*.yaml
     [ "$output" = "0" ]
-    run joy board show "$ID" -s open --pin --json
+    run joy board show "$ID" -s open --pin
+    [ "$status" -ne 0 ]
+    run joy board edit "$ID" -s open --pin --json
     [ "$status" -eq 0 ]
     grep -q "status" .joy/config/boards/*.yaml
     run joy board show "$ID" --json
@@ -101,7 +102,7 @@ board_id() {
 
 @test "a fixed board cannot be pinned, edited, shared or removed" {
     setup_human_auth
-    run joy board show kanban -s open --pin
+    run joy board edit kanban -s open --pin
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixed board"* ]]
     run joy board edit kanban --name x
@@ -183,7 +184,7 @@ board_id() {
     act_as dev@example.com "$DEV_PASSPHRASE"
     run joy board show "$ID"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"unknown board"* ]]
+    [[ "$output" == *"board not found"* ]]
     run joy board edit "$ID" --name x
     [ "$status" -ne 0 ]
     run joy board add "Mine too" --group tag --everyone

@@ -392,7 +392,7 @@ pub fn run(args: EditArgs) -> Result<()> {
     );
     // Both changed values are said: the status the validity brought with it
     // reads like a status change.
-    joy_core::board_ops::log_followed(
+    joy_core::items::log_followed(
         &ctx.root,
         joy_core::event_log::EventType::ItemStatusChanged,
         &item.id,

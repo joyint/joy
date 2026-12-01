@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Saved boards (JOY-02E8-AC, ADR JI-01AA-CE).
+//! A saved board as its file holds it, and the rules it keeps (JOY-02E8-AC,
+//! ADR JI-01AA-CE). Reading, writing and finding boards is
+//! [`crate::boards`], as [`crate::milestones`] is for a milestone.
 //!
 //! A saved board is a board of step 1 that a person set up: one file
 //! under `.joy/config/boards/`, named by ID and the slug of its name the
@@ -20,8 +22,7 @@
 //! holds IDs, [`SavedBoard::to_board`] turns them back into the keys the
 //! items carry.
 
-use std::path::Path;
-
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::board::{self, Board, Direction, GroupBy, Nesting};
@@ -29,42 +30,28 @@ use crate::error::JoyError;
 use crate::filter::{FilterSpec, MemberFilter, Span};
 use crate::model::item::{slugify, Capability, ItemType, Priority, Status};
 use crate::model::project::{MemberKind, Project};
-use crate::store;
 
 /// The kind letters in a board's ID, as `JAPP-BD-01-7C`.
 pub const KIND: &str = "BD";
 
-/// How many groups a new board starts with where the attribute has too
-/// many values to list them all: the assignees and tags in use.
-pub const START_GROUPS: usize = 5;
+/// The refusal for a caller without a member ID.
+pub(crate) fn no_member_id() -> JoyError {
+    JoyError::Other(
+        "this project keeps no member IDs yet, so a board has nobody to belong to".into(),
+    )
+}
 
-/// Why a board change is refused. The text is what a person reads.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum BoardError {
-    #[error("a board needs a name")]
-    EmptyName,
-    #[error("{0} is the name of a fixed board and cannot be used")]
-    ReservedName(String),
-    #[error("{value} is not a {group} (use: {allowed})")]
-    UnknownGroup {
-        group: GroupBy,
-        value: String,
-        allowed: String,
-    },
-    #[error("{0} is listed twice in the groups")]
-    DuplicateGroup(String),
-    #[error("you are not a member of this board: only its members change it")]
-    NotAMember,
-    #[error("setting or clearing everyone needs the manage capability")]
-    NeedsManage,
-    #[error("the last member cannot be removed: remove the board instead")]
-    LastMember,
-    #[error("{0} is not a member of this board")]
-    NotListed(String),
-    #[error("{0} is an AI member: a board is shared with people only")]
-    AiMember(String),
-    #[error("this project keeps no member IDs yet, so a board has nobody to belong to")]
-    NoMemberId,
+fn needs_manage() -> JoyError {
+    JoyError::GuardDenied("setting or clearing everyone needs the manage capability".into())
+}
+
+fn last_member() -> JoyError {
+    JoyError::Other("the last member cannot be removed: remove the board instead".into())
+}
+
+/// The refusal for a group value that does not fit the attribute.
+pub(crate) fn unknown_group(group: GroupBy, value: &str, allowed: &str) -> JoyError {
+    JoyError::Other(format!("{value} is not a {group} (use: {allowed})"))
 }
 
 /// The stored form of a pinned filter: only what is set is written.
@@ -188,7 +175,7 @@ impl StoredFilter {
     /// file. A name the project does not know is refused.
     pub fn with_member_ids(mut self, project: &Project) -> Result<Self, String> {
         if let Some(StoredMembers::Named(list)) = &self.assignee {
-            self.assignee = Some(StoredMembers::Named(ids_of(project, list)?));
+            self.assignee = Some(StoredMembers::Named(crate::boards::ids_of(project, list)?));
         }
         Ok(self)
     }
@@ -198,7 +185,9 @@ impl StoredFilter {
     pub fn with_member_keys(&self, project: &Project) -> Self {
         let mut out = self.clone();
         if let Some(StoredMembers::Named(list)) = &self.assignee {
-            out.assignee = Some(StoredMembers::Named(keys_of_ids(project, list)));
+            out.assignee = Some(StoredMembers::Named(crate::boards::keys_of_ids(
+                project, list,
+            )));
         }
         out
     }
@@ -411,10 +400,9 @@ pub struct SavedBoard {
     /// Shown to all members of the project.
     #[serde(default, skip_serializing_if = "is_false")]
     pub everyone: bool,
-    /// When the board was made, and by whom (a member ID, like the
-    /// members). Set by `joy board add`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created: Option<chrono::DateTime<chrono::Utc>>,
+    /// When the board was made, as an item says it.
+    pub created: DateTime<Utc>,
+    /// By whom: a member ID, like the members.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
 }
@@ -443,76 +431,6 @@ impl Viewer {
     }
 }
 
-/// The groups a new board starts with when it is given an attribute and
-/// no groups. Status, type, priority, validity and milestone start with
-/// every value, stored as an empty list so new values and milestones
-/// appear by themselves. An assignee board starts with the caller, then
-/// the other members assigned to at least one item, by name; a tag board
-/// with the first tags in use, alphabetically; both up to
-/// [`START_GROUPS`] groups, stored as a list. `name_of` gives the name a
-/// member key is sorted by.
-pub fn starting_groups(
-    group_by: GroupBy,
-    caller: &str,
-    items: &[crate::model::item::Item],
-    name_of: &dyn Fn(&str) -> String,
-) -> Vec<String> {
-    match group_by {
-        GroupBy::Assignee => {
-            let mut others: Vec<String> = Vec::new();
-            for item in items {
-                for key in board::values_of(GroupBy::Assignee, item, items) {
-                    if key != caller && !others.contains(&key) {
-                        others.push(key);
-                    }
-                }
-            }
-            others.sort_by_key(|key| (name_of(key), key.clone()));
-            let mut out: Vec<String> = Vec::new();
-            if !caller.trim().is_empty() {
-                out.push(caller.to_string());
-            }
-            out.extend(others);
-            out.truncate(START_GROUPS);
-            out
-        }
-        GroupBy::Tag => {
-            let mut tags = board::all_groups(GroupBy::Tag, items, &[]);
-            tags.truncate(START_GROUPS);
-            tags
-        }
-        GroupBy::Status
-        | GroupBy::Type
-        | GroupBy::Priority
-        | GroupBy::Validity
-        | GroupBy::Milestone => Vec::new(),
-    }
-}
-
-/// Refuse a milestone group that is no milestone of the project,
-/// naming the ones that can be added. Other attributes are not checked
-/// here: [`SavedBoard::validate`] holds the fixed lists, and a tag or an
-/// assignee no item has yet is allowed.
-pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), BoardError> {
-    if board.group != GroupBy::Milestone {
-        return Ok(());
-    }
-    for value in &board.groups {
-        if !known.contains(value) {
-            return Err(BoardError::UnknownGroup {
-                group: GroupBy::Milestone,
-                value: value.clone(),
-                allowed: if known.is_empty() {
-                    "the project has no milestones".to_string()
-                } else {
-                    known.join(", ")
-                },
-            });
-        }
-    }
-    Ok(())
-}
-
 /// What the caller makes of a new board.
 #[derive(Debug, Clone)]
 pub struct NewBoard {
@@ -530,10 +448,10 @@ pub struct NewBoard {
 impl SavedBoard {
     /// A new board with the caller as its one member, or with the members
     /// the caller names. `everyone` needs the manage capability.
-    pub fn create(id: String, new: NewBoard, by: &Viewer) -> Result<SavedBoard, BoardError> {
-        let me = by.member_id.clone().ok_or(BoardError::NoMemberId)?;
+    pub fn create(id: String, new: NewBoard, by: &Viewer) -> Result<SavedBoard, JoyError> {
+        let me = by.member_id.clone().ok_or_else(no_member_id)?;
         if new.everyone && !by.manage {
-            return Err(BoardError::NeedsManage);
+            return Err(needs_manage());
         }
         let board = SavedBoard {
             id,
@@ -544,12 +462,12 @@ impl SavedBoard {
             list: new.list,
             created_by: Some(me.clone()),
             members: match new.members {
-                Some(list) if list.is_empty() => return Err(BoardError::LastMember),
+                Some(list) if list.is_empty() => return Err(last_member()),
                 Some(list) => list,
                 None => vec![me],
             },
             everyone: new.everyone,
-            created: Some(chrono::Utc::now()),
+            created: Utc::now(),
         };
         board.validate()?;
         Ok(board)
@@ -557,27 +475,28 @@ impl SavedBoard {
 
     /// The rules a board keeps whatever way it was changed: a name that
     /// is not a fixed board's, and values that fit the attribute.
-    pub fn validate(&self) -> Result<(), BoardError> {
+    pub fn validate(&self) -> Result<(), JoyError> {
         if self.name.trim().is_empty() {
-            return Err(BoardError::EmptyName);
+            return Err(JoyError::Other("a board needs a name".into()));
         }
         if board::is_reserved(self.name.trim()) {
-            return Err(BoardError::ReservedName(self.name.trim().to_string()));
+            return Err(JoyError::Other(format!(
+                "{} is the name of a fixed board and cannot be used",
+                self.name.trim()
+            )));
         }
         let allowed = board::allowed_groups(self.group);
         let mut seen: Vec<&str> = Vec::new();
         for value in &self.groups {
             if let Some(allowed) = allowed {
                 if !allowed.contains(&value.as_str()) {
-                    return Err(BoardError::UnknownGroup {
-                        group: self.group,
-                        value: value.clone(),
-                        allowed: allowed.join(", "),
-                    });
+                    return Err(unknown_group(self.group, value, &allowed.join(", ")));
                 }
             }
             if seen.contains(&value.as_str()) {
-                return Err(BoardError::DuplicateGroup(value.clone()));
+                return Err(JoyError::Other(format!(
+                    "{value} is listed twice in the groups"
+                )));
             }
             seen.push(value);
         }
@@ -588,7 +507,7 @@ impl SavedBoard {
     /// become the keys the items carry.
     pub fn to_board(&self, project: &Project) -> Board {
         let groups = if self.group == GroupBy::Assignee {
-            keys_of_ids(project, &self.groups)
+            crate::boards::keys_of_ids(project, &self.groups)
         } else {
             self.groups.clone()
         };
@@ -624,19 +543,21 @@ impl SavedBoard {
     }
 
     /// Refuse unless `by` may write the board.
-    pub fn ensure_writable(&self, by: &Viewer) -> Result<(), BoardError> {
+    pub fn ensure_writable(&self, by: &Viewer) -> Result<(), JoyError> {
         if self.can_write(by) {
             Ok(())
         } else {
-            Err(BoardError::NotAMember)
+            Err(JoyError::GuardDenied(
+                "you are not a member of this board: only its members change it".into(),
+            ))
         }
     }
 
     /// Set or clear `everyone`: a member who also holds manage.
-    pub fn set_everyone(&mut self, value: bool, by: &Viewer) -> Result<(), BoardError> {
+    pub fn set_everyone(&mut self, value: bool, by: &Viewer) -> Result<(), JoyError> {
         self.ensure_writable(by)?;
         if !by.manage {
-            return Err(BoardError::NeedsManage);
+            return Err(needs_manage());
         }
         self.everyone = value;
         Ok(())
@@ -644,7 +565,7 @@ impl SavedBoard {
 
     /// Add a member: only a member of the board does. True if the
     /// member was not listed before.
-    pub fn share(&mut self, member_id: &str, by: &Viewer) -> Result<bool, BoardError> {
+    pub fn share(&mut self, member_id: &str, by: &Viewer) -> Result<bool, JoyError> {
         self.ensure_writable(by)?;
         if self.members.iter().any(|m| m == member_id) {
             return Ok(false);
@@ -655,13 +576,15 @@ impl SavedBoard {
 
     /// Remove a member: only a member of the board does, and the last
     /// member stays.
-    pub fn unshare(&mut self, member_id: &str, by: &Viewer) -> Result<(), BoardError> {
+    pub fn unshare(&mut self, member_id: &str, by: &Viewer) -> Result<(), JoyError> {
         self.ensure_writable(by)?;
         if !self.members.iter().any(|m| m == member_id) {
-            return Err(BoardError::NotListed(member_id.to_string()));
+            return Err(JoyError::Other(format!(
+                "{member_id} is not a member of this board"
+            )));
         }
         if self.members.len() == 1 {
-            return Err(BoardError::LastMember);
+            return Err(last_member());
         }
         self.members.retain(|m| m != member_id);
         Ok(())
@@ -699,300 +622,19 @@ impl std::fmt::Display for Whose {
     }
 }
 
-/// One line of the list of boards the caller sees.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    /// None for a fixed board: it has no ID.
-    pub id: Option<String>,
-    pub name: String,
-    pub group: GroupBy,
-    pub whose: Whose,
-}
-
-/// The boards `by` sees: the fixed boards (they have no ID: by name), then
-/// the saved boards that are read by them, in the order of their files like
-/// every other list.
-pub fn list(boards: &[SavedBoard], by: &Viewer) -> Vec<Entry> {
-    let mut fixed = Board::fixed_boards();
-    fixed.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut out: Vec<Entry> = fixed
-        .into_iter()
-        .map(|b| Entry {
-            id: None,
-            name: b.name,
-            group: b.group_by,
-            whose: Whose::Fixed,
-        })
-        .collect();
-    out.extend(visible(boards, by).into_iter().map(|b| Entry {
-        id: Some(b.id.clone()),
-        name: b.name.clone(),
-        group: b.group,
-        whose: b.whose(),
-    }));
-    out
-}
-
-/// The saved boards `by` may read.
-pub fn visible<'a>(boards: &'a [SavedBoard], by: &Viewer) -> Vec<&'a SavedBoard> {
-    boards.iter().filter(|b| b.can_read(by)).collect()
-}
-
-/// What a reference to a board (an ID or a name) stands for.
-#[derive(Debug)]
-pub enum Found<'a> {
-    Fixed(Box<Board>),
-    Saved(&'a SavedBoard),
-    /// A name that fits several boards the caller sees.
-    Several(Vec<&'a SavedBoard>),
-    /// Nothing the caller sees.
-    Unknown,
-}
-
-/// Find the board `key` names among the fixed boards and those `by`
-/// reads: a fixed board by its reserved name, a saved board by its ID
-/// (the short form without the two hash characters too), else by name.
-/// A board the caller may not read is not found, so it is not told apart
-/// from one that does not exist.
-pub fn find<'a>(boards: &'a [SavedBoard], by: &Viewer, key: &str) -> Found<'a> {
-    if let Some(fixed) = Board::fixed(key) {
-        return Found::Fixed(Box::new(fixed));
-    }
-    let seen = visible(boards, by);
-    match by_id(&seen, key) {
-        IdMatch::One(b) => return Found::Saved(b),
-        IdMatch::Several(list) => return Found::Several(list),
-        IdMatch::None => {}
-    }
-    let named: Vec<&SavedBoard> = seen
-        .into_iter()
-        .filter(|b| b.name.eq_ignore_ascii_case(key))
-        .collect();
-    match named.len() {
-        0 => Found::Unknown,
-        1 => Found::Saved(named[0]),
-        _ => Found::Several(named),
-    }
-}
-
-/// Find the board `id` names among those `by` reads, by ID only. A
-/// fixed board is not a saved board and is not found here.
-pub fn find_by_id<'a>(boards: &'a [SavedBoard], by: &Viewer, id: &str) -> Found<'a> {
-    match by_id(&visible(boards, by), id) {
-        IdMatch::One(b) => Found::Saved(b),
-        IdMatch::Several(list) => Found::Several(list),
-        IdMatch::None => Found::Unknown,
-    }
-}
-
-enum IdMatch<'a> {
-    One(&'a SavedBoard),
-    Several(Vec<&'a SavedBoard>),
-    None,
-}
-
-fn by_id<'a>(seen: &[&'a SavedBoard], key: &str) -> IdMatch<'a> {
-    if let Some(b) = seen.iter().find(|b| b.id.eq_ignore_ascii_case(key)) {
-        return IdMatch::One(b);
-    }
-    let short = format!("{}-", key.to_uppercase());
-    let hits: Vec<&SavedBoard> = seen
-        .iter()
-        .copied()
-        .filter(|b| b.id.to_uppercase().starts_with(&short))
-        .collect();
-    match hits.len() {
-        0 => IdMatch::None,
-        1 => IdMatch::One(hits[0]),
-        _ => IdMatch::Several(hits),
-    }
-}
-
-/// The member ID of the project member `given` names: an address, the
-/// name of an AI member, or a member ID itself.
-pub fn member_id_of(project: &Project, given: &str) -> Result<String, String> {
-    let given = given.trim();
-    let key = project
-        .member_key(given)
-        .or_else(|| project.member_key_for_email(given))
-        .or_else(|| {
-            project
-                .members()
-                .find(|(_, m)| m.file_id.as_deref() == Some(given))
-                .map(|(key, _)| key.clone())
-        });
-    let Some(key) = key else {
-        return Err(format!("{given} is not a member of this project"));
-    };
-    project
-        .member_by_key(&key)
-        .and_then(|m| m.file_id.clone())
-        .ok_or_else(|| BoardError::NoMemberId.to_string())
-}
-
-/// The member IDs of the members `given` names (addresses, AI member
-/// names or member IDs), in order. A board file holds IDs only.
-pub fn ids_of(project: &Project, given: &[String]) -> Result<Vec<String>, String> {
-    let mut out: Vec<String> = Vec::new();
-    for g in given {
-        let id = member_id_of(project, g)?;
-        if !out.contains(&id) {
-            out.push(id);
-        }
-    }
-    Ok(out)
-}
-
-/// The keys the items carry for the member IDs `ids`. An ID the project
-/// no longer knows (a member who left) stays as it is and matches
-/// nothing.
-pub fn keys_of_ids(project: &Project, ids: &[String]) -> Vec<String> {
-    ids.iter()
-        .map(|id| member_key_of(project, id).unwrap_or_else(|| id.clone()))
-        .collect()
-}
-
-/// The at-rest key of the member with this member ID, if the project
-/// still has them.
-pub fn member_key_of(project: &Project, member_id: &str) -> Option<String> {
-    project
-        .members()
-        .find(|(_, m)| m.file_id.as_deref() == Some(member_id))
-        .map(|(key, _)| key.clone())
-}
-
-// ---------------------------------------------------------------------
-// The files
-// ---------------------------------------------------------------------
-
-fn boards_dir(root: &Path) -> std::path::PathBuf {
-    store::joy_dir(root).join(store::BOARDS_DIR)
-}
-
 /// The file name of a board: its ID and the slug of its name.
 pub fn board_filename(id: &str, name: &str) -> String {
     format!("{}-{}.yaml", id, slugify(name))
 }
 
-fn rel_path(filename: &str) -> String {
-    format!("{}/{}/{}", store::JOY_DIR, store::BOARDS_DIR, filename)
-}
-
-/// Load every saved board, in the order of their files (the order of
-/// their IDs). Not filtered by who may read them: use [`visible`].
-pub fn load_all(root: &Path) -> Result<Vec<SavedBoard>, JoyError> {
-    let dir = boards_dir(root);
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut entries: Vec<_> = std::fs::read_dir(&dir)
-        .map_err(|e| JoyError::ReadFile {
-            path: dir.clone(),
-            source: e,
-        })?
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .is_some_and(|ext| ext == "yaml" || ext == "yml")
-        })
-        .collect();
-    entries.sort_by_key(|e| e.file_name());
-    entries
-        .into_iter()
-        .map(|e| store::read_yaml(&e.path()))
-        .collect()
-}
-
-/// Write a board to its file and stage it.
-pub fn save(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
-    let dir = boards_dir(root);
-    std::fs::create_dir_all(&dir).map_err(|e| JoyError::CreateDir {
-        path: dir.clone(),
-        source: e,
-    })?;
-    let filename = board_filename(&board.id, &board.name);
-    store::write_yaml(&dir.join(&filename), board)?;
-    crate::git_ops::auto_git_add(root, &[&rel_path(&filename)]);
-    Ok(())
-}
-
-/// Write a changed board in place. The file follows the name: when the
-/// name changed, the old file goes.
-pub fn update(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
-    let old = find_file(root, &board.id)?;
-    save(root, board)?;
-    let new = boards_dir(root).join(board_filename(&board.id, &board.name));
-    if old != new {
-        let old_name = old
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let _ = std::fs::remove_file(&old);
-        crate::git_ops::auto_git_add(root, &[&rel_path(&old_name)]);
-    }
-    Ok(())
-}
-
-/// Delete the file of the board `id`.
-pub fn delete(root: &Path, id: &str) -> Result<(), JoyError> {
-    let path = find_file(root, id)?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    std::fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
-    crate::git_ops::auto_git_add(root, &[&rel_path(&name)]);
-    Ok(())
-}
-
-fn find_file(root: &Path, id: &str) -> Result<std::path::PathBuf, JoyError> {
-    let dir = boards_dir(root);
-    let prefix = format!("{id}-");
-    let entries = std::fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
-        path: dir.clone(),
-        source: e,
-    })?;
-    for entry in entries.filter_map(|e| e.ok()) {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
-            return Ok(entry.path());
-        }
-    }
-    Err(JoyError::Other(format!("board not found: {id}")))
-}
-
-/// The next board ID by scanning the existing files: acronym, kind
-/// letters, a counter of two hex digits and two hash characters of the
-/// name, as milestone IDs are built.
-pub fn next_id(root: &Path, acronym: &str, name: &str) -> Result<String, JoyError> {
-    let prefix = format!("{acronym}-{KIND}-");
-    let suffix = crate::items::title_hash_suffix(name);
-    let dir = boards_dir(root);
-    let mut max_num: u8 = 0;
-    if dir.is_dir() {
-        let entries = std::fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
-            path: dir.clone(),
-            source: e,
-        })?;
-        for entry in entries.filter_map(|e| e.ok()) {
-            let file = entry.file_name();
-            let file = file.to_string_lossy();
-            if let Some(hex) = file.strip_prefix(&prefix).and_then(|rest| rest.get(..2)) {
-                if let Ok(num) = u8::from_str_radix(hex, 16) {
-                    max_num = max_num.max(num);
-                }
-            }
-        }
-    }
-    let next = max_num
-        .checked_add(1)
-        .ok_or_else(|| JoyError::Other(format!("{prefix} ID space exhausted (max {prefix}FF)")))?;
-    Ok(format!("{prefix}{next:02X}-{suffix}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boards::*;
+
+    fn said<T: std::fmt::Debug>(result: Result<T, JoyError>) -> String {
+        result.unwrap_err().to_string()
+    }
     use tempfile::tempdir;
 
     fn viewer(id: &str, manage: bool) -> Viewer {
@@ -1022,7 +664,6 @@ mod tests {
     fn a_new_board_says_when_and_by_whom_it_was_made() {
         let b = board("T-BD-01-AA", "Mine", "m-one");
         assert_eq!(b.created_by.as_deref(), Some("m-one"));
-        assert!(b.created.is_some());
         let yaml = serde_yaml_ng::to_string(&b).unwrap();
         let back: SavedBoard = serde_yaml_ng::from_str(&yaml).unwrap();
         assert_eq!(back, b);
@@ -1139,12 +780,17 @@ mod tests {
             let err =
                 SavedBoard::create("T-BD-01-AA".into(), new_board(name), &viewer("m-1", false))
                     .unwrap_err();
-            assert!(matches!(err, BoardError::ReservedName(_)), "{name}");
+            assert!(
+                err.to_string()
+                    .ends_with("is the name of a fixed board and cannot be used"),
+                "{name}"
+            );
         }
         assert_eq!(
             SavedBoard::create("T-BD-01-AA".into(), new_board("  "), &viewer("m-1", false))
-                .unwrap_err(),
-            BoardError::EmptyName
+                .unwrap_err()
+                .to_string(),
+            "a board needs a name"
         );
     }
 
@@ -1155,12 +801,16 @@ mod tests {
         new.groups = vec!["open".into(), "done".into()];
         let err = SavedBoard::create("T-BD-01-AA".into(), new.clone(), &viewer("m-1", false))
             .unwrap_err();
-        assert!(matches!(err, BoardError::UnknownGroup { .. }));
+        assert_eq!(
+            err.to_string(),
+            "done is not a status (use: new, open, in-progress, review, closed, deferred)"
+        );
         new.groups = vec!["open".into(), "open".into()];
         assert_eq!(
             SavedBoard::create("T-BD-01-AA".into(), new.clone(), &viewer("m-1", false))
-                .unwrap_err(),
-            BoardError::DuplicateGroup("open".into())
+                .unwrap_err()
+                .to_string(),
+            "open is listed twice in the groups"
         );
         new.groups = vec!["review".into(), "open".into()];
         assert!(SavedBoard::create("T-BD-01-AA".into(), new, &viewer("m-1", false)).is_ok());
@@ -1174,8 +824,10 @@ mod tests {
     fn a_caller_without_a_member_id_makes_no_board() {
         let nobody = Viewer::default();
         assert_eq!(
-            SavedBoard::create("T-BD-01-AA".into(), new_board("X"), &nobody).unwrap_err(),
-            BoardError::NoMemberId
+            SavedBoard::create("T-BD-01-AA".into(), new_board("X"), &nobody)
+                .unwrap_err()
+                .to_string(),
+            no_member_id().to_string()
         );
     }
 
@@ -1215,20 +867,20 @@ mod tests {
     fn everyone_is_set_by_a_member_who_holds_manage() {
         let mut b = board("T-BD-01-AA", "Mine", "m-one");
         assert_eq!(
-            b.set_everyone(true, &viewer("m-one", false)),
-            Err(BoardError::NeedsManage)
+            said(b.set_everyone(true, &viewer("m-one", false))),
+            "guard denied: setting or clearing everyone needs the manage capability"
         );
         // A manager who is no member does not change the board.
         assert_eq!(
-            b.set_everyone(true, &viewer("m-two", true)),
-            Err(BoardError::NotAMember)
+            said(b.set_everyone(true, &viewer("m-two", true))),
+            "guard denied: you are not a member of this board: only its members change it"
         );
         assert!(!b.everyone);
         b.set_everyone(true, &viewer("m-one", true)).unwrap();
         assert!(b.everyone);
         assert_eq!(
-            b.set_everyone(false, &viewer("m-one", false)),
-            Err(BoardError::NeedsManage)
+            said(b.set_everyone(false, &viewer("m-one", false))),
+            "guard denied: setting or clearing everyone needs the manage capability"
         );
         b.set_everyone(false, &viewer("m-one", true)).unwrap();
         assert!(!b.everyone);
@@ -1240,8 +892,9 @@ mod tests {
         new.everyone = true;
         assert_eq!(
             SavedBoard::create("T-BD-01-AA".into(), new.clone(), &viewer("m-1", false))
-                .unwrap_err(),
-            BoardError::NeedsManage
+                .unwrap_err()
+                .to_string(),
+            "guard denied: setting or clearing everyone needs the manage capability"
         );
         let b = SavedBoard::create("T-BD-01-AA".into(), new, &viewer("m-1", true)).unwrap();
         assert!(b.everyone);
@@ -1251,20 +904,20 @@ mod tests {
     fn only_a_member_shares_and_unshares() {
         let mut b = board("T-BD-01-AA", "Mine", "m-one");
         assert_eq!(
-            b.share("m-two", &viewer("m-three", false)),
-            Err(BoardError::NotAMember)
+            said(b.share("m-two", &viewer("m-three", false))),
+            "guard denied: you are not a member of this board: only its members change it"
         );
-        assert_eq!(b.share("m-two", &viewer("m-one", false)), Ok(true));
-        assert_eq!(b.share("m-two", &viewer("m-one", false)), Ok(false));
+        assert!(b.share("m-two", &viewer("m-one", false)).unwrap());
+        assert!(!b.share("m-two", &viewer("m-one", false)).unwrap());
         assert_eq!(b.whose(), Whose::Shared(2));
         // The new member is a member now.
         assert_eq!(
-            b.unshare("m-one", &viewer("m-three", false)),
-            Err(BoardError::NotAMember)
+            said(b.unshare("m-one", &viewer("m-three", false))),
+            "guard denied: you are not a member of this board: only its members change it"
         );
         assert_eq!(
-            b.unshare("m-three", &viewer("m-two", false)),
-            Err(BoardError::NotListed("m-three".into()))
+            said(b.unshare("m-three", &viewer("m-two", false))),
+            "m-three is not a member of this board"
         );
         b.unshare("m-one", &viewer("m-two", false)).unwrap();
         assert_eq!(b.members, vec!["m-two".to_string()]);
@@ -1274,8 +927,8 @@ mod tests {
     fn the_last_member_cannot_be_removed() {
         let mut b = board("T-BD-01-AA", "Mine", "m-one");
         assert_eq!(
-            b.unshare("m-one", &viewer("m-one", false)),
-            Err(BoardError::LastMember)
+            said(b.unshare("m-one", &viewer("m-one", false))),
+            "the last member cannot be removed: remove the board instead"
         );
         assert_eq!(b.members.len(), 1);
     }
@@ -1289,7 +942,7 @@ mod tests {
         let mut open = board("T-BD-03-CC", "Open", "m-two");
         open.everyone = true;
         let all = vec![mine, theirs, open];
-        let entries = list(&all, &viewer("m-one", false));
+        let entries = list_entries(&all, &viewer("m-one", false));
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1363,33 +1016,33 @@ mod tests {
     fn the_file_is_named_by_id_and_slug_under_config_boards() {
         let dir = tempdir().unwrap();
         let b = board("T-BD-01-AA", "My Sprint Board", "m-one");
-        save(dir.path(), &b).unwrap();
+        save_board(dir.path(), &b).unwrap();
         let file = dir
             .path()
             .join(".joy/config/boards/T-BD-01-AA-my-sprint-board.yaml");
         assert!(file.is_file(), "{file:?}");
-        assert_eq!(load_all(dir.path()).unwrap(), vec![b]);
+        assert_eq!(load_boards(dir.path()).unwrap(), vec![b]);
     }
 
     #[test]
     fn nothing_is_read_where_there_is_no_directory() {
         let dir = tempdir().unwrap();
-        assert!(load_all(dir.path()).unwrap().is_empty());
+        assert!(load_boards(dir.path()).unwrap().is_empty());
     }
 
     #[test]
     fn a_rename_moves_the_file_and_a_delete_removes_it() {
         let dir = tempdir().unwrap();
         let mut b = board("T-BD-01-AA", "Old", "m-one");
-        save(dir.path(), &b).unwrap();
+        save_board(dir.path(), &b).unwrap();
         b.name = "New".into();
-        update(dir.path(), &b).unwrap();
+        update_board(dir.path(), &b).unwrap();
         let boards_dir = dir.path().join(".joy/config/boards");
         assert!(!boards_dir.join("T-BD-01-AA-old.yaml").exists());
         assert!(boards_dir.join("T-BD-01-AA-new.yaml").is_file());
-        assert_eq!(load_all(dir.path()).unwrap().len(), 1);
-        delete(dir.path(), "T-BD-01-AA").unwrap();
-        assert!(load_all(dir.path()).unwrap().is_empty());
+        assert_eq!(load_boards(dir.path()).unwrap().len(), 1);
+        delete_board(dir.path(), "T-BD-01-AA").unwrap();
+        assert!(load_boards(dir.path()).unwrap().is_empty());
     }
 
     #[test]
@@ -1400,15 +1053,15 @@ mod tests {
         assert_eq!(first.len(), "TST-BD-01-AA".len());
         let mut b = board(&first, "Sprint", "m-one");
         b.id = first.clone();
-        save(dir.path(), &b).unwrap();
+        save_board(dir.path(), &b).unwrap();
         let second = next_id(dir.path(), "TST", "Sprint").unwrap();
         assert!(second.starts_with("TST-BD-02-"), "{second}");
         // The name's hash is the same, the counter tells them apart.
         assert_eq!(first[first.len() - 2..], second[second.len() - 2..]);
         let mut twin = board(&second, "Sprint", "m-one");
         twin.id = second.clone();
-        save(dir.path(), &twin).unwrap();
-        assert_eq!(load_all(dir.path()).unwrap().len(), 2);
+        save_board(dir.path(), &twin).unwrap();
+        assert_eq!(load_boards(dir.path()).unwrap().len(), 2);
     }
 
     // --- the groups a board starts with -------------------------------
@@ -1493,13 +1146,10 @@ mod tests {
         b.groups = vec!["T-MS-01-AA".into()];
         assert!(check_milestones(&b, &known).is_ok());
         b.groups.push("T-MS-09-ZZ".into());
-        match check_milestones(&b, &known) {
-            Err(BoardError::UnknownGroup { value, allowed, .. }) => {
-                assert_eq!(value, "T-MS-09-ZZ");
-                assert_eq!(allowed, "T-MS-01-AA");
-            }
-            other => panic!("{other:?}"),
-        }
+        assert_eq!(
+            said(check_milestones(&b, &known)),
+            "T-MS-09-ZZ is not a milestone (use: T-MS-01-AA)"
+        );
         // Tags and assignees nobody has yet are fine.
         let mut tags = board("T-BD-02-AA", "T", "m-one");
         tags.groups = vec!["brand-new".into()];

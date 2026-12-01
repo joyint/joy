@@ -214,7 +214,7 @@ enum Commands {
     /// Sign in to a forge, and see which connector answers
     Forge(commands::forge::ForgeArgs),
     /// Show or manage boards (the kanban when no command given)
-    Board(Box<BoardArgs>),
+    Board(Box<commands::board::BoardArgs>),
     /// Show or modify configuration
     Config(commands::config::ConfigArgs),
     /// AI tool integration
@@ -235,46 +235,6 @@ enum Commands {
     PrepareCommitMsg(commands::prepare_commit_msg::PrepareCommitMsgArgs),
     /// Update the joy binary and sync this repo's joy-managed state.
     Update(commands::update::UpdateArgs),
-}
-
-#[derive(clap::Args)]
-pub(crate) struct BoardArgs {
-    #[command(subcommand)]
-    pub command: Option<BoardCommand>,
-
-    #[command(flatten)]
-    pub options: BoardOptions,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum BoardCommand {
-    /// Create a saved board
-    Add(commands::saved_board::AddArgs),
-    /// List boards
-    Ls,
-    /// Show a board
-    Show(BoardShowArgs),
-    /// Modify a saved board
-    Edit(commands::saved_board::EditArgs),
-    /// Delete a saved board
-    Rm(commands::saved_board::RmArgs),
-    /// Add a member to a saved board
-    Share(commands::saved_board::ShareArgs),
-    /// Remove a member from a saved board
-    Unshare(commands::saved_board::ShareArgs),
-}
-
-#[derive(clap::Args)]
-pub(crate) struct BoardShowArgs {
-    /// Board ID or name (fixed boards: kanban, roadmap, jobs, decisions, ideas)
-    pub board: String,
-
-    #[command(flatten)]
-    pub options: BoardOptions,
-
-    /// Write the filter options into the board
-    #[arg(long)]
-    pub pin: bool,
 }
 
 /// What every board takes, whichever way it is called.
@@ -697,7 +657,7 @@ pub fn cli_main() -> anyhow::Result<()> {
     let short_override = match &cli.command {
         None => false, // default board uses cli-level args handled below
         Some(Commands::Board(a)) => match &a.command {
-            Some(BoardCommand::Show(show)) => show.options.short,
+            Some(commands::board::BoardCommand::Show(show)) => show.options.short,
             None => a.options.short,
             Some(_) => false,
         },
@@ -1010,7 +970,9 @@ mod tests {
         assert!(parse(&["joy", "board", "add", "Mine"]).is_err());
         assert!(parse(&["joy", "board", "add", "Mine", "--group", "colour"]).is_err());
         assert!(parse(&["joy", "board", "ls"]).is_ok());
-        assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_ok());
+        // a show only reads: the filter is pinned with `edit --pin`
+        assert!(parse(&["joy", "board", "show", "ID", "-s", "open"]).is_ok());
+        assert!(parse(&["joy", "board", "show", "ID", "-s", "open", "--pin"]).is_err());
         assert!(parse(&["joy", "board", "edit", "ID", "--name", "x", "--no-everyone"]).is_ok());
         assert!(parse(&["joy", "board", "edit", "ID", "--everyone", "--no-everyone"]).is_err());
         let edit = |rest: &[&str]| {

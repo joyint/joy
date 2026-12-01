@@ -42,6 +42,9 @@ pub enum JoyError {
     #[error("milestone not found: {0}")]
     MilestoneNotFound(String),
 
+    #[error("board not found: {0}")]
+    BoardNotFound(String),
+
     #[error("circular dependency detected: {0}")]
     CircularDependency(String),
 
