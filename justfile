@@ -14,7 +14,7 @@ default:
     @just --list
 
 # Run all tests (unit + snapshot + integration)
-test: test-unit test-cmd test-int
+test: test-unit test-cmd _test-int
 
 # Rust tests: lib AND integration tests (crates/*/tests/*.rs) — matches
 # what CI runs (cargo nextest run --workspace). Do NOT re-add --lib: it
@@ -34,8 +34,12 @@ test-unit:
 test-cmd:
     cargo nextest run -p joy-cli --test cmd --features fast-kdf
 
-# Integration tests (bats)
-test-int:
+# Integration tests (bats), unless exactly these inputs passed before (--force)
+test-int *ARGS: (_once "_test-int" "./ crypt" "rustc -V; cargo -V; bats --version" "" ARGS)
+
+# The steps of `just test-int`; `just test` runs them every time
+[private]
+_test-int:
     cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea --features joy-cli/fast-kdf
     bats tests/integration/*.bats
 
