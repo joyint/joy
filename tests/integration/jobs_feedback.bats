@@ -100,3 +100,15 @@ make_job() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"Feedback: received"* ]]
 }
+
+@test "the jobs board shows the cost, the dialog and the platform of a job" {
+    setup_human_auth
+    make_job
+    local file
+    file=$(find .joy/jobs -name "$JOB_ID-*.yaml")
+    sed -i 's/^job:$/job:\n  runs_on: runner.example.com\n  activity:\n  - started: 2026-12-01T10:00:00Z\n    outcome: succeeded\n    cost_cents: 123/' "$file"
+    joy edit "$JOB_ID" --feedback awaited
+    run joy board show jobs
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"1.23 EUR"*"[awaited]"*"runner.example.com"* ]]
+}

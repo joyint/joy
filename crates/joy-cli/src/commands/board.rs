@@ -811,6 +811,28 @@ fn validity_mark(value: &str) -> &'static str {
     }
 }
 
+/// Cents to a display amount: 123 -> "1.23 EUR".
+fn cents_display(cents: u64, currency: &str) -> String {
+    format!("{}.{:02} {}", cents / 100, cents % 100, currency)
+}
+
+/// The cost of a job: total of all activity costs, empty while nothing ran.
+fn job_cost_cell(item: &Item) -> String {
+    let Some(job) = item.job.as_ref() else {
+        return String::new();
+    };
+    if job.activity.is_empty() {
+        return String::new();
+    }
+    let total: u64 = job.activity.iter().map(|a| a.cost_cents).sum();
+    let currency = job
+        .budget
+        .as_ref()
+        .map(|b| b.currency.as_str())
+        .unwrap_or("EUR");
+    cents_display(total, currency)
+}
+
 struct Col<'a> {
     group: &'a Group<'a>,
     items: Vec<&'a Item>,
@@ -986,13 +1008,21 @@ fn render_columns(
             let mut lines: Vec<String> = Vec::new();
 
             for item in col.items.iter().take(show_count) {
-                // Marks after the title: blocked, and the open dialog of a job.
+                // Marks after the title: blocked, and the cost, open dialog and
+                // platform of a job.
                 let mut suffix = String::new();
                 if item.is_blocked_by(all_items) {
                     suffix.push_str(&format!(" {}", color::blocked("!")));
                 }
+                let cost = job_cost_cell(item);
+                if !cost.is_empty() {
+                    suffix.push_str(&format!(" {cost}"));
+                }
                 if let Some(f) = item.job.as_ref().and_then(|j| j.feedback) {
                     suffix.push_str(&format!(" {}", color::feedback_marker(&f)));
+                }
+                if let Some(platform) = joy_core::auth::job_token::runs_on(item) {
+                    suffix.push_str(&format!(" {platform}"));
                 }
 
                 match mode {
@@ -1542,6 +1572,12 @@ mod tests {
         let mut by_assignee = Board::kanban();
         by_assignee.group_by = GroupBy::Assignee;
         assert_eq!(look(&by_assignee).name(&first), "(unassigned)");
+    }
+
+    #[test]
+    fn cents_show_as_an_amount() {
+        assert_eq!(cents_display(123, "EUR"), "1.23 EUR");
+        assert_eq!(cents_display(5, "USD"), "0.05 USD");
     }
 
     #[test]
