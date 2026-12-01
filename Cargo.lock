@@ -2624,6 +2624,7 @@ name = "joy-test-env"
 version = "0.24.2"
 dependencies = [
  "joy-process",
+ "socket2",
 ]
 
 [[package]]

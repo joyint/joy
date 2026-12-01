@@ -18,3 +18,5 @@ dist = false
 
 [dependencies]
 joy-process = { workspace = true }
+# ClosedPort: a port bound and never listening, which std cannot make.
+socket2 = "0.6"

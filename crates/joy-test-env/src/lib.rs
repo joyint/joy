@@ -45,6 +45,16 @@
 //! ([`FORGE_CLI`]) are not inherited either. Unix only: Windows starts a
 //! program by its `.exe`, which a script cannot stand in for.
 //!
+//! The fifth is another case's server. A case that needs an address
+//! nobody answers at must not free a port and point joy at it: under
+//! cargo-nextest every case is a process of its own and they run side by
+//! side, so the port a case let go of is handed to the next fake forge
+//! another case binds, and joy is answered by that one. On 2026-12-01 a
+//! token check aimed at such a port got a fake's 404 and read it as a
+//! refused token (JOY-02EB-84). [`ClosedPort`] keeps the port: bound and
+//! never listening, so every connection to it is refused and no other
+//! socket is given it while the case runs.
+//!
 //! What this crate does NOT take away is the person's home directory. A
 //! case that reads `~/.config/gh/hosts.yml` or `~/.gitconfig` through
 //! joy has to bring its own HOME, as the cases about identity do.
@@ -227,9 +237,81 @@ pub fn project_text(root: &std::path::Path) -> String {
     text
 }
 
+/// A loopback address that refuses every connection, and that no other
+/// socket is given for as long as this value lives (see the fifth point
+/// above). Bound and never listening: a connect is answered with a reset
+/// at once, which is what a forge that is down looks like to joy.
+pub struct ClosedPort {
+    _socket: socket2::Socket,
+    addr: std::net::SocketAddr,
+}
+
+impl ClosedPort {
+    /// Take a free port on 127.0.0.1 and keep it.
+    pub fn new() -> ClosedPort {
+        use socket2::{Domain, Protocol, Socket, Type};
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))
+            .expect("a TCP socket for the closed port");
+        let any = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        socket.bind(&any.into()).expect("bind the closed port");
+        let addr = socket
+            .local_addr()
+            .expect("the closed port's address")
+            .as_socket()
+            .expect("an IP address");
+        ClosedPort {
+            _socket: socket,
+            addr,
+        }
+    }
+
+    /// The port.
+    pub fn port(&self) -> u16 {
+        self.addr.port()
+    }
+
+    /// The base URL a connector or a remote is pointed at.
+    pub fn base(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+}
+
+impl Default for ClosedPort {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_port_refuses_a_connection() {
+        let closed = ClosedPort::new();
+        let error = std::net::TcpStream::connect(("127.0.0.1", closed.port()))
+            .expect_err("nobody listens on a closed port");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::ConnectionRefused,
+            "{error}"
+        );
+        assert_eq!(closed.base(), format!("http://127.0.0.1:{}", closed.port()));
+    }
+
+    #[test]
+    fn a_closed_port_is_given_to_no_other_listener() {
+        let closed = ClosedPort::new();
+        // Asked for by number: refused while the closed port lives.
+        assert!(std::net::TcpListener::bind(("127.0.0.1", closed.port())).is_err());
+        // Asked for by "any free port": never handed out. Enough binds to
+        // walk past it many times over, each port let go at once, which is
+        // how a fake forge's freed port came back to the next fake.
+        for _ in 0..20_000 {
+            let other = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+            assert_ne!(other.local_addr().unwrap().port(), closed.port());
+        }
+    }
 
     #[test]
     fn the_rule_names_joys_own_variables_and_the_git_identity() {

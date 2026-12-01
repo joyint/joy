@@ -129,12 +129,21 @@ jobs:
         run: |
           git config --global user.email "ci@joyint.dev"
           git config --global user.name "Joyint CI"
-      # --no-fail-fast: run every test binary even if an earlier one fails,
+      # The tests run under cargo-nextest, each in its own process and in
+      # parallel across all test binaries, as `just test-unit` runs them
+      # (JOY-02EB-84). nextest does not run doctests; `cargo test --doc`
+      # runs them beside it.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      # --no-fail-fast: run every test even if an earlier one fails,
       # so a single CI run surfaces all platform-specific failures at once
       # (important for the slow windows-latest leg). See JOY-01A4-5B.
       # joy-ai/acp: the ACP lane and its tests exist only with that
       # feature, which no member of this workspace turns on.
-      - run: cargo test --workspace --no-fail-fast --features joy-ai/acp
+      - run: cargo nextest run --workspace --no-fail-fast --features joy-ai/acp
+        working-directory: joy
+      - run: cargo test --doc --workspace --no-fail-fast --features joy-ai/acp
         working-directory: joy
 
   # Split out of the matrix so the windows leg can differ from linux when a
@@ -164,8 +173,14 @@ jobs:
         run: |
           git config --global user.email "ci@joyint.dev"
           git config --global user.name "Joyint CI"
-      # joy-ai/acp as on the Linux leg: the ACP lane tests run here too.
-      - run: cargo test --workspace --no-fail-fast --features joy-ai/acp
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      # joy-ai/acp as on the Linux leg: the ACP lane tests run here too,
+      # under nextest, with the doctests beside it.
+      - run: cargo nextest run --workspace --no-fail-fast --features joy-ai/acp
+        working-directory: joy
+      - run: cargo test --doc --workspace --no-fail-fast --features joy-ai/acp
         working-directory: joy
 
   # The Codeberg pin build step, run again: every

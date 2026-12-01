@@ -606,13 +606,11 @@ fn token_store_validates_the_token_with_the_forge_before_it_stores_it() {
 /// could not open either.
 #[test]
 fn a_forge_that_cannot_be_reached_is_not_a_forge_that_refused_the_token() {
-    // A base nobody listens on: the fake is started for its address and
-    // stopped again, so the connection is REFUSED rather than hanging
-    // and the case stays as fast as every other one here.
-    let base = {
-        let fake = FakeForge::start(|_| Reply::not_found());
-        fake.base()
-    };
+    // A base nobody listens on and nobody else is given while the case
+    // runs, so the connection is REFUSED rather than hanging and the
+    // case stays as fast as every other one here (JOY-02EB-84).
+    let closed = joy_test_env::ClosedPort::new();
+    let base = closed.base();
     let dir = tempfile::tempdir().unwrap();
     let forge = TestForge::device(base);
     let ctx = sandbox(dir.path());
