@@ -10,7 +10,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T16:32:28.869288456Z
-updated: 2026-12-01T16:50:42.928182376Z
+updated: 2026-12-01T16:56:12.994983111Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: 'In the CI gate (nextest) acp_lane::lane_error_tests::a_lane_that_cannot_spawn_names_the_reason failed once with ''acp chat lane could not be established'' and no reason, while the lane printed its reason to stderr. Cause: the turn channel receiver and the running turn''s responder were owned by the connection''s main closure. connect_with drops that closure (with the queued turns and the responder) before it hands back its error, and the lane thread stored the reason only after that. LaneSet::turn wakes on the closed channel and can read last_error before the write. Reproduced 5 of 40000 runs under load. Fix: the lane body owns the receiver and the responder slot, so both close only after the reason is stored. Follow-up to JAPP-01A0-1C.'
 comments:
@@ -23,3 +23,6 @@ comments:
   edits:
   - date: 2026-12-01T16:50:42.928181835Z
     by: claude delegated-by:horst.schwarz@joydev.com
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T16:56:12.994982550Z
+  text: 'Third commit after review: the lane runtime is built on the lane thread again (dropping it in the caller''s async context panicked when the thread could not start), a runtime that cannot be made answers the queued turns with its reason; a lane closed by an earlier turn names it (''an earlier turn on this lane failed and closed it: <error>'' / ''needed a login'' / ''did not answer the cancel''); a panic reads ''the lane crashed (agent <program>)'' without its text; a retry starts a new lane only when the old queue is closed, so it never replaces a healthy lane another turn just started (drop on LaneDown removed). Lane tests 3000/3000 each under load, just check --force green.'

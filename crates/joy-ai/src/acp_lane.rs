@@ -803,7 +803,7 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
         // why the latest attempt's lane failed, from that lane's own
         // answer (JAPP-01A0-1C: never "could not be established" alone)
         let mut reason = String::new();
-        for attempt in 0..2 {
+        for _attempt in 0..2 {
             let (respond, rx) = oneshot::channel();
             let liveness = Arc::new(Liveness::new());
             let queued = QueuedTurn {
@@ -820,7 +820,7 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                 respond,
                 liveness: liveness.clone(),
             };
-            if let Err(why) = self.enqueue(key.clone(), fingerprint, config, attempt > 0, queued) {
+            if let Err(why) = self.enqueue(key.clone(), fingerprint, config, queued) {
                 reason = why;
                 continue;
             }
@@ -831,9 +831,10 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                 tokio::select! {
                     r = &mut rx => match r {
                         Ok(Answer::Turn(result)) => return result,
+                        // the lane failed and its queue is closed: the
+                        // next attempt replaces it, unless another turn
+                        // already did; then it joins that lane
                         Ok(Answer::LaneDown(why)) => {
-                            // the lane failed: drop it and retry once
-                            self.drop_lane(&key);
                             reason = why;
                             break;
                         }
@@ -841,7 +842,6 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                             // every lane end answers its turns; a responder
                             // dropped unanswered means the thread itself
                             // was torn down
-                            self.drop_lane(&key);
                             reason = "the lane ended without answering".into();
                             break;
                         }
@@ -889,29 +889,28 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
             .retain(|key, _| keep(key));
     }
 
-    /// Put the turn on the keyed lane, (re)spawning it when absent,
-    /// stale-keyed, closed, or when the caller forces it after a failed
-    /// attempt. A fresh lane gets the turn into its queue BEFORE its
-    /// thread starts, so a lane that fails at once still answers it with
-    /// its reason. Err is a lane that could not even be started, and why.
+    /// Put the turn on the keyed lane, spawning a new one only when it is
+    /// absent, stale-keyed or closed: a failed lane closes its queue
+    /// before it answers, so a retry never replaces a healthy lane that
+    /// another turn just started. A fresh lane gets the turn into its
+    /// queue BEFORE its thread starts, so a lane that fails at once still
+    /// answers it with its reason. Err is a thread that could not even be
+    /// started, and why.
     fn enqueue(
         &self,
         key: K,
         fingerprint: u64,
         config: &LaneConfig,
-        force_respawn: bool,
         mut queued: QueuedTurn,
     ) -> Result<(), String> {
         let mut lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
-        if !force_respawn {
-            if let Some(lane) = lanes.get(&key) {
-                if lane.fingerprint == fingerprint {
-                    match lane.tx.send(queued) {
-                        Ok(()) => return Ok(()),
-                        // the lane closed after it answered its last
-                        // turns: this turn goes to a fresh one
-                        Err(mpsc::error::SendError(back)) => queued = back,
-                    }
+        if let Some(lane) = lanes.get(&key) {
+            if lane.fingerprint == fingerprint {
+                match lane.tx.send(queued) {
+                    Ok(()) => return Ok(()),
+                    // the lane closed after it answered its last
+                    // turns: this turn goes to a fresh one
+                    Err(mpsc::error::SendError(back)) => queued = back,
                 }
             }
         }
@@ -929,16 +928,14 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
 /// so the machine works identically under the platform's tokio runtime
 /// and the desktop's Tauri process — no executor assumption leaks out.
 /// Every way the lane ends answers the running turn and every queued one
-/// with the lane's reason (JOY-02ED-B4), a panic included; a runtime or
-/// thread that cannot be made is the Err.
+/// with the lane's reason (JOY-02ED-B4), a panic and a runtime that
+/// cannot be made included; a thread that cannot be started is the Err.
+/// The runtime is made and dropped on the lane thread only: dropping one
+/// inside the caller's async context panics.
 fn spawn_lane_thread(
     config: &LaneConfig,
     mut rx: mpsc::UnboundedReceiver<QueuedTurn>,
 ) -> Result<(), String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("lane runtime: {e}"))?;
     let command = config.command.clone();
     let adapter = config.adapter.clone();
     let cwd = config.cwd.clone();
@@ -952,30 +949,35 @@ fn spawn_lane_thread(
         .spawn(move || {
             let program = agent_program(&command);
             let mut answering: Option<oneshot::Sender<Answer>> = None;
-            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                runtime.block_on(run_lane(
-                    command,
-                    adapter,
-                    cwd,
-                    client_name,
-                    client_version,
-                    fresh_preamble,
-                    model,
-                    prepare,
-                    &mut rx,
-                    &mut answering,
-                ))
-            }));
+            let ended = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Err(e) => Ok(Err(format!("lane runtime: {e} (agent '{program}')"))),
+                Ok(runtime) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runtime.block_on(run_lane(
+                        command,
+                        adapter,
+                        cwd,
+                        client_name,
+                        client_version,
+                        fresh_preamble,
+                        model,
+                        prepare,
+                        &mut rx,
+                        &mut answering,
+                    ))
+                })),
+            };
             let reason = match ended {
-                Ok(Ok(())) => "the lane closed after the turn before this one ended it".to_string(),
+                // the queue closed with nobody left to answer
+                Ok(Ok(())) => "the lane closed".to_string(),
                 Ok(Err(reason)) => reason,
-                Err(panic) => {
-                    let said = panic
-                        .downcast_ref::<&str>()
-                        .map(|s| s.to_string())
-                        .or_else(|| panic.downcast_ref::<String>().cloned())
-                        .unwrap_or_else(|| "no message".into());
-                    let reason = format!("the lane crashed: {said} (agent '{program}')");
+                // the panic's own text went to stderr through the panic
+                // hook; it may carry anything, so the reason names the
+                // program only
+                Err(_panic) => {
+                    let reason = format!("the lane crashed (agent '{program}')");
                     eprintln!("joyint: acp lane ended: {reason}");
                     reason
                 }
@@ -1069,6 +1071,10 @@ async fn run_lane(
     // owns before it hands back its error, and the thread answers both
     // with the reason once the lane has ended (JOY-02ED-B4).
     let command_shown = command.clone();
+    // the turn whose failure or login ended a lane that was up: the
+    // turns still queued behind it get this as their reason
+    let mut closed_by: Option<String> = None;
+    let closed_by_turn = &mut closed_by;
     let connect = agent_client_protocol::Client
         .builder()
         .on_receive_notification(
@@ -1283,6 +1289,10 @@ async fn run_lane(
                                 if let Some(respond) = answering.take() {
                                     let _ = respond.send(Answer::Turn(Ok(login_required_outcome())));
                                 }
+                                *closed_by_turn = Some(
+                                    "an earlier turn on this lane needed a login and closed it"
+                                        .into(),
+                                );
                                 break;
                             }
                             Err(e) => Err(e)?,
@@ -1599,13 +1609,26 @@ async fn run_lane(
                         "acp turn ended without the agent's answer"
                     );
                 }
+                let closing = if login_required {
+                    Some("an earlier turn on this lane needed a login and closed it".to_string())
+                } else if let Err(e) = &result {
+                    Some(format!("an earlier turn on this lane failed and closed it: {e}"))
+                } else if unanswered {
+                    Some(
+                        "an earlier turn on this lane did not answer the cancel and closed it"
+                            .to_string(),
+                    )
+                } else {
+                    None
+                };
                 if let Some(respond) = answering.take() {
                     let _ = respond.send(Answer::Turn(result));
                 }
-                if failed || login_required {
+                if let Some(closing) = closing {
                     // a failed prompt poisons the connection state, and a
                     // login happens outside this lane: end the lane; the
                     // next turn respawns and replays
+                    *closed_by_turn = Some(closing);
                     break;
                 }
             }
@@ -1633,7 +1656,7 @@ async fn run_lane(
         eprintln!("joyint: acp lane ended: {reason}");
         return Err(reason);
     }
-    Ok(())
+    closed_by.map_or(Ok(()), Err)
 }
 
 /// The one word of an agent command a failure may name: its program.
