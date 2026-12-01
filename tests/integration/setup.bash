@@ -332,3 +332,8 @@ add_platform() {
 board_id() {
     joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.title == $n) | .id' | head -1
 }
+
+# The ID of the job titled "$1", as the jobs board lists it.
+job_id() {
+    joy board show jobs --json | jq -r --arg t "$1" '.data.groups[].items[] | select(.title == $t) | .id' | head -1
+}

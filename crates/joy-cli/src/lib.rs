@@ -1029,7 +1029,8 @@ mod tests {
         assert!(parse(&["joy", "board", "unshare", "ID", "a@b.c"]).is_ok());
         assert!(parse(&["joy", "board", "share", "ID"]).is_err());
 
-        // -D and -J left `joy` and `joy board`; --group left `joy ls`.
+        // -D and -J left `joy`, `joy board` and `joy ls`: decisions and
+        // jobs are `joy board show decisions|jobs`; --group left `joy ls`.
         assert!(parse(&["joy", "-D"]).is_err());
         assert!(parse(&["joy", "-J"]).is_err());
         assert!(parse(&["joy", "--decisions"]).is_err());
@@ -1038,8 +1039,9 @@ mod tests {
         assert!(parse(&["joy", "ls", "--tree", "--group", "milestone"]).is_err());
         assert!(parse(&["joy", "ls", "-g", "milestone"]).is_err());
 
-        // `ls` keeps its own -D and -J views.
-        assert!(parse(&["joy", "ls", "-D"]).is_ok());
-        assert!(parse(&["joy", "ls", "-Ja"]).is_ok());
+        assert!(parse(&["joy", "ls", "-D"]).is_err());
+        assert!(parse(&["joy", "ls", "-Ja"]).is_err());
+        assert!(parse(&["joy", "ls", "--decisions"]).is_err());
+        assert!(parse(&["joy", "ls", "--jobs"]).is_err());
     }
 }

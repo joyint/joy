@@ -229,7 +229,7 @@ pub fn load_items(root: &Path) -> Result<Vec<Item>, JoyError> {
 
 /// Load all job items from `.joy/jobs/`. Jobs are deliberately absent
 /// from [`load_items`]: default views never touch this directory, the
-/// `-J` views and job-targeted lookups do. JOY-01FE-37.
+/// jobs board and job-targeted lookups do. JOY-01FE-37.
 pub fn load_jobs(root: &Path) -> Result<Vec<Item>, JoyError> {
     let mut files = scan_dir(root, store::JOBS_DIR)?;
     files.sort_by(|a, b| a.meta.path.file_name().cmp(&b.meta.path.file_name()));

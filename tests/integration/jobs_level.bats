@@ -24,7 +24,7 @@ make_job() {
     scope=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
     # shellcheck disable=SC2086
     joy add job "Deliver scoped work" "$scope" $1 >/dev/null
-    JOB_ID=$(joy ls -J 2>/dev/null | grep "Deliver scoped work" | awk '{print $1}')
+    JOB_ID=$(job_id "Deliver scoped work")
 }
 
 # A job for claude that can be opened: the founder delegated to claude,

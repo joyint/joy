@@ -12,7 +12,7 @@ make_job() {
     joy add task "Scoped work"
     SCOPE_ID=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
     joy add job "Deliver scoped work" "$SCOPE_ID" "$@"
-    JOB_ID=$(joy ls -J 2>/dev/null | grep "Deliver scoped work" | awk '{print $1}')
+    JOB_ID=$(job_id "Deliver scoped work")
     JOB_FILE=$(find .joy/jobs -name "$JOB_ID-*.yaml")
 }
 
