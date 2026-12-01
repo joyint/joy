@@ -897,15 +897,6 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
         anyhow::bail!("acp chat lane could not be established: {reason}")
     }
 
-    /// Forget a lane (project close, undelegate, config change): the
-    /// child ends when its channel closes.
-    pub fn drop_lane(&self, key: &K) {
-        self.lanes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(key);
-    }
-
     /// Forget every lane whose key fails the predicate (the desktop drops
     /// a whole project's lanes when the person leaves it).
     pub fn retain(&self, mut keep: impl FnMut(&K) -> bool) {
@@ -970,10 +961,11 @@ fn spawn_lane_thread(
     let fresh_preamble = config.fresh_preamble.clone();
     let model = config.model.clone();
     let prepare = config.prepare.clone();
+    let program = agent_program(&command);
+    let shown = program.clone();
     std::thread::Builder::new()
         .name("acp-lane".into())
         .spawn(move || {
-            let program = agent_program(&command);
             let mut answering: Option<oneshot::Sender<Answer>> = None;
             let ended = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -1021,7 +1013,7 @@ fn spawn_lane_thread(
             }
         })
         .map(|_| ())
-        .map_err(|e| format!("lane thread: {e}"))
+        .map_err(|e| format!("lane thread: {e} (agent '{shown}')"))
 }
 
 /// The lane body: one ACP connection, sessions per chat, turns in
@@ -1281,11 +1273,23 @@ async fn run_lane(
             let mut session_tokens: HashMap<String, u64> = HashMap::new();
             // the lane ends itself on an agent that stays silent: the turns
             // queued behind it move on instead of waiting for ever
-            let went_silent = |liveness: &Liveness| {
-                format!(
-                    "the agent did not answer for {} s (agent '{program}')",
-                    liveness.silent_for().as_secs()
-                )
+            let went_silent = |liveness: &Liveness, cancel_unanswered: bool| {
+                if liveness.taken.elapsed() >= TURN_HARD_LIMIT {
+                    format!(
+                        "the turn ran past its limit of {} s (agent '{program}')",
+                        TURN_HARD_LIMIT.as_secs()
+                    )
+                } else if cancel_unanswered {
+                    format!(
+                        "the agent did not answer the cancel within {} s (agent '{program}')",
+                        IDLE_CANCEL_GRACE.as_secs()
+                    )
+                } else {
+                    format!(
+                        "the agent did not answer for {} s (agent '{program}')",
+                        liveness.silent_for().as_secs()
+                    )
+                }
             };
             while let Some(QueuedTurn {
                 request: turn,
@@ -1311,7 +1315,7 @@ async fn run_lane(
                     .await;
                     match init {
                         None => {
-                            *closed_by_turn = Some(went_silent(&liveness));
+                            *closed_by_turn = Some(went_silent(&liveness, false));
                             break;
                         }
                         Some(init) => {
@@ -1342,7 +1346,7 @@ async fn run_lane(
                         .await
                         {
                             None => {
-                                *closed_by_turn = Some(went_silent(&liveness));
+                                *closed_by_turn = Some(went_silent(&liveness, false));
                                 break;
                             }
                             Some(Ok(created)) => created,
@@ -1383,7 +1387,7 @@ async fn run_lane(
                             .await;
                             match pinned {
                                 None => {
-                                    *closed_by_turn = Some(went_silent(&liveness));
+                                    *closed_by_turn = Some(went_silent(&liveness, false));
                                     break;
                                 }
                                 Some(pinned) => {
@@ -1437,7 +1441,7 @@ async fn run_lane(
                         .await
                         {
                             None => {
-                                *closed_by_turn = Some(went_silent(&liveness));
+                                *closed_by_turn = Some(went_silent(&liveness, false));
                                 break;
                             }
                             Some(Ok(_)) => tracing::info!(mode = mode_id, "session mode set for the turn"),
@@ -1512,9 +1516,15 @@ async fn run_lane(
                 // when the cancel goes out, so no other branch of the loop
                 // can restart it
                 let mut grace_ends: Option<tokio::time::Instant> = None;
+                // The live view that did not take a delivery within the idle
+                // span (JOY-02ED-B4). That counts as silence: the turn is
+                // cancelled like a silent one, ends as timed out so the
+                // person sees it, and nothing more goes to that view.
+                let mut view_stuck = false;
                 // None: the agent never answered the idle cancel within the
                 // grace; the turn ends with what streamed and the lane dies
                 let prompted = loop {
+                    let mut cancel_now = false;
                     tokio::select! {
                         r = &mut prompt_fut => break Some(r),
                         _ = tokio::time::sleep_until(liveness.deadline(idle)), if !idle_cancelled => {
@@ -1524,14 +1534,7 @@ async fn run_lane(
                                     total_s = liveness.taken.elapsed().as_secs(),
                                     "acp chat turn idle; cancelling the agent's turn and keeping what streamed"
                                 );
-                                idle_cancelled = true;
-                                grace_ends = Some(tokio::time::Instant::now() + IDLE_CANCEL_GRACE);
-                                let _ = connection.send_notification(
-                                    CancelNotification::new(session_id.clone()),
-                                );
-                                // a question still waiting for its person ends
-                                // with the turn
-                                liveness.cancelled.send_replace(true);
+                                cancel_now = true;
                             }
                         }
                         _ = tokio::time::sleep_until(grace_ends.unwrap_or_else(tokio::time::Instant::now)),
@@ -1544,14 +1547,18 @@ async fn run_lane(
                             match queued {
                                 Some(event) => {
                                     if let Some(sink) = &turn.activity {
-                                        // a delivery that blocks must not
-                                        // stop the clock: past the deadline
-                                        // it is dropped and the loop acts
-                                        let _ = before(
-                                            || grace_ends.unwrap_or_else(|| liveness.deadline(idle)),
-                                            sink.deliver(WireActivity::of(&turn.turn_id, &event)),
-                                        )
-                                        .await;
+                                        // a delivery gets the idle span like
+                                        // every other step, so it holds the
+                                        // loop (and the spend tick) no longer
+                                        let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
+                                        if tokio::time::timeout(idle, delivery).await.is_err() {
+                                            tracing::warn!(
+                                                "the live view did not take the turn's activity; cancelling the turn"
+                                            );
+                                            view_stuck = true;
+                                            live_open = false;
+                                            cancel_now = true;
+                                        }
                                     }
                                 }
                                 None => live_open = false,
@@ -1580,6 +1587,14 @@ async fn run_lane(
                             }
                         }
                     }
+                    if cancel_now && !idle_cancelled {
+                        idle_cancelled = true;
+                        grace_ends = Some(tokio::time::Instant::now() + IDLE_CANCEL_GRACE);
+                        let _ = connection.send_notification(CancelNotification::new(session_id.clone()));
+                        // a question still waiting for its person ends with
+                        // the turn
+                        liveness.cancelled.send_replace(true);
+                    }
                 };
                 // A capped turn is a DELIBERATE stop, not a lane failure:
                 // the agent may answer the cancel with Ok or a JSON-RPC
@@ -1589,6 +1604,9 @@ async fn run_lane(
                 // the queue, then DRAIN what already streamed — every
                 // event of this turn is delivered before its result
                 // returns, so nothing can overtake the reply (JOY-0249-D2).
+                // A view that does not take an event within the idle span
+                // gets nothing more, and the turn ends as timed out, so
+                // the person sees that something is missing (JOY-02ED-B4).
                 live.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&sid_key);
@@ -1605,19 +1623,18 @@ async fn run_lane(
                 if let Some((person, turn_id)) = person {
                     person.gate.settle_turn(&turn_id);
                 }
-                // the answer is the agent speaking; the drain runs on the
-                // same clock, so a sink that blocks cannot hold the lane
-                if prompted.is_some() {
-                    liveness.touch();
-                }
-                let turn_deadline = || grace_ends.unwrap_or_else(|| liveness.deadline(idle));
-                if let Some(sink) = &turn.activity {
-                    let drain = async {
-                        while let Some(event) = act_rx.recv().await {
-                            sink.deliver(WireActivity::of(&turn.turn_id, &event)).await;
+                // every event gets its own idle span: a healthy view that
+                // waits briefly loses nothing, also after an unanswered
+                // cancel
+                if let (Some(sink), false) = (&turn.activity, view_stuck) {
+                    while let Some(event) = act_rx.recv().await {
+                        let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
+                        if tokio::time::timeout(idle, delivery).await.is_err() {
+                            tracing::warn!("the live view did not take the turn's activity");
+                            view_stuck = true;
+                            break;
                         }
-                    };
-                    let _ = before(turn_deadline, drain).await;
+                    }
                 }
                 // The agent refused the prompt until its login: a turn
                 // that ended without a reply for a named cause, not a
@@ -1644,7 +1661,7 @@ async fn run_lane(
                 let unanswered = prompted.is_none();
                 let ended = if login_required {
                     Some(ENDED_AUTH_REQUIRED.to_string())
-                } else if idle_cancelled && truncated {
+                } else if (idle_cancelled && truncated) || view_stuck {
                     Some("idle-timeout".to_string())
                 } else if capped && truncated {
                     Some("capped".to_string())
@@ -1688,15 +1705,15 @@ async fn run_lane(
                     // goes onto the wire as the turn's last event, so a
                     // live view shows it before the reply lands.
                     crate::adapter_behaviour::finish_turn(behaviour, &cwd, &mut state);
-                    if let (Some(sink), Some(plan)) = (&turn.activity, &state.plan) {
-                        let _ = before(
-                            turn_deadline,
-                            sink.deliver(WireActivity::of(
-                                &turn.turn_id,
-                                &TurnActivity::Plan { text: plan.clone() },
-                            )),
-                        )
-                        .await;
+                    if let (Some(sink), Some(plan), false) = (&turn.activity, &state.plan, view_stuck) {
+                        let delivery = sink.deliver(WireActivity::of(
+                            &turn.turn_id,
+                            &TurnActivity::Plan { text: plan.clone() },
+                        ));
+                        if tokio::time::timeout(idle, delivery).await.is_err() {
+                            tracing::warn!("the live view did not take the turn's plan");
+                            state.ended = Some("idle-timeout".to_string());
+                        }
                     }
                     let mut output = state.into_outcome();
                     output.cost_cents = cost_cents;
@@ -1735,7 +1752,7 @@ async fn run_lane(
                 } else if unanswered {
                     // the running turn keeps what streamed; the turns
                     // queued behind it learn why the lane ended
-                    Some(went_silent(&liveness))
+                    Some(went_silent(&liveness, true))
                 } else {
                     None
                 };

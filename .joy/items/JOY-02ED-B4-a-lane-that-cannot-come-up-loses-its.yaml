@@ -10,7 +10,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T16:32:28.869288456Z
-updated: 2026-12-01T17:22:53.380285740Z
+updated: 2026-12-01T17:33:41.510475821Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: 'In the CI gate (nextest) acp_lane::lane_error_tests::a_lane_that_cannot_spawn_names_the_reason failed once with ''acp chat lane could not be established'' and no reason, while the lane printed its reason to stderr. Cause: the turn channel receiver and the running turn''s responder were owned by the connection''s main closure. connect_with drops that closure (with the queued turns and the responder) before it hands back its error, and the lane thread stored the reason only after that. LaneSet::turn wakes on the closed channel and can read last_error before the write. Reproduced 5 of 40000 runs under load. Fix: the lane body owns the receiver and the responder slot, so both close only after the reason is stored. Follow-up to JAPP-01A0-1C.'
 comments:
@@ -35,3 +35,6 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-01T17:22:53.380284829Z
   text: 'Sixth commit (fourth review): initialize now runs under the clock of the first turn the lane takes, so a silent initialize ends the lane and answers running and queued turns with the reason. Every delivery to the live view (activity in the prompt loop, the drain, the plan) is raced against the turn''s own deadline: a stuck sink no longer stops the clock; a blocked delivery is dropped (TurnSink contract notes it). Liveness::deadline uses checked arithmetic (a huge idle is the hard limit). Tests: lane_silence.rs covers silent initialize and session/new (both turns get the reason, both agents gone, a later turn on the key runs), silent prompt keeps the streamed text, a stuck live view does not stop the clock. Load and just check --force green. Not changed: a respawn with a stale fingerprint can replace a newer lane (pre-existing).'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T17:33:41.510475050Z
+  text: 'Seventh commit (fifth review): a delivery to the live view that does not finish within the idle span counts as silence. The turn is cancelled, gets no further events, keeps what the agent said and ends with ended: idle-timeout, the value the chat already shows (''No answer: timeout'' without a reply, the stop reason beside one); no new UI. Every delivery in the drain gets its own idle span, so a healthy view loses nothing after an unanswered cancel. A blocked delivery holds the loop (and the spend tick) at most one idle span. drop_lane removed (no caller in joy, platform or app). ''lane thread'' errors name the agent program. The lane-end reason says what happened: silence span, an unanswered cancel within the grace, or the hard limit. Test a_stuck_live_view_ends_the_turn_as_timed_out; the unanswered-cancel path stays untested (fixed 20 s grace). Load and just check --force green.'

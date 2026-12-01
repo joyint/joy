@@ -166,12 +166,15 @@ impl joy_ai::turn_engine::TurnSink for StuckSink {
     }
 }
 
-/// A delivery that blocks does not stop the lane's clock: the silent
-/// prompt is still cancelled on time and keeps what streamed.
+/// A live view that does not take the turn's activity counts as
+/// silence (JOY-02ED-B4): the turn keeps what the agent said, and its
+/// record ends as timed out, which the person sees ("No answer:
+/// timeout" without a reply, the stop reason beside one). The agent
+/// itself answers normally here.
 #[test]
-fn a_stuck_live_view_does_not_stop_the_clock() {
+fn a_stuck_live_view_ends_the_turn_as_timed_out() {
     let dir = tempfile::tempdir().unwrap();
-    let config = config(dir.path(), "session/prompt", 1);
+    let config = config(dir.path(), "none", 0);
     runtime().block_on(async {
         let lanes: LaneSet<u32> = LaneSet::default();
         let mut request = turn("a");
@@ -179,7 +182,11 @@ fn a_stuck_live_view_does_not_stop_the_clock() {
         let out = lanes
             .turn(1, 0, &config, request, IDLE)
             .await
-            .expect("a cancelled turn returns what streamed");
-        assert!(out.reply.contains("partial answer"), "{}", out.reply);
+            .expect("the turn returns what the agent said");
+        assert!(out.reply.contains("full answer"), "{}", out.reply);
+        let details: serde_json::Value =
+            serde_json::from_str(out.details.as_deref().expect("the record names the cause"))
+                .expect("details are json");
+        assert_eq!(details["ended"], "idle-timeout");
     });
 }

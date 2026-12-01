@@ -185,9 +185,10 @@ impl WireActivity {
 ///
 /// The delivery CONTRACT (JOY-0249-D2): the shared lane awaits every
 /// delivery and drains the stream before a turn's result returns, so the
-/// host has handed every event over before it answers. A delivery still
-/// blocked when the turn's clock runs out is dropped (JOY-02ED-B4): a
-/// stuck sink must not hold the lane. What the client
+/// host has handed every event over before it answers. A delivery that
+/// does not finish within the turn's idle span counts as silence
+/// (JOY-02ED-B4): the turn is cancelled, gets no further events and ends
+/// as timed out, so the person sees that something is missing. What the client
 /// sees is a different matter: the events travel the bus, the result its
 /// own call, and the two are not ordered against each other. That is
 /// why every event names its turn (`WireActivity::turn_id`), and the
