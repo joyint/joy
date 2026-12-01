@@ -187,10 +187,12 @@ impl WireActivity {
 /// delivery and drains the stream before a turn's result returns, so the
 /// host has handed every event over before it answers. A delivery the
 /// sink does not finish in time (JOY-02ED-B4: one idle span per event
-/// while the prompt runs, one for the whole tail after it) ends the
-/// sink's part of the turn: it gets no further events, the turn ends as
-/// timed out so the person sees that something is missing, and a prompt
-/// still running is cancelled. What the client
+/// while the prompt runs, one shared span for the whole tail after it,
+/// never past the turn's hard limit) ends the sink's part of the turn:
+/// it gets no further events, and the turn's record names an end so the
+/// person sees that something is missing: one already named (capped,
+/// auth-required) stays, otherwise it ends as timed out. Only a delivery
+/// during the prompt also cancels the prompt. What the client
 /// sees is a different matter: the events travel the bus, the result its
 /// own call, and the two are not ordered against each other. That is
 /// why every event names its turn (`WireActivity::turn_id`), and the

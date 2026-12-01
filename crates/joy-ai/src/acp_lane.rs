@@ -1534,10 +1534,12 @@ async fn run_lane(
                 // when the cancel goes out, so no other branch of the loop
                 // can restart it
                 let mut grace_ends: Option<tokio::time::Instant> = None;
-                // The live view that did not take a delivery within the idle
-                // span (JOY-02ED-B4). That counts as silence: the turn is
-                // cancelled like a silent one, ends as timed out so the
-                // person sees it, and nothing more goes to that view.
+                // The live view that did not take a delivery in time
+                // (JOY-02ED-B4): nothing more goes to it, and the record
+                // ends as timed out unless an end is already named. During
+                // the prompt (one idle span per delivery) it counts as
+                // silence and cancels the prompt; in the tail after the
+                // prompt (one shared span) nothing is left to cancel.
                 let mut view_stuck = false;
                 // None: the agent never answered the idle cancel within the
                 // grace; the turn ends with what streamed and the lane dies
@@ -1625,9 +1627,10 @@ async fn run_lane(
                 // the queue, then DRAIN what already streamed — every
                 // event of this turn is delivered before its result
                 // returns, so nothing can overtake the reply (JOY-0249-D2).
-                // A view that does not take an event within the idle span
-                // gets nothing more, and the turn ends as timed out, so
-                // the person sees that something is missing (JOY-02ED-B4).
+                // A view that does not take the tail within its one shared
+                // span gets nothing more; the record ends as timed out
+                // unless an end is already named, so the person sees that
+                // something is missing (JOY-02ED-B4).
                 live.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&sid_key);
@@ -1644,10 +1647,12 @@ async fn run_lane(
                 if let Some((person, turn_id)) = person {
                     person.gate.settle_turn(&turn_id);
                 }
-                // the tail (drain and plan) gets one idle span from here,
-                // never past the hard limit: a healthy view that waits
-                // briefly loses nothing, also after an unanswered cancel,
-                // and a slow one cannot stretch the turn
+                // the tail (drain and plan) shares one idle span from here,
+                // cut at the turn's hard limit: a view that takes the whole
+                // tail within that loses nothing, also after an unanswered
+                // cancel; at the hard limit the span may already be over
+                // and the tail is not delivered. A slow view cannot
+                // stretch the turn.
                 let tail_until = liveness.span_from_now(idle);
                 if let (Some(sink), false) = (&turn.activity, view_stuck) {
                     while let Some(event) = act_rx.recv().await {
