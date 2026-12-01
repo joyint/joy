@@ -1,7 +1,7 @@
 id: JOY-02EB-84
 title: just check remembers a green run, tests under nextest
 type: task
-status: in-progress
+status: review
 priority: high
 assignees:
 - member: claude
@@ -11,10 +11,13 @@ capabilities:
 - implement
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T08:18:33.305957798Z
-updated: 2026-12-01T08:53:39.907270732Z
+updated: 2026-12-01T09:10:48.003801903Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: Part of JI-01AC-24 (owner decision 2026-12-01). just check remembers a green run under a key of the committed tree without .joy/, the sibling checkouts it builds against, the toolchain and the recipe, and skips with a one-line notice when that key passed before; uncommitted changes always run; just check force or JOYINT_CHECK_FORCE=1 runs it anyway. The Rust tests run under cargo nextest (cargo test --doc beside it where a library has doctests). Also the CI Test jobs (ubuntu, windows) use nextest.
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-01T08:53:39.907269801Z
   text: 'Plan: just check remembers a green run (key: committed tree without .joy/, the siblings it builds against, toolchain, recipe), --force runs it anyway; the Rust tests under cargo nextest, doctests via cargo test --doc.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T09:10:47.975798049Z
+  text: 'Result: check *ARGS with --force over the private _once (byte-identical in every Joyint justfile); test-unit, test-cmd, test-snap, test-watch, test-coverage on nextest, doctests via cargo test --doc; CI Test jobs (ubuntu, windows) on nextest via taiki-e/install-action. On zara: just check full 58.7 s, again 0.1 s (skipped), after a .joy-only commit 0.1 s (skipped), --force 49.0 s. cargo test 103.9 s vs nextest 23.1 s + doc 1.8 s, 1767 tests each. Open: forge_connector a_pasted_token_at_an_unreachable_forge_is_not_a_refused_token failed once in 11 nextest runs (no-login instead of offline), cause not proven. Windows leg not run.'

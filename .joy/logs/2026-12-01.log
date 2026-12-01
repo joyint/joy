@@ -1,3 +1,5 @@
 2026-12-01T08:18:33.309Z JOY-02EB-84 item.created [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-01T08:18:38.181Z JOY-02EB-84 item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-01T08:53:39.913Z JOY-02EB-84 comment.added [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-01T09:10:47.982Z JOY-02EB-84 comment.added [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-01T09:10:48.007Z JOY-02EB-84 item.status_changed "in-progress -> review" [claude delegated-by:horst.schwarz@joydev.com]
