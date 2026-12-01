@@ -271,3 +271,27 @@ span_lines() {
         [[ "$output" == *"Now"* ]]
     done
 }
+
+@test "+3d and -3d are points everywhere, a duration alone only counts back in --created and --updated" {
+    setup_human_auth
+    IN_3_DAYS=$(date -d "+3 days" +%Y-%m-%d)
+    joy add task "Points" --until +3d
+    FILE=$(find .joy/items -name "$(item_id Points)-*.yaml")
+    grep -q "^until: $IN_3_DAYS" "$FILE"
+    # without its sign a number of days is no point
+    run joy add task "Bare" --until 3d
+    [ "$status" -ne 0 ]
+    run joy ls --until=-3d..+1w
+    [[ "$output" == *"Points"* ]]
+    run joy ls --until 3d..
+    [ "$status" -ne 0 ]
+    # a filter on the item's own days takes a span, never a duration alone
+    run joy ls --until 3d
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"--until takes a span FROM..TO"* && "$output" == *"--created and --updated only"* ]]
+    run joy board show kanban --from 2w
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"--from takes a span FROM..TO"* ]]
+    run joy ls --created 3d
+    [[ "$output" == *"Points"* ]]
+}

@@ -185,8 +185,8 @@ joy ls --members '*'             # Has at least one assignee
 joy ls --milestone CB-MS-01      # In a specific milestone
 joy ls --blocked                 # Items with unfinished dependencies
 joy ls -c from,until             # Their start and end as columns
-joy ls --until ..2026-12-31      # Ending by the end of the year (--from likewise; spans as for --created)
-joy ls --until today..+1w        # Ends take the same words; a duration alone (7d) is the last N days
+joy ls --until ..2026-12-31      # Ending by the end of the year (--from likewise: a span, never a duration alone)
+joy ls --until today..+1w        # Ends are points, read like --until on joy add: today, fri, +3d, -1w
 joy ls --updated 7d              # Changed in the last 7 days (--created likewise)
 joy ls --created 2026-11-01..2026-11-30   # Created in November, both days included; either side may be left out
 joy ls --tag ui                  # Items tagged with "ui"
@@ -226,7 +226,7 @@ joy board share CB-BD-01-7C dev@example.com
 
 ### From and until
 
-Every item can say when it starts and when it ends: `joy add task "..." --from 2026-12-01 --until 2026-12-24` and `joy edit <ID> --until none`. Each is a day, a word that resolves to a day, or an instant (RFC 3339 or a date with a time): the words are `today`, `yesterday`, `tomorrow`, a weekday (`fri`, `next monday`, always the next such day), an offset (`+3d`, `2w`, `-3d`, `-1w`), `MM-DD`, `DD.MM` and `DD.MM.YYYY`. What you type decides what is kept: a day (a word, an offset or a date) is kept as the day, with no time, and shown as `YYYY-MM-DD`; a time you type makes a moment, read in your local time, stored in UTC and shown in your local time. Nothing adds a time you did not give. Compared, a day is the whole local day: an `until` that is 1 December runs through all of 1 December, a `from` that is 1 December starts at its beginning. `--json` shows a day as `YYYY-MM-DD` and a moment as the stored UTC instant. A negative offset needs the equals sign (`--from=-3d`). For a job they are the times it may run in, and its `until` is a hard limit; for any other item they are plain dates with no effect of their own. Nothing fills them in for you: an item without `until` takes nothing from its milestone, and a child takes nothing from its parent. In a filter, "today" and every day are your local days, and an instant belongs to the local day it falls on.
+Every item can say when it starts and when it ends: `joy add task "..." --from 2026-12-01 --until 2026-12-24` and `joy edit <ID> --until none`. Each is a day, a word that resolves to a day, or an instant (RFC 3339 or a date with a time): the words are `today`, `yesterday`, `tomorrow`, a weekday (`fri`, `next monday`, always the next such day), an offset (`+3d`, `+2w`, `-3d`, `-1w`; without its sign `3d` is a duration, the last three days, which only the filters `--created` and `--updated` take), `MM-DD`, `DD.MM` and `DD.MM.YYYY`. What you type decides what is kept: a day (a word, an offset or a date) is kept as the day, with no time, and shown as `YYYY-MM-DD`; a time you type makes a moment, read in your local time, stored in UTC and shown in your local time. Nothing adds a time you did not give. Compared, a day is the whole local day: an `until` that is 1 December runs through all of 1 December, a `from` that is 1 December starts at its beginning. `--json` shows a day as `YYYY-MM-DD` and a moment as the stored UTC instant. A negative offset needs the equals sign (`--from=-3d`). For a job they are the times it may run in, and its `until` is a hard limit; for any other item they are plain dates with no effect of their own. Nothing fills them in for you: an item without `until` takes nothing from its milestone, and a child takes nothing from its parent. In a filter, "today" and every day are your local days, and an instant belongs to the local day it falls on.
 
 ### Views
 

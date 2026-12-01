@@ -246,6 +246,19 @@ fn span_of(text: &Option<String>) -> Result<Option<Span>, JoyError> {
         .transpose()
 }
 
+/// A span of the item's own days, `--from` or `--until`: a point on each
+/// side, never a duration alone, which only `--created` and `--updated`
+/// read as the last days.
+fn points_span_of(text: &Option<String>, option: &str) -> Result<Option<Span>, JoyError> {
+    let span = span_of(text)?;
+    if let Some(Span::Last(_)) = span {
+        return Err(JoyError::Other(format!(
+            "{option} takes a span FROM..TO such as -3d.. or ..+3d: a duration alone fits --created and --updated only"
+        )));
+    }
+    Ok(span)
+}
+
 fn parse_all<T: std::str::FromStr<Err = String>>(values: &[String]) -> Result<Vec<T>, JoyError> {
     values
         .iter()
@@ -283,8 +296,8 @@ pub fn filter_spec(
         members: members_filter(&words.members, project, caller_key)?,
         created: span_of(&words.created)?,
         updated: span_of(&words.updated)?,
-        from: span_of(&words.from)?,
-        until: span_of(&words.until)?,
+        from: points_span_of(&words.from, "--from")?,
+        until: points_span_of(&words.until, "--until")?,
         blocked: words.blocked,
         jobs: false,
         all: true,
