@@ -1,7 +1,7 @@
 id: JOY-02EB-5B
 title: 'Boards: continue the joy patterns the audit found broken'
 type: rework
-status: in-progress
+status: review
 priority: high
 parent: JOY-02E8-AC
 assignees:
@@ -11,7 +11,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T08:50:44.657816179Z
-updated: 2026-12-01T08:50:47.084635906Z
+updated: 2026-12-01T09:18:03.310642388Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Audit of the boards code (JOY-02E7-1A, JOY-02E8-AC) against the existing patterns, and the four decisions taken by Horst on 2026-12-01.
@@ -29,3 +29,7 @@ description: |-
   - (b) joy board edit --groups always takes a value; listing the groups is part of joy board show.
   - (c) boards use --title/-t and the word title like milestones (CLI, core, board yaml with a dated migration, JSON).
   - (d) -D/-J leave joy ls; decisions and jobs are joy board show decisions|jobs.
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-01T09:15:06.630688419Z
+  text: 'Built on fix/audit-patterns in joy (9 commits) and jyn (2 commits), not pushed. joy: core boards.rs (storage + host calls) and model/saved_board.rs, JoyError refusals (BoardNotFound, GuardDenied, Other), log_followed in items.rs, created required, one CLI board.rs with run_*; show without --pin; ls like milestone ls; help texts; one format gate; bats helpers in setup.bash; (a) one date reader (when::parse_offset), (b) groups listed by show, (c) title with migration board_yaml/m_2026_12_board_title, (d) -D/-J gone from joy ls. jyn: When::instant(Role::Until) instead of utc_instant; +2w in docs. Not done: jyn has no migration framework, so the due/due_date reading stays in storage::migrate_due. Platform and desktop need the API changes listed in the report.'
