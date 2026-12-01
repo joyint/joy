@@ -2030,11 +2030,10 @@ mod forge_sync_tests {
             repo.commit(Some("HEAD"), &sig, &sig, "seed", &tree, &[])
                 .unwrap();
         }
-        // A port that was free a moment ago and has no listener now.
-        let port = {
-            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            probe.local_addr().unwrap().port()
-        };
+        // A port with no listener, which nobody else is given while the
+        // case runs (JOY-02EB-84).
+        let closed = joy_test_env::ClosedPort::new();
+        let port = closed.port();
         repo.remote("origin", &format!("http://127.0.0.1:{port}/joyint/app.git"))
             .unwrap();
         drop(repo);

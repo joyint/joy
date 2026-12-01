@@ -395,13 +395,11 @@ fn the_token_verb_answers_from_the_connectors_own_entry() {
 #[test]
 fn a_pasted_token_at_an_unreachable_forge_is_not_a_refused_token() {
     let dir = setup();
-    // A port nobody listens on: the fake is started for its address
-    // alone and stopped again, so the connection is refused at once.
-    let base = {
-        let fake = FakeForge::start(|_| Reply::not_found());
-        fake.base()
-    };
-    write_forges_yaml(&dir, "ghe-offline.test", "github", &base);
+    // A port nobody listens on and nobody else is given while the case
+    // runs, so the connection is refused at once (JOY-02EB-84: a freed
+    // port went to another case's fake forge, which answered 404).
+    let closed = joy_test_env::ClosedPort::new();
+    write_forges_yaml(&dir, "ghe-offline.test", "github", &closed.base());
     let resolved = forge_plugins::resolve_plugin(spec("github")).expect("the connector resolves");
     let noted = forge_plugins::interactive::token_store(
         &resolved,
