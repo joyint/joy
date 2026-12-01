@@ -216,9 +216,9 @@ A saved board is a board you set up: what its groups are formed by (`--group`), 
 ```sh
 joy board add "By tag" --group tag --groups ui,api       # You become its member
 joy board show CB-BD-01-7C -s open                       # The filter applies to this call
-joy board show CB-BD-01-7C -s open --pin                 # Now it is written into the board
+joy board edit CB-BD-01-7C -s open --pin                 # Now it is written into the board
 joy board edit CB-BD-01-7C --unpin --status open         # And taken back
-joy board show CB-BD-01-7C --updated 14d --pin           # A pinned duration moves with the day it is shown on
+joy board edit CB-BD-01-7C --updated 14d --pin           # A pinned duration moves with the day it is shown on
 joy board edit CB-BD-01-7C --add-group docs              # One more group; --rm-group takes one away, --groups sets the order
 joy board edit CB-BD-01-7C --groups                      # List the groups with their open and closed counts
 joy board share CB-BD-01-7C dev@example.com
@@ -1337,7 +1337,7 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy board [show <ID\|NAME>]` | The kanban, or a board by ID or name: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, `ideas`, or a saved one |
 | `joy board add <NAME> --group <GROUP>` | Create a saved board (`--groups`, `--tiles` or `--list`, filter options, `--everyone` with manage) |
 | `joy board ls` | List the boards you see, ID first, and whose they are |
-| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` and `show` take `--pin` to write filter options into it, `edit` takes `--unpin` to take them back, and `--groups` without a value lists the groups) |
+| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` takes `--pin` to write filter options into it and `--unpin` to take them back, and `--groups` without a value lists the groups) |
 | `joy board share <ID> <MEMBER>` / `unshare <ID> <MEMBER>` | Add or remove a member; the last member stays |
 | `joy kanban` | The kanban board (items by status) |
 | `joy roadmap` | The roadmap board (items by milestone, nested by parent) |
