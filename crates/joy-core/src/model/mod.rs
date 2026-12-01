@@ -6,6 +6,7 @@ pub mod item;
 pub mod milestone;
 pub mod project;
 pub mod release;
+pub mod saved_board;
 
 pub use config::{ColorMode, Config, InteractionLevel, OutputConfig};
 pub use item::{Assignee, Capability, Comment, Item, ItemType, Priority, Status, Validity};
@@ -15,3 +16,4 @@ pub use project::{
     Project,
 };
 pub use release::{Bump, Release};
+pub use saved_board::SavedBoard;

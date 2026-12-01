@@ -10,7 +10,7 @@ joy_test_env::isolate!();
 
 pub mod auth;
 pub mod board;
-pub mod board_ops;
+pub mod boards;
 pub mod commit_msg;
 pub mod context;
 pub mod crypt;
@@ -40,7 +40,6 @@ pub mod model;
 pub mod privacy;
 pub mod project_meta;
 pub mod releases;
-pub mod saved_board;
 pub mod security_md;
 pub mod short_id;
 pub mod store;

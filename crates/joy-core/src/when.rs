@@ -207,7 +207,7 @@ impl std::fmt::Display for When {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("cannot read the date '{input}': expected 'today', 'yesterday', 'tomorrow', a weekday (e.g. 'fri', 'next monday'), an offset (e.g. '+3d', '2w', '-3d'), YYYY-MM-DD, MM-DD, DD.MM, DD.MM.YYYY, or an RFC 3339 instant")]
+#[error("cannot read the date '{input}': expected 'today', 'yesterday', 'tomorrow', a weekday (e.g. 'fri', 'next monday'), an offset (e.g. '+3d', '+2w', '-3d'), YYYY-MM-DD, MM-DD, DD.MM, DD.MM.YYYY, or an RFC 3339 instant")]
 pub struct ParseWhenError {
     input: String,
 }
@@ -245,8 +245,13 @@ pub fn parse_when_in<Tz: TimeZone>(
     if let Some(date) = parse_weekday(&lower, today) {
         return Ok(When::Date(date));
     }
-    if let Some(date) = parse_offset(&lower, today) {
-        return Ok(When::Date(date));
+    // An offset is a point only with its sign: `+3d`, `-1w`. Without one,
+    // `3d` is a duration (the last three days), which only the span
+    // filters `--created` and `--updated` take.
+    if lower.starts_with(['+', '-']) {
+        if let Some(days) = parse_offset(&lower) {
+            return Ok(When::Date(today + Duration::days(days)));
+        }
     }
     // Time-bearing forms (date + HH:MM, with or without 'T') before the
     // bare-date attempts, so a substring like "2026-04-13" does not win
@@ -334,21 +339,24 @@ fn parse_weekday(lower: &str, today: NaiveDate) -> Option<NaiveDate> {
     Some(today + Duration::days(ahead as i64))
 }
 
-/// Parse a relative offset like `+3d`, `3d`, `+1w`, `2w`, `-3d` or `-1w`
-/// into a date `n` days/weeks after today, or before it with a minus
-/// sign. The leading `+` is optional. Returns `None` when the input is
-/// not a recognised offset.
-fn parse_offset(lower: &str, today: NaiveDate) -> Option<NaiveDate> {
-    let (sign, body) = match lower.strip_prefix('-') {
+/// Read a number of days or weeks, `3d`, `2w`, with an optional sign,
+/// `+3d`, `-1w`, as a number of days: THE one reader of both. With a sign
+/// it is a point, that many days after or before today ([`parse_when`]);
+/// without one a duration, the last that many days (a span filter's
+/// `--created 7d`, `joy log --since 7d`). Returns `None` when the input
+/// is neither.
+pub fn parse_offset(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (sign, body) = match text.strip_prefix('-') {
         Some(rest) => (-1, rest),
-        None => (1, lower.strip_prefix('+').unwrap_or(lower)),
+        None => (1, text.strip_prefix('+').unwrap_or(text)),
     };
     let (num, unit) = body.split_at(body.len().checked_sub(1)?);
     // u32 rejects empty, signed, and non-digit numerators.
     let n = sign * i64::from(num.parse::<u32>().ok()?);
     match unit {
-        "d" => Some(today + Duration::days(n)),
-        "w" => Some(today + Duration::weeks(n)),
+        "d" => Some(n),
+        "w" => Some(n * 7),
         _ => None,
     }
 }
@@ -516,12 +524,26 @@ mod tests {
             parse_when("+3d", today).unwrap(),
             When::Date(d(2026, 4, 17))
         );
-        assert_eq!(parse_when("3d", today).unwrap(), When::Date(d(2026, 4, 17)));
         assert_eq!(
             parse_when("+1w", today).unwrap(),
             When::Date(d(2026, 4, 21))
         );
-        assert_eq!(parse_when("2w", today).unwrap(), When::Date(d(2026, 4, 28)));
+        assert_eq!(
+            parse_when("+2w", today).unwrap(),
+            When::Date(d(2026, 4, 28))
+        );
+    }
+
+    #[test]
+    fn a_duration_without_a_sign_is_no_point() {
+        let today = d(2026, 4, 14);
+        assert!(parse_when("3d", today).is_err());
+        assert!(parse_when("2w", today).is_err());
+        assert_eq!(parse_offset("3d"), Some(3));
+        assert_eq!(parse_offset("2w"), Some(14));
+        assert_eq!(parse_offset("-1w"), Some(-7));
+        assert_eq!(parse_offset("+0d"), Some(0));
+        assert_eq!(parse_offset("3"), None);
     }
 
     #[test]

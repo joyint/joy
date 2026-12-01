@@ -153,13 +153,13 @@ Jobs take the scope as a third positional argument (required, comma-separated it
 joy add job "Implement recipe basics" CB-0002,CB-0003
 ```
 
-Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy ls -J` and `joy board show jobs` show them (`-Ja` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given (`--from` and `--until`, like on any item). Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Moving jobs through their gates is governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
+Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy board show jobs` shows them (`-a` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given (`--from` and `--until`, like on any item). Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Moving jobs through their gates is governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
 
 The job of an AI member runs on a platform, and the platform is a member of the project: a platform member, named by its domain. A manager adds it once, with `joy project member add --platform https://app.joyint.com`; joy fetches the platform's public key from that address and you sign for it. Signing in a project on a Joyint platform does the same for you. `joy project member` lists persons, AI members and platforms in their own blocks.
 
 When you approve such a job, joy issues a token for its assignee in your name: valid seven days, for this one job, with what you allow the AI member as it stands. The token is sealed for the platform, so only that platform reads it, and it is stored at the job together with the platform (`runs_on`), the expiry and you as the opener. That needs your delegation to the assignee (`joy auth token add <NAME>`) and a platform member; with more than one platform you name it (`joy approve <ID> --platform <DOMAIN>`). Every step that hands the job back to its AI issues a fresh token: starting it yourself, sending it back from review, answering its question. With that token the AI takes the job and records its rounds as itself, for you, and it can write the job and the items the job names, nothing else. A token that expired, or one from before you changed what the AI member may do for you, is no token: the platform sends the job back to new and says why.
 
-`joy job revoke <ID>` takes a job back from its platform: token and platform are removed, the job is new again, and a comment says so. The platform ends its round when it next fetches and keeps the result branch. `joy ls -J` shows the platform of each job.
+`joy job revoke <ID>` takes a job back from its platform: token and platform are removed, the job is new again, and a comment says so. The platform ends its round when it next fetches and keeps the result branch. `joy board show jobs --json` shows the platform of each job (`runs_on`).
 
 ---
 
@@ -185,8 +185,8 @@ joy ls --members '*'             # Has at least one assignee
 joy ls --milestone CB-MS-01      # In a specific milestone
 joy ls --blocked                 # Items with unfinished dependencies
 joy ls -c from,until             # Their start and end as columns
-joy ls --until ..2026-12-31      # Ending by the end of the year (--from likewise; spans as for --created)
-joy ls --until today..+1w        # Ends take the same words; a duration alone (7d) is the last N days
+joy ls --until ..2026-12-31      # Ending by the end of the year (--from likewise: a span, never a duration alone)
+joy ls --until today..+1w        # Ends are points, read like --until on joy add: today, fri, +3d, -1w
 joy ls --updated 7d              # Changed in the last 7 days (--created likewise)
 joy ls --created 2026-11-01..2026-11-30   # Created in November, both days included; either side may be left out
 joy ls --tag ui                  # Items tagged with "ui"
@@ -211,22 +211,21 @@ Tags are comma-separated. Using `--tags` replaces all existing tags. Use `--tags
 
 ### Saved boards
 
-A saved board is a board you set up: what its groups are formed by (`--group`), the groups shown and their order (`--groups`), a pinned filter, and how it is laid out (`--tiles` or `--list`). `joy board show` and `joy kanban` take `--tree` to show children under their parents; no board stores it. A new board starts with every value of its group; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most. Each board is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`; the file names members by member ID, never by address. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`, `ideas`) are code, not files, and their names are reserved. A project whose members are not brought over yet has to be updated first (`joy update`).
+A saved board is a board you set up: what its groups are formed by (`--group`), the groups shown and their order (`--groups`), a pinned filter, and how it is laid out (`--tiles` or `--list`). `joy board show` and `joy kanban` take `--tree` to show children under their parents; no board stores it. A new board starts with every value of its group; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most. Each board is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`; the file names members by member ID, never by address. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`, `ideas`) are code, not files, and their names cannot be the title of a saved board. A project whose members are not brought over yet has to be updated first (`joy update`).
 
 ```sh
 joy board add "By tag" --group tag --groups ui,api       # You become its member
-joy board show CB-BD-01-7C -s open                       # The filter applies to this call
-joy board show CB-BD-01-7C -s open --pin                 # Now it is written into the board
+joy board show CB-BD-01-7C -s open                       # The filter applies to this call; the groups are listed with their counts
+joy board edit CB-BD-01-7C -s open --pin                 # Now it is written into the board
 joy board edit CB-BD-01-7C --unpin --status open         # And taken back
-joy board show CB-BD-01-7C --updated 14d --pin           # A pinned duration moves with the day it is shown on
+joy board edit CB-BD-01-7C --updated 14d --pin           # A pinned duration moves with the day it is shown on
 joy board edit CB-BD-01-7C --add-group docs              # One more group; --rm-group takes one away, --groups sets the order
-joy board edit CB-BD-01-7C --groups                      # List the groups with their open and closed counts
 joy board share CB-BD-01-7C dev@example.com
 ```
 
 ### From and until
 
-Every item can say when it starts and when it ends: `joy add task "..." --from 2026-12-01 --until 2026-12-24` and `joy edit <ID> --until none`. Each is a day, a word that resolves to a day, or an instant (RFC 3339 or a date with a time): the words are `today`, `yesterday`, `tomorrow`, a weekday (`fri`, `next monday`, always the next such day), an offset (`+3d`, `2w`, `-3d`, `-1w`), `MM-DD`, `DD.MM` and `DD.MM.YYYY`. What you type decides what is kept: a day (a word, an offset or a date) is kept as the day, with no time, and shown as `YYYY-MM-DD`; a time you type makes a moment, read in your local time, stored in UTC and shown in your local time. Nothing adds a time you did not give. Compared, a day is the whole local day: an `until` that is 1 December runs through all of 1 December, a `from` that is 1 December starts at its beginning. `--json` shows a day as `YYYY-MM-DD` and a moment as the stored UTC instant. A negative offset needs the equals sign (`--from=-3d`). For a job they are the times it may run in, and its `until` is a hard limit; for any other item they are plain dates with no effect of their own. Nothing fills them in for you: an item without `until` takes nothing from its milestone, and a child takes nothing from its parent. In a filter, "today" and every day are your local days, and an instant belongs to the local day it falls on.
+Every item can say when it starts and when it ends: `joy add task "..." --from 2026-12-01 --until 2026-12-24` and `joy edit <ID> --until none`. Each is a day, a word that resolves to a day, or an instant (RFC 3339 or a date with a time): the words are `today`, `yesterday`, `tomorrow`, a weekday (`fri`, `next monday`, always the next such day), an offset (`+3d`, `+2w`, `-3d`, `-1w`; without its sign `3d` is a duration, the last three days, which only the filters `--created` and `--updated` take), `MM-DD`, `DD.MM` and `DD.MM.YYYY`. What you type decides what is kept: a day (a word, an offset or a date) is kept as the day, with no time, and shown as `YYYY-MM-DD`; a time you type makes a moment, read in your local time, stored in UTC and shown in your local time. Nothing adds a time you did not give. Compared, a day is the whole local day: an `until` that is 1 December runs through all of 1 December, a `from` that is 1 December starts at its beginning. `--json` shows a day as `YYYY-MM-DD` and a moment as the stored UTC instant. A negative offset needs the equals sign (`--from=-3d`). For a job they are the times it may run in, and its `until` is a hard limit; for any other item they are plain dates with no effect of their own. Nothing fills them in for you: an item without `until` takes nothing from its milestone, and a child takes nothing from its parent. In a filter, "today" and every day are your local days, and an instant belongs to the local day it falls on.
 
 ### Views
 
@@ -1334,10 +1333,10 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy comment rm <ID> <N> [--force]` | Delete comment #N |
 | `joy deps <ID>` | Manage dependencies |
 | `joy milestone` | Manage milestones |
-| `joy board [show <ID\|NAME>]` | The kanban, or a board by ID or name: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, `ideas`, or a saved one |
-| `joy board add <NAME> --group <GROUP>` | Create a saved board (`--groups`, `--tiles` or `--list`, filter options, `--everyone` with manage) |
+| `joy board [show <ID\|TITLE>]` | The kanban, or a board by ID or title: the fixed boards `kanban`, `roadmap`, `jobs`, `decisions`, `ideas`, or a saved one |
+| `joy board add <TITLE> --group <GROUP>` | Create a saved board (`--groups`, `--tiles` or `--list`, filter options, `--everyone` with manage) |
 | `joy board ls` | List the boards you see, ID first, and whose they are |
-| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` and `show` take `--pin` to write filter options into it, `edit` takes `--unpin` to take them back, and `--groups` without a value lists the groups) |
+| `joy board edit <ID>` / `rm <ID>` | Modify or delete a saved board (`edit` takes `--pin` to write filter options into it and `--unpin` to take them back) |
 | `joy board share <ID> <MEMBER>` / `unshare <ID> <MEMBER>` | Add or remove a member; the last member stays |
 | `joy kanban` | The kanban board (items by status) |
 | `joy roadmap` | The roadmap board (items by milestone, nested by parent) |

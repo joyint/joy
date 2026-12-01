@@ -21,7 +21,7 @@ project_with_a_job() {
     local scope
     scope=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
     joy add job "Deliver scoped work" "$scope"
-    JOB_ID=$(joy ls -J 2>/dev/null | grep "Deliver scoped work" | awk '{print $1}')
+    JOB_ID=$(job_id "Deliver scoped work")
     JOB_FILE=$(find .joy/jobs -name "$JOB_ID-*.yaml")
     joy assign "$JOB_ID" claude
 }
@@ -100,10 +100,9 @@ project_with_a_job() {
     # the token itself is nowhere in clear
     ! grep -q "joy_t_" "$JOB_FILE"
     [ "$(head -1 .joy/project.yaml)" = "format: 5" ]
-    # joy ls shows where the job runs
-    run joy ls -J
-    [[ "$output" == *"PLATFORM"* ]]
-    [[ "$output" == *"$PLATFORM"* ]]
+    # the jobs board says where the job runs
+    run joy board show jobs --json
+    echo "$output" | jq -e --arg p "$PLATFORM" '[.data.groups[].items[].job.runs_on] | index($p) != null' >/dev/null
 }
 
 @test "a job of a person needs no platform and no token" {
@@ -112,7 +111,7 @@ project_with_a_job() {
     local scope
     scope=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
     joy add job "By hand" "$scope"
-    JOB_ID=$(joy ls -J 2>/dev/null | grep "By hand" | awk '{print $1}')
+    JOB_ID=$(job_id "By hand")
     joy assign "$JOB_ID" "$FOUNDER_EMAIL"
     run joy approve "$JOB_ID"
     [ "$status" -eq 0 ]
@@ -144,7 +143,7 @@ project_with_a_job() {
     local scope
     scope=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
     joy add job "Deliver scoped work" "$scope"
-    JOB_ID=$(joy ls -J 2>/dev/null | grep "Deliver scoped work" | awk '{print $1}')
+    JOB_ID=$(job_id "Deliver scoped work")
     joy assign "$JOB_ID" claude
     run joy approve "$JOB_ID" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -ne 0 ]

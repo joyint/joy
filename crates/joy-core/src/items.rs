@@ -229,7 +229,7 @@ pub fn load_items(root: &Path) -> Result<Vec<Item>, JoyError> {
 
 /// Load all job items from `.joy/jobs/`. Jobs are deliberately absent
 /// from [`load_items`]: default views never touch this directory, the
-/// `-J` views and job-targeted lookups do. JOY-01FE-37.
+/// jobs board and job-targeted lookups do. JOY-01FE-37.
 pub fn load_jobs(root: &Path) -> Result<Vec<Item>, JoyError> {
     let mut files = scan_dir(root, store::JOBS_DIR)?;
     files.sort_by(|a, b| a.meta.path.file_name().cmp(&b.meta.path.file_name()));
@@ -396,6 +396,22 @@ pub fn touch_for_comment_change(item: &mut Item, by: &str) {
     let now = chrono::Utc::now();
     item.updated = now;
     item.updated_by = Some(by.into());
+}
+
+/// Say what a decision's workflow changed besides what was asked: the
+/// validity a status brought with it, or the status a validity brought.
+/// One line each, the CLI's wording (`from -> to`), next to the line of
+/// the change that was asked for.
+pub fn log_followed<T: std::fmt::Display>(
+    root: &Path,
+    kind: crate::event_log::EventType,
+    item_id: &str,
+    followed: Option<(T, T)>,
+    by: &str,
+) {
+    if let Some((was, now)) = followed {
+        crate::event_log::log_event_as(root, kind, item_id, Some(&format!("{was} -> {now}")), by);
+    }
 }
 
 /// Save an item to .joy/items/{ID}-{slug}.yaml (job items go to
@@ -1735,5 +1751,33 @@ mod tests {
         let mut items = vec![parent, child];
         normalize_id_refs(&mut items);
         assert_eq!(items[1].parent.as_deref(), Some("JOY-0042"));
+    }
+
+    #[test]
+    fn a_followed_change_is_logged_as_one_line() {
+        use crate::event_log::EventType;
+        use crate::model::item::{Status, Validity};
+        let dir = tempdir().unwrap();
+        setup_project(dir.path());
+        log_followed(
+            dir.path(),
+            EventType::ItemStatusChanged,
+            "JOY-0001",
+            Some((Status::Open, Status::Closed)),
+            "troi@example.com",
+        );
+        log_followed::<Validity>(
+            dir.path(),
+            EventType::ItemUpdated,
+            "JOY-0001",
+            None,
+            "troi@example.com",
+        );
+        let log = std::fs::read_dir(dir.path().join(".joy/logs"))
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(log.contains("open -> closed"), "{log}");
+        assert_eq!(log.lines().count(), 1, "{log}");
     }
 }

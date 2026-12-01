@@ -8,14 +8,11 @@
 
 load setup
 
-# Days are the person's local days; the zone is fixed here, not the machine's.
-export TZ=UTC
-
 make_job() {
     joy add task "Scoped work"
     SCOPE_ID=$(joy ls 2>/dev/null | grep "Scoped work" | awk '{print $1}')
     joy add job "Deliver scoped work" "$SCOPE_ID" "$@"
-    JOB_ID=$(joy ls -J 2>/dev/null | grep "Deliver scoped work" | awk '{print $1}')
+    JOB_ID=$(job_id "Deliver scoped work")
     JOB_FILE=$(find .joy/jobs -name "$JOB_ID-*.yaml")
 }
 
@@ -148,7 +145,7 @@ item_id() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"FROM..TO"* ]]
     joy board add "Ends" --group priority --until ..2026-12-31
-    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.name == "Ends") | .id')
+    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.title == "Ends") | .id')
     grep -q "until: ..2026-12-31" .joy/config/boards/*.yaml
     run joy board show "$ID" --json
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
@@ -197,7 +194,7 @@ item_id() {
     [ "$status" -ne 0 ]
     joy board add "Week" --group priority --until ..+1w
     grep -q "until: ..+1w" .joy/config/boards/*.yaml
-    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.name == "Week") | .id')
+    ID=$(joy board ls --json | jq -r '.data.boards[] | select(.title == "Week") | .id')
     run joy board show "$ID" --json
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
 }
@@ -273,4 +270,28 @@ span_lines() {
         TZ=$zone run joy ls --created 0d
         [[ "$output" == *"Now"* ]]
     done
+}
+
+@test "+3d and -3d are points everywhere, a duration alone only counts back in --created and --updated" {
+    setup_human_auth
+    IN_3_DAYS=$(date -d "+3 days" +%Y-%m-%d)
+    joy add task "Points" --until +3d
+    FILE=$(find .joy/items -name "$(item_id Points)-*.yaml")
+    grep -q "^until: $IN_3_DAYS" "$FILE"
+    # without its sign a number of days is no point
+    run joy add task "Bare" --until 3d
+    [ "$status" -ne 0 ]
+    run joy ls --until=-3d..+1w
+    [[ "$output" == *"Points"* ]]
+    run joy ls --until 3d..
+    [ "$status" -ne 0 ]
+    # a filter on the item's own days takes a span, never a duration alone
+    run joy ls --until 3d
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"--until takes a span FROM..TO"* && "$output" == *"--created and --updated only"* ]]
+    run joy board show kanban --from 2w
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"--from takes a span FROM..TO"* ]]
+    run joy ls --created 3d
+    [[ "$output" == *"Points"* ]]
 }

@@ -16,6 +16,7 @@
 //! Migrations are grouped by kind so the mechanisms stay separate:
 //! - [`project_yaml`]: pure on-read transforms of the parsed YAML value.
 //! - [`item_yaml`]: the same discipline for item files.
+//! - [`board_yaml`]: and for saved board files.
 //! - [`repo`]: filesystem-aware, one-shot reconciles run at sync time.
 //! - [`ai_member_name`]: how the name of an AI member is read, in every
 //!   file, chat, token and typed word alike.
@@ -43,6 +44,7 @@ use crate::error::JoyError;
 /// typed in: THE one way, for every crate and every host.
 pub use joy_model::migrations::ai_member_name;
 
+pub mod board_yaml;
 pub mod item_yaml;
 pub mod m_2026_10_member_files;
 pub mod m_2026_10_member_identity;

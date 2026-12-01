@@ -64,11 +64,11 @@ pub struct AddArgs {
     #[arg(short, long)]
     milestone: Option<String>,
 
-    /// Earliest start: a date, an instant, or a word like tomorrow, fri, +3d
+    /// Earliest start (date, time or word like tomorrow, +3d)
     #[arg(long)]
     from: Option<String>,
 
-    /// End: a date, an instant, or a word like tomorrow, fri, +3d
+    /// End (date, time or word like tomorrow, +3d)
     #[arg(long)]
     until: Option<String>,
 

@@ -4,7 +4,7 @@ Joy is a terminal-native, git-native product-management tool. Its data model liv
 
 This document is an **orientation, not the specification**. The specification lives in the Joy items of this repository (`joy ls`, `joy show <ID>`), and the code is the ground truth; where this document and the code disagree, the code wins. Treat it as a first, comprehensive map, then read the items and the source.
 
-**Cross-cutting decisions:** architecture decisions that span the Joyint ecosystem (naming, open-core licensing, terminology, the five-pillar AI governance taxonomy, the documentation and source-of-truth conventions) live as decision items in the **Joyint umbrella project** and apply here as well. Consider them alongside this repository's own decisions (`joy ls -D`).
+**Cross-cutting decisions:** architecture decisions that span the Joyint ecosystem (naming, open-core licensing, terminology, the five-pillar AI governance taxonomy, the documentation and source-of-truth conventions) live as decision items in the **Joyint umbrella project** and apply here as well. Consider them alongside this repository's own decisions (`joy board show decisions`).
 
 For the product vision and data model see [VISION.md](./VISION.md); for conventions, testing, and release see [CONTRIBUTING.md](./CONTRIBUTING.md).
 
@@ -75,7 +75,7 @@ Configuration is data, not code, and is not restated here. The authoritative sha
 
 ## Architecture Decisions
 
-Architecture decisions are Joy **decision items in this repository**, each titled `ADR: ...`. Run `joy ls -D` for the current list and `joy show <ID>` for context. Foundational ones:
+Architecture decisions are Joy **decision items in this repository**, each titled `ADR: ...`. Run `joy board show decisions` for the current list and `joy show <ID>` for context. Foundational ones:
 
 - `JOY-01CA-FA - ADR: YAML over SQLite for data storage`
 - `JOY-01CC-94 - ADR: Git as sync backend`

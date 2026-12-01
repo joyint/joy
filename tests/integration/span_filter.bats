@@ -4,13 +4,6 @@
 
 load setup
 
-# Days are the person's local days; the zone is fixed here, not the machine's.
-export TZ=UTC
-
-board_id() {
-    joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.name == $n) | .id' | head -1
-}
-
 @test "ls --created takes a duration and dates, both days included" {
     setup_human_auth
     joy add task "Today's"
@@ -45,7 +38,7 @@ board_id() {
     [[ "$output" == *"FROM..TO"* ]]
 }
 
-@test "a board takes the span for the call and --pin stores it" {
+@test "a board takes the span for the call and edit --pin stores it" {
     setup_human_auth
     joy add task "Fresh"
     joy board add "Spans" --group priority
@@ -54,9 +47,8 @@ board_id() {
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '[.data.groups[].count] | add == 0' >/dev/null
     ! grep -q "created" .joy/config/boards/*.yaml
-    run bash -c "joy board show $ID --created 14d --pin --json 2>/dev/null"
+    run joy board edit "$ID" --created 14d --pin --json
     [ "$status" -eq 0 ]
-    echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
     # Stored as the duration, not as dates.
     grep -q "^  created: 14d" .joy/config/boards/*.yaml
     run joy board show "$ID" --json
