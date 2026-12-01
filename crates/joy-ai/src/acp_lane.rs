@@ -720,11 +720,16 @@ struct QueuedTurn {
 /// live analysis streaming tool calls ran past a fixed 180 s and was cut
 /// off with its result thrown away, while an agent stuck on a decision
 /// sat equally silent for 180 s -- only the second is a timeout. The LANE
-/// makes it when it takes the turn from its queue, touches it on every
-/// notification, request and answer from the agent, and measures it
-/// across every step of the turn (JOY-02ED-B4): initialize on a fresh
-/// lane, session/new, model, mode, the prompt, and the delivery of the
-/// turn's activity. Waiting in the queue is never silence.
+/// makes it when it takes the turn from its queue and measures it across
+/// every step of the turn (JOY-02ED-B4): initialize on a fresh lane,
+/// session/new, model and mode (each step's answer touches it), then the
+/// prompt, during which every notification and request of the agent's
+/// session touches it. Notifications during the setup steps do NOT touch
+/// it: they are matched to a turn by session id, and a new chat has none
+/// before session/new answers. Waiting in the queue is never silence.
+/// Deliveries to the live view are bounded on their own: each one in the
+/// prompt within one idle span, the whole tail after the prompt (drain
+/// and plan) within one idle span, never past TURN_HARD_LIMIT.
 pub struct Liveness {
     taken: std::time::Instant,
     last: Mutex<std::time::Instant>,
@@ -766,6 +771,16 @@ impl Liveness {
     }
     fn expired(&self, idle: std::time::Duration) -> bool {
         self.deadline(idle) <= tokio::time::Instant::now()
+    }
+    /// One idle span from now, never past TURN_HARD_LIMIT: the bound of
+    /// a delivery to the live view.
+    fn span_from_now(&self, idle: std::time::Duration) -> tokio::time::Instant {
+        let hard = self.taken + TURN_HARD_LIMIT;
+        tokio::time::Instant::from_std(
+            std::time::Instant::now()
+                .checked_add(idle)
+                .map_or(hard, |span| span.min(hard)),
+        )
     }
 }
 
@@ -1355,6 +1370,9 @@ async fn run_lane(
                             // so; the login happens outside this lane, so
                             // the next turn starts a fresh one (JAPP-02C8-56).
                             Some(Err(e)) if wants_login(&e) => {
+                                // closed before the answer: a turn that
+                                // arrives now goes to a fresh lane
+                                rx.close();
                                 if let Some(respond) = answering.take() {
                                     let _ = respond.send(Answer::Turn(Ok(login_required_outcome())));
                                 }
@@ -1551,7 +1569,10 @@ async fn run_lane(
                                         // every other step, so it holds the
                                         // loop (and the spend tick) no longer
                                         let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
-                                        if tokio::time::timeout(idle, delivery).await.is_err() {
+                                        if tokio::time::timeout_at(liveness.span_from_now(idle), delivery)
+                                            .await
+                                            .is_err()
+                                        {
                                             tracing::warn!(
                                                 "the live view did not take the turn's activity; cancelling the turn"
                                             );
@@ -1623,13 +1644,15 @@ async fn run_lane(
                 if let Some((person, turn_id)) = person {
                     person.gate.settle_turn(&turn_id);
                 }
-                // every event gets its own idle span: a healthy view that
-                // waits briefly loses nothing, also after an unanswered
-                // cancel
+                // the tail (drain and plan) gets one idle span from here,
+                // never past the hard limit: a healthy view that waits
+                // briefly loses nothing, also after an unanswered cancel,
+                // and a slow one cannot stretch the turn
+                let tail_until = liveness.span_from_now(idle);
                 if let (Some(sink), false) = (&turn.activity, view_stuck) {
                     while let Some(event) = act_rx.recv().await {
                         let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
-                        if tokio::time::timeout(idle, delivery).await.is_err() {
+                        if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
                             tracing::warn!("the live view did not take the turn's activity");
                             view_stuck = true;
                             break;
@@ -1661,10 +1684,13 @@ async fn run_lane(
                 let unanswered = prompted.is_none();
                 let ended = if login_required {
                     Some(ENDED_AUTH_REQUIRED.to_string())
-                } else if (idle_cancelled && truncated) || view_stuck {
+                } else if idle_cancelled && truncated {
                     Some("idle-timeout".to_string())
                 } else if capped && truncated {
                     Some("capped".to_string())
+                } else if view_stuck {
+                    // the live view missed events: the person must see it
+                    Some("idle-timeout".to_string())
                 } else {
                     None
                 };
@@ -1710,9 +1736,10 @@ async fn run_lane(
                             &turn.turn_id,
                             &TurnActivity::Plan { text: plan.clone() },
                         ));
-                        if tokio::time::timeout(idle, delivery).await.is_err() {
+                        if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
                             tracing::warn!("the live view did not take the turn's plan");
-                            state.ended = Some("idle-timeout".to_string());
+                            // a cause already named (capped, auth) stays
+                            state.ended.get_or_insert_with(|| "idle-timeout".to_string());
                         }
                     }
                     let mut output = state.into_outcome();
@@ -1756,6 +1783,11 @@ async fn run_lane(
                 } else {
                     None
                 };
+                if closing.is_some() {
+                    // closed before the answer: a turn that arrives now
+                    // goes to a fresh lane instead of this dying queue
+                    rx.close();
+                }
                 if let Some(respond) = answering.take() {
                     let _ = respond.send(Answer::Turn(result));
                 }
