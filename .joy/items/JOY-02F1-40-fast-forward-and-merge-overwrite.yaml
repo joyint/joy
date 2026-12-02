@@ -10,7 +10,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-02T22:07:15.727275211Z
-updated: 2026-12-02T23:17:02.067367553Z
+updated: 2026-12-02T23:17:25.938129264Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: 'Review finding VCS1-01. Cause: ff_from_tracking, merge_from_tracking, land_branch_yaml, merge_resolving_joy, merge_branch and ensure_view_worktree moved the ref first and then ran checkout_head with force, which resets every modified tracked file. Fix: one helper move_head_to (tree first against the tree HEAD stands on, ref second) with an explicit CheckoutMode. Safe (person''s repository and the shared verbs ff_from_tracking, merge_from_tracking/pull_merge, merge_resolving_joy) writes only the changed paths and fails with the typed LocalChangesInTheWay naming the paths. Force only for land_branch_yaml, merge_branch/merge_job_branch and ensure_view_worktree, which run in the server''s own checkout and view worktrees. Tests: fast-forward keeps a non-overlapping change, fails typed on overlap, merge keeps a local change.'
 comments:
@@ -23,3 +23,6 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-02T23:17:01.995951445Z
   text: 'Second round: owned variants ff_from_tracking_owned, merge_from_tracking_owned and pull_merge_owned (Force) for checkouts joy owns; plain verbs stay Safe. Weak test a_merge_keeps_a_local_change_it_does_not_touch repaired (file really differs from HEAD), new test for a merge that would change a locally modified file (LocalChangesInTheWay). Tests: vcs::forge, merge and init green (128).'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T23:17:25.938128623Z
+  text: Added pull_ff_owned (Force) next to pull_ff for the platform's refresh of its own checkout.

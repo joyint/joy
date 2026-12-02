@@ -2067,9 +2067,20 @@ fn clone_raw(
 /// histories are an error (manual merge; the YAML merge driver stays the
 /// known follow-up).
 pub fn pull_ff(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
+    pull_ff_in(repo_dir, auth, CheckoutMode::Safe)
+}
+
+/// [`pull_ff`] for a checkout that belongs to joy: hand changes in the
+/// way are discarded ([`ff_from_tracking_owned`]). Never call it on a
+/// person's repository.
+pub fn pull_ff_owned(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
+    pull_ff_in(repo_dir, auth, CheckoutMode::Force)
+}
+
+fn pull_ff_in(repo_dir: &Path, auth: &Auth, mode: CheckoutMode) -> anyhow::Result<()> {
     let span = tracing::info_span!("git.pull_ff", repo = %repo_dir.display());
     let _s = span.enter();
-    let result = pull_ff_inner(repo_dir, auth);
+    let result = pull_ff_inner(repo_dir, auth, mode);
     if let Err(e) = &result {
         // divergence is the NORMAL case under write-behind sync (ADR
         // JAPP-00D8) — callers branch on it; only real failures are errors
@@ -2082,9 +2093,9 @@ pub fn pull_ff(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     result
 }
 
-fn pull_ff_inner(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
+fn pull_ff_inner(repo_dir: &Path, auth: &Auth, mode: CheckoutMode) -> anyhow::Result<()> {
     fetch_branch(repo_dir, auth)?;
-    ff_from_tracking(repo_dir)
+    ff_from_tracking_in(repo_dir, mode)
 }
 
 /// The remote-tracking ref for `branch`: the branch's configured
