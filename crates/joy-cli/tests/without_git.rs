@@ -206,7 +206,14 @@ fn joy_works_end_to_end_on_a_machine_without_git() {
     );
 
     // 3. a team chat, created, sent to and delivered to the forge.
-    let new = machine.joy(&["chat", "new", "Lounge", "--passphrase", PASSPHRASE]);
+    let new = machine.joy(&[
+        "chat",
+        "new",
+        "Lounge",
+        "--team",
+        "--passphrase",
+        PASSPHRASE,
+    ]);
     assert!(new.status.success(), "{}", text(&new));
     let send = machine.joy(&[
         "chat",
@@ -266,7 +273,7 @@ fn an_agent_under_a_delegation_is_never_asked_and_reads_a_stable_state_word() {
     let auth = machine.joy(&["auth", "init", "--passphrase", PASSPHRASE]);
     assert!(auth.status.success(), "{}", text(&auth));
     let session = machine.a_live_session();
-    let new = machine.joy_as_agent(&session, &["chat", "new", "Lounge"]);
+    let new = machine.joy_as_agent(&session, &["chat", "new", "Lounge", "--team"]);
     assert!(new.status.success(), "{}", text(&new));
 
     let repo = git2::Repository::open(&machine.root).unwrap();

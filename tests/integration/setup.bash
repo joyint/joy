@@ -134,7 +134,7 @@ setup_human_auth() {
 # A team chat to write into (default name Lounge): no chat exists until
 # someone creates one (JOY-02F0-CE).
 new_team_chat() {
-    joy chat new "${1:-Lounge}" --passphrase "$TEST_PASSPHRASE" >/dev/null
+    joy chat new "${1:-Lounge}" --team --passphrase "$TEST_PASSPHRASE" >/dev/null
 }
 
 # Setup AI member, create token, authenticate AI.

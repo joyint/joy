@@ -71,7 +71,7 @@ fn a_passphrase_change_keeps_the_chats_readable() {
     joy(
         &root,
         &home,
-        &["chat", "new", "Lounge", "--passphrase", PASS],
+        &["chat", "new", "Lounge", "--team", "--passphrase", PASS],
     );
     joy(
         &root,
@@ -167,7 +167,7 @@ fn an_ai_reads_the_chat_with_its_own_session() {
     joy(
         &root,
         &home,
-        &["chat", "new", "Lounge", "--passphrase", PASS],
+        &["chat", "new", "Lounge", "--team", "--passphrase", PASS],
     );
     joy(
         &root,

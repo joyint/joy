@@ -22,7 +22,7 @@ load setup
 
     # chats live on refs/joy/chats now, not a working-tree file: create one
     # through the CLI (which writes the ref) and read it back
-    run joy chat new Lounge --passphrase "$TEST_PASSPHRASE"
+    run joy chat new Lounge --team --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Created"*"CHAT-0001"*"Lounge"* ]]
     run joy chat send Lounge "moin" --passphrase "$TEST_PASSPHRASE"
@@ -45,7 +45,7 @@ load setup
 @test "joy chat send/leave/delete lifecycle from the terminal" {
     joy init --name "Chat Life" 2>/dev/null
     joy auth init --passphrase "$TEST_PASSPHRASE"
-    run joy chat new Team --passphrase "$TEST_PASSPHRASE"
+    run joy chat new Team --team --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     run joy chat send Team "moin team" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
@@ -102,7 +102,7 @@ load setup
     # key first, then sends
     cd "$A"
     git pull -q --rebase origin main 2>/dev/null || git pull -q --rebase origin master
-    run joy chat new Lounge --passphrase "$TEST_PASSPHRASE"
+    run joy chat new Lounge --team --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     run joy chat send Lounge "moin from A" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
@@ -133,7 +133,7 @@ load setup
     # passphrase on every verb from here on
     joy auth init --passphrase "$PP"
 
-    run joy chat new Lounge --passphrase "$PP"
+    run joy chat new Lounge --team --passphrase "$PP"
     [ "$status" -eq 0 ]
     run joy chat send Lounge "moin ohne mention" --passphrase "$PP"
     [ "$status" -eq 0 ]
@@ -161,4 +161,21 @@ load setup
     [ "$status" -eq 0 ]
     run joy chat ls --mine --passphrase "$PP"
     [ "$status" -eq 0 ]
+}
+
+@test "joy chat new starts a personal chat, --team one for the whole project" {
+    joy init --name "Chat Kinds" 2>/dev/null
+    joy auth init --passphrase "$TEST_PASSPHRASE"
+    run joy chat new Notes --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    run joy chat info Notes --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"1 participant(s)"* ]]
+
+    run joy chat new Everyone --team --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    run joy chat list --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Notes"* ]]
+    [[ "$output" == *"Everyone"* ]]
 }

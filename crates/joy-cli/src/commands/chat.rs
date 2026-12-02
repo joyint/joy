@@ -53,10 +53,13 @@ enum ChatCommand {
         #[arg(long, value_name = "AGE")]
         since: Option<String>,
     },
-    /// Start a team chat for the whole project
+    /// Start a chat; --team for the whole project
     New {
         #[arg(required = true)]
         title: Vec<String>,
+        /// A team chat for the whole project
+        #[arg(long)]
+        team: bool,
     },
     /// Send a message to a chat
     Send { id: String, text: Vec<String> },
@@ -430,6 +433,24 @@ pub fn run(args: ChatArgs) -> Result<()> {
     result
 }
 
+/// The kind and participants of `chat new`: what the apps' "New chat"
+/// opens (a personal, direct chat with the caller alone), or with
+/// `--team` a team chat, which has no participants because it belongs to
+/// the whole project.
+fn new_chat_shape(
+    team: bool,
+    me: &joy_core::member_ref::MemberRef,
+) -> (
+    joy_chat::model::chat::ChatKind,
+    Vec<joy_core::member_ref::MemberRef>,
+) {
+    if team {
+        (joy_chat::model::chat::ChatKind::Team, Vec::new())
+    } else {
+        (joy_chat::model::chat::ChatKind::Direct, vec![me.clone()])
+    }
+}
+
 fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
     match command {
         ChatCommand::Ls { all, mine } => {
@@ -595,19 +616,20 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             println!("{}", color::label(&"-".repeat(sep_len)));
             println!("{}", color::label(&color::plural(count, "chat")));
         }
-        ChatCommand::New { title } => {
+        ChatCommand::New { title, team } => {
             let me = acting_member(root)?;
             let title = title.join(" ");
             if title.trim().is_empty() {
-                anyhow::bail!("a team chat needs a name");
+                anyhow::bail!("a chat needs a name");
             }
-            // no participants: a team chat belongs to the whole project
+            let (kind, participants) = new_chat_shape(team, &me);
             let mut chat = joy_chat_store::chats::open_chat(
                 root,
-                Vec::new(),
+                participants,
                 Some(title.clone()),
                 chrono::Utc::now(),
             )?;
+            chat.kind = kind;
             chat.created_by = Some(me);
             joy_chat_store::chats::save_chat(root, &mut chat)?;
             println!(
@@ -913,5 +935,21 @@ mod sync_tests {
             Some("upstream"),
             "the probe names the remote the engine contacts"
         );
+    }
+}
+
+#[cfg(test)]
+mod new_chat_tests {
+    use super::*;
+
+    #[test]
+    fn chat_new_is_personal_and_team_is_for_the_whole_project() {
+        let me = joy_core::member_ref::MemberRef::new("horst@example.com");
+        let (kind, who) = new_chat_shape(false, &me);
+        assert_eq!(kind, joy_chat::model::chat::ChatKind::Direct);
+        assert_eq!(who, vec![me.clone()]);
+        let (kind, who) = new_chat_shape(true, &me);
+        assert_eq!(kind, joy_chat::model::chat::ChatKind::Team);
+        assert!(who.is_empty());
     }
 }
