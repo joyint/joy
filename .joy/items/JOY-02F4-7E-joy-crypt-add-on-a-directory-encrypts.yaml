@@ -1,0 +1,19 @@
+id: JOY-02F4-7E
+title: joy crypt add on a directory encrypts .git, .joy and targets outside the project
+type: bug
+status: review
+priority: critical
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:11:10.153543053Z
+updated: 2026-12-02T22:11:14.772266258Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding CLI-05. Cause: resolve_target_paths took any path (relative or absolute) without checking its place and walk_files followed symlinks and entered .git and .joy. Fix: the target is canonicalised and must lie under the canonical project root, a target inside .git or .joy is refused, a symlink target is refused, and the walk skips .git, .joy and symlinks. Same function serves crypt rm. Tests: four unit tests in crypt.rs target_tests (walk, control folders, outside, symlinks).'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:11:14.727710233Z
+  text: '[x] target canonical and inside the project, [x] .git and .joy refused and skipped, [x] symlinks refused and skipped, [x] four unit tests'
