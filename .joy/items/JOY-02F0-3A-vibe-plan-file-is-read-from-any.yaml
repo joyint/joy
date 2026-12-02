@@ -1,0 +1,19 @@
+id: JOY-02F0-3A
+title: Vibe plan file is read from any announced path
+type: bug
+status: review
+priority: critical
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:03:57.285772680Z
+updated: 2026-12-02T22:04:00.836800900Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding AI-04 / PLAT4-06. Cause: Vibe::plan read the file_path of any announced tool call (also refused or failed ones), checked only the folder name plans and the extension, followed symlinks and read without a limit in the host process. Fix: the lane takes the state directory from its own spawn descriptor (state_env, also as --env under docker exec); a plan file is read only when its canonical path lies inside it, is no symlink itself, is a regular file of at most 1 MiB, and the path comes only from calls that were allowed and completed. Otherwise the last whole write stands. Test: symlink, outside path, denied or failed call and size limit in adapter_behaviour tests.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:04:00.791565083Z
+  text: '[x] state dir from the spawn descriptor, [x] canonical containment, no symlink, 1 MiB limit, [x] only allowed and completed calls, [x] tests in adapter_behaviour and acp_lane'

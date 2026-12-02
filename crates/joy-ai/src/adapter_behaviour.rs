@@ -45,6 +45,10 @@ pub struct PlanItem {
 pub struct TurnFacts<'a> {
     /// The session's working directory (the repo checkout).
     pub cwd: &'a Path,
+    /// The tool's own state directory of this lane (what the lane's
+    /// spawn descriptor sets in the adapter's `state_env`), when the
+    /// host redirected it. A file the tool names is read only inside it.
+    pub state_dir: Option<&'a Path>,
 }
 
 /// A tool's deviations from the protocol. Every method has the
@@ -78,8 +82,13 @@ pub fn behaviour_for(adapter: &str) -> &'static dyn ToolBehaviour {
 /// Apply the tool's behaviour to a turn that has ended: the plan in the
 /// one shape, the reply as the tool means it. Called once per turn by
 /// the lane, for chat turns and job rounds alike.
-pub fn finish_turn(behaviour: &dyn ToolBehaviour, cwd: &Path, state: &mut Collected) {
-    let facts = TurnFacts { cwd };
+pub fn finish_turn(
+    behaviour: &dyn ToolBehaviour,
+    cwd: &Path,
+    state_dir: Option<&Path>,
+    state: &mut Collected,
+) {
+    let facts = TurnFacts { cwd, state_dir };
     state.plan = behaviour
         .plan(&facts, state)
         .filter(|plan| !plan.trim().is_empty());
@@ -192,10 +201,12 @@ const VIBE_TAGS: [&str; 4] = [
 ];
 
 impl ToolBehaviour for Vibe {
-    fn plan(&self, _facts: &TurnFacts, state: &Collected) -> Option<String> {
+    fn plan(&self, facts: &TurnFacts, state: &Collected) -> Option<String> {
         let mut path: Option<String> = None;
         let mut last_written: Option<String> = None;
-        for call in state.calls_in_order() {
+        // only calls that were allowed and ran to the end: a refused or
+        // failed write changed nothing, and its path is the agent's word
+        for call in state.completed_calls_in_order() {
             let Some(input) = input_object(call) else {
                 continue;
             };
@@ -211,8 +222,11 @@ impl ToolBehaviour for Vibe {
             }
         }
         let path = path?;
-        match std::fs::read_to_string(&path) {
-            Ok(text) if !text.trim().is_empty() => Some(text),
+        let read = facts
+            .state_dir
+            .and_then(|dir| read_inside(dir, Path::new(&path)));
+        match read {
+            Some(text) if !text.trim().is_empty() => Some(text),
             _ => last_written.filter(|text| !text.trim().is_empty()),
         }
     }
@@ -231,6 +245,45 @@ fn is_plan_file(file: &str) -> bool {
         .and_then(|dir| dir.file_name())
         .is_some_and(|name| name == "plans");
     in_plans && path.extension().is_some_and(|ext| ext == "md")
+}
+
+/// The most a plan file may hold; a longer one is not a plan.
+const PLAN_FILE_LIMIT: u64 = 1024 * 1024;
+
+/// Read `file` as text only when it is a regular file that really lies
+/// inside `dir`: no symlink as the file itself, none among its folders
+/// that leads out (the path is canonicalised before it is compared), and
+/// at most [`PLAN_FILE_LIMIT`] bytes. Anything else reads as nothing.
+/// The agent names the path, so the host never trusts it to stay home.
+fn read_inside(dir: &Path, file: &Path) -> Option<String> {
+    use std::io::Read;
+    let dir = std::fs::canonicalize(dir).ok()?;
+    let file = if file.is_absolute() {
+        file.to_path_buf()
+    } else {
+        dir.join(file)
+    };
+    if std::fs::symlink_metadata(&file)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    let real = std::fs::canonicalize(&file).ok()?;
+    if !real.starts_with(&dir) {
+        return None;
+    }
+    let handle = std::fs::File::open(&real).ok()?;
+    if !handle.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    handle
+        .take(PLAN_FILE_LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= PLAN_FILE_LIMIT).then_some(text)
 }
 
 /// Drop vibe's tag markers, keep what they wrapped, exactly like
@@ -294,7 +347,8 @@ mod tests {
         assert_eq!(
             Protocol.plan(
                 &TurnFacts {
-                    cwd: Path::new(".")
+                    cwd: Path::new("."),
+                    state_dir: None
                 },
                 &empty
             ),
@@ -307,7 +361,8 @@ mod tests {
         assert!(Protocol
             .plan(
                 &TurnFacts {
-                    cwd: Path::new(".")
+                    cwd: Path::new("."),
+                    state_dir: None
                 },
                 &state
             )
@@ -336,6 +391,7 @@ mod tests {
         let plan = Claude.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -353,6 +409,7 @@ mod tests {
         let plan = Claude.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -366,6 +423,7 @@ mod tests {
         let plan = Claude.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -398,7 +456,13 @@ mod tests {
                 content: vec![],
             },
         ]);
-        let plan = Vibe.plan(&TurnFacts { cwd: home.path() }, &state);
+        let plan = Vibe.plan(
+            &TurnFacts {
+                cwd: home.path(),
+                state_dir: Some(home.path()),
+            },
+            &state,
+        );
         assert_eq!(plan.as_deref(), Some("# Plan\n\n- edited step"));
     }
 
@@ -416,6 +480,7 @@ mod tests {
         let plan = Vibe.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -435,7 +500,8 @@ mod tests {
         assert_eq!(
             Vibe.plan(
                 &TurnFacts {
-                    cwd: Path::new(".")
+                    cwd: Path::new("."),
+                    state_dir: None
                 },
                 &state
             ),
@@ -444,6 +510,105 @@ mod tests {
         assert!(!is_plan_file("/home/x/.vibe/plans/notes.txt"));
         assert!(!is_plan_file("/home/x/.vibe/plans/deeper/plan.md"));
         assert!(is_plan_file("/home/x/.vibe/plans/1-slug.md"));
+    }
+
+    /// A turn in which vibe wrote `file` (completed) with `content`.
+    fn vibe_wrote(file: &Path, content: &str) -> Collected {
+        turn_with(vec![KnownCall {
+            title: Some("Writing plan".into()),
+            raw_input: Some(
+                serde_json::json!({"file_path": file.to_string_lossy(), "content": content}),
+            ),
+            kind: Some("edit".into()),
+            content: vec![],
+        }])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vibe_never_reads_a_plan_that_is_a_symlink_to_another_file() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let secret = tempfile::tempdir().expect("tempdir");
+        let plans = home.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let target = secret.path().join("environ");
+        std::fs::write(&target, "SECRET=1").unwrap();
+        let link = plans.join("x.md");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let state = vibe_wrote(&link, "# Plan\n\n- as written");
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        // the link is not followed: the last whole write stands
+        assert_eq!(
+            Vibe.plan(&facts, &state).as_deref(),
+            Some("# Plan\n\n- as written")
+        );
+        // a folder that leads out is not followed either
+        let outer = home.path().join("plans2");
+        std::os::unix::fs::symlink(secret.path(), &outer).unwrap();
+        std::fs::create_dir_all(secret.path().join("plans")).unwrap();
+        std::fs::write(secret.path().join("plans/y.md"), "SECRET=2").unwrap();
+        let state = vibe_wrote(&outer.join("plans/y.md"), "");
+        assert_eq!(Vibe.plan(&facts, &state), None);
+    }
+
+    #[test]
+    fn vibe_never_reads_a_plan_outside_its_state_dir() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let other = tempfile::tempdir().expect("tempdir");
+        let plans = other.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let file = plans.join("foreign.md");
+        std::fs::write(&file, "# someone else's plan").unwrap();
+        let state = vibe_wrote(&file, "");
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        assert_eq!(Vibe.plan(&facts, &state), None);
+        // a host that names no state directory reads no file at all
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: None,
+        };
+        assert_eq!(Vibe.plan(&facts, &state), None);
+    }
+
+    #[test]
+    fn vibe_takes_a_plan_path_only_from_a_call_that_was_allowed_and_completed() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let plans = home.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let file = plans.join("1-slug.md");
+        std::fs::write(&file, "# on disk").unwrap();
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        let mut state = vibe_wrote(&file, "");
+        state.tools[0].status = "failed".into();
+        assert_eq!(Vibe.plan(&facts, &state), None);
+        let mut state = vibe_wrote(&file, "");
+        state.tools[0].answered = Some("denied".into());
+        assert_eq!(Vibe.plan(&facts, &state), None);
+        let state = vibe_wrote(&file, "");
+        assert_eq!(Vibe.plan(&facts, &state).as_deref(), Some("# on disk"));
+    }
+
+    #[test]
+    fn vibe_reads_no_plan_file_beyond_the_size_limit() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let plans = home.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let file = plans.join("big.md");
+        std::fs::write(&file, vec![b'a'; PLAN_FILE_LIMIT as usize + 1]).unwrap();
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        assert_eq!(Vibe.plan(&facts, &vibe_wrote(&file, "")), None);
     }
 
     #[test]
@@ -463,11 +628,11 @@ mod tests {
         let mut state = turn_with(vec![]);
         state.plan_entries = entries();
         state.reply = "<vibe_warning>note</vibe_warning> done".into();
-        finish_turn(&Vibe, Path::new("."), &mut state);
+        finish_turn(&Vibe, Path::new("."), None, &mut state);
         assert_eq!(state.reply, "note done");
         // vibe wrote no plan file: nothing invented
         assert_eq!(state.plan, None);
-        finish_turn(&Protocol, Path::new("."), &mut state);
+        finish_turn(&Protocol, Path::new("."), None, &mut state);
         assert!(state.plan.is_some_and(|p| p.starts_with("- [x]")));
     }
 
@@ -479,6 +644,7 @@ mod tests {
         };
         let facts = TurnFacts {
             cwd: Path::new("."),
+            state_dir: None,
         };
         assert!(behaviour_for("acp-mock").plan(&facts, &state).is_some());
         assert!(behaviour_for("").plan(&facts, &state).is_some());
