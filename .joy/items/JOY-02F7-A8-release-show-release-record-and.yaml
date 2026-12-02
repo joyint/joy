@@ -1,0 +1,19 @@
+id: JOY-02F7-A8
+title: release show, release record and project panic on multi-byte characters at the cut
+type: bug
+status: review
+priority: critical
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:13:53.511379518Z
+updated: 2026-12-02T22:13:59.664958865Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding CLI-04. Cause: release.rs truncate and project.rs truncate sliced by bytes (&s[..max-3], &s[..max-1]); project measured the member column with len() in bytes. Fix: both local functions removed, every caller uses the existing display-width truncate_title of ls.rs; the member column is measured and padded by display width. Test: a_title_is_cut_between_characters_not_inside_one in ls.rs (umlaut and emoji at the cut). The two call sites have no output-level test of their own.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:13:59.614372180Z
+  text: '[x] local byte-slicing truncates removed, [x] callers use ls::truncate_title, [x] test'

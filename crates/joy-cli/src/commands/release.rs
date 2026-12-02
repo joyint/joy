@@ -588,16 +588,6 @@ fn read_version_files(root: &std::path::Path) -> Vec<version_bump::VersionFile> 
         .collect()
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        return s.to_string();
-    }
-    if max <= 3 {
-        return ".".repeat(max);
-    }
-    format!("{}...", &s[..max - 3])
-}
-
 fn print_release(release: &Release) {
     let w = color::terminal_width();
     let title_str = release
@@ -651,7 +641,7 @@ fn print_release(release: &Release) {
             println!(
                 "  {} {}",
                 color::id(&item.id),
-                truncate(&item.title, title_max)
+                crate::commands::ls::truncate_title(&item.title, title_max)
             );
         }
     }
@@ -706,7 +696,7 @@ fn print_items_grouped(item_ids: &[String], all_items: &[joy_core::model::item::
             println!(
                 "  {} {}",
                 color::id(&item.id),
-                truncate(&item.title, title_max)
+                crate::commands::ls::truncate_title(&item.title, title_max)
             );
         }
     }
