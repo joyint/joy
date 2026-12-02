@@ -2845,9 +2845,8 @@ pub fn pull_merge(
 
 /// [`pull_merge`] for a checkout that belongs to joy: a local change in
 /// the way is discarded instead of stopping the merge (see
-/// [`ff_from_tracking_owned`]). A conflict outside joy's own files still
-/// ends in [`UnresolvedConflicts`]. Never call it on a person's
-/// repository.
+/// [`ff_from_tracking_owned`]). A conflict outside joy's own files takes
+/// the forge side. Never call it on a person's repository.
 pub fn pull_merge_owned(
     repo_dir: &Path,
     auth: &Auth,
@@ -2922,7 +2921,11 @@ fn merge_from_tracking_in(
         .map_err(err)?;
     let theirs = repo.find_commit(remote_commit.id()).map_err(err)?;
     let mut index = repo.merge_commits(&local, &theirs, None).map_err(err)?;
-    resolve_joy_conflicts(&repo, &mut index, &local, &theirs)?;
+    let policy = match mode {
+        CheckoutMode::Safe => ConflictPolicy::Person,
+        CheckoutMode::Force => ConflictPolicy::Owned,
+    };
+    resolve_joy_conflicts(&repo, &mut index, &local, &theirs, policy)?;
     let tree_id = index.write_tree_to(&repo).map_err(err)?;
     let tree = repo.find_tree(tree_id).map_err(err)?;
     let sig = signature_now(repo_dir, author_name, author_email)?;
@@ -2979,6 +2982,27 @@ impl std::fmt::Display for UnresolvedConflicts {
 
 impl std::error::Error for UnresolvedConflicts {}
 
+/// What a merge does with a conflict joy has no rule for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConflictPolicy {
+    /// A person's repository: the files joy renders itself take the
+    /// forge side, any other conflict ends in [`UnresolvedConflicts`].
+    Person,
+    /// A checkout joy owns (the server): the forge side wins, silently,
+    /// so the checkout can never get stuck.
+    Owned,
+    /// The CI merge: any such conflict ends in [`UnresolvedConflicts`].
+    Ci,
+}
+
+fn side_bytes(repo: &git2::Repository, entry: &Option<git2::IndexEntry>) -> Vec<u8> {
+    entry
+        .as_ref()
+        .and_then(|e| repo.find_blob(e.id).ok())
+        .map(|b| b.content().to_vec())
+        .unwrap_or_default()
+}
+
 /// Resolve the conflicts of a merged `index` in place by joy's own rules
 /// and return the paths it resolved ([`resolve_joy_conflict`]: a joy
 /// YAML file through the YAML engine, a log united, ciphertext newer side
@@ -2992,6 +3016,7 @@ fn resolve_joy_conflicts(
     index: &mut git2::Index,
     head: &git2::Commit<'_>,
     their: &git2::Commit<'_>,
+    policy: ConflictPolicy,
 ) -> anyhow::Result<Vec<String>> {
     let mut resolved = Vec::new();
     if !index.has_conflicts() {
@@ -3007,7 +3032,26 @@ fn resolve_joy_conflicts(
         let Some(path) = conflict_path(&conflict) else {
             continue;
         };
-        match resolve_joy_conflict(repo, &conflict, &path, head, their) {
+        let rule = resolve_joy_conflict(
+            repo,
+            &conflict,
+            &path,
+            head,
+            their,
+            policy == ConflictPolicy::Person,
+        );
+        let rule = match (rule, policy) {
+            // a joy-owned checkout never stops: the forge side wins
+            (None, ConflictPolicy::Owned) => {
+                Some(if side_bytes(repo, &conflict.their).is_empty() {
+                    side_bytes(repo, &conflict.our)
+                } else {
+                    side_bytes(repo, &conflict.their)
+                })
+            }
+            (rule, _) => rule,
+        };
+        match rule {
             Some(content) => {
                 let blob = repo.blob(&content).map_err(err)?;
                 index.conflict_remove(Path::new(&path)).map_err(err)?;
@@ -4843,7 +4887,7 @@ fn land_branch_yaml_inner(
         return Ok(their.id().to_string());
     }
     let mut index = repo.merge_commits(&head, &their, None).map_err(err)?;
-    resolve_joy_conflicts(&repo, &mut index, &head, &their)?;
+    resolve_joy_conflicts(&repo, &mut index, &head, &their, ConflictPolicy::Owned)?;
     let tree_id = index.write_tree_to(&repo).map_err(err)?;
     let tree = repo.find_tree(tree_id).map_err(err)?;
     let sig = signature_now(repo_dir, author_name, author_email)?;
@@ -4960,7 +5004,7 @@ pub fn merge_resolving_joy(
     }
 
     let mut index = repo.merge_commits(&head, &their, None)?;
-    let mut resolved = resolve_joy_conflicts(&repo, &mut index, &head, &their)?;
+    let mut resolved = resolve_joy_conflicts(&repo, &mut index, &head, &their, ConflictPolicy::Ci)?;
 
     let tree = repo.find_tree(index.write_tree_to(&repo)?)?;
     // A machine's merge commit, not an item action: it carries no member
@@ -5018,6 +5062,7 @@ fn resolve_joy_conflict(
     path: &str,
     head: &git2::Commit<'_>,
     their: &git2::Commit<'_>,
+    rendered_exception: bool,
 ) -> Option<Vec<u8>> {
     let side = |entry: &Option<git2::IndexEntry>| -> Vec<u8> {
         entry
@@ -5042,7 +5087,7 @@ fn resolve_joy_conflict(
     if is_joy_log(path) {
         return Some(union_lines(&ours, &theirs));
     }
-    if is_joy_rendered_file(path) {
+    if rendered_exception && is_joy_rendered_file(path) {
         return Some(if path == "SECURITY.md" {
             theirs
         } else {
@@ -5059,29 +5104,10 @@ fn resolve_joy_conflict(
         .map(|s| s.into_bytes())
 }
 
-/// The joy YAML files the sync merge resolves that the `.gitattributes`
-/// block does not name (they always merged here; adding them to the
-/// block would change every project's file, so they stay a list of their
-/// own). An entry is an exact path or `<dir>/*.yaml`.
-const SYNC_ONLY_JOY_YAML: &[&str] = &[
-    ".joy/project.defaults.yaml",
-    ".joy/members/*.yaml",
-    ".joy/config/boards/*.yaml",
-];
-
-/// Every Joy YAML file the sync merge resolves: the `.gitattributes`
-/// block's own entries plus [`SYNC_ONLY_JOY_YAML`]. An entry is an exact
-/// path or `<dir>/*.yaml`.
+/// Every Joy YAML file the merge resolves: any `.yaml` under `.joy/`
+/// (items, job items, config, members, ...), as it always did.
 fn is_joy_yaml(path: &str) -> bool {
-    path.ends_with(".yaml")
-        && crate::init::GITATTRIBUTES_BASE_ENTRIES
-            .iter()
-            .filter_map(|entry| entry.strip_suffix(" merge=joy-yaml"))
-            .chain(SYNC_ONLY_JOY_YAML.iter().copied())
-            .any(|pattern| match pattern.strip_suffix("*.yaml") {
-                Some(dir) => path.starts_with(dir),
-                None => path == pattern,
-            })
+    path.starts_with(".joy/") && path.ends_with(".yaml")
 }
 
 /// Files outside `.joy` that joy renders itself (`SECURITY.md`, the
@@ -7454,6 +7480,8 @@ mod engine_invariant_tests {
             ".joy/project.defaults.yaml",
             ".joy/project.yaml",
             ".joy/items/X-1.yaml",
+            ".joy/jobs/X-JOB-1.yaml",
+            ".joy/other.yaml",
         ] {
             let (rig, result) = conflict_on(path);
             result.unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -7465,13 +7493,14 @@ mod engine_invariant_tests {
         }
     }
 
-    /// Every path the sync merge treats as joy YAML is in the driver block.
+    /// Every `.yaml` under `.joy/` goes through the YAML merge, as before.
     #[test]
-    fn the_merge_rule_names_the_block_paths_and_the_sync_only_ones() {
+    fn the_merge_rule_names_every_yaml_under_joy() {
         assert!(is_joy_yaml(".joy/members/a.yaml"));
         assert!(is_joy_yaml(".joy/config/boards/b.yaml"));
         assert!(is_joy_yaml(".joy/project.defaults.yaml"));
-        assert!(!is_joy_yaml(".joy/other.yaml"));
+        assert!(is_joy_yaml(".joy/jobs/X-JOB-1.yaml"));
+        assert!(is_joy_yaml(".joy/other.yaml"));
         assert!(!is_joy_yaml("README.yaml"));
     }
 
@@ -7534,6 +7563,27 @@ mod engine_invariant_tests {
         assert_eq!(
             std::fs::read_to_string(rig.clone_dir.join("README.md")).unwrap(),
             "mine\n"
+        );
+    }
+
+    /// On a checkout joy owns the same conflict takes the forge side and
+    /// the merge succeeds, as it always did on the server.
+    #[test]
+    fn the_owned_merge_takes_the_forge_side_of_a_conflict_outside_joy() {
+        let rig = rig();
+        let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        std::fs::write(rig.seed.join("README.md"), "base\n").unwrap();
+        commit_everything(&seed_repo, "readme");
+        push_current_branch(&seed_repo);
+        fetch_branch(&rig.clone_dir, &Auth::token("")).unwrap();
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        std::fs::write(rig.clone_dir.join("README.md"), "mine\n").unwrap();
+        super::commit_everything(&rig.clone_dir, "local readme", "t", "t@example.com").unwrap();
+        remote_changes(&rig, "README.md", "theirs\n");
+        merge_from_tracking_owned(&rig.clone_dir, "t", "t@example.com").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("README.md")).unwrap(),
+            "theirs\n"
         );
     }
 
