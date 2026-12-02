@@ -5059,14 +5059,25 @@ fn resolve_joy_conflict(
         .map(|s| s.into_bytes())
 }
 
-/// Every Joy YAML file the `.gitattributes` block names: the block's own
-/// entries are the list, so the driver and the sync merge cannot drift.
-/// An entry is an exact path or `<dir>/*.yaml`.
+/// The joy YAML files the sync merge resolves that the `.gitattributes`
+/// block does not name (they always merged here; adding them to the
+/// block would change every project's file, so they stay a list of their
+/// own). An entry is an exact path or `<dir>/*.yaml`.
+const SYNC_ONLY_JOY_YAML: &[&str] = &[
+    ".joy/project.defaults.yaml",
+    ".joy/members/*.yaml",
+    ".joy/config/boards/*.yaml",
+];
+
+/// Every Joy YAML file the sync merge resolves: the `.gitattributes`
+/// block's own entries plus [`SYNC_ONLY_JOY_YAML`]. An entry is an exact
+/// path or `<dir>/*.yaml`.
 fn is_joy_yaml(path: &str) -> bool {
     path.ends_with(".yaml")
         && crate::init::GITATTRIBUTES_BASE_ENTRIES
             .iter()
             .filter_map(|entry| entry.strip_suffix(" merge=joy-yaml"))
+            .chain(SYNC_ONLY_JOY_YAML.iter().copied())
             .any(|pattern| match pattern.strip_suffix("*.yaml") {
                 Some(dir) => path.starts_with(dir),
                 None => path == pattern,
@@ -7456,7 +7467,7 @@ mod engine_invariant_tests {
 
     /// Every path the sync merge treats as joy YAML is in the driver block.
     #[test]
-    fn the_merge_rule_and_the_gitattributes_block_name_the_same_paths() {
+    fn the_merge_rule_names_the_block_paths_and_the_sync_only_ones() {
         assert!(is_joy_yaml(".joy/members/a.yaml"));
         assert!(is_joy_yaml(".joy/config/boards/b.yaml"));
         assert!(is_joy_yaml(".joy/project.defaults.yaml"));
