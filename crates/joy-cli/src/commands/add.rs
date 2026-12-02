@@ -288,11 +288,13 @@ pub fn run(args: AddArgs) -> Result<()> {
         item.effort = crate::effort::parse_effort(e)?;
     }
 
+    let born = item.status.clone();
     if let Some(ref s) = args.status {
         item.status = s
             .parse::<Status>()
             .map_err(|e: String| anyhow::anyhow!("{}", e))?;
     }
+    let status = item.status.clone();
 
     // Validate parent exists as an item
     if let Some(ref parent_id) = item.parent {
@@ -316,6 +318,11 @@ pub fn run(args: AddArgs) -> Result<()> {
     }
 
     crate::auth_gate::enforce(&mut ctx, &Action::CreateItem, &id)?;
+    // An item born in another status than `new` is a status change like
+    // any other: the same check as `joy status` (CLI-02)
+    if status != born {
+        crate::commands::status::enforce_transition(&mut ctx, &mut item, &born, &status)?;
+    }
 
     let log_user = ctx.log_user();
     item.created_by = Some(log_user.clone().into());
