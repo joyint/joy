@@ -71,10 +71,15 @@ fn a_passphrase_change_keeps_the_chats_readable() {
     joy(
         &root,
         &home,
+        &["chat", "new", "Lounge", "--passphrase", PASS],
+    );
+    joy(
+        &root,
+        &home,
         &[
             "chat",
             "send",
-            "general",
+            "Lounge",
             "vor dem wechsel",
             "--passphrase",
             PASS,
@@ -100,7 +105,7 @@ fn a_passphrase_change_keeps_the_chats_readable() {
         &[
             "chat",
             "show",
-            "general",
+            "Lounge",
             "--passphrase",
             "ein ganz anderer satz",
         ],
@@ -132,7 +137,7 @@ fn joy_try(root: &Path, home: &Path, args: &[&str]) -> String {
 fn an_ai_reads_the_chat_with_its_own_session() {
     // An AI never has a passphrase: it acts with a token, and the
     // session that token redeems carries its key. Before this, `joy chat
-    // show --session ...` answered "no chat with id general" in a room
+    // show --session ...` answered "no chat with id ..." in a room
     // the AI is a member of, and only the platform could read, through a
     // path of its own (JOY-023E-68).
     let dir = tempfile::tempdir().unwrap();
@@ -162,10 +167,15 @@ fn an_ai_reads_the_chat_with_its_own_session() {
     joy(
         &root,
         &home,
+        &["chat", "new", "Lounge", "--passphrase", PASS],
+    );
+    joy(
+        &root,
+        &home,
         &[
             "chat",
             "send",
-            "general",
+            "Lounge",
             "hallo an alle",
             "--passphrase",
             PASS,
@@ -182,7 +192,7 @@ fn an_ai_reads_the_chat_with_its_own_session() {
     let shown = joy_try(
         &root,
         &home,
-        &["chat", "show", "general", "--session", &session],
+        &["chat", "show", "Lounge", "--session", &session],
     );
     assert!(
         shown.contains("hallo an alle"),
@@ -193,7 +203,7 @@ fn an_ai_reads_the_chat_with_its_own_session() {
     // (JOY-0269-BC: the session suffices); so end every session first,
     // and then no key means no content, for anyone.
     std::fs::remove_dir_all(home.join(".state")).ok();
-    let empty = joy_try(&root, &home, &["chat", "show", "general"]);
+    let empty = joy_try(&root, &home, &["chat", "show", "Lounge"]);
     assert!(
         !empty.contains("hallo an alle"),
         "no key, no content: {empty}"

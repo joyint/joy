@@ -363,11 +363,15 @@ fn identity_script(machine: &Machine) -> Vec<Step> {
             vec!["ai", "init", "--tool", "claude", "--passphrase", PASSPHRASE],
         ),
         (
+            "chat new",
+            vec!["chat", "new", "Lounge", "--passphrase", PASSPHRASE],
+        ),
+        (
             "chat send",
             vec![
                 "chat",
                 "send",
-                "general",
+                "Lounge",
                 "hello there",
                 "--passphrase",
                 PASSPHRASE,
@@ -375,7 +379,7 @@ fn identity_script(machine: &Machine) -> Vec<Step> {
         ),
         (
             "chat show",
-            vec!["chat", "show", "general", "--passphrase", PASSPHRASE],
+            vec!["chat", "show", "Lounge", "--passphrase", PASSPHRASE],
         ),
         (
             "member add",

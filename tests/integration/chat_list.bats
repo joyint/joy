@@ -13,19 +13,29 @@ load setup
     [ "$status" -eq 0 ]
     [[ "$output" == *"No chats."* ]]
 
+    # no General chat is conjured any more (JOY-02F0-CE): a team chat
+    # exists only once someone creates one
+    run joy chat send general "moin" --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -ne 0 ]
+    run joy chat list --passphrase "$TEST_PASSPHRASE"
+    [[ "$output" == *"No chats."* ]]
+
     # chats live on refs/joy/chats now, not a working-tree file: create one
     # through the CLI (which writes the ref) and read it back
-    run joy chat send general "moin" --passphrase "$TEST_PASSPHRASE"
+    run joy chat new Lounge --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
-    run joy chat send general "hi Horst" --passphrase "$TEST_PASSPHRASE"
+    [[ "$output" == *"Created"*"CHAT-0001"*"Lounge"* ]]
+    run joy chat send Lounge "moin" --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    run joy chat send 1 "hi Horst" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
 
     run joy chat list --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"general"* ]]
-    [[ "$output" == *"General"* ]]
+    [[ "$output" == *"CHAT-0001"* ]]
+    [[ "$output" == *"Lounge"* ]]
 
-    run joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     [[ "$output" == *"moin"* ]]
     [[ "$output" == *"hi Horst"* ]]
@@ -35,20 +45,23 @@ load setup
 @test "joy chat send/leave/delete lifecycle from the terminal" {
     joy init --name "Chat Life" 2>/dev/null
     joy auth init --passphrase "$TEST_PASSPHRASE"
-    run joy chat send general "moin team" --passphrase "$TEST_PASSPHRASE"
+    run joy chat new Team --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
-    run joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run joy chat send Team "moin team" --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    run joy chat show Team --passphrase "$TEST_PASSPHRASE"
     [[ "$output" == *"moin team"* ]]
 
-    # general cannot be left, but IS deletable since 2026-07 (operator):
-    # for-all freezes it AND marks the deleter; as the only human that
-    # completes the set, the file is collected, and a FRESH empty General
-    # takes its place (ensure_general)
-    run joy chat leave general --passphrase "$TEST_PASSPHRASE"
-    [ "$status" -ne 0 ]
-    run joy chat delete general --for-all --passphrase "$TEST_PASSPHRASE"
+    # a team chat is renamed, left and deleted like any chat; for-all
+    # freezes it AND marks the deleter; as the only human that completes
+    # the set, the file is collected and nothing takes its place
+    run joy chat rename Team Lounge --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
-    run joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run joy chat leave Lounge --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    run joy chat delete Lounge --for-all --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    run joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [[ "$output" != *"moin team"* ]]
 }
 
@@ -89,22 +102,24 @@ load setup
     # key first, then sends
     cd "$A"
     git pull -q --rebase origin main 2>/dev/null || git pull -q --rebase origin master
-    run joy chat send general "moin from A" --passphrase "$TEST_PASSPHRASE"
+    run joy chat new Lounge --passphrase "$TEST_PASSPHRASE"
+    [ "$status" -eq 0 ]
+    run joy chat send Lounge "moin from A" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     # the send pushed the chats ref itself
     git -C "$ORIGIN" show-ref | grep -q "refs/joy/chats"
 
     cd "$B"
     # a plain clone carries no custom refs; the read fetches + adopts
-    run joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     [[ "$output" == *"moin from A"* ]]
 
-    run joy chat send general "reply from B" --passphrase "$TEST_PASSPHRASE"
+    run joy chat send Lounge "reply from B" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
 
     cd "$A"
-    run joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     [[ "$output" == *"moin from A"* ]]
     [[ "$output" == *"reply from B"* ]]
@@ -118,9 +133,11 @@ load setup
     # passphrase on every verb from here on
     joy auth init --passphrase "$PP"
 
-    run joy chat send general "moin ohne mention" --passphrase "$PP"
+    run joy chat new Lounge --passphrase "$PP"
     [ "$status" -eq 0 ]
-    run joy chat send general "hey @test@example.com schau mal" --passphrase "$PP"
+    run joy chat send Lounge "moin ohne mention" --passphrase "$PP"
+    [ "$status" -eq 0 ]
+    run joy chat send Lounge "hey @test@example.com schau mal" --passphrase "$PP"
     [ "$status" -eq 0 ]
 
     # ls is the verb now; list stays as a quiet alias
@@ -128,19 +145,19 @@ load setup
     [ "$status" -eq 0 ]
     [[ "$output" == *"LAST@ME"* ]]
     [[ "$output" == *"UNREAD"* ]]
-    [[ "$output" == *"general"* ]]
+    [[ "$output" == *"Lounge"* ]]
     run joy chat list --passphrase "$PP"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"general"* ]]
+    [[ "$output" == *"Lounge"* ]]
 
-    # --mine: General qualifies (a mention at me exists); a mention-free
+    # --mine: Lounge qualifies (a mention at me exists); a mention-free
     # chat would be filtered out
     run joy chat ls --mine --passphrase "$PP"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"general"* ]]
+    [[ "$output" == *"Lounge"* ]]
 
     # showing is reading (JOY-0273-7C): it clears the unread count
-    run joy chat show general --passphrase "$PP"
+    run joy chat show Lounge --passphrase "$PP"
     [ "$status" -eq 0 ]
     run joy chat ls --mine --passphrase "$PP"
     [ "$status" -eq 0 ]
