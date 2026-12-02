@@ -251,31 +251,36 @@ fn is_plan_file(file: &str) -> bool {
 const PLAN_FILE_LIMIT: u64 = 1024 * 1024;
 
 /// Read `file` as text only when it is a regular file that really lies
-/// inside `dir`: no symlink as the file itself, none among its folders
-/// that leads out (the path is canonicalised before it is compared), and
-/// at most [`PLAN_FILE_LIMIT`] bytes. Anything else reads as nothing.
-/// The agent names the path, so the host never trusts it to stay home.
+/// inside `dir`: it is opened once, without following a symlink as the
+/// last component, and every decision is made on the OPENED handle (a
+/// regular file, one name only, at most [`PLAN_FILE_LIMIT`] bytes, its
+/// real path inside `dir`), so nothing can be swapped between the check
+/// and the read. Anything else reads as nothing. The agent names the
+/// path and may stay alive in the container, so the host never trusts it
+/// to stay home.
+///
+/// `dir` must already be in its canonical form. The mount behind it is
+/// the agent's to write (the whole chat-state or job workspace), so the
+/// agent could replace the directory itself with a symlink, and
+/// canonicalising it here would follow that link out. The host sets a
+/// canonical path (the platform canonicalises its data directory at
+/// start), so a `dir` that differs from its canonical form is refused.
 fn read_inside(dir: &Path, file: &Path) -> Option<String> {
     use std::io::Read;
-    let dir = std::fs::canonicalize(dir).ok()?;
+    if std::fs::canonicalize(dir).ok()?.as_path() != dir {
+        return None;
+    }
     let file = if file.is_absolute() {
         file.to_path_buf()
     } else {
         dir.join(file)
     };
-    if std::fs::symlink_metadata(&file)
-        .ok()?
-        .file_type()
-        .is_symlink()
-    {
+    let handle = open_without_following(&file)?;
+    let meta = handle.metadata().ok()?;
+    if !meta.is_file() || meta.len() > PLAN_FILE_LIMIT || !has_one_name(&meta) {
         return None;
     }
-    let real = std::fs::canonicalize(&file).ok()?;
-    if !real.starts_with(&dir) {
-        return None;
-    }
-    let handle = std::fs::File::open(&real).ok()?;
-    if !handle.metadata().ok()?.is_file() {
+    if !real_path_of(&handle)?.starts_with(dir) {
         return None;
     }
     let mut text = String::new();
@@ -284,6 +289,75 @@ fn read_inside(dir: &Path, file: &Path) -> Option<String> {
         .read_to_string(&mut text)
         .ok()?;
     (text.len() as u64 <= PLAN_FILE_LIMIT).then_some(text)
+}
+
+/// Open for reading; a symlink as the last component is refused by the
+/// kernel (`O_NOFOLLOW`), and a FIFO does not block the open
+/// (`O_NONBLOCK`).
+#[cfg(unix)]
+fn open_without_following(file: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+        .ok()
+}
+
+/// Without `O_NOFOLLOW`: refuse a symlink before the open.
+#[cfg(not(unix))]
+fn open_without_following(file: &Path) -> Option<std::fs::File> {
+    if std::fs::symlink_metadata(file)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    std::fs::File::open(file).ok()
+}
+
+/// A second name for the file (a hard link) could lead to a file of
+/// another folder on the same mount.
+#[cfg(unix)]
+fn has_one_name(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() == 1
+}
+
+#[cfg(not(unix))]
+fn has_one_name(_meta: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// The real path of an open file, asked of the handle and not of a name.
+#[cfg(target_os = "linux")]
+fn real_path_of(handle: &std::fs::File) -> Option<std::path::PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd())).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn real_path_of(handle: &std::fs::File) -> Option<std::path::PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes a NUL-terminated path of at most PATH_MAX
+    // bytes into the buffer, which is that long.
+    let rc = unsafe { libc::fcntl(handle.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+    if rc == -1 {
+        return None;
+    }
+    let len = buf.iter().position(|b| *b == 0)?;
+    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
+        &buf[..len],
+    )))
+}
+
+/// No way to ask an open handle for its path here: refuse.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn real_path_of(_handle: &std::fs::File) -> Option<std::path::PathBuf> {
+    None
 }
 
 /// Drop vibe's tag markers, keep what they wrapped, exactly like
@@ -595,6 +669,59 @@ mod tests {
         assert_eq!(Vibe.plan(&facts, &state), None);
         let state = vibe_wrote(&file, "");
         assert_eq!(Vibe.plan(&facts, &state).as_deref(), Some("# on disk"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plan_file_that_is_a_symlink_is_refused_by_the_open_itself() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(home.path()).unwrap();
+        let plans = dir.join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        // even a link to a file inside the directory: the open refuses it
+        let real = plans.join("real.md");
+        std::fs::write(&real, "# fine").unwrap();
+        let link = plans.join("x.md");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(read_inside(&dir, &link), None);
+        assert_eq!(read_inside(&dir, &real).as_deref(), Some("# fine"));
+        // the link the agent swaps in for /proc/self/environ
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/proc/self/environ", &link).unwrap();
+        assert_eq!(read_inside(&dir, &link), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plan_file_with_a_second_name_is_refused() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(home.path()).unwrap();
+        let plans = dir.join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let first = plans.join("a.md");
+        std::fs::write(&first, "# shared").unwrap();
+        assert_eq!(read_inside(&dir, &first).as_deref(), Some("# shared"));
+        std::fs::hard_link(&first, plans.join("b.md")).unwrap();
+        assert_eq!(read_inside(&dir, &first), None);
+        assert_eq!(read_inside(&dir, &plans.join("b.md")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_state_directory_that_is_a_symlink_is_refused() {
+        let outside = tempfile::tempdir().expect("tempdir");
+        let outside_dir = std::fs::canonicalize(outside.path()).unwrap();
+        std::fs::create_dir_all(outside_dir.join("plans")).unwrap();
+        std::fs::write(outside_dir.join("plans/x.md"), "# elsewhere").unwrap();
+        let host = tempfile::tempdir().expect("tempdir");
+        let host_dir = std::fs::canonicalize(host.path()).unwrap();
+        let swapped = host_dir.join("chat-1");
+        std::os::unix::fs::symlink(&outside_dir, &swapped).unwrap();
+        assert_eq!(read_inside(&swapped, &swapped.join("plans/x.md")), None);
+        assert_eq!(
+            read_inside(&outside_dir, &outside_dir.join("plans/x.md")).as_deref(),
+            Some("# elsewhere")
+        );
     }
 
     #[test]

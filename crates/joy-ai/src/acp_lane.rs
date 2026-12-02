@@ -99,6 +99,24 @@ fn state_dir_of(agent: &AcpAgent, var: &str) -> Option<PathBuf> {
         .filter(|dir| !dir.as_os_str().is_empty())
 }
 
+/// The directory the lane's tool keeps its state in: what the host set,
+/// else, when the host leaves the tool its own home (the desktop does,
+/// JAPP-01A0-1C), the home the tool itself uses: `var` of this process,
+/// which the tool inherits, else the tool's default under the person's
+/// home (vibe: `~/.vibe`).
+fn lane_state_dir(agent: &AcpAgent, adapter: &str, var: &str) -> Option<PathBuf> {
+    state_dir_of(agent, var)
+        .or_else(|| {
+            std::env::var_os(var)
+                .map(PathBuf::from)
+                .filter(|dir| !dir.as_os_str().is_empty())
+        })
+        .or_else(|| match adapter {
+            "vibe" => std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".vibe")),
+            _ => None,
+        })
+}
+
 /// An ACP tool kind as its wire string, the form the shared policy
 /// classifies on.
 pub fn wire_kind(kind: impl Into<Option<ToolKind>>) -> Option<String> {
@@ -1110,7 +1128,7 @@ async fn run_lane(
     // reads a file the tool names (`crate::adapter_behaviour`)
     let state_dir = crate::adapters::by_adapter(&adapter)
         .and_then(|spec| spec.state_env)
-        .and_then(|var| state_dir_of(&agent, var));
+        .and_then(|var| lane_state_dir(&agent, &adapter, var));
     // what goes over the wire, for the turn that ends without an answer
     // (JP-0166-48)
     let wire = Arc::new(wire::Wire::new());
@@ -1958,7 +1976,7 @@ async fn single_round_inner(
     };
     let state_dir = crate::adapters::by_adapter(&config.adapter)
         .and_then(|spec| spec.state_env)
-        .and_then(|var| state_dir_of(&agent, var));
+        .and_then(|var| lane_state_dir(&agent, &config.adapter, var));
     let collected = Arc::new(Mutex::new(Collected::default()));
     let question = Arc::new(Mutex::new(None::<String>));
     let notes = collected.clone();
@@ -2520,6 +2538,55 @@ mod tests {
         );
         let bare = AcpAgent::from_str("vibe-acp").unwrap();
         assert_eq!(state_dir_of(&bare, "VIBE_HOME"), None);
+    }
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_host_that_sets_no_state_dir_gets_the_tools_own_home() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(home.path()).unwrap();
+        let plans = dir.join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let file = plans.join("1-slug.md");
+        std::fs::write(&file, "# first").unwrap();
+        // SAFETY: env mutation serialized via ENV_LOCK
+        unsafe { std::env::set_var("VIBE_HOME", &dir) };
+        let bare = AcpAgent::from_str("vibe-acp").unwrap();
+        let state_dir = lane_state_dir(&bare, "vibe", "VIBE_HOME");
+        // SAFETY: test cleanup
+        unsafe { std::env::remove_var("VIBE_HOME") };
+        assert_eq!(state_dir.as_deref(), Some(dir.as_path()));
+        // a set value of the host still wins
+        let docker =
+            AcpAgent::from_str("docker exec -i --env VIBE_HOME=/state/v c vibe-acp").unwrap();
+        assert_eq!(
+            lane_state_dir(&docker, "vibe", "VIBE_HOME"),
+            Some(PathBuf::from("/state/v"))
+        );
+        // a plan edited after the first write is read from that home
+        std::fs::write(&file, "# edited").unwrap();
+        let call = KnownCall {
+            title: Some("Writing plan".into()),
+            raw_input: Some(
+                serde_json::json!({"file_path": file.to_string_lossy(), "content": "# first"}),
+            ),
+            kind: Some("edit".into()),
+            content: vec![],
+        };
+        let mut state = Collected::default();
+        state.tool_rows.insert("call-0".into(), 0);
+        state
+            .tools
+            .push(crate::activity::ToolStep::new("Writing plan", "completed"));
+        state.tool_calls.insert("call-0".into(), call);
+        let facts = crate::adapter_behaviour::TurnFacts {
+            cwd: &dir,
+            state_dir: state_dir.as_deref(),
+        };
+        let plan = crate::adapter_behaviour::behaviour_for("vibe").plan(&facts, &state);
+        assert_eq!(plan.as_deref(), Some("# edited"));
     }
 
     /// One notification, built from the wire shape an agent really sends.
