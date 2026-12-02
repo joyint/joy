@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! First-time enrollment: redeeming the invitation OTP a manage member
 //! issued with `joy project member add`. Print-free like [`super::login`], so

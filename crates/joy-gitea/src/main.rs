@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! `joy-gitea`: the legacy name of the Gitea connector.
 //!

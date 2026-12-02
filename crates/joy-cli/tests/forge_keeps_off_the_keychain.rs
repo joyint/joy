@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! A `joy-forge` a test starts never reaches the operating system's
 //! credential store, on any system (JOY-02DB-25).

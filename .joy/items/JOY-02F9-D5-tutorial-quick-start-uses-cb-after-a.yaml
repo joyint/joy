@@ -1,0 +1,19 @@
+id: JOY-02F9-D5
+title: Tutorial quick start uses CB after a plain joy init; init help and three tutorial errors
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:15:14.387004484Z
+updated: 2026-12-02T22:15:19.469119113Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding WEB1-01 (joy side). Cause: the tutorial runs joy init in a folder cookbox without an option and then uses CB-0001, but joy derives COO; the init help said the acronym defaults to the project name; the tutorial also showed the gate keys review_to_closed (the code reads ''review -> closed''), joy auth token add --crypt --ttl 30m (no --crypt, --ttl is whole hours) and --author (the option is --user). Fix: text only, derivation unchanged: quick start and chapter 1 pass --acronym CB and say what is derived otherwise; init help sentence corrected; the three errors corrected; crates/joy-cli/docs/user/Tutorial.md is the copy of docs/user/Tutorial.md (just sync-tutorial) and stays byte-identical. Existing help snapshot and tutorial bats cases run green.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:15:19.422557962Z
+  text: '[x] quick start passes --acronym CB, [x] init help sentence, [x] review -> closed, --ttl in hours without --crypt, --user instead of --author, [x] copy synced'

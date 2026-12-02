@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! The two reference reports. Read-only over joy-core; the shapes follow
 //! the desktop mockup's milestone example.

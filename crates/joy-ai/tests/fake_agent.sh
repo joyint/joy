@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 Joydev GmbH (joydev.com)
+# SPDX-License-Identifier: MIT
 # A stand-in ACP agent for the lane tests: answers the four requests a
 # chat turn sends and writes every session mode it is set to, one per
 # line, into $FAKE_AGENT_LOG. It offers the mode ids Claude Code offers.

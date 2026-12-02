@@ -93,6 +93,48 @@ impl StatusArgs {
     }
 }
 
+/// THE check of a status transition, asked by every command that moves an
+/// item's status, however it gets there (`joy status`, `joy add
+/// --status`, `joy edit --validity` and `--replaced-by`): the guard's
+/// status action and its gates, and for a job its own lifecycle rule. A
+/// job's level is the one the step gives it (CLI-02 of the review of
+/// 2026-12-02).
+pub fn enforce_transition(
+    ctx: &mut joy_core::context::Context,
+    item: &mut joy_core::model::item::Item,
+    from: &Status,
+    to: &Status,
+) -> Result<()> {
+    // The whole job lifecycle is governed by the `jobs` capability and
+    // its own gate keys, so job items route to a separate guard action.
+    let action = if matches!(item.item_type, ItemType::Job) {
+        Action::ChangeJobStatus {
+            from: from.clone(),
+            to: to.clone(),
+            assignee: item.assignees.first().map(|a| a.member.clone()),
+        }
+    } else {
+        Action::ChangeStatus {
+            from: from.clone(),
+            to: to.clone(),
+        }
+    };
+    crate::auth_gate::enforce(ctx, &action, &item.id)?;
+
+    // A job is approved (new -> open) and started (open -> in-progress)
+    // only as its assignee can take it for this person: with the jobs
+    // capability, at the level the job asks for and at most the one the
+    // assignee may run at for them (JI-019D-46, joy-core's rule). The
+    // level is the job's own from the approval on.
+    if matches!(item.item_type, ItemType::Job) {
+        let project = store::load_project(&ctx.root)?;
+        item.interaction_level =
+            joy_core::auth::grants::job_step(&project, item, from, to, ctx.identity.person().id())
+                .map_err(|why| anyhow::anyhow!(why))?;
+    }
+    Ok(())
+}
+
 pub fn run(args: StatusArgs) -> Result<()> {
     let mut ctx = crate::crypt_session::load_context()?;
 
@@ -113,38 +155,7 @@ pub fn run(args: StatusArgs) -> Result<()> {
         );
     }
 
-    // The whole job lifecycle is governed by the `jobs` capability and
-    // its own gate keys, so job items route to a separate guard action.
-    let action = if matches!(item.item_type, ItemType::Job) {
-        Action::ChangeJobStatus {
-            from: old_status.clone(),
-            to: new_status.clone(),
-            assignee: item.assignees.first().map(|a| a.member.clone()),
-        }
-    } else {
-        Action::ChangeStatus {
-            from: old_status.clone(),
-            to: new_status.clone(),
-        }
-    };
-    crate::auth_gate::enforce(&mut ctx, &action, &item.id)?;
-
-    // A job is approved (new -> open) and started (open -> in-progress)
-    // only as its assignee can take it for this person: with the jobs
-    // capability, at the level the job asks for and at most the one the
-    // assignee may run at for them (JI-019D-46, joy-core's rule). The
-    // level is the job's own from the approval on.
-    if matches!(item.item_type, ItemType::Job) {
-        let project = store::load_project(&ctx.root)?;
-        item.interaction_level = joy_core::auth::grants::job_step(
-            &project,
-            &item,
-            &old_status,
-            &new_status,
-            ctx.identity.person().id(),
-        )
-        .map_err(|why| anyhow::anyhow!(why))?;
-    }
+    enforce_transition(&mut ctx, &mut item, &old_status, &new_status)?;
 
     // Warn when reopening a released item
     if matches!(old_status, Status::Closed | Status::Deferred)

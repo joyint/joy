@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! The plugin result contract (Plugin-Konzept §2, JOY-01E8): the canonical
 //! Rust shape of the node tree a plugin prints on stdout. The app mirrors

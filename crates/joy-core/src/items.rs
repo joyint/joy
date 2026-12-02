@@ -794,37 +794,42 @@ fn match_item_name<'n>(
 ) -> Result<&'n std::ffi::OsStr, JoyError> {
     // Normalize: uppercase the ID for matching
     let id_upper = id.to_uppercase();
+    let prefix = format!("{id_upper}-");
+    let candidates: Vec<&std::ffi::OsString> = names
+        .iter()
+        .filter(|name| name.to_string_lossy().to_uppercase().starts_with(&prefix))
+        .collect();
 
-    // First try exact match (full ID)
-    let exact_prefix = format!("{}-", id_upper);
-    for name in names {
-        let name_upper = name.to_string_lossy().to_uppercase();
-        if name_upper.starts_with(&exact_prefix) {
-            return Ok(name);
-        }
+    // A full ID names one file: JOY-0042-A3 matches JOY-0042-A3-title.yaml
+    // and not JOY-0042-A3B-..., and the legacy JOY-0042 matches its own
+    // file even where suffixed items share the counter.
+    if let Some(exact) = candidates
+        .iter()
+        .find(|name| extract_full_id(&name.to_string_lossy()).is_some_and(|full| full == id_upper))
+    {
+        return Ok(exact);
     }
 
-    // Then try short-form match (prefix without suffix)
-    // JOY-0042 matches JOY-0042-A3-some-title.yaml
-    let short_prefix = format!("{}-", id_upper);
-    let mut matches: Vec<&std::ffi::OsStr> = Vec::new();
-    for name in names {
-        let name_upper = name.to_string_lossy().to_uppercase();
-        if name_upper.starts_with(&short_prefix) {
-            matches.push(name);
-        }
-    }
-
-    match matches.len() {
-        0 => Err(JoyError::ItemNotFound(id.to_string())),
-        1 => Ok(matches[0]),
-        _ => {
-            // Extract full IDs from filenames for the error message
-            let ids: Vec<String> = matches
+    // Short form (counter without suffix): JOY-0042 matches
+    // JOY-0042-A3-some-title.yaml, but only when nothing else carries
+    // the counter. Two machines that gave out the same number offline
+    // are two items, and which one was meant is the person's to say.
+    match candidates.as_slice() {
+        [] => Err(JoyError::ItemNotFound(id.to_string())),
+        [only] => Ok(only),
+        several => {
+            let mut ids: Vec<String> = several
                 .iter()
-                .filter_map(|name| extract_full_id(&name.to_string_lossy()))
+                .map(|name| {
+                    let name = name.to_string_lossy();
+                    extract_full_id(&name).unwrap_or_else(|| name.to_string())
+                })
                 .collect();
-            Err(JoyError::Other(format!("ambiguous ID: {}", ids.join(", "))))
+            ids.sort();
+            Err(JoyError::Other(format!(
+                "ambiguous ID {id}: {} (use the full ID)",
+                ids.join(", ")
+            )))
         }
     }
 }
@@ -1541,6 +1546,73 @@ mod tests {
         assert_eq!(left[0].id, "JOY-0003-CC");
         assert_eq!(left[0].parent, None);
         assert!(left[0].deps.is_empty());
+    }
+
+    /// CORE-01: two items that took the same counter offline are two
+    /// items; the short form names neither, and the error lists both.
+    #[test]
+    fn a_short_id_shared_by_two_items_is_ambiguous() {
+        let dir = tempdir().unwrap();
+        setup_project(dir.path());
+        let items_dir = dir.path().join(".joy").join("items");
+        for (id, title) in [("JOY-0100-5C", "first"), ("JOY-0100-A3", "second")] {
+            let mut item = Item::new(
+                id.into(),
+                title.into(),
+                ItemType::Task,
+                Priority::Medium,
+                vec![],
+            );
+            item.created = chrono::Utc::now();
+            save_item(dir.path(), &item).unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&items_dir).unwrap().count(), 2);
+        let error = find_item_file(dir.path(), "JOY-0100")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("ambiguous"), "{error}");
+        assert!(
+            error.contains("JOY-0100-5C") && error.contains("JOY-0100-A3"),
+            "{error}"
+        );
+        assert!(load_item(dir.path(), "joy-0100").is_err());
+        // the full IDs still name one each, in any case
+        for full in ["JOY-0100-5C", "joy-0100-a3"] {
+            assert!(find_item_file(dir.path(), full).is_ok(), "{full}");
+        }
+        // a short ID that only one item carries still resolves
+        let mut third = Item::new(
+            "JOY-0101-77".into(),
+            "third".into(),
+            ItemType::Task,
+            Priority::Medium,
+            vec![],
+        );
+        third.created = chrono::Utc::now();
+        save_item(dir.path(), &third).unwrap();
+        assert!(find_item_file(dir.path(), "JOY-0101").is_ok());
+    }
+
+    #[test]
+    fn a_legacy_id_names_its_own_file_beside_suffixed_items() {
+        let dir = tempdir().unwrap();
+        setup_project(dir.path());
+        for id in ["JOY-0051", "JOY-0051-27"] {
+            let item = Item::new(
+                id.into(),
+                "x".into(),
+                ItemType::Task,
+                Priority::Medium,
+                vec![],
+            );
+            save_item(dir.path(), &item).unwrap();
+        }
+        let path = find_item_file(dir.path(), "JOY-0051").unwrap();
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("JOY-0051-x"));
     }
 
     #[test]

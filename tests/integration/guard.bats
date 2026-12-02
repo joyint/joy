@@ -405,3 +405,70 @@ EOF
     run joy comment "$ITEM_ID" "and now not even this"
     [ "$status" -ne 0 ]
 }
+
+# ============================================================
+# A status reached through add or edit is a status change (CLI-02)
+# ============================================================
+
+# `joy add --status` and `joy edit --validity/--replaced-by` set a status
+# without `joy status`; they ask the same check, so an AI without the
+# right is refused and nothing is written.
+setup_ai_without_review() {
+    setup_human_auth
+    joy project member add testai --capabilities "create,implement" --passphrase "$TEST_PASSPHRASE"
+}
+
+@test "an AI without review cannot create an item as closed" {
+    setup_ai_without_review
+    setup_ai_session testai
+    run joy add task "Born closed" --status closed
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"review"* ]]
+    run joy ls -a
+    [[ "$output" != *"Born closed"* ]]
+}
+
+@test "an AI without plan cannot create an item as open" {
+    setup_ai_without_review
+    setup_ai_session testai
+    run joy add task "Born open" --status open
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"plan"* ]]
+    run joy ls -a
+    [[ "$output" != *"Born open"* ]]
+}
+
+@test "an AI cannot create a job as open past the job rules" {
+    setup_ai_without_review
+    joy add task "Scope item"
+    SCOPE_ID=$(joy ls 2>/dev/null | grep "Scope item" | awk '{print $1}')
+    setup_ai_session testai
+    run joy add job "Born open job" "$SCOPE_ID" --status open
+    [ "$status" -ne 0 ]
+    run joy ls -a
+    [[ "$output" != *"Born open job"* ]]
+}
+
+@test "an AI without review cannot close a decision through validity" {
+    setup_ai_without_review
+    joy add decision "Which way"
+    DEC_ID=$(joy ls 2>/dev/null | grep "Which way" | awk '{print $1}')
+    setup_ai_session testai
+    run joy edit "$DEC_ID" --validity accepted
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"review"* ]]
+    ! grep -q "^status: closed" .joy/items/"$DEC_ID"-*.yaml
+}
+
+@test "an AI without review cannot close a decision through replaced-by" {
+    setup_ai_without_review
+    joy add decision "Which way"
+    joy add decision "The better way"
+    DEC_ID=$(joy ls 2>/dev/null | grep "Which way" | awk '{print $1}')
+    NEW_ID=$(joy ls 2>/dev/null | grep "The better way" | awk '{print $1}')
+    setup_ai_session testai
+    run joy edit "$DEC_ID" --replaced-by "$NEW_ID"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"review"* ]]
+    ! grep -q "^status: closed" .joy/items/"$DEC_ID"-*.yaml
+}

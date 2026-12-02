@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! The passphrase login flow (JOY-01EA): everything `joy auth` does for a
 //! registered wrapped-seed member, print-free, so the CLI and the desktop

@@ -371,6 +371,11 @@ pub fn run(args: EditArgs) -> Result<()> {
         Action::UpdateItem
     };
     crate::auth_gate::enforce(&mut ctx, &action, &item.id)?;
+    // A status the validity pulled along is a status change like any
+    // other: the same check as `joy status` (CLI-02)
+    if let Some((from, to)) = &status_followed {
+        crate::commands::status::enforce_transition(&mut ctx, &mut item, from, to)?;
+    }
 
     let log_user = ctx.log_user();
     // Flags that replay the current values are a no-op: nothing to

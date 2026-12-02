@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! The GitHub knowledge: host matching, alias address forms, gh's
 //! config, the REST API. Everything a read query cannot answer degrades
