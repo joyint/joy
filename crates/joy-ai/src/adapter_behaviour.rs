@@ -267,9 +267,7 @@ const PLAN_FILE_LIMIT: u64 = 1024 * 1024;
 /// start), so a `dir` that differs from its canonical form is refused.
 fn read_inside(dir: &Path, file: &Path) -> Option<String> {
     use std::io::Read;
-    if std::fs::canonicalize(dir).ok()?.as_path() != dir {
-        return None;
-    }
+    let base = home_base(dir)?;
     let file = if file.is_absolute() {
         file.to_path_buf()
     } else {
@@ -280,7 +278,7 @@ fn read_inside(dir: &Path, file: &Path) -> Option<String> {
     if !meta.is_file() || meta.len() > PLAN_FILE_LIMIT || !has_one_name(&meta) {
         return None;
     }
-    if !real_path_of(&handle)?.starts_with(dir) {
+    if !real_path_of(&handle, &file)?.starts_with(&base) {
         return None;
     }
     let mut text = String::new();
@@ -289,6 +287,35 @@ fn read_inside(dir: &Path, file: &Path) -> Option<String> {
         .read_to_string(&mut text)
         .ok()?;
     (text.len() as u64 <= PLAN_FILE_LIMIT).then_some(text)
+}
+
+/// The directory to compare real paths against, or nothing when `dir`
+/// is not a plain directory of its own. Unix: `dir` must equal its
+/// canonical form, then it is its own base.
+#[cfg(unix)]
+fn home_base(dir: &Path) -> Option<std::path::PathBuf> {
+    (std::fs::canonicalize(dir).ok()?.as_path() == dir).then(|| dir.to_path_buf())
+}
+
+/// Windows canonicalises to a verbatim path (`\\?\C:\...`, long names)
+/// that never equals the path as given, so the form cannot be compared.
+/// Instead no component of `dir` below its root may be a link, and the
+/// base is the canonical form, which the file's canonical path is then
+/// compared with. `is_symlink` covers symlinks and junctions as std
+/// reports them; it does not cover every other kind of reparse point
+/// (for example a mounted volume folder or a cloud placeholder).
+#[cfg(not(unix))]
+fn home_base(dir: &Path) -> Option<std::path::PathBuf> {
+    for part in dir.ancestors().filter(|a| a.file_name().is_some()) {
+        if std::fs::symlink_metadata(part)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+    }
+    std::fs::canonicalize(dir).ok()
 }
 
 /// Open for reading; a symlink as the last component is refused by the
@@ -332,13 +359,13 @@ fn has_one_name(_meta: &std::fs::Metadata) -> bool {
 
 /// The real path of an open file, asked of the handle and not of a name.
 #[cfg(target_os = "linux")]
-fn real_path_of(handle: &std::fs::File) -> Option<std::path::PathBuf> {
+fn real_path_of(handle: &std::fs::File, _file: &Path) -> Option<std::path::PathBuf> {
     use std::os::fd::AsRawFd;
     std::fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd())).ok()
 }
 
 #[cfg(target_os = "macos")]
-fn real_path_of(handle: &std::fs::File) -> Option<std::path::PathBuf> {
+fn real_path_of(handle: &std::fs::File, _file: &Path) -> Option<std::path::PathBuf> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     let mut buf = [0u8; libc::PATH_MAX as usize];
@@ -354,9 +381,17 @@ fn real_path_of(handle: &std::fs::File) -> Option<std::path::PathBuf> {
     )))
 }
 
+/// Windows: std cannot ask a handle for its path, so the canonical form
+/// of the name just opened (the last component already refused as a
+/// link, the others resolved here) stands in for it.
+#[cfg(windows)]
+fn real_path_of(_handle: &std::fs::File, file: &Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(file).ok()
+}
+
 /// No way to ask an open handle for its path here: refuse.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn real_path_of(_handle: &std::fs::File) -> Option<std::path::PathBuf> {
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn real_path_of(_handle: &std::fs::File, _file: &Path) -> Option<std::path::PathBuf> {
     None
 }
 
