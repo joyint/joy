@@ -367,6 +367,39 @@ fn the_line_joy_writes_is_the_line_joy_reads_back() {
     assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3);
 }
 
+/// VCS2-02: a file an editor left without its last newline keeps its
+/// last line whole, and the new line stands on its own.
+#[test]
+fn a_file_without_a_final_newline_keeps_its_last_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = blob(GITHUB_ED25519);
+    let other = blob(OTHER_ED25519);
+    let first = line_for("gitlab.com", 22, "ssh-ed25519", &other, false, None);
+    let path = file(dir.path(), "known_hosts", first.trim_end_matches('\n'));
+    let second = line_for("github.com", 22, "ssh-ed25519", &key, false, None);
+    append(&path, &second).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert_eq!(validate_text(&text), None);
+    for (host, key) in [("gitlab.com", &other), ("github.com", &key)] {
+        assert!(
+            matches!(
+                look_up(std::slice::from_ref(&path), host, 22, "ssh-ed25519", key),
+                Verdict::Known { .. }
+            ),
+            "{host} is known"
+        );
+    }
+    // a file that does end in a newline gets no extra blank line
+    append(
+        &path,
+        &line_for("codeberg.org", 22, "ssh-ed25519", &other, false, None),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3);
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("\n\n"));
+}
+
 #[cfg(unix)]
 #[test]
 fn the_file_and_its_directory_are_private() {

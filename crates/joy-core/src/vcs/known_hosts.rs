@@ -370,11 +370,38 @@ pub fn append(file: &Path, line: &str) -> Result<(), String> {
         create_ssh_dir(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let _lock = lock_for(file);
+    // A file a person's editor left without its last newline would
+    // swallow the new line into its last one and spoil both: the break
+    // goes first, in the same write (VCS2-02).
+    let unterminated = lacks_final_newline(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut handle = open_private(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = if unterminated {
+        format!("\n{line}")
+    } else {
+        line.to_string()
+    };
     handle
-        .write_all(line.as_bytes())
+        .write_all(text.as_bytes())
         .and_then(|()| handle.flush())
         .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Whether `file` has content whose last byte is not a newline. A file
+/// that is not there or is empty has nothing to break.
+fn lacks_final_newline(file: &Path) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut handle = match std::fs::File::open(file) {
+        Ok(handle) => handle,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if handle.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    handle.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    handle.read_exact(&mut last)?;
+    Ok(last[0] != b'\n')
 }
 
 /// The lock that guards one known_hosts append. A lock joy cannot take
