@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! joy-github: the GitHub forge connector (JOY-0254-3C, epic
 //! JOY-0251-AA), a LIBRARY since JOY-0298-E4.

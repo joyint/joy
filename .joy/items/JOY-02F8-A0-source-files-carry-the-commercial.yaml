@@ -1,0 +1,19 @@
+id: JOY-02F8-A0
+title: Source files carry the commercial license header while the manifests say MIT
+type: bug
+status: review
+priority: high
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:14:14.656703899Z
+updated: 2026-12-02T22:14:20.441357296Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding NET-01 / CORE-04 / AI-06 (commercial part). Cause: 27 source files kept SPDX-License-Identifier: LicenseRef-Commercial although every manifest and LICENSE say MIT (JOY-025A-3A set MIT on purpose). Fix: the header of all 27 files is the MIT form CONTRIBUTING.md prescribes. Not touched: the two AGPL-3.0-or-later headers in joy-ai (level_enforcement.rs, ai_setup.rs), which are not the commercial header. No test.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:14:20.402561596Z
+  text: '[x] 27 headers changed to MIT'
