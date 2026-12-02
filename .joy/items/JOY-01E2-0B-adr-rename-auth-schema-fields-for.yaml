@@ -6,17 +6,10 @@ priority: medium
 capabilities:
 - conceive
 validity: accepted
-created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-06-15T06:38:05.669043Z
-updated: 2026-06-15T20:38:58.004834Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:38:05.797944Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:41.156542Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:38:58.004834Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-01T22:42:13.919484339Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |
   **Status:** Accepted (2026-04-25). Refines the field naming of JOY-01D8-DB and JOY-01E0-2E §1. Cryptographic design from JOY-01D8-DB/JOY-01E0-2E/JOY-01E1-E7 is unchanged.
 
@@ -41,7 +34,7 @@ description: |
 
   Despite the cryptographic correctness, the field names trigger keyword-based detection in:
 
-  * SOC pipelines (e.g. Magna SOC raised an alert against a commit in `joyint/joy` after a member of a customer organisation committed under their corporate email).
+  * SOC pipelines (e.g. a customer's SOC raised an alert against a commit in `joyint/joy` after a member of a customer organisation committed under their corporate email).
   * Generic secret scanners (gitleaks, TruffleHog, detect-secrets) and most enterprise compliance tooling. The default rulesets match leaf YAML keys such as `^[A-Za-z0-9_]*key\s*:`, `^salt\s*:`, `^otp[_-]?hash\s*:` and similar.
 
   This is independent of cryptographic substance. It is a recurring and unbounded cost: every enterprise pilot that scans the repository will flag these fields, every SOC review will require a written explanation, and every customer that commits to a Joy-managed project under a corporate email risks dragging Joy into their internal incident process.
