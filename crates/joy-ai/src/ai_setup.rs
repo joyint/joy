@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 
 //! The non-interactive AI tool setup engine (ADR: shared logic lives in
 //! joy-core). Everything here runs WITHOUT prompts or terminal output:

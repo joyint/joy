@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 
 //! Interaction-level enforcement for `joy ai setup` (JI-0166-D8, JOY-0222-4E).
 //!
