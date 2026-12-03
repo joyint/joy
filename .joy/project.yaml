@@ -17,7 +17,6 @@ members:
 - m-mnpo352nnu
 - m-oeyrdmaba7
 - m-xe4becy7u4
-- m-zbec6cd2as
 release:
   version-files:
   - crates/joy-core/Cargo.toml
