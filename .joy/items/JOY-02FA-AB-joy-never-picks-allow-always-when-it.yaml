@@ -1,0 +1,15 @@
+id: JOY-02FA-AB
+title: joy never picks allow-always when it answers a permission request
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-03T13:53:39.824335125Z
+updated: 2026-12-03T13:53:39.890320452Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review AI-05. Cause: joy''s policy answer picked allow_once or allow_always (or the first option), so the tool could remember a grant beyond the turn and level. Fix: one function allow_option in acp_lane.rs selects only allow_once; without one it takes the first non-allow_always option, else Cancelled (answered denied). Test: joy_allows_once_never_always.'
