@@ -49,12 +49,14 @@ fn next_joy_id(prefix: &str, taken: &[String], hex_id: &str) -> String {
 
 /// Give every chat without a joy id one, in creation order (the first
 /// run after the numbering shipped): returns whether anything changed.
-/// The general chat keeps its name as its address and takes no number.
+/// An old General chat (from before team chats existed only when someone
+/// creates one) keeps its name as its address and takes no number: the
+/// dated migration JOY-02F1-A6 rewrites it, nothing does it silently here.
 pub fn assign_joy_ids(root: &Path, chats: &mut [Chat]) -> Result<bool, JoyError> {
     let prefix = joy_id_prefix(root)?;
     let mut taken: Vec<String> = chats.iter().filter_map(|c| c.joy_id.clone()).collect();
     let mut order: Vec<usize> = (0..chats.len())
-        .filter(|&i| chats[i].joy_id.is_none() && chats[i].id != GENERAL_CHAT_ID)
+        .filter(|&i| chats[i].joy_id.is_none() && chats[i].id != OLD_GENERAL_CHAT_ID)
         .collect();
     order.sort_by_key(|&i| chats[i].created);
     let changed = !order.is_empty();
@@ -134,7 +136,7 @@ pub fn load_chats(root: &Path) -> Result<Vec<Chat>, JoyError> {
         }
         // chats from before the numbering get theirs now, once
         if assign_joy_ids(root, &mut out)? {
-            for chat in out.iter_mut().filter(|c| c.id != GENERAL_CHAT_ID) {
+            for chat in out.iter_mut().filter(|c| c.id != OLD_GENERAL_CHAT_ID) {
                 save_chat(root, chat)?;
             }
         }
@@ -325,31 +327,20 @@ fn normalize(chat: &mut Chat) {
 
 // ---- lifecycle (JOY-01F6) ------------------------------------------------
 
-/// The fixed id of the team-wide General chat.
-pub const GENERAL_CHAT_ID: &str = "general";
-
-/// Ensure the General chat exists (fixed id, participants = all project
-/// members, expressed as an empty list). Returns it.
-pub fn ensure_general(root: &Path, now: DateTime<Utc>) -> Result<Chat, JoyError> {
-    if let Some(chat) = load_chat(root, GENERAL_CHAT_ID)? {
-        return Ok(chat);
-    }
-    let mut chat = Chat::new(GENERAL_CHAT_ID, Vec::new(), now);
-    chat.kind = ChatKind::General;
-    chat.title = Some("General".into());
-    chat.subtitle = Some("for all team members".into());
-    save_chat(root, &mut chat)?;
-    Ok(chat)
-}
+/// The fixed id old General chats carry. No General chat is created any
+/// more (JOY-02F0-CE): team chats exist only when someone creates one, and
+/// an old General chat is a team chat in every rule. The id only keeps
+/// it out of the joy-id numbering until the dated migration JOY-02F1-A6.
+const OLD_GENERAL_CHAT_ID: &str = "general";
 
 /// PAIRED with the TS display mirror `effectiveParticipants`
 /// (app/packages/tools/chat-client/src/types.ts, JAPP-01A4-6E): the rule
 /// is mirrored there because routing three lines through wasm costs more
 /// than it protects. Change BOTH or neither.
 ///
-/// The chat's effective participants: General AND team chats carry an
-/// empty list that means "every project member" (a team chat belongs to
-/// the team — new members see it automatically) — resolve it for
+/// The chat's effective participants: team chats (and old General
+/// chats) carry an empty list that means "every project member" (a team
+/// chat belongs to the team — new members see it automatically) — resolve it for
 /// display and turn logic. Direct chats list their members explicitly.
 pub fn effective_participants(
     root: &Path,
@@ -365,8 +356,8 @@ pub fn effective_participants(
     Ok(chat.participants.clone())
 }
 
-/// Whether a member sees this chat in their list: team and General
-/// chats are visible to EVERY project member (the team owns them);
+/// Whether a member sees this chat in their list: team chats (and old
+/// General chats) are visible to EVERY project member (the team owns them);
 /// direct chats only to their participants. Deleting for yourself hides
 /// any chat until an @mention pulls you back (see
 /// [`readd_mentioned_humans`]).
@@ -428,15 +419,6 @@ pub fn readd_mentioned_humans(
     Ok(changed)
 }
 
-fn guard_not_general(chat: &Chat, action: &str) -> Result<(), JoyError> {
-    if chat.kind == ChatKind::General {
-        return Err(JoyError::GuardDenied(format!(
-            "the General chat cannot be {action}"
-        )));
-    }
-    Ok(())
-}
-
 /// Leave a chat: drop the member from participants and post the notice.
 pub fn leave(
     root: &Path,
@@ -444,7 +426,6 @@ pub fn leave(
     member: &MemberRef,
     now: DateTime<Utc>,
 ) -> Result<(), JoyError> {
-    guard_not_general(chat, "left")?;
     chat.participants.retain(|p| p.id() != member.id());
     append_notice(
         root,
@@ -464,7 +445,6 @@ pub fn add_participant(
     added_by: &MemberRef,
     now: DateTime<Utc>,
 ) -> Result<(), JoyError> {
-    guard_not_general(chat, "changed: everyone is in it")?;
     if chat.read_only {
         return Err(JoyError::GuardDenied(format!(
             "chat {} was deleted for everyone and is read-only",
@@ -505,23 +485,20 @@ pub fn mark_read(
     save_chat(root, chat)
 }
 
-/// Rename a chat (General keeps its identity).
+/// Rename a chat.
 pub fn rename(root: &Path, chat: &mut Chat, title: impl Into<String>) -> Result<(), JoyError> {
-    guard_not_general(chat, "renamed")?;
     chat.title = Some(title.into());
     // `updated` is MESSAGE activity (the recency sort key): renaming must
     // not push a chat up the list (operator 2026-07-18)
     save_chat(root, chat)
 }
 
-/// Set the subtitle (General keeps its identity). Like [`rename`], not
-/// an activity bump.
+/// Set the subtitle. Like [`rename`], not an activity bump.
 pub fn set_subtitle(
     root: &Path,
     chat: &mut Chat,
     subtitle: impl Into<String>,
 ) -> Result<(), JoyError> {
-    guard_not_general(chat, "changed")?;
     chat.subtitle = Some(subtitle.into());
     save_chat(root, chat)
 }
@@ -774,25 +751,31 @@ mod tests {
     }
 
     #[test]
-    fn general_is_protected_and_lazily_created() {
+    fn an_old_general_chat_is_a_team_chat_in_every_rule() {
+        // No General chat is created any more (JOY-02F0-CE): a new
+        // project has no chat at all.
         let dir = repo();
-        let g = ensure_general(dir.path(), ts(0)).unwrap();
-        assert_eq!(g.id, GENERAL_CHAT_ID);
-        assert_eq!(g.subtitle.as_deref(), Some("for all team members"));
-        // idempotent
-        let again = ensure_general(dir.path(), ts(1)).unwrap();
-        assert_eq!(again.created, g.created);
-
-        let mut g = again;
+        assert!(load_chats(dir.path()).unwrap().is_empty());
+        // An old one, as an earlier joy wrote it, still reads and is
+        // renamed, left and deleted like any team chat.
+        let mut old = Chat::new(OLD_GENERAL_CHAT_ID, Vec::new(), ts(0));
+        old.kind = ChatKind::General;
+        old.title = Some("General".into());
+        save_chat(dir.path(), &mut old).unwrap();
+        let mut g = load_chat(dir.path(), OLD_GENERAL_CHAT_ID).unwrap().unwrap();
         let horst = MemberRef::new("horst@example.com");
-        assert!(leave(dir.path(), &mut g, &horst, ts(2)).is_err());
-        assert!(rename(dir.path(), &mut g, "X").is_err());
-        // deleting IS allowed since 2026-07 (operator): for-me hides it per
-        // member, for-all freezes it; ensure_general recreates only after GC
+        assert!(visible_to(&g, &horst));
+        rename(dir.path(), &mut g, "Lounge").unwrap();
+        leave(dir.path(), &mut g, &horst, ts(1)).unwrap();
         delete_for_me(dir.path(), &mut g, &horst, ts(2)).unwrap();
-        assert!(g.deleted_for.iter().any(|m| m.id() == horst.id()));
+        assert!(!visible_to(&g, &horst));
         delete_for_all(dir.path(), &mut g, &horst, ts(3)).unwrap();
         assert!(g.read_only);
+        // it takes no number until the dated migration (JOY-02F1-A6)
+        let all = load_chats(dir.path()).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].title.as_deref(), Some("Lounge"));
+        assert!(all[0].joy_id.is_none());
     }
 
     #[test]

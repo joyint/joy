@@ -1,0 +1,13 @@
+id: JOY-02F1-A6
+title: 'Dated migration: rewrite old General chats into team chats, then remove ChatKind::General'
+type: task
+status: new
+priority: low
+capabilities:
+- implement
+effort: 2
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T13:18:02.802892212Z
+updated: 2026-12-02T13:18:02.802892212Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Follow-up of JOY-02F0-CE (owner decision 2026-12-02). Old General chats (fixed id `general`, kind general, no joy id) still read because ChatKind::General stays in the model, and every rule treats them like a team chat. A dated joy migration rewrites each one into a normal team chat: kind team, a joy id from the project counter like any chat. Afterwards ChatKind::General, the `general` kind string and the joy-id exemption for the id `general` in assign_joy_ids go, and so do the General mirrors in the app (chat-client sealing/types) and in joy-chat sealed.rs. Old names live only in the dated migration (rule JOY-0244-9E). Not built yet.'

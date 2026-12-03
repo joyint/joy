@@ -1808,8 +1808,14 @@ mod forge_sync_tests {
         clone_full(forge.to_str().unwrap(), &auth, &b).expect("clone b");
 
         let now = chrono::Utc::now();
-        // A writes and syncs: the forge now holds A's ref
-        let mut chat_a = crate::chats::ensure_general(&a, now).unwrap();
+        // A writes into a team chat and syncs: the forge now holds A's
+        // ref (the same chat id on both sides, as after an earlier sync)
+        let team_chat = |root: &Path| {
+            let mut chat = Chat::new("lounge", Vec::new(), now);
+            crate::chats::save_chat(root, &mut chat).unwrap();
+            chat
+        };
+        let mut chat_a = team_chat(&a);
         crate::chats::append_message(
             &a,
             &mut chat_a,
@@ -1822,7 +1828,7 @@ mod forge_sync_tests {
 
         // B, unaware, writes its own chat: B's optimistic push is
         // rejected (the forge moved), the fallback unions and delivers
-        let mut chat_b = crate::chats::ensure_general(&b, now).unwrap();
+        let mut chat_b = team_chat(&b);
         crate::chats::append_message(
             &b,
             &mut chat_b,
@@ -1835,10 +1841,10 @@ mod forge_sync_tests {
 
         // A pulls: BOTH messages are readable in A's checkout
         pull_from_forge(&a, &auth).expect("a pull");
-        let general = crate::chat_store::load(&a, "general", &[5u8; 32])
+        let lounge = crate::chat_store::load(&a, "lounge", &[5u8; 32])
             .unwrap()
-            .expect("general opens");
-        let texts: Vec<_> = general.messages.iter().map(|m| m.text.as_str()).collect();
+            .expect("lounge opens");
+        let texts: Vec<_> = lounge.messages.iter().map(|m| m.text.as_str()).collect();
         assert!(texts.contains(&"from a"), "{texts:?}");
         assert!(texts.contains(&"from b"), "{texts:?}");
         std::fs::remove_dir_all(&base).ok();
@@ -1901,7 +1907,7 @@ mod forge_sync_tests {
 
         // write a chat onto refs/joy/chats, then sync just that ref
         let now = chrono::Utc::now();
-        let mut chat = crate::chats::ensure_general(&checkout, now).unwrap();
+        let mut chat = crate::chats::open_chat(&checkout, Vec::new(), None, now).unwrap();
         crate::chats::append_message(
             &checkout,
             &mut chat,
@@ -1921,17 +1927,17 @@ mod forge_sync_tests {
             .unwrap()
             .tree()
             .unwrap();
-        let general = chats_tree
-            .get_name("general")
-            .expect("general chat")
+        let stored = chats_tree
+            .get_name(&chat.id)
+            .expect("the team chat")
             .to_object(&forge_repo)
             .unwrap()
             .peel_to_tree()
             .unwrap();
         // sealed shape on the forge: keys/ + log/, no messages dir, and
         // the log blobs do NOT contain the plaintext
-        assert!(general.get_name("messages").is_none(), "no plaintext dir");
-        let log = general
+        assert!(stored.get_name("messages").is_none(), "no plaintext dir");
+        let log = stored
             .get_name("log")
             .expect("log dir")
             .to_object(&forge_repo)

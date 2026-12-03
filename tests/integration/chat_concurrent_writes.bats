@@ -14,17 +14,18 @@ MESSAGES=12
 
 @test "parallel sends all land and none is refused" {
     setup_human_auth
+    new_team_chat
 
     for i in $(seq 1 $MESSAGES); do
         # set +e: a refusal must reach the rc file, not abort the subshell
         ( set +e
-          joy chat send general "msg-$i-end" --passphrase "$TEST_PASSPHRASE" \
+          joy chat send Lounge "msg-$i-end" --passphrase "$TEST_PASSPHRASE" \
               > "$TEST_DIR/out-$i" 2>&1
           echo "$?" > "$TEST_DIR/rc-$i" ) &
     done
     wait
 
-    joy chat show general --passphrase "$TEST_PASSPHRASE" > "$TEST_DIR/shown"
+    joy chat show Lounge --passphrase "$TEST_PASSPHRASE" > "$TEST_DIR/shown"
     for i in $(seq 1 $MESSAGES); do
         # every send succeeds: the writers queue, they do not race
         if [ "$(cat "$TEST_DIR/rc-$i")" != "0" ]; then
@@ -44,14 +45,15 @@ MESSAGES=12
 
 @test "a second writer folds onto the winner instead of replacing it" {
     setup_human_auth
-    joy chat send general "first line" --passphrase "$TEST_PASSPHRASE" >/dev/null
+    new_team_chat
+    joy chat send Lounge "first line" --passphrase "$TEST_PASSPHRASE" >/dev/null
 
     # two writers start from the same tip
-    joy chat send general "left branch" --passphrase "$TEST_PASSPHRASE" >/dev/null 2>&1 &
-    joy chat send general "right branch" --passphrase "$TEST_PASSPHRASE" >/dev/null 2>&1 &
+    joy chat send Lounge "left branch" --passphrase "$TEST_PASSPHRASE" >/dev/null 2>&1 &
+    joy chat send Lounge "right branch" --passphrase "$TEST_PASSPHRASE" >/dev/null 2>&1 &
     wait
 
-    run -0 joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [[ "$output" == *"first line"* ]]
     [[ "$output" == *"left branch"* ]]
     [[ "$output" == *"right branch"* ]]

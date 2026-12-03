@@ -17,10 +17,11 @@ use serde::{Deserialize, Serialize};
 use joy_model::InteractionLevel;
 use joy_model::MemberRef;
 
-/// What kind of chat this is (JOY-01F4). `General` is the singleton
-/// team-wide chat (fixed id `general`, participants = every project
-/// member, never deletable or leavable); `Team` is a member-created group;
-/// `Direct` a 1:1.
+/// What kind of chat this is (JOY-01F4). `Team` is a member-created
+/// chat of the whole project; `Direct` a 1:1. `General` is only read:
+/// joy created it once as the fixed team-wide chat and creates it no more
+/// (JOY-02F0-CE); every rule treats it as a team chat until the dated
+/// migration JOY-02F1-A6 rewrites it and this variant goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChatKind {

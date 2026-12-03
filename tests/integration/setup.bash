@@ -131,6 +131,12 @@ setup_human_auth() {
     joy auth init --passphrase "$TEST_PASSPHRASE"
 }
 
+# A team chat to write into (default name Lounge): no chat exists until
+# someone creates one (JOY-02F0-CE).
+new_team_chat() {
+    joy chat new "${1:-Lounge}" --team --passphrase "$TEST_PASSPHRASE" >/dev/null
+}
+
 # Setup AI member, create token, authenticate AI.
 # After this, joy commands run as the AI member.
 # Sets JOY_SESSION (SSH-agent pattern) and saves AI_TOKEN for re-auth.

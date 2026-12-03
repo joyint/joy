@@ -1175,9 +1175,11 @@ binary garbage on those forges, or you mirror through Joyint with
 
 ## 12. Chats
 
-Every project has team chats, and they live where the project lives: in the repository, on `refs/joy/chats`, sealed for their participants (see [8. AI Tool Integration](#chats-sealing-and-the-delegate-button)). The apps and the CLI open the same chats.
+Team chats belong to the whole project: everyone in it is in them, new members too. A project starts without any; a team chat exists once someone creates one, in the app or with `joy chat new --team`; `joy chat new` alone starts a personal chat, as the app's New chat does. Chats live where the project lives: in the repository, on `refs/joy/chats`, sealed for their participants (see [8. AI Tool Integration](#chats-sealing-and-the-delegate-button)). The apps and the CLI open the same chats.
 
 ```sh
+joy chat new Release planning --team   # Start a team chat
+joy chat new Notes               # Start a personal chat
 joy chat ls                      # Every chat you are in, newest first
 joy chat show 10                 # Read a chat (this marks it read, as opening it in the app does)
 joy chat show 10 --unread        # Only what you have not read yet
@@ -1189,7 +1191,7 @@ joy chat info 10                 # Who is in, who has read what
 
 ### Chat Ids
 
-A chat has an id like an item: `MPS-CHAT-0010-BB`, the project's acronym, `CHAT`, a number, and a short suffix. In commands the number is enough (`10`, `0010`), as is `MPS-CHAT-0010`, the full id, the chat's name, or `general` for the team-wide chat. `joy chat ls` prints the full id; the apps show the number in the sidebar and the suffix only when two chats share a number.
+A chat has an id like an item: `MPS-CHAT-0010-BB`, the project's acronym, `CHAT`, a number, and a short suffix. In commands the number is enough (`10`, `0010`), as is `MPS-CHAT-0010`, the full id, or the chat's name. `joy chat ls` prints the full id; the apps show the number in the sidebar and the suffix only when two chats share a number.
 
 ### Reading and Sending
 
@@ -1344,6 +1346,8 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy project get/set <KEY> [VALUE]` | Read or write a project field (e.g. `forge`, `language`, `docs.*`) |
 | `joy config` | Show or modify configuration |
 | `joy ai init` | Set up AI tool integration |
+| `joy chat new <TITLE>` | Start a personal chat |
+| `joy chat new <TITLE> --team` | Start a team chat for the whole project |
 | `joy chat ls` | List your chats |
 | `joy chat show <CHAT>` | Read a chat and mark it read (`--unread`, `--last N`, `--since 2h`) |
 | `joy chat send <CHAT> <TEXT>` | Send a message |

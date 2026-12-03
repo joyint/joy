@@ -1,0 +1,21 @@
+id: JOY-02F0-CE
+title: 'No General chat: team chats exist only when someone creates one'
+type: story
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- plan
+- implement
+- review
+effort: 3
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T13:17:58.280679958Z
+updated: 2026-12-02T13:30:32.590103355Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Owner decision 2026-12-02: the special General team chat is no longer created anywhere. A new project has no team chat; team chats exist only when someone creates one. joy no longer has ensure_general: `joy chat send general` no longer conjures the chat. An existing General chat stays as data and behaves like any team chat: renamable, leavable, deletable, no special guards (guard_not_general goes). ChatKind::General stays in the model only so old chats read; old General chats keep their address `general` (they get no number until the dated migration rewrites them). Since the CLI could only ever start a chat through `general`, `joy chat new <title>` creates a team chat (everyone in the project is in it), the same kind the apps create. Tests that wrote into `general` without creating it now create a team chat first.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T13:30:32.545265632Z
+  text: 'Done on feat/no-general-chat: ensure_general, GENERAL_CHAT_ID and guard_not_general are gone; the CLI resolver (find_chat) no longer conjures a General; new verb `joy chat new <TITLE>` starts a team chat (empty participant list = the whole project, created_by set). Old General chats still read (ChatKind::General kept), behave as team chats (rename, leave, add, delete) and keep the joy-id exemption until JOY-02F1-A6. Tests: unit test an_old_general_chat_is_a_team_chat_in_every_rule, chat_ref forge tests on a team chat, CLI tests and bats create a team chat first (new_team_chat in tests/integration/setup.bash), chat_list.bats proves `joy chat send general` fails in a fresh project. just check green, full bats 714/714.'

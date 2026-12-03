@@ -77,7 +77,8 @@ pub struct Member {
 }
 
 /// Who a chat's key must reach: its participants, or every project member
-/// when the list is empty (the General/Team "everyone" convention).
+/// when the list is empty (the team chat's "everyone" convention, old
+/// General chats included).
 ///
 /// Both sides ask THIS function. Storage knows the project from disk and
 /// the webview gets it over the wire, but the rule is one rule, or the

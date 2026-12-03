@@ -53,7 +53,15 @@ enum ChatCommand {
         #[arg(long, value_name = "AGE")]
         since: Option<String>,
     },
-    /// Send a message to a chat (use `general` for the team-wide chat)
+    /// Start a chat; --team for the whole project
+    New {
+        #[arg(required = true)]
+        title: Vec<String>,
+        /// A team chat for the whole project
+        #[arg(long)]
+        team: bool,
+    },
+    /// Send a message to a chat
     Send { id: String, text: Vec<String> },
     /// Add a member to a chat (re-adds someone who left)
     Add { id: String, member: String },
@@ -244,10 +252,6 @@ fn mention_inbox(chat: &joy_chat::model::chat::Chat, me: &str) -> MentionInbox {
     MentionInbox { last }
 }
 
-/// The chat a person means (JOY-026B-E7): `general`, the opaque id, the
-/// joy id in any spelling (`1`, `0001`, `1-AB`, `MPS-CHAT-0001`, full),
-/// or the chat's name. A counter two chats share needs the suffix; a
-/// name two chats share needs the id - both are said, never guessed.
 /// `30m`, `2h`, `3d` into a duration (the ages `show --since` takes).
 fn parse_age(age: &str) -> Result<chrono::Duration> {
     let age = age.trim();
@@ -263,14 +267,14 @@ fn parse_age(age: &str) -> Result<chrono::Duration> {
     })
 }
 
-fn load_or_general(root: &std::path::Path, id: &str) -> Result<joy_chat::model::chat::Chat> {
+/// The chat a person means (JOY-026B-E7): the opaque id, the joy id in
+/// any spelling (`1`, `0001`, `1-AB`, `MPS-CHAT-0001`, full), or the
+/// chat's name. A counter two chats share needs the suffix; a name two
+/// chats share needs the id - both are said, never guessed. No chat is
+/// conjured here: team chats exist only when someone creates one
+/// (JOY-02F0-CE).
+fn find_chat(root: &std::path::Path, id: &str) -> Result<joy_chat::model::chat::Chat> {
     use joy_core::short_id::{matches, parse_input};
-    if id == joy_chat_store::chats::GENERAL_CHAT_ID {
-        return Ok(joy_chat_store::chats::ensure_general(
-            root,
-            chrono::Utc::now(),
-        )?);
-    }
     if let Some(chat) = joy_chat_store::chats::load_chat(root, id)? {
         return Ok(chat);
     }
@@ -427,6 +431,24 @@ pub fn run(args: ChatArgs) -> Result<()> {
         println!("message sent ({} ms)", started.elapsed().as_millis());
     }
     result
+}
+
+/// The kind and participants of `chat new`: what the apps' "New chat"
+/// opens (a personal, direct chat with the caller alone), or with
+/// `--team` a team chat, which has no participants because it belongs to
+/// the whole project.
+fn new_chat_shape(
+    team: bool,
+    me: &joy_core::member_ref::MemberRef,
+) -> (
+    joy_chat::model::chat::ChatKind,
+    Vec<joy_core::member_ref::MemberRef>,
+) {
+    if team {
+        (joy_chat::model::chat::ChatKind::Team, Vec::new())
+    } else {
+        (joy_chat::model::chat::ChatKind::Direct, vec![me.clone()])
+    }
 }
 
 fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
@@ -594,10 +616,32 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             println!("{}", color::label(&"-".repeat(sep_len)));
             println!("{}", color::label(&color::plural(count, "chat")));
         }
+        ChatCommand::New { title, team } => {
+            let me = acting_member(root)?;
+            let title = title.join(" ");
+            if title.trim().is_empty() {
+                anyhow::bail!("a chat needs a name");
+            }
+            let (kind, participants) = new_chat_shape(team, &me);
+            let mut chat = joy_chat_store::chats::open_chat(
+                root,
+                participants,
+                Some(title.clone()),
+                chrono::Utc::now(),
+            )?;
+            chat.kind = kind;
+            chat.created_by = Some(me);
+            joy_chat_store::chats::save_chat(root, &mut chat)?;
+            println!(
+                "Created {} {}",
+                color::id(chat.joy_id.as_deref().unwrap_or(&chat.id)),
+                title
+            );
+        }
         ChatCommand::Send { id, text } => {
             let identity = acting_identity(root)?;
             let me = identity.member.clone();
-            let mut chat = load_or_general(root, &id)?;
+            let mut chat = find_chat(root, &id)?;
             let text = text.join(" ");
             if text.trim().is_empty() {
                 anyhow::bail!("nothing to send");
@@ -654,7 +698,7 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
         }
         ChatCommand::Add { id, member } => {
             let me = acting_member(root)?;
-            let mut chat = load_or_general(root, &id)?;
+            let mut chat = find_chat(root, &id)?;
             joy_chat_store::chats::add_participant(
                 root,
                 &mut chat,
@@ -666,13 +710,13 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
         }
         ChatCommand::Leave { id } => {
             let me = acting_member(root)?;
-            let mut chat = load_or_general(root, &id)?;
+            let mut chat = find_chat(root, &id)?;
             joy_chat_store::chats::leave(root, &mut chat, &me, chrono::Utc::now())?;
             println!("left {}", chat.title.as_deref().unwrap_or(&chat.id));
         }
         ChatCommand::Delete { id, for_all } => {
             let me = acting_member(root)?;
-            let mut chat = load_or_general(root, &id)?;
+            let mut chat = find_chat(root, &id)?;
             if for_all {
                 joy_chat_store::chats::delete_for_all(root, &mut chat, &me, chrono::Utc::now())?;
                 println!("deleted for everyone (read-only until each member removes it)");
@@ -682,15 +726,15 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             }
         }
         ChatCommand::Rename { id, title } => {
-            let mut chat = load_or_general(root, &id)?;
+            let mut chat = find_chat(root, &id)?;
             joy_chat_store::chats::rename(root, &mut chat, title.join(" "))?;
             println!("renamed");
         }
         ChatCommand::Info { id } => {
             let me = acting_member(root)?;
-            let chat = load_or_general(root, &id)?;
-            // General and team chats carry no explicit list: everyone in
-            // the project is in (JOY-026E-0F: "0 participant(s)" for General)
+            let chat = find_chat(root, &id)?;
+            // team chats carry no explicit list: everyone in the project
+            // is in (JOY-026E-0F: "0 participant(s)" for a team chat)
             let participants = joy_chat_store::chats::effective_participants(root, &chat)?;
             println!(
                 "{} — {} participant(s), {} message(s)",
@@ -736,9 +780,9 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             since,
         } => {
             // The same resolver as every other chat command (JOY-0271-34):
-            // number, MPS-CHAT-0010, name or general.
+            // number, MPS-CHAT-0010 or name.
             let me = acting_member(root)?;
-            let mut chat = load_or_general(root, &id)?;
+            let mut chat = find_chat(root, &id)?;
             let participants = joy_chat_store::chats::effective_participants(root, &chat)?;
             let cutoff = match since.as_deref() {
                 Some(age) => Some(chrono::Utc::now() - parse_age(age)?),
@@ -891,5 +935,21 @@ mod sync_tests {
             Some("upstream"),
             "the probe names the remote the engine contacts"
         );
+    }
+}
+
+#[cfg(test)]
+mod new_chat_tests {
+    use super::*;
+
+    #[test]
+    fn chat_new_is_personal_and_team_is_for_the_whole_project() {
+        let me = joy_core::member_ref::MemberRef::new("horst@example.com");
+        let (kind, who) = new_chat_shape(false, &me);
+        assert_eq!(kind, joy_chat::model::chat::ChatKind::Direct);
+        assert_eq!(who, vec![me.clone()]);
+        let (kind, who) = new_chat_shape(true, &me);
+        assert_eq!(kind, joy_chat::model::chat::ChatKind::Team);
+        assert!(who.is_empty());
     }
 }

@@ -68,13 +68,14 @@ packs() {
 
 @test "a chat write never asks a git process to tidy the store" {
     setup_human_auth
+    new_team_chat
     # WITH a remote, so the whole write path runs: the store write, the
     # maintenance and the delivery. Without one the push is unreachable
     # and the count below would be a pin on nothing.
     add_local_remote
     record_git_calls
 
-    run -0 joy chat send general "one line" --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat send Lounge "one line" --passphrase "$TEST_PASSPHRASE"
 
     # the spawn that used to stand here, in every shape it could take
     run -1 grep -q -- "gc" "$GIT_CALLS"
@@ -90,43 +91,46 @@ packs() {
     # on a path that ran and not on one that was skipped.
     run -0 git --git-dir="$TEST_DIR/remote.git" rev-parse refs/joy/chats
     # and the message is there
-    run -0 joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [[ "$output" == *"one line"* ]]
 }
 
 @test "a store worth packing is packed by the write itself, without git" {
     setup_human_auth
+    new_team_chat
     add_local_remote
     record_git_calls
     make_the_store_look_full
     [ -z "$(packs)" ]
 
-    run -0 joy chat send general "the write that packs" --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat send Lounge "the write that packs" --passphrase "$TEST_PASSPHRASE"
 
     [ -n "$(packs)" ]
     run -1 grep -q -- "gc" "$GIT_CALLS"
-    run -0 joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [[ "$output" == *"the write that packs"* ]]
 }
 
 @test "the ten minute floor means the next write packs nothing again" {
     setup_human_auth
+    new_team_chat
     make_the_store_look_full
 
-    joy chat send general "first" --passphrase "$TEST_PASSPHRASE" >/dev/null
-    joy chat send general "second" --passphrase "$TEST_PASSPHRASE" >/dev/null
+    joy chat send Lounge "first" --passphrase "$TEST_PASSPHRASE" >/dev/null
+    joy chat send Lounge "second" --passphrase "$TEST_PASSPHRASE" >/dev/null
 
     # every CLI command is its own process, so the floor lives on disk;
     # without it a busy store would collect one small pack per write
     [ "$(packs | wc -l)" -eq 1 ]
-    run -0 joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [[ "$output" == *"first"* ]]
     [[ "$output" == *"second"* ]]
 }
 
 @test "a second process holding an object open does not break the sweep" {
     setup_human_auth
-    joy chat send general "before the sweep" --passphrase "$TEST_PASSPHRASE" >/dev/null
+    new_team_chat
+    joy chat send Lounge "before the sweep" --passphrase "$TEST_PASSPHRASE" >/dev/null
     make_the_store_look_full
 
     # THIS shell is the second process, and the object it holds open is
@@ -139,7 +143,7 @@ packs() {
     size="$(wc -c < "$held")"
     exec 9< "$held"
 
-    run -0 joy chat send general "during the sweep" --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat send Lounge "during the sweep" --passphrase "$TEST_PASSPHRASE"
 
     # the loose copy is gone: the sweep really did remove a file this
     # shell had open
@@ -154,7 +158,7 @@ packs() {
 
     # and every chat is intact, read through whatever backend holds the
     # objects now
-    run -0 joy chat show general --passphrase "$TEST_PASSPHRASE"
+    run -0 joy chat show Lounge --passphrase "$TEST_PASSPHRASE"
     [[ "$output" == *"before the sweep"* ]]
     [[ "$output" == *"during the sweep"* ]]
 }

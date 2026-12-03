@@ -22,7 +22,7 @@ fn is_ai(id: &str) -> bool {
 /// A human's LEADING @mention of a PROJECT AI that is not a participant
 /// yet adds it to the chat (the messenger convention, and the reason a
 /// fresh personal chat can talk to @claude at all). Returns whether anyone
-/// was added; General needs no adds (everyone is in it).
+/// was added; a team chat needs no adds (everyone is in it).
 ///
 /// Leading, like [`decide`]: an @name further in the sentence refers to
 /// someone, it does not pull them into the room.
@@ -40,7 +40,7 @@ pub fn add_mentioned_ais(
         || newest.kind == MessageKind::Notice
         || is_ai(newest.author.id())
     {
-        // empty team/General lists mean "everyone is already here"
+        // empty team (and old General) lists mean "everyone is already here"
         return Ok(false);
     }
     let project = joy_core::store::load_project(root)?;
