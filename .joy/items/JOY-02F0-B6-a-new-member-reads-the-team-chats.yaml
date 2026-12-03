@@ -1,0 +1,27 @@
+id: JOY-02F0-B6
+title: A new member reads the team chats right after setting a passphrase
+type: story
+status: new
+priority: high
+capabilities:
+- plan
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-03T07:35:00.309801223Z
+updated: 2026-12-03T07:35:00.309801223Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  Operator 2026-12-03. Someone adds me to a project and sends me the link. I open the project, set my passphrase, go to the chats, and the team chats are there. Today they are not: a new member gets a key slot in a team chat only when a member who is already in it saves that chat the next time (chat_store, test adding_a_message_appends_and_a_late_member_joins; sealed::recipients covers members that hold a verify key at the time of the save). Until somebody else writes, the newcomer sees nothing. Read from the code; no test covers the case and no path was found that lets the newcomer in without another member acting.
+
+  First: an e2e that reproduces it. Member A writes in the general chat, adds B, B redeems the one-time password and sets a passphrase, nobody else does anything, B opens the general chat. It shows what happens today and is the test the fix has to turn green.
+
+  Direction (operator): the moment a member is added is the moment the team chats are released. The one-time password exists from then on and is known to the one who adds and to the one who is added. So each team chat gets a slot for the holder of that one-time password (a key pair derived from it; a chat slot is a wrap against an X25519 public key and names nobody, chat_wrap.rs). Redeeming the password opens the team chats, and the first save under the new identity puts the member's own slot in and drops the password slot.
+
+  To settle while building:
+  - A member added without an invitation (enroll.rs knows that case) has no password to bind a slot to.
+  - The password slot stays in the git history: what the strength of the one-time password (XXXX-XXXX-XXXX) and its KDF mean for a chat key that was once wrapped to it.
+  - Who adds through the platform: the wraps are made where the adding member's key is, in the browser.
+  - Chats created between adding and redeeming get the slot too.
+
+  The demo project (JP-019C-12) uses exactly this phase and nothing of its own: the visitor is onboarded like any new member, only the one-time password is not typed by anyone.

@@ -5,3 +5,5 @@
 2026-12-03T15:57:35.232Z JOY-02FB-B8 item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-03T15:57:39.250Z JOY-02FB-B8 comment.added [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-03T15:57:39.292Z JOY-02FB-B8 item.status_changed "in-progress -> review" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-03T07:35:00.237Z auth auth.session_created "session created for claude via delegation token" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-03T07:35:00.312Z JOY-02F0-B6 item.created [claude delegated-by:horst.schwarz@joydev.com]
