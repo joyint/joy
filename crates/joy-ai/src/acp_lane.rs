@@ -580,12 +580,12 @@ fn permission_response(selected: Option<PermissionOptionId>) -> RequestPermissio
 
 fn pick_option(
     request: &RequestPermissionRequest,
-    wanted: [PermissionOptionKind; 2],
+    wanted: impl AsRef<[PermissionOptionKind]>,
 ) -> Option<PermissionOptionId> {
     request
         .options
         .iter()
-        .find(|o| wanted.contains(&o.kind))
+        .find(|o| wanted.as_ref().contains(&o.kind))
         .map(|o| o.option_id.clone())
 }
 
@@ -601,6 +601,21 @@ fn reject_option(request: &RequestPermissionRequest) -> Option<PermissionOptionI
         ],
     )
     .or_else(|| request.options.first().map(|o| o.option_id.clone()))
+}
+
+/// The option joy selects when it allows a call itself (AI-05): only
+/// "allow once", never "allow always", which the tool would remember
+/// beyond the turn and the level that allowed it. An agent that words its
+/// options oddly gets its first option, unless that one is "allow
+/// always"; with nothing left the answer is Cancelled (None).
+fn allow_option(request: &RequestPermissionRequest) -> Option<PermissionOptionId> {
+    pick_option(request, [PermissionOptionKind::AllowOnce]).or_else(|| {
+        request
+            .options
+            .iter()
+            .find(|o| o.kind != PermissionOptionKind::AllowAlways)
+            .map(|o| o.option_id.clone())
+    })
 }
 
 /// A CHAT turn's permission: THE shared policy (JI-0179-4F step 2,
@@ -636,26 +651,24 @@ pub fn answer_chat_permission(
     let is_joy = permission::command_invokes_joy(cmd_title.as_deref(), cmd_raw.as_ref());
     let decision =
         permission::permission_decision(mode, ToolAction::from_wire(wire.as_deref()), is_joy);
-    let allow = decision == Decision::Allow;
+    let selected = if decision == Decision::Allow {
+        allow_option(request)
+    } else {
+        reject_option(request)
+    };
+    // an allow the agent offered no once-option for is not granted
+    let allow = decision == Decision::Allow && selected.is_some();
+    let decision = if allow {
+        Decision::Allow
+    } else {
+        Decision::Deny
+    };
     let answered = if !allow {
         "denied"
     } else if is_joy {
         "allowed (joy)"
     } else {
         "allowed"
-    };
-    let selected = if allow {
-        pick_option(
-            request,
-            [
-                PermissionOptionKind::AllowOnce,
-                PermissionOptionKind::AllowAlways,
-            ],
-        )
-        // never Cancelled just because the agent worded its options oddly
-        .or_else(|| request.options.first().map(|o| o.option_id.clone()))
-    } else {
-        reject_option(request)
     };
     PermissionAnswer {
         selected,
@@ -2823,6 +2836,56 @@ mod tests {
 
     fn permission_request(value: serde_json::Value) -> RequestPermissionRequest {
         serde_json::from_value(value).expect("a valid permission request")
+    }
+
+    fn kinds_request(kinds: &[&str]) -> RequestPermissionRequest {
+        let options: Vec<_> = kinds
+            .iter()
+            .map(|k| serde_json::json!({ "optionId": k, "name": k, "kind": k }))
+            .collect();
+        permission_request(serde_json::json!({
+            "sessionId": "s1",
+            "toolCall": { "toolCallId": "t1", "kind": "execute" },
+            "options": options,
+        }))
+    }
+
+    fn selected_of(request: &RequestPermissionRequest) -> Option<String> {
+        let known = KnownCall {
+            title: None,
+            raw_input: None,
+            kind: None,
+            content: vec![],
+        };
+        answer_chat_permission(joy_chat::model::AgentMode::Autonomous, request, &known)
+            .selected
+            .map(|o| o.0.to_string())
+    }
+
+    #[test]
+    fn joy_allows_once_never_always() {
+        // AI-05: whatever the order, the pick is allow_once
+        for order in [
+            ["allow_always", "allow_once", "reject_once"],
+            ["reject_once", "allow_always", "allow_once"],
+            ["allow_once", "reject_once", "allow_always"],
+        ] {
+            assert_eq!(
+                selected_of(&kinds_request(&order)).as_deref(),
+                Some("allow_once")
+            );
+        }
+        // no allow_once offered: never allow_always
+        for order in [
+            ["allow_always", "reject_once"],
+            ["reject_once", "allow_always"],
+        ] {
+            assert_ne!(
+                selected_of(&kinds_request(&order)).as_deref(),
+                Some("allow_always")
+            );
+        }
+        assert_eq!(selected_of(&kinds_request(&["allow_always"])), None);
     }
 
     #[test]
