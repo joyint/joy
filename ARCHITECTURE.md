@@ -25,6 +25,8 @@ Two MIT-licensed crates (`crates/`):
 
 AI members use Joy the way humans do: an AI agent (for example Claude Code) invokes the `joy` CLI for its work on the item store - `joy show`, `joy ls`, `joy add`, `joy comment` - and `joy-core` governs those calls exactly as it governs a human caller (capabilities, status gates and `allow_ai`, signed delegation, and the audit log). The agent's execution sandbox and orchestration, and the platform's server side, live in the separate, commercially licensed platform and app projects.
 
+**The limit on a person's own machine.** These checks hold for callers that go through the `joy` CLI. They do not protect against a program that runs as the same operating-system user as the person. Such a program can read the session file of a signed-in person (for the lifetime of a session it holds the identity seed, so that chats open without asking for the passphrase again), it can write a session file of its own, and it can edit the YAML files under `.joy/` directly. Joy does not claim to prevent that. What makes such an act visible is the audit: a change without its guard entry in the log is what the planned Judge, a separate auditor, reports; and on a platform the server and the forge decide what is accepted.
+
 For Antigravity, `joy ai init` detects the `agy` launcher and generates a project skill in `.agents/skills/joy/` plus namespaced capability agents in `.agents/agents/joy-*/`. Antigravity and Vibe share a tool-neutral root `AGENTS.md`; authentication, not this shared file, determines each agent's Joy identity.
 
 ```mermaid
