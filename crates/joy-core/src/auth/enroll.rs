@@ -79,6 +79,21 @@ pub fn member_for_redemption(project: &Project, email: &str, otp: &str) -> Optio
     proven.or_else(|| crate::privacy::member_key_for_email(project, email))
 }
 
+/// The seed of the invitation this one-time password redeems: what opens
+/// the key slots the team chats hold for it (JOY-02F0-B6). Ask BEFORE the
+/// redemption is applied, because that clears the invitation; then seal
+/// the chats with it for the key the member holds afterwards
+/// (`joy_chat_store::chat_store::seal_for_current_members`). `None` when
+/// the password proves no pending invitation, or the invitation is from
+/// before it named a key.
+pub fn invitation_seed(project: &Project, otp: &str) -> Option<[u8; 32]> {
+    project
+        .members()
+        .filter(|(_, m)| m.verify_key.is_none())
+        .filter_map(|(_, m)| m.enrollment_verifier.as_deref())
+        .find_map(|verifier| crate::auth::otp::invitation_seed(otp, verifier))
+}
+
 /// Check the invitation posture and write the material onto the member,
 /// clearing the invitation when one was redeemed. Mutates the project in
 /// memory; persisting it is the caller's job (the platform and the CLI's

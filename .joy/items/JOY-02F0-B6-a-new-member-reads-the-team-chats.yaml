@@ -3,13 +3,15 @@ title: A new member reads the team chats right after setting a passphrase
 type: story
 status: in-progress
 priority: high
+assignees:
+- member: claude
 capabilities:
 - plan
 - implement
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-03T07:35:00.309801223Z
-updated: 2026-12-03T12:26:09.599792086Z
+updated: 2026-12-03T13:16:59.005929256Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Operator 2026-12-03. Someone adds me to a project and sends me the link. I open the project, set my passphrase, go to the chats, and the team chats are there. Today they are not: a new member gets a key slot in a team chat only when a member who is already in it saves that chat the next time (chat_store, test adding_a_message_appends_and_a_late_member_joins; sealed::recipients covers members that hold a verify key at the time of the save). Until somebody else writes, the newcomer sees nothing. Read from the code; no test covers the case and no path was found that lets the newcomer in without another member acting.
@@ -25,8 +27,6 @@ description: |-
   - Chats created between adding and redeeming get the slot too.
 
   The demo project (JP-019C-12) uses exactly this phase and nothing of its own: the visitor is onboarded like any new member, only the one-time password is not typed by anyone.
-assignees:
-- member: claude
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-03T07:39:19.259036474Z
@@ -37,3 +37,16 @@ comments:
     Reproduced 2026-12-03 with the real binary: crates/joy-cli/tests/chat_access.rs, a_new_member_reads_the_general_chat_right_after_redeeming. The founder sends into general, adds the newcomer, the newcomer redeems the one-time password with a passphrase and runs chat show general. Answer today: "General — 2 participant(s), 0 of 0 message(s)". The newcomer counts as a participant and reads nothing. The test is red until the fix and lands with it on this branch.
 
     For the decision on the password slot, the numbers: generate_otp draws 12 characters from Alphanumeric and upper-cases them, so letters are twice as likely as digits: about 5.1 bits per character, 61 bits in all, about 3e18 possibilities. Each guess costs one Argon2id run (64 MiB, 3 passes, joy-crypt kdf.rs). The hash of the one-time password already lies in the repository today (otp_hash), so guessing it offline is possible today as well; what the slot adds is what a correct guess is worth: the chat key of that epoch.
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-03T13:16:59.005928314Z
+  text: |-
+    Built 2026-12-03 for the core and the CLI, decided with the operator: for every invitation and every team chat, no new project format.
+
+    - The invitation names a key: hash_otp runs Argon2id once and takes the stored hash and the seed of a key pair from the result under two labels; the public half is the third part of the enrollment verifier, which the inviting manager signs as before. An invitation from before (two parts) still redeems and behaves as before.
+    - sealing_members takes an invited member under the invitation key, so every save of a team chat covers them, chats created between inviting and redeeming included.
+    - joy project member add seals the chats the inviting member holds for the invitation (chat_store::seal_for_current_members). joy auth --otp asks for the invitation seed before the redemption spends it and seals the chats for the key the member holds afterwards.
+    - The invitation key is retired with that: sealed::seal rotates the epoch when the writer writes with a key that is on record for a member who holds a different one by now. What is written after the redemption the one-time password does not open (unit test).
+
+    Tests: the CLI reproduction is green; unit tests for the password and key, the old invitation shape, the whole way in the chat store. just check green (1793 passed, 4 skipped).
+
+    Open in this item: the desktop app and the platform issue the new invitation already (both call hash_otp) but do not yet seal the chats at inviting and at redeeming; the web app redeems in the browser and needs the same two acts there, and the member list it seals for has to carry the invitation key. A member added without an invitation stays as before.

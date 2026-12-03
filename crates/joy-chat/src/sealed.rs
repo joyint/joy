@@ -181,7 +181,8 @@ pub fn seal(
     let mut new_events: Vec<(String, ChatEvent)> = Vec::new();
     let mut new_slots: Vec<[u8; SLOT_LEN]> = Vec::new();
 
-    // --- active epoch: mint on a new chat, rotate on a removal -----------
+    // --- active epoch: mint on a new chat, rotate on a removal and when
+    //     an invitation's key is retired ----------------------------------
     let mut active = active_epoch(&opened.events);
     if active.is_none() {
         let e0 = chat_wrap::new_epoch_id();
@@ -203,7 +204,22 @@ pub fn seal(
     let removed = cov
         .keys()
         .any(|(e, m)| e == &active && !recip_ids.contains(m.as_str()));
-    if removed {
+    // The writer's own key is on record in the active epoch for a member
+    // who holds a different key by now: an invitation's key, with which
+    // the invited member seals the chat for the key they got on redeeming
+    // (JOY-02F0-B6). That key is retired here. What is written from now
+    // on is sealed under a new epoch the one-time password never opens.
+    let writer_vk = joy_crypt::identity::Keypair::from_seed(seed)
+        .public_key()
+        .to_hex();
+    let retired = cov.iter().any(|((e, m), vks)| {
+        e == &active
+            && vks.contains(&writer_vk)
+            && recipients
+                .iter()
+                .any(|(member, vk)| member == m && vk.to_hex() != writer_vk)
+    });
+    if removed || retired {
         let en = chat_wrap::new_epoch_id();
         let ckn = chat_wrap::new_content_key();
         epoch_keys.insert(en.clone(), ckn);

@@ -1212,6 +1212,14 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
 
             store::save_project(&ctx.root, project)?;
 
+            // The invitation names a key, and the team chats are sealed
+            // for it now, by the one member who is certainly here and
+            // holds their keys: the invited member then reads them right
+            // after redeeming (JOY-02F0-B6).
+            if !is_ai {
+                joy_chat_store::chat_store::seal_for_current_members(&ctx.root, &attester.seed)?;
+            }
+
             // Optional immediate token issuance for AI members
             // (JOY-0185-66): the same unlocked operator signs it, so
             // nothing is asked a second time.
