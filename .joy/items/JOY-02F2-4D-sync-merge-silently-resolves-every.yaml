@@ -1,7 +1,7 @@
 id: JOY-02F2-4D
 title: Sync merge silently resolves every conflict outside joy in favour of the forge
 type: bug
-status: in-progress
+status: review
 priority: critical
 assignees:
 - member: claude
@@ -10,7 +10,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-02T22:07:15.810677712Z
-updated: 2026-12-02T22:30:34.559769111Z
+updated: 2026-12-02T23:17:02.088531171Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: 'Review finding VCS1-02 (VCS1-03 only as far as needed). Cause: resolve_conflicts_yaml_aware took the forge side for every conflicted file outside .joy/*.yaml. Fix: removed; one function resolve_joy_conflicts (joy''s rule set from resolve_joy_conflict) serves merge_from_tracking, land_branch_yaml and merge_resolving_joy; any other conflicted path ends the merge with the typed UnresolvedConflicts listing the paths, before anything is written. Tests: README.md conflict leaves HEAD and working tree unchanged; a .joy items yaml conflict still merges (existing test moved to the items path, because only the files .gitattributes names are joy yaml).'
 comments:
@@ -20,3 +20,6 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-02T22:30:34.559767938Z
   text: 'parked on branch fix/sync-safe-checkout: needs owned (force) variants for server checkouts, the missing .joy paths in the merge rule, and an end state for unresolved conflicts on the platform before it can roll out'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T23:17:02.017691237Z
+  text: 'Second round: is_joy_yaml now reads the .gitattributes block (one list, no drift) and the block gained project.defaults.yaml, members/*.yaml, config/boards/*.yaml; one test merges a conflict in each. SECURITY.md, .gitattributes and .gitignore (managed block) conflicts take the forge side (named exception, reconcile renders them again; a person''s own .gitignore lines outside the block are kept). README.md still ends in UnresolvedConflicts.'

@@ -2067,9 +2067,20 @@ fn clone_raw(
 /// histories are an error (manual merge; the YAML merge driver stays the
 /// known follow-up).
 pub fn pull_ff(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
+    pull_ff_in(repo_dir, auth, CheckoutMode::Safe)
+}
+
+/// [`pull_ff`] for a checkout that belongs to joy: hand changes in the
+/// way are discarded ([`ff_from_tracking_owned`]). Never call it on a
+/// person's repository.
+pub fn pull_ff_owned(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
+    pull_ff_in(repo_dir, auth, CheckoutMode::Force)
+}
+
+fn pull_ff_in(repo_dir: &Path, auth: &Auth, mode: CheckoutMode) -> anyhow::Result<()> {
     let span = tracing::info_span!("git.pull_ff", repo = %repo_dir.display());
     let _s = span.enter();
-    let result = pull_ff_inner(repo_dir, auth);
+    let result = pull_ff_inner(repo_dir, auth, mode);
     if let Err(e) = &result {
         // divergence is the NORMAL case under write-behind sync (ADR
         // JAPP-00D8) — callers branch on it; only real failures are errors
@@ -2082,9 +2093,9 @@ pub fn pull_ff(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     result
 }
 
-fn pull_ff_inner(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
+fn pull_ff_inner(repo_dir: &Path, auth: &Auth, mode: CheckoutMode) -> anyhow::Result<()> {
     fetch_branch(repo_dir, auth)?;
-    ff_from_tracking(repo_dir)
+    ff_from_tracking_in(repo_dir, mode)
 }
 
 /// The remote-tracking ref for `branch`: the branch's configured
@@ -2325,7 +2336,112 @@ pub fn ref_tip(repo_dir: &Path, refname: &str) -> Option<String> {
         .map(|oid| oid.to_string())
 }
 
+/// How a branch move may treat files of the working tree that were
+/// changed by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckoutMode {
+    /// Write only the paths the move changes; a modified or untracked
+    /// file the move would overwrite stops it with
+    /// [`LocalChangesInTheWay`]. For a person's own repository.
+    Safe,
+    /// Make the working tree equal the target, discarding every change.
+    /// Only where joy owns the checkout (the server's checkout, a view
+    /// worktree), and always named by the caller.
+    Force,
+}
+
+/// A branch move that would have overwritten local work: the paths of
+/// the files in the way. Nothing was changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalChangesInTheWay {
+    pub paths: Vec<String>,
+}
+
+impl std::fmt::Display for LocalChangesInTheWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "local changes would be overwritten: {}",
+            self.paths.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for LocalChangesInTheWay {}
+
+/// The ONE way a branch moves to a commit (VCS1-01): working tree first,
+/// ref second, so a checkout that fails leaves the branch where it was
+/// (the lesson of [`checkout_branch`], JAPP-0097). The tree is checked
+/// out against the tree HEAD still stands on, so in [`CheckoutMode::Safe`]
+/// only the paths the move changes are written and a locally modified
+/// one among them ends in [`LocalChangesInTheWay`]. `refname` is the
+/// branch ref HEAD follows, or `HEAD` for a detached head.
+fn move_head_to(
+    repo: &git2::Repository,
+    refname: &str,
+    target: git2::Oid,
+    mode: CheckoutMode,
+    log: &str,
+) -> anyhow::Result<()> {
+    let commit = repo.find_commit(target).map_err(err)?;
+    let conflicts = std::cell::RefCell::new(Vec::<String>::new());
+    let mut builder = git2::build::CheckoutBuilder::new();
+    match mode {
+        CheckoutMode::Safe => {
+            builder.safe();
+            builder.notify_on(git2::CheckoutNotificationType::CONFLICT);
+            builder.notify(|_, path, _, _, _| {
+                if let Some(path) = path {
+                    conflicts
+                        .borrow_mut()
+                        .push(path.to_string_lossy().into_owned());
+                }
+                true
+            });
+        }
+        CheckoutMode::Force => {
+            builder.force();
+        }
+    }
+    if let Err(e) = repo.checkout_tree(commit.as_object(), Some(&mut builder)) {
+        drop(builder);
+        let mut paths = conflicts.into_inner();
+        if e.code() == git2::ErrorCode::Conflict || !paths.is_empty() {
+            paths.sort();
+            paths.dedup();
+            return Err(LocalChangesInTheWay { paths }.into());
+        }
+        return Err(err(e));
+    }
+    drop(builder);
+    if refname == "HEAD" {
+        repo.set_head_detached(target).map_err(err)?;
+    } else {
+        repo.reference(refname, target, true, log).map_err(err)?;
+        repo.set_head(refname).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Fast-forward the branch to its tracking ref in a PERSON's repository:
+/// only the paths the move changes are written, and a local change in the
+/// way ends in [`LocalChangesInTheWay`] with nothing touched (VCS1-01).
+/// For the app and the CLI; a checkout joy owns calls
+/// [`ff_from_tracking_owned`].
 pub fn ff_from_tracking(repo_dir: &Path) -> anyhow::Result<()> {
+    ff_from_tracking_in(repo_dir, CheckoutMode::Safe)
+}
+
+/// [`ff_from_tracking`] for a checkout that belongs to joy (the server's
+/// checkout, a platform-owned worktree): the working tree is made equal
+/// to the target and every hand change is discarded, because nobody can
+/// resolve a dirty file there and the checkout heals itself. Never call
+/// it on a person's repository.
+pub fn ff_from_tracking_owned(repo_dir: &Path) -> anyhow::Result<()> {
+    ff_from_tracking_in(repo_dir, CheckoutMode::Force)
+}
+
+fn ff_from_tracking_in(repo_dir: &Path, mode: CheckoutMode) -> anyhow::Result<()> {
     let repo = open(repo_dir).map_err(err)?;
     let head = repo.head().map_err(err)?;
     let branch = head
@@ -2338,14 +2454,13 @@ pub fn ff_from_tracking(repo_dir: &Path) -> anyhow::Result<()> {
     let remote_commit = repo.reference_to_annotated_commit(&tracking).map_err(err)?;
     let (analysis, _) = repo.merge_analysis(&[&remote_commit]).map_err(err)?;
     if analysis.is_fast_forward() {
-        let refname = format!("refs/heads/{branch}");
-        let mut reference = repo.find_reference(&refname).map_err(err)?;
-        reference
-            .set_target(remote_commit.id(), "joy-vcs: fast-forward")
-            .map_err(err)?;
-        repo.set_head(&refname).map_err(err)?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
-            .map_err(err)?;
+        move_head_to(
+            &repo,
+            &format!("refs/heads/{branch}"),
+            remote_commit.id(),
+            mode,
+            "joy-vcs: fast-forward",
+        )?;
     } else if !analysis.is_up_to_date() {
         anyhow::bail!("local and remote histories diverged; resolve on the forge side");
     }
@@ -2710,9 +2825,10 @@ fn ls_remote_refs_over(
 /// Pull with a REAL merge (ADR JAPP-00D8): fetch, fast-forward when
 /// possible, otherwise three-way-merge the histories. Conflicting
 /// `.joy/*.yaml` files merge through joy-core's YAML engine (the same
-/// logic as the git merge driver); joycrypt blobs and everything else
-/// take the forge side — under write-behind only `.joy` is written
-/// locally. Divergence is the NORMAL case under write-behind, not an
+/// logic as the git merge driver); a conflict in any other file is not
+/// resolved but ends the merge with [`UnresolvedConflicts`], and a local
+/// change the merge would overwrite with [`LocalChangesInTheWay`].
+/// Divergence is the NORMAL case under write-behind, not an
 /// error. The merge commit carries the acting member (JP-00DE-11): the
 /// write that made the checkout dirty is whose work this merge finishes.
 pub fn pull_merge(
@@ -2727,6 +2843,20 @@ pub fn pull_merge(
     merge_from_tracking(repo_dir, author_name, author_email)
 }
 
+/// [`pull_merge`] for a checkout that belongs to joy: a local change in
+/// the way is discarded instead of stopping the merge (see
+/// [`ff_from_tracking_owned`]). A conflict outside joy's own files takes
+/// the forge side. Never call it on a person's repository.
+pub fn pull_merge_owned(
+    repo_dir: &Path,
+    auth: &Auth,
+    author_name: &str,
+    author_email: &str,
+) -> anyhow::Result<()> {
+    fetch_branch(repo_dir, auth)?;
+    merge_from_tracking_owned(repo_dir, author_name, author_email)
+}
+
 /// The local half of [`pull_merge`]: bring the branch up to its
 /// tracking ref as [`fetch_branch`] left it, a fast-forward where it
 /// can and a yaml-aware three-way merge where it must. No forge is
@@ -2737,6 +2867,26 @@ pub fn merge_from_tracking(
     repo_dir: &Path,
     author_name: &str,
     author_email: &str,
+) -> anyhow::Result<()> {
+    merge_from_tracking_in(repo_dir, author_name, author_email, CheckoutMode::Safe)
+}
+
+/// [`merge_from_tracking`] for a checkout that belongs to joy: hand
+/// changes in the way are discarded ([`ff_from_tracking_owned`]). Never
+/// call it on a person's repository.
+pub fn merge_from_tracking_owned(
+    repo_dir: &Path,
+    author_name: &str,
+    author_email: &str,
+) -> anyhow::Result<()> {
+    merge_from_tracking_in(repo_dir, author_name, author_email, CheckoutMode::Force)
+}
+
+fn merge_from_tracking_in(
+    repo_dir: &Path,
+    author_name: &str,
+    author_email: &str,
+    mode: CheckoutMode,
 ) -> anyhow::Result<()> {
     let repo = open(repo_dir).map_err(err)?;
     let head = repo.head().map_err(err)?;
@@ -2753,14 +2903,13 @@ pub fn merge_from_tracking(
         return Ok(());
     }
     if analysis.is_fast_forward() {
-        let refname = format!("refs/heads/{branch}");
-        let mut reference = repo.find_reference(&refname).map_err(err)?;
-        reference
-            .set_target(remote_commit.id(), "joy-vcs: fast-forward")
-            .map_err(err)?;
-        repo.set_head(&refname).map_err(err)?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
-            .map_err(err)?;
+        move_head_to(
+            &repo,
+            &format!("refs/heads/{branch}"),
+            remote_commit.id(),
+            mode,
+            "joy-vcs: fast-forward",
+        )?;
         return Ok(());
     }
     // three-way merge
@@ -2772,92 +2921,151 @@ pub fn merge_from_tracking(
         .map_err(err)?;
     let theirs = repo.find_commit(remote_commit.id()).map_err(err)?;
     let mut index = repo.merge_commits(&local, &theirs, None).map_err(err)?;
-    resolve_conflicts_yaml_aware(&repo, &mut index)?;
+    let policy = match mode {
+        CheckoutMode::Safe => ConflictPolicy::Person,
+        CheckoutMode::Force => ConflictPolicy::Owned,
+    };
+    resolve_joy_conflicts(&repo, &mut index, &local, &theirs, policy)?;
     let tree_id = index.write_tree_to(&repo).map_err(err)?;
     let tree = repo.find_tree(tree_id).map_err(err)?;
     let sig = signature_now(repo_dir, author_name, author_email)?;
-    repo.commit(
-        Some("HEAD"),
-        &sig,
-        &sig,
-        "chore: merge forge changes [no-item]",
-        &tree,
-        &[&local, &theirs],
-    )
-    .map_err(err)?;
-    repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+    let merge = repo
+        .commit(
+            None,
+            &sig,
+            &sig,
+            "chore: merge forge changes [no-item]",
+            &tree,
+            &[&local, &theirs],
+        )
         .map_err(err)?;
+    move_head_to(
+        &repo,
+        head_ref_name(&repo)?.as_str(),
+        merge,
+        mode,
+        "joy-vcs: merge forge changes",
+    )?;
     repo.cleanup_state().ok();
     Ok(())
 }
 
-/// Resolve every conflict of a merged `index` in place: conflicting
-/// `.joy/*.yaml` files merge through joy-core's YAML engine (the same
-/// logic as the git merge driver); joycrypt blobs and everything else
-/// take the `theirs` side. Shared by [`pull_merge`] (theirs = the forge)
-/// and [`land_branch_yaml`] (theirs = the joywork branch — which only
-/// carries `.joy` changes, so the theirs-wins arm stays theoretical there).
-fn resolve_conflicts_yaml_aware(
+/// The ref HEAD follows (`refs/heads/<branch>`), or `HEAD` when it is
+/// detached.
+fn head_ref_name(repo: &git2::Repository) -> anyhow::Result<String> {
+    let head = repo.head().map_err(err)?;
+    Ok(if repo.head_detached().map_err(err)? {
+        "HEAD".to_string()
+    } else {
+        head.name()
+            .map_err(|_| anyhow::anyhow!("unnamed HEAD"))?
+            .to_string()
+    })
+}
+
+/// Both sides changed the same thing where joy has no rule to merge it:
+/// the paths. The merge stopped before it wrote anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedConflicts {
+    pub paths: Vec<String>,
+}
+
+impl std::fmt::Display for UnresolvedConflicts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "both sides changed the same thing in: {}",
+            self.paths.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for UnresolvedConflicts {}
+
+/// What a merge does with a conflict joy has no rule for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConflictPolicy {
+    /// A person's repository: the files joy renders itself take the
+    /// forge side, any other conflict ends in [`UnresolvedConflicts`].
+    Person,
+    /// A checkout joy owns (the server): the forge side wins, silently,
+    /// so the checkout can never get stuck.
+    Owned,
+    /// The CI merge: any such conflict ends in [`UnresolvedConflicts`].
+    Ci,
+}
+
+fn side_bytes(repo: &git2::Repository, entry: &Option<git2::IndexEntry>) -> Vec<u8> {
+    entry
+        .as_ref()
+        .and_then(|e| repo.find_blob(e.id).ok())
+        .map(|b| b.content().to_vec())
+        .unwrap_or_default()
+}
+
+/// Resolve the conflicts of a merged `index` in place by joy's own rules
+/// and return the paths it resolved ([`resolve_joy_conflict`]: a joy
+/// YAML file through the YAML engine, a log united, ciphertext newer side
+/// wins). The ONE rule set of every merge path ([`merge_from_tracking`],
+/// [`land_branch_yaml`], [`merge_resolving_joy`]). A file outside joy's
+/// own is a real disagreement and belongs to a person: any such
+/// conflict ends in [`UnresolvedConflicts`] listing every path, and the
+/// caller has written nothing yet (VCS1-02).
+fn resolve_joy_conflicts(
     repo: &git2::Repository,
     index: &mut git2::Index,
-) -> anyhow::Result<()> {
-    if index.has_conflicts() {
-        let conflicts: Vec<_> = index
-            .conflicts()
-            .map_err(err)?
-            .filter_map(|c| c.ok())
-            .collect();
-        for conflict in conflicts {
-            let path_bytes = conflict
-                .our
-                .as_ref()
-                .or(conflict.their.as_ref())
-                .or(conflict.ancestor.as_ref())
-                .map(|e| e.path.clone())
-                .unwrap_or_default();
-            let path = String::from_utf8_lossy(&path_bytes).to_string();
-            let read = |entry: &Option<git2::IndexEntry>| -> Vec<u8> {
-                entry
-                    .as_ref()
-                    .and_then(|e| repo.find_blob(e.id).ok())
-                    .map(|b| b.content().to_vec())
-                    .unwrap_or_default()
-            };
-            let ours_bytes = read(&conflict.our);
-            let theirs_bytes = read(&conflict.their);
-            let base_bytes = read(&conflict.ancestor);
-            let merged: Vec<u8> = if path.starts_with(".joy/")
-                && path.ends_with(".yaml")
-                && !crate::merge::is_joycrypt_blob(&ours_bytes)
-                && !crate::merge::is_joycrypt_blob(&theirs_bytes)
-            {
-                let doc = crate::merge::merge_yaml_doc(
-                    &String::from_utf8_lossy(&base_bytes),
-                    &String::from_utf8_lossy(&ours_bytes),
-                    &String::from_utf8_lossy(&theirs_bytes),
-                )
-                .map_err(|e| anyhow::anyhow!("joy-yaml merge of {path}: {e}"))?;
-                doc.into_bytes()
-            } else if !theirs_bytes.is_empty() {
-                // non-joy or encrypted content: the forge side wins
-                theirs_bytes
-            } else {
-                ours_bytes
-            };
-            let blob = repo.blob(&merged).map_err(err)?;
-            let mut entry = conflict
-                .our
-                .or(conflict.their)
-                .or(conflict.ancestor)
-                .ok_or_else(|| anyhow::anyhow!("empty conflict entry"))?;
-            entry.id = blob;
-            entry.flags &= !0x3000; // clear the stage bits: stage 0 (merged)
-            index.add(&entry).map_err(err)?;
-            index.remove_path(std::path::Path::new(&path)).ok();
-            index.add(&entry).map_err(err)?;
+    head: &git2::Commit<'_>,
+    their: &git2::Commit<'_>,
+    policy: ConflictPolicy,
+) -> anyhow::Result<Vec<String>> {
+    let mut resolved = Vec::new();
+    if !index.has_conflicts() {
+        return Ok(resolved);
+    }
+    let conflicts: Vec<git2::IndexConflict> = index
+        .conflicts()
+        .map_err(err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(err)?;
+    let mut unresolved = Vec::new();
+    for conflict in conflicts {
+        let Some(path) = conflict_path(&conflict) else {
+            continue;
+        };
+        let rule = resolve_joy_conflict(
+            repo,
+            &conflict,
+            &path,
+            head,
+            their,
+            policy == ConflictPolicy::Person,
+        );
+        let rule = match (rule, policy) {
+            // a joy-owned checkout never stops: the forge side wins
+            (None, ConflictPolicy::Owned) => {
+                Some(if side_bytes(repo, &conflict.their).is_empty() {
+                    side_bytes(repo, &conflict.our)
+                } else {
+                    side_bytes(repo, &conflict.their)
+                })
+            }
+            (rule, _) => rule,
+        };
+        match rule {
+            Some(content) => {
+                let blob = repo.blob(&content).map_err(err)?;
+                index.conflict_remove(Path::new(&path)).map_err(err)?;
+                index.add(&index_entry(&path, blob)).map_err(err)?;
+                resolved.push(path);
+            }
+            None => unresolved.push(path),
         }
     }
-    Ok(())
+    if !unresolved.is_empty() {
+        unresolved.sort();
+        return Err(UnresolvedConflicts { paths: unresolved }.into());
+    }
+    Ok(resolved)
 }
 
 // ---- repo lifecycle (seeding, harnesses, volume facts) ------------------
@@ -4484,9 +4692,8 @@ pub fn ensure_view_worktree(
             return Ok(());
         }
         drop(head);
-        view.set_head_detached(tip).map_err(err)?;
-        view.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
-            .map_err(|e| anyhow::anyhow!("view checkout: {}", e.message()))?;
+        // the platform's own view worktree: nothing of a person's is in it
+        move_head_to(&view, "HEAD", tip, CheckoutMode::Force, "joy-vcs: view")?;
         if let Some(mirror) = on_branch {
             if let Ok(mut b) = repo.find_branch(&mirror, git2::BranchType::Local) {
                 let _ = b.delete();
@@ -4669,24 +4876,31 @@ fn land_branch_yaml_inner(
     }
     if base == head.id() {
         // main has not moved since the fork: fast-forward
-        let mut reference = repo.find_reference(&head_refname).map_err(err)?;
-        reference
-            .set_target(their.id(), "joy-vcs: land joywork (ff)")
-            .map_err(err)?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
-            .map_err(err)?;
+        // the server's own checkout: joy owns it, so the tree is forced
+        move_head_to(
+            &repo,
+            &head_refname,
+            their.id(),
+            CheckoutMode::Force,
+            "joy-vcs: land joywork (ff)",
+        )?;
         return Ok(their.id().to_string());
     }
     let mut index = repo.merge_commits(&head, &their, None).map_err(err)?;
-    resolve_conflicts_yaml_aware(&repo, &mut index)?;
+    resolve_joy_conflicts(&repo, &mut index, &head, &their, ConflictPolicy::Owned)?;
     let tree_id = index.write_tree_to(&repo).map_err(err)?;
     let tree = repo.find_tree(tree_id).map_err(err)?;
     let sig = signature_now(repo_dir, author_name, author_email)?;
     let oid = repo
-        .commit(Some("HEAD"), &sig, &sig, message, &tree, &[&head, &their])
+        .commit(None, &sig, &sig, message, &tree, &[&head, &their])
         .map_err(err)?;
-    repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
-        .map_err(err)?;
+    move_head_to(
+        &repo,
+        &head_refname,
+        oid,
+        CheckoutMode::Force,
+        "joy-vcs: land joywork",
+    )?;
     repo.cleanup_state().ok();
     Ok(oid.to_string())
 }
@@ -4790,40 +5004,21 @@ pub fn merge_resolving_joy(
     }
 
     let mut index = repo.merge_commits(&head, &their, None)?;
-    let mut resolved = Vec::new();
-    if index.has_conflicts() {
-        let conflicts: Vec<git2::IndexConflict> =
-            index.conflicts()?.collect::<Result<Vec<_>, _>>()?;
-        let mut unresolved = Vec::new();
-        for conflict in conflicts {
-            let path = conflict_path(&conflict);
-            let Some(path) = path else { continue };
-            match resolve_joy_conflict(&repo, &conflict, &path, &head, &their) {
-                Some(content) => {
-                    let blob = repo.blob(&content)?;
-                    index.conflict_remove(Path::new(&path))?;
-                    index.add(&index_entry(&path, blob))?;
-                    resolved.push(path);
-                }
-                None => unresolved.push(path),
-            }
-        }
-        if !unresolved.is_empty() {
-            unresolved.sort();
-            anyhow::bail!(
-                "both sides changed the same thing in: {}",
-                unresolved.join(", ")
-            );
-        }
-    }
+    let mut resolved = resolve_joy_conflicts(&repo, &mut index, &head, &their, ConflictPolicy::Ci)?;
 
     let tree = repo.find_tree(index.write_tree_to(&repo)?)?;
     // A machine's merge commit, not an item action: it carries no member
     // key, because the CI runner is nobody in the project and answering
     // "who are you" is not its job (JOY-02AC-53).
     let sig = git2::Signature::now(author_name, author_email).map_err(err)?;
-    let oid = repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&head, &their])?;
-    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))?;
+    let oid = repo.commit(None, &sig, &sig, message, &tree, &[&head, &their])?;
+    move_head_to(
+        &repo,
+        &head_ref_name(&repo)?,
+        oid,
+        CheckoutMode::Safe,
+        "joy-vcs: merge",
+    )?;
     repo.cleanup_state().ok();
     resolved.sort();
     Ok(JoyMerge {
@@ -4867,6 +5062,7 @@ fn resolve_joy_conflict(
     path: &str,
     head: &git2::Commit<'_>,
     their: &git2::Commit<'_>,
+    rendered_exception: bool,
 ) -> Option<Vec<u8>> {
     let side = |entry: &Option<git2::IndexEntry>| -> Vec<u8> {
         entry
@@ -4891,6 +5087,13 @@ fn resolve_joy_conflict(
     if is_joy_log(path) {
         return Some(union_lines(&ours, &theirs));
     }
+    if rendered_exception && is_joy_rendered_file(path) {
+        return Some(if path == "SECURITY.md" {
+            theirs
+        } else {
+            forge_side_keeping_own_lines(&ours, theirs)
+        });
+    }
     if !is_joy_yaml(path) {
         return None;
     }
@@ -4901,25 +5104,43 @@ fn resolve_joy_conflict(
         .map(|s| s.into_bytes())
 }
 
-/// Every Joy YAML file the `.gitattributes` block names.
+/// Every Joy YAML file the merge resolves: any `.yaml` under `.joy/`
+/// (items, job items, config, members, ...), as it always did.
 fn is_joy_yaml(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix(".joy/") else {
-        return false;
-    };
-    if !rest.ends_with(".yaml") {
-        return false;
+    path.starts_with(".joy/") && path.ends_with(".yaml")
+}
+
+/// Files outside `.joy` that joy renders itself (`SECURITY.md`, the
+/// `.gitattributes` and the managed block of `.gitignore`). Different joy
+/// versions on the desktop and on the server render them differently, so
+/// a conflict in one is nobody's work: the forge side stands and the
+/// reconcile renders them again afterwards.
+fn is_joy_rendered_file(path: &str) -> bool {
+    matches!(path, "SECURITY.md" | ".gitattributes" | ".gitignore")
+}
+
+/// The forge side of a file that holds joy's managed block next to a
+/// person's own lines: the forge's text, plus the local lines outside
+/// joy's block that the forge side lacks, so a person's own ignore entry
+/// is not lost with the block.
+fn forge_side_keeping_own_lines(ours: &[u8], theirs: Vec<u8>) -> Vec<u8> {
+    let ours = String::from_utf8_lossy(ours).to_string();
+    let mut out = String::from_utf8_lossy(&theirs).to_string();
+    let mut in_block = false;
+    for line in ours.lines() {
+        if line.starts_with("### joy:start") {
+            in_block = true;
+        } else if line.starts_with("### joy:end") {
+            in_block = false;
+        } else if !in_block && !line.trim().is_empty() && !out.lines().any(|l| l == line) {
+            if !out.ends_with('\n') && !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
     }
-    matches!(rest, "project.yaml" | "config.defaults.yaml")
-        || [
-            "items/",
-            "milestones/",
-            "releases/",
-            "chats/",
-            "ai/agents/",
-            "ai/jobs/",
-        ]
-        .iter()
-        .any(|dir| rest.starts_with(dir))
+    out.into_bytes()
 }
 
 fn is_joy_log(path: &str) -> bool {
@@ -4991,20 +5212,23 @@ pub fn merge_branch(
         .peel_to_commit()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let head = repo.head()?.peel_to_commit()?;
-    let annotated = repo.find_annotated_commit(their.id())?;
-    repo.merge(&[&annotated], None, None)
+    let mut index = repo
+        .merge_commits(&head, &their, None)
         .map_err(|e| anyhow::anyhow!("merge {branch}: {}", e.message()))?;
-    if repo.index()?.has_conflicts() {
-        repo.cleanup_state().ok();
+    if index.has_conflicts() {
         anyhow::bail!("merge of {branch} has conflicts");
     }
-    let mut index = repo.index()?;
-    let tree = repo.find_tree(index.write_tree()?)?;
+    let tree = repo.find_tree(index.write_tree_to(&repo)?)?;
     let sig = signature_now(repo_dir, author_name, author_email)?;
-    let oid = repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&head, &their])?;
-    repo.cleanup_state().ok();
-    // reset the working tree to the merged commit
-    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))?;
+    let oid = repo.commit(None, &sig, &sig, message, &tree, &[&head, &their])?;
+    // the server's own checkout (job branches are accepted there): forced
+    move_head_to(
+        &repo,
+        &head_ref_name(&repo)?,
+        oid,
+        CheckoutMode::Force,
+        "joy-vcs: merge job branch",
+    )?;
     Ok(oid.to_string())
 }
 
@@ -7031,14 +7255,29 @@ mod engine_invariant_tests {
     fn diverged_histories_merge_yaml_aware_under_the_members_name() {
         let rig = rig();
         let auth = Auth::token("");
-        // remote side: title changes
-        std::fs::write(rig.seed.join(".joy/item.yaml"), "id: X-1\ntitle: forge\n").unwrap();
+        // the one shared item file, in the place joy keeps items
         let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        std::fs::create_dir_all(rig.seed.join(".joy/items")).unwrap();
+        std::fs::write(
+            rig.seed.join(".joy/items/X-1.yaml"),
+            "id: X-1\ntitle: one\n",
+        )
+        .unwrap();
+        commit_everything(&seed_repo, "item");
+        push_current_branch(&seed_repo);
+        fetch_branch(&rig.clone_dir, &auth).unwrap();
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        // remote side: title changes
+        std::fs::write(
+            rig.seed.join(".joy/items/X-1.yaml"),
+            "id: X-1\ntitle: forge\n",
+        )
+        .unwrap();
         commit_everything(&seed_repo, "remote change");
         push_current_branch(&seed_repo);
         // local side: a new field
         std::fs::write(
-            rig.clone_dir.join(".joy/item.yaml"),
+            rig.clone_dir.join(".joy/items/X-1.yaml"),
             "id: X-1\ntitle: one\npriority: high\n",
         )
         .unwrap();
@@ -7051,7 +7290,7 @@ mod engine_invariant_tests {
         .unwrap();
         assert!(committed.is_some());
         pull_merge(&rig.clone_dir, &auth, "Member", "member@example.com").unwrap();
-        let merged = std::fs::read_to_string(rig.clone_dir.join(".joy/item.yaml")).unwrap();
+        let merged = std::fs::read_to_string(rig.clone_dir.join(".joy/items/X-1.yaml")).unwrap();
         assert!(merged.contains("title: forge"), "{merged}");
         assert!(merged.contains("priority: high"), "{merged}");
         let repo = git2::Repository::open(&rig.clone_dir).unwrap();
@@ -7062,6 +7301,300 @@ mod engine_invariant_tests {
         push(&rig.clone_dir, &auth).unwrap();
         let (ahead, behind) = ahead_behind(&rig.clone_dir).unwrap();
         assert_eq!((ahead, behind), (0, 0));
+    }
+
+    /// Seed two tracked files on the forge and bring the clone to them.
+    fn rig_with_two_files() -> Rig {
+        let rig = rig();
+        let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        std::fs::write(rig.seed.join("a.txt"), "a1").unwrap();
+        std::fs::write(rig.seed.join("b.txt"), "b1").unwrap();
+        commit_everything(&seed_repo, "two files");
+        push_current_branch(&seed_repo);
+        let auth = Auth::token("");
+        fetch_branch(&rig.clone_dir, &auth).unwrap();
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        rig
+    }
+
+    /// The remote changes `file` to `text` and the clone fetches it.
+    fn remote_changes(rig: &Rig, file: &str, text: &str) {
+        let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        std::fs::write(rig.seed.join(file), text).unwrap();
+        commit_everything(&seed_repo, "remote moves");
+        push_current_branch(&seed_repo);
+        fetch_branch(&rig.clone_dir, &Auth::token("")).unwrap();
+    }
+
+    /// VCS1-01: a person's uncommitted change to a tracked file the
+    /// fast-forward does not touch stays; the paths it does change move.
+    #[test]
+    fn a_fast_forward_keeps_a_local_change_it_does_not_touch() {
+        let rig = rig_with_two_files();
+        std::fs::write(rig.clone_dir.join("a.txt"), "my work").unwrap();
+        remote_changes(&rig, "b.txt", "b2");
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("a.txt")).unwrap(),
+            "my work"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("b.txt")).unwrap(),
+            "b2"
+        );
+        assert_eq!(ahead_behind(&rig.clone_dir).unwrap(), (0, 0));
+    }
+
+    /// VCS1-01: when the fast-forward would overwrite the change, it
+    /// stops with the typed error naming the path, and neither the branch
+    /// nor the file moved.
+    #[test]
+    fn a_fast_forward_that_would_overwrite_local_work_names_the_path() {
+        let rig = rig_with_two_files();
+        std::fs::write(rig.clone_dir.join("a.txt"), "my work").unwrap();
+        let before = head_commit(&rig.clone_dir);
+        remote_changes(&rig, "a.txt", "a2");
+        let error = ff_from_tracking(&rig.clone_dir).expect_err("local work is in the way");
+        let typed = error
+            .downcast_ref::<LocalChangesInTheWay>()
+            .unwrap_or_else(|| panic!("not the typed error: {error}"));
+        assert_eq!(typed.paths, vec!["a.txt".to_string()]);
+        assert_eq!(head_commit(&rig.clone_dir), before);
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("a.txt")).unwrap(),
+            "my work"
+        );
+        // the merge verb takes the same road
+        let error = merge_from_tracking(&rig.clone_dir, "t", "t@example.com")
+            .expect_err("local work is in the way");
+        assert!(error.downcast_ref::<LocalChangesInTheWay>().is_some());
+    }
+
+    /// A rig whose clone has a LOCAL COMMIT on `a.txt`, so the next merge
+    /// is a real three-way merge, not a fast-forward.
+    fn rig_diverged_on_a() -> Rig {
+        let rig = rig_with_two_files();
+        std::fs::write(rig.clone_dir.join("a.txt"), "a-local-commit").unwrap();
+        super::commit_everything(&rig.clone_dir, "local", "t", "t@example.com").unwrap();
+        rig
+    }
+
+    /// VCS1-01: a real merge keeps a locally modified tracked file it
+    /// does not touch (the file really differs from HEAD).
+    #[test]
+    fn a_merge_keeps_a_local_change_it_does_not_touch() {
+        let rig = rig_diverged_on_a();
+        std::fs::write(rig.clone_dir.join("a.txt"), "a-uncommitted").unwrap();
+        std::fs::write(rig.clone_dir.join("c.txt"), "untracked").unwrap();
+        remote_changes(&rig, "b.txt", "b2");
+        merge_from_tracking(&rig.clone_dir, "t", "t@example.com").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("a.txt")).unwrap(),
+            "a-uncommitted"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("b.txt")).unwrap(),
+            "b2"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("c.txt")).unwrap(),
+            "untracked"
+        );
+    }
+
+    /// VCS1-01: a merge that would change a locally modified tracked
+    /// file stops with the typed error and moves nothing.
+    #[test]
+    fn a_merge_that_would_change_a_locally_modified_file_stops() {
+        let rig = rig_diverged_on_a();
+        std::fs::write(rig.clone_dir.join("b.txt"), "b-uncommitted").unwrap();
+        remote_changes(&rig, "b.txt", "b2");
+        let before = head_commit(&rig.clone_dir);
+        let error = merge_from_tracking(&rig.clone_dir, "t", "t@example.com")
+            .expect_err("local work is in the way");
+        let typed = error
+            .downcast_ref::<LocalChangesInTheWay>()
+            .unwrap_or_else(|| panic!("not the typed error: {error}"));
+        assert_eq!(typed.paths, vec!["b.txt".to_string()]);
+        assert_eq!(head_commit(&rig.clone_dir), before);
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("b.txt")).unwrap(),
+            "b-uncommitted"
+        );
+    }
+
+    /// The owner of a checkout (the server) overwrites the dirty file.
+    #[test]
+    fn the_owned_fast_forward_overwrites_a_dirty_tracked_file() {
+        let rig = rig_with_two_files();
+        std::fs::write(rig.clone_dir.join("a.txt"), "dirt").unwrap();
+        remote_changes(&rig, "a.txt", "a2");
+        ff_from_tracking_owned(&rig.clone_dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("a.txt")).unwrap(),
+            "a2"
+        );
+        assert_eq!(ahead_behind(&rig.clone_dir).unwrap(), (0, 0));
+    }
+
+    /// The owned merge overwrites the dirty file the merge changes.
+    #[test]
+    fn the_owned_merge_overwrites_a_dirty_tracked_file() {
+        let rig = rig_diverged_on_a();
+        std::fs::write(rig.clone_dir.join("b.txt"), "dirt").unwrap();
+        remote_changes(&rig, "b.txt", "b2");
+        merge_from_tracking_owned(&rig.clone_dir, "t", "t@example.com").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("b.txt")).unwrap(),
+            "b2"
+        );
+    }
+
+    /// Both sides changed `path`; the merge of a clone that committed
+    /// `mine` locally against a forge that committed `theirs`.
+    fn conflict_on(path: &str) -> (Rig, anyhow::Result<()>) {
+        let rig = rig();
+        let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        let dir = std::path::Path::new(path).parent().unwrap();
+        std::fs::create_dir_all(rig.seed.join(dir)).unwrap();
+        std::fs::write(rig.seed.join(path), "base: 1\n").unwrap();
+        commit_everything(&seed_repo, "base");
+        push_current_branch(&seed_repo);
+        fetch_branch(&rig.clone_dir, &Auth::token("")).unwrap();
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        std::fs::write(rig.clone_dir.join(path), "base: 1\nmine: 2\n").unwrap();
+        super::commit_everything(&rig.clone_dir, "local", "t", "t@example.com").unwrap();
+        remote_changes(&rig, path, "base: 1\ntheirs: 3\n");
+        let result = merge_from_tracking(&rig.clone_dir, "t", "t@example.com");
+        (rig, result)
+    }
+
+    /// VCS1-02: a conflict in any file the `.gitattributes` block names
+    /// still merges through the YAML engine (members, boards and the
+    /// project defaults among them).
+    #[test]
+    fn a_conflict_in_a_joy_yaml_path_still_merges() {
+        for path in [
+            ".joy/members/a@b.yaml",
+            ".joy/config/boards/main.yaml",
+            ".joy/project.defaults.yaml",
+            ".joy/project.yaml",
+            ".joy/items/X-1.yaml",
+            ".joy/jobs/X-JOB-1.yaml",
+            ".joy/other.yaml",
+        ] {
+            let (rig, result) = conflict_on(path);
+            result.unwrap_or_else(|e| panic!("{path}: {e}"));
+            let merged = std::fs::read_to_string(rig.clone_dir.join(path)).unwrap();
+            assert!(
+                merged.contains("mine: 2") && merged.contains("theirs: 3"),
+                "{path}: {merged}"
+            );
+        }
+    }
+
+    /// Every `.yaml` under `.joy/` goes through the YAML merge, as before.
+    #[test]
+    fn the_merge_rule_names_every_yaml_under_joy() {
+        assert!(is_joy_yaml(".joy/members/a.yaml"));
+        assert!(is_joy_yaml(".joy/config/boards/b.yaml"));
+        assert!(is_joy_yaml(".joy/project.defaults.yaml"));
+        assert!(is_joy_yaml(".joy/jobs/X-JOB-1.yaml"));
+        assert!(is_joy_yaml(".joy/other.yaml"));
+        assert!(!is_joy_yaml("README.yaml"));
+    }
+
+    /// VCS1-02: a conflict in a file joy renders itself takes the forge
+    /// side; the reconcile renders it again.
+    #[test]
+    fn a_conflict_in_security_md_takes_the_forge_side() {
+        let (rig, result) = conflict_on("SECURITY.md");
+        result.unwrap();
+        assert_eq!(
+            // a checkout on Windows may write CRLF line ends
+            std::fs::read_to_string(rig.clone_dir.join("SECURITY.md"))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "base: 1\ntheirs: 3\n"
+        );
+    }
+
+    /// A conflict in `.gitignore` takes the forge side but keeps a
+    /// person's own line outside joy's block.
+    #[test]
+    fn a_conflict_in_gitignore_keeps_the_persons_own_line() {
+        let rig = rig();
+        let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        std::fs::write(rig.seed.join(".gitignore"), "base\n").unwrap();
+        commit_everything(&seed_repo, "base");
+        push_current_branch(&seed_repo);
+        fetch_branch(&rig.clone_dir, &Auth::token("")).unwrap();
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        std::fs::write(rig.clone_dir.join(".gitignore"), "base\nmine-only\n").unwrap();
+        super::commit_everything(&rig.clone_dir, "local", "t", "t@example.com").unwrap();
+        remote_changes(&rig, ".gitignore", "base\nforge-line\n");
+        merge_from_tracking(&rig.clone_dir, "t", "t@example.com").unwrap();
+        let text = std::fs::read_to_string(rig.clone_dir.join(".gitignore")).unwrap();
+        assert!(
+            text.contains("forge-line") && text.contains("mine-only"),
+            "{text}"
+        );
+    }
+
+    /// VCS1-02: both sides changed `README.md`; the merge is no business of
+    /// joy's, so it ends with the paths and changes nothing.
+    #[test]
+    fn a_conflict_outside_joy_ends_the_merge_and_changes_nothing() {
+        let rig = rig();
+        let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        std::fs::write(rig.seed.join("README.md"), "base\n").unwrap();
+        commit_everything(&seed_repo, "readme");
+        push_current_branch(&seed_repo);
+        fetch_branch(&rig.clone_dir, &Auth::token("")).unwrap();
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        std::fs::write(rig.clone_dir.join("README.md"), "mine\n").unwrap();
+        super::commit_everything(&rig.clone_dir, "local readme", "t", "t@example.com").unwrap();
+        remote_changes(&rig, "README.md", "theirs\n");
+        let before = head_commit(&rig.clone_dir);
+        let error = merge_from_tracking(&rig.clone_dir, "t", "t@example.com")
+            .expect_err("a real disagreement");
+        let typed = error
+            .downcast_ref::<UnresolvedConflicts>()
+            .unwrap_or_else(|| panic!("not the typed error: {error}"));
+        assert_eq!(typed.paths, vec!["README.md".to_string()]);
+        assert_eq!(head_commit(&rig.clone_dir), before);
+        assert_eq!(
+            std::fs::read_to_string(rig.clone_dir.join("README.md")).unwrap(),
+            "mine\n"
+        );
+    }
+
+    /// On a checkout joy owns the same conflict takes the forge side and
+    /// the merge succeeds, as it always did on the server.
+    #[test]
+    fn the_owned_merge_takes_the_forge_side_of_a_conflict_outside_joy() {
+        let rig = rig();
+        let seed_repo = git2::Repository::open(&rig.seed).unwrap();
+        std::fs::write(rig.seed.join("README.md"), "base\n").unwrap();
+        commit_everything(&seed_repo, "readme");
+        push_current_branch(&seed_repo);
+        fetch_branch(&rig.clone_dir, &Auth::token("")).unwrap();
+        ff_from_tracking(&rig.clone_dir).unwrap();
+        std::fs::write(rig.clone_dir.join("README.md"), "mine\n").unwrap();
+        super::commit_everything(&rig.clone_dir, "local readme", "t", "t@example.com").unwrap();
+        remote_changes(&rig, "README.md", "theirs\n");
+        merge_from_tracking_owned(&rig.clone_dir, "t", "t@example.com").unwrap();
+        assert_eq!(
+            // a checkout on Windows may write CRLF line ends
+            std::fs::read_to_string(rig.clone_dir.join("README.md"))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "theirs\n"
+        );
+    }
+
+    fn head_commit(dir: &Path) -> git2::Oid {
+        open(dir).unwrap().head().unwrap().target().unwrap()
     }
 
     /// A hand-wired repo may call its remote anything: the tracking ref
