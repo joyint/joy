@@ -7511,7 +7511,10 @@ mod engine_invariant_tests {
         let (rig, result) = conflict_on("SECURITY.md");
         result.unwrap();
         assert_eq!(
-            std::fs::read_to_string(rig.clone_dir.join("SECURITY.md")).unwrap(),
+            // a checkout on Windows may write CRLF line ends
+            std::fs::read_to_string(rig.clone_dir.join("SECURITY.md"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "base: 1\ntheirs: 3\n"
         );
     }
@@ -7582,7 +7585,10 @@ mod engine_invariant_tests {
         remote_changes(&rig, "README.md", "theirs\n");
         merge_from_tracking_owned(&rig.clone_dir, "t", "t@example.com").unwrap();
         assert_eq!(
-            std::fs::read_to_string(rig.clone_dir.join("README.md")).unwrap(),
+            // a checkout on Windows may write CRLF line ends
+            std::fs::read_to_string(rig.clone_dir.join("README.md"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "theirs\n"
         );
     }
