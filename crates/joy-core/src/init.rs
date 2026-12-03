@@ -660,7 +660,9 @@ pub const GITATTRIBUTES_BLOCK_END: &str = "### joy:end";
 
 /// Path-pattern -> Git attribute lines for the joy-managed
 /// `.gitattributes` block. The YAML driver covers every Joy YAML file
-/// (items, milestones, releases, project metadata). The log entry uses
+/// (items, milestones, releases, project metadata). The sync merge reads
+/// this list too and adds a few paths of its own
+/// ([`crate::vcs::forge`]). The log entry uses
 /// Git's built-in union driver as an interim until JOY-0112 (Merkle-DAG
 /// log) ships.
 pub const GITATTRIBUTES_BASE_ENTRIES: &[&str] = &[

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! The real `joy-forge` binary, driven the way joy drives it
 //! (JOY-0298-E4).

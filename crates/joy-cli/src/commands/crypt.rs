@@ -337,22 +337,52 @@ fn run_add(zone: &str, target: &str) -> Result<()> {
     }
 }
 
+/// The folders that are joy's and git's own: a zone never covers them
+/// (the zone key's wrap lives in `.joy/project.yaml`, the objects in
+/// `.git`; encrypting them makes the project unreadable).
+const CONTROL_DIRS: [&str; 2] = [".git", ".joy"];
+
 /// Resolve a user-provided target into a list of concrete file
 /// paths. A single file resolves to itself; a directory resolves to
 /// every regular file under it (recursive). The path is interpreted
-/// relative to the project root.
+/// relative to the project root. A target outside the project, one
+/// inside `.git` or `.joy`, and a symlink are refused; a walk leaves
+/// `.git`, `.joy` and symlinks out (CLI-05).
 fn resolve_target_paths(root: &std::path::Path, target: &str) -> Result<Vec<std::path::PathBuf>> {
     let absolute = if std::path::Path::new(target).is_absolute() {
         std::path::PathBuf::from(target)
     } else {
         root.join(target)
     };
-    if absolute.is_file() {
-        return Ok(vec![absolute]);
+    let Ok(meta) = std::fs::symlink_metadata(&absolute) else {
+        bail!(
+            "'{}' is not a file or directory under {}",
+            target,
+            root.display()
+        );
+    };
+    if meta.file_type().is_symlink() {
+        bail!("'{target}' is a symlink; name the file or folder it leads to inside the project");
     }
-    if absolute.is_dir() {
+    let canonical_root = std::fs::canonicalize(root)?;
+    let canonical = std::fs::canonicalize(&absolute)?;
+    let Ok(inside) = canonical.strip_prefix(&canonical_root) else {
+        bail!("'{}' is outside the project at {}", target, root.display());
+    };
+    if let Some(own) = inside
+        .components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        .filter(|first| CONTROL_DIRS.contains(first))
+    {
+        bail!("'{target}' is inside {own}, which belongs to joy and git and is never encrypted");
+    }
+    if meta.is_file() {
+        return Ok(vec![canonical]);
+    }
+    if meta.is_dir() {
         let mut out = Vec::new();
-        walk_files(&absolute, &mut out)?;
+        walk_files(&canonical, &mut out)?;
         return Ok(out);
     }
     bail!(
@@ -366,9 +396,15 @@ fn walk_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> Resul
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        // the entry's own type: a symlink is neither followed nor taken
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let name = entry.file_name();
+            if CONTROL_DIRS.iter().any(|own| name == *own) {
+                continue;
+            }
             walk_files(&path, out)?;
-        } else if path.is_file() {
+        } else if kind.is_file() {
             out.push(path);
         }
     }
@@ -1190,4 +1226,98 @@ fn run_status() -> Result<()> {
 
 fn looks_like_item_id(s: &str) -> bool {
     !s.contains('/') && !s.contains('.') && s.contains('-')
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::resolve_target_paths;
+
+    /// A project folder with a file, a `.git` and a `.joy` folder.
+    fn project() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for own in [".git", ".joy"] {
+            std::fs::create_dir_all(root.join(own)).unwrap();
+        }
+        std::fs::write(root.join(".git/HEAD"), "ref").unwrap();
+        std::fs::write(root.join(".joy/project.yaml"), "name: x").unwrap();
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::write(root.join("notes/a.md"), "a").unwrap();
+        std::fs::write(root.join("b.md"), "b").unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_walk_over_the_project_leaves_git_and_joy_out() {
+        let dir = project();
+        let mut found = resolve_target_paths(dir.path(), ".").unwrap();
+        found.sort();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(found, vec![root.join("b.md"), root.join("notes/a.md")]);
+    }
+
+    #[test]
+    fn git_and_joy_themselves_are_refused() {
+        let dir = project();
+        for target in [".git", ".git/HEAD", ".joy", ".joy/project.yaml"] {
+            let error = resolve_target_paths(dir.path(), target).expect_err(target);
+            assert!(
+                error.to_string().contains("belongs to joy and git"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_target_outside_the_project_is_refused() {
+        let dir = project();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("foreign.md"), "x").unwrap();
+        let outside = other.path().to_string_lossy().to_string();
+        for target in [
+            "..".to_string(),
+            "../elsewhere".to_string(),
+            outside,
+            other
+                .path()
+                .join("foreign.md")
+                .to_string_lossy()
+                .to_string(),
+        ] {
+            let error = resolve_target_paths(dir.path(), &target);
+            assert!(error.is_err(), "{target} was accepted");
+        }
+        assert!(resolve_target_paths(dir.path(), "../elsewhere")
+            .unwrap_err()
+            .to_string()
+            .contains("not a file or directory"));
+        let up = format!("../{}", dir.path().file_name().unwrap().to_string_lossy());
+        // the project reached through its parent is still the project
+        assert!(resolve_target_paths(dir.path(), &up).is_ok());
+        assert!(resolve_target_paths(dir.path(), "..")
+            .unwrap_err()
+            .to_string()
+            .contains("outside the project"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_never_followed_out_of_the_project() {
+        let dir = project();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("foreign.md"), "x").unwrap();
+        std::os::unix::fs::symlink(other.path(), dir.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(other.path().join("foreign.md"), dir.path().join("f.md"))
+            .unwrap();
+        // named directly: refused
+        assert!(resolve_target_paths(dir.path(), "link").is_err());
+        assert!(resolve_target_paths(dir.path(), "f.md").is_err());
+        // a folder through the link: its canonical place is outside
+        assert!(resolve_target_paths(dir.path(), "link/foreign.md").is_err());
+        // met inside a walk: left out
+        let mut found = resolve_target_paths(dir.path(), ".").unwrap();
+        found.sort();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(found, vec![root.join("b.md"), root.join("notes/a.md")]);
+    }
 }

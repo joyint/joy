@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! joy-gitea: the Gitea and Forgejo forge connector (JOY-025B-F6, epic
 //! JOY-0251-AA), a LIBRARY since JOY-0298-E4.

@@ -1,0 +1,25 @@
+id: JOY-02F0-3A
+title: Vibe plan file is read from any announced path
+type: bug
+status: review
+priority: critical
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:03:57.285772680Z
+updated: 2026-12-02T22:54:41.016777486Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding AI-04 / PLAT4-06. Cause: Vibe::plan read the file_path of any announced tool call (also refused or failed ones), checked only the folder name plans and the extension, followed symlinks and read without a limit in the host process. Fix: the lane takes the state directory from its own spawn descriptor (state_env, also as --env under docker exec); a plan file is read only when its canonical path lies inside it, is no symlink itself, is a regular file of at most 1 MiB, and the path comes only from calls that were allowed and completed. Otherwise the last whole write stands. Test: symlink, outside path, denied or failed call and size limit in adapter_behaviour tests.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:04:00.791565083Z
+  text: '[x] state dir from the spawn descriptor, [x] canonical containment, no symlink, 1 MiB limit, [x] only allowed and completed calls, [x] tests in adapter_behaviour and acp_lane'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:32:51.607344029Z
+  text: 'Second round: the plan file is now opened once with O_NOFOLLOW and judged on the open handle (regular file, one name, size, real path from /proc/self/fd or F_GETPATH), so no swap between check and read and no hard link; a state directory that differs from its canonical form is refused; a host that sets no state directory (desktop, JAPP-01A0-1C) uses VIBE_HOME of the process, else ~/.vibe. Tests: a_plan_file_that_is_a_symlink_is_refused_by_the_open_itself, a_plan_file_with_a_second_name_is_refused, a_state_directory_that_is_a_symlink_is_refused, a_host_that_sets_no_state_dir_gets_the_tools_own_home.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:54:41.016776544Z
+  text: 'Windows fix: the state directory is no longer compared with its verbatim canonical form (never equal there) but checked component by component for links and compared through its canonical base; the handle path on Windows is the canonical path of the opened name. Unix path unchanged.'

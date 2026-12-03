@@ -2336,6 +2336,7 @@ dependencies = [
  "joy-crypt",
  "joy-process",
  "joy-test-env",
+ "libc",
  "minijinja",
  "rand 0.8.8",
  "serde",

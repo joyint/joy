@@ -45,6 +45,10 @@ pub struct PlanItem {
 pub struct TurnFacts<'a> {
     /// The session's working directory (the repo checkout).
     pub cwd: &'a Path,
+    /// The tool's own state directory of this lane (what the lane's
+    /// spawn descriptor sets in the adapter's `state_env`), when the
+    /// host redirected it. A file the tool names is read only inside it.
+    pub state_dir: Option<&'a Path>,
 }
 
 /// A tool's deviations from the protocol. Every method has the
@@ -78,8 +82,13 @@ pub fn behaviour_for(adapter: &str) -> &'static dyn ToolBehaviour {
 /// Apply the tool's behaviour to a turn that has ended: the plan in the
 /// one shape, the reply as the tool means it. Called once per turn by
 /// the lane, for chat turns and job rounds alike.
-pub fn finish_turn(behaviour: &dyn ToolBehaviour, cwd: &Path, state: &mut Collected) {
-    let facts = TurnFacts { cwd };
+pub fn finish_turn(
+    behaviour: &dyn ToolBehaviour,
+    cwd: &Path,
+    state_dir: Option<&Path>,
+    state: &mut Collected,
+) {
+    let facts = TurnFacts { cwd, state_dir };
     state.plan = behaviour
         .plan(&facts, state)
         .filter(|plan| !plan.trim().is_empty());
@@ -192,10 +201,12 @@ const VIBE_TAGS: [&str; 4] = [
 ];
 
 impl ToolBehaviour for Vibe {
-    fn plan(&self, _facts: &TurnFacts, state: &Collected) -> Option<String> {
+    fn plan(&self, facts: &TurnFacts, state: &Collected) -> Option<String> {
         let mut path: Option<String> = None;
         let mut last_written: Option<String> = None;
-        for call in state.calls_in_order() {
+        // only calls that were allowed and ran to the end: a refused or
+        // failed write changed nothing, and its path is the agent's word
+        for call in state.completed_calls_in_order() {
             let Some(input) = input_object(call) else {
                 continue;
             };
@@ -211,8 +222,11 @@ impl ToolBehaviour for Vibe {
             }
         }
         let path = path?;
-        match std::fs::read_to_string(&path) {
-            Ok(text) if !text.trim().is_empty() => Some(text),
+        let read = facts
+            .state_dir
+            .and_then(|dir| read_inside(dir, Path::new(&path)));
+        match read {
+            Some(text) if !text.trim().is_empty() => Some(text),
             _ => last_written.filter(|text| !text.trim().is_empty()),
         }
     }
@@ -231,6 +245,154 @@ fn is_plan_file(file: &str) -> bool {
         .and_then(|dir| dir.file_name())
         .is_some_and(|name| name == "plans");
     in_plans && path.extension().is_some_and(|ext| ext == "md")
+}
+
+/// The most a plan file may hold; a longer one is not a plan.
+const PLAN_FILE_LIMIT: u64 = 1024 * 1024;
+
+/// Read `file` as text only when it is a regular file that really lies
+/// inside `dir`: it is opened once, without following a symlink as the
+/// last component, and every decision is made on the OPENED handle (a
+/// regular file, one name only, at most [`PLAN_FILE_LIMIT`] bytes, its
+/// real path inside `dir`), so nothing can be swapped between the check
+/// and the read. Anything else reads as nothing. The agent names the
+/// path and may stay alive in the container, so the host never trusts it
+/// to stay home.
+///
+/// `dir` must already be in its canonical form. The mount behind it is
+/// the agent's to write (the whole chat-state or job workspace), so the
+/// agent could replace the directory itself with a symlink, and
+/// canonicalising it here would follow that link out. The host sets a
+/// canonical path (the platform canonicalises its data directory at
+/// start), so a `dir` that differs from its canonical form is refused.
+fn read_inside(dir: &Path, file: &Path) -> Option<String> {
+    use std::io::Read;
+    let base = home_base(dir)?;
+    let file = if file.is_absolute() {
+        file.to_path_buf()
+    } else {
+        dir.join(file)
+    };
+    let handle = open_without_following(&file)?;
+    let meta = handle.metadata().ok()?;
+    if !meta.is_file() || meta.len() > PLAN_FILE_LIMIT || !has_one_name(&meta) {
+        return None;
+    }
+    if !real_path_of(&handle, &file)?.starts_with(&base) {
+        return None;
+    }
+    let mut text = String::new();
+    handle
+        .take(PLAN_FILE_LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= PLAN_FILE_LIMIT).then_some(text)
+}
+
+/// The directory to compare real paths against, or nothing when `dir`
+/// is not a plain directory of its own. Unix: `dir` must equal its
+/// canonical form, then it is its own base.
+#[cfg(unix)]
+fn home_base(dir: &Path) -> Option<std::path::PathBuf> {
+    (std::fs::canonicalize(dir).ok()?.as_path() == dir).then(|| dir.to_path_buf())
+}
+
+/// Windows canonicalises to a verbatim path (`\\?\C:\...`, long names)
+/// that never equals the path as given, so the form cannot be compared.
+/// Instead no component of `dir` below its root may be a link, and the
+/// base is the canonical form, which the file's canonical path is then
+/// compared with. `is_symlink` covers symlinks and junctions as std
+/// reports them; it does not cover every other kind of reparse point
+/// (for example a mounted volume folder or a cloud placeholder).
+#[cfg(not(unix))]
+fn home_base(dir: &Path) -> Option<std::path::PathBuf> {
+    for part in dir.ancestors().filter(|a| a.file_name().is_some()) {
+        if std::fs::symlink_metadata(part)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+    }
+    std::fs::canonicalize(dir).ok()
+}
+
+/// Open for reading; a symlink as the last component is refused by the
+/// kernel (`O_NOFOLLOW`), and a FIFO does not block the open
+/// (`O_NONBLOCK`).
+#[cfg(unix)]
+fn open_without_following(file: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+        .ok()
+}
+
+/// Without `O_NOFOLLOW`: refuse a symlink before the open.
+#[cfg(not(unix))]
+fn open_without_following(file: &Path) -> Option<std::fs::File> {
+    if std::fs::symlink_metadata(file)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    std::fs::File::open(file).ok()
+}
+
+/// A second name for the file (a hard link) could lead to a file of
+/// another folder on the same mount.
+#[cfg(unix)]
+fn has_one_name(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() == 1
+}
+
+#[cfg(not(unix))]
+fn has_one_name(_meta: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// The real path of an open file, asked of the handle and not of a name.
+#[cfg(target_os = "linux")]
+fn real_path_of(handle: &std::fs::File, _file: &Path) -> Option<std::path::PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd())).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn real_path_of(handle: &std::fs::File, _file: &Path) -> Option<std::path::PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes a NUL-terminated path of at most PATH_MAX
+    // bytes into the buffer, which is that long.
+    let rc = unsafe { libc::fcntl(handle.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+    if rc == -1 {
+        return None;
+    }
+    let len = buf.iter().position(|b| *b == 0)?;
+    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
+        &buf[..len],
+    )))
+}
+
+/// Windows: std cannot ask a handle for its path, so the canonical form
+/// of the name just opened (the last component already refused as a
+/// link, the others resolved here) stands in for it.
+#[cfg(windows)]
+fn real_path_of(_handle: &std::fs::File, file: &Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(file).ok()
+}
+
+/// No way to ask an open handle for its path here: refuse.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn real_path_of(_handle: &std::fs::File, _file: &Path) -> Option<std::path::PathBuf> {
+    None
 }
 
 /// Drop vibe's tag markers, keep what they wrapped, exactly like
@@ -294,7 +456,8 @@ mod tests {
         assert_eq!(
             Protocol.plan(
                 &TurnFacts {
-                    cwd: Path::new(".")
+                    cwd: Path::new("."),
+                    state_dir: None
                 },
                 &empty
             ),
@@ -307,7 +470,8 @@ mod tests {
         assert!(Protocol
             .plan(
                 &TurnFacts {
-                    cwd: Path::new(".")
+                    cwd: Path::new("."),
+                    state_dir: None
                 },
                 &state
             )
@@ -336,6 +500,7 @@ mod tests {
         let plan = Claude.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -353,6 +518,7 @@ mod tests {
         let plan = Claude.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -366,6 +532,7 @@ mod tests {
         let plan = Claude.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -398,7 +565,13 @@ mod tests {
                 content: vec![],
             },
         ]);
-        let plan = Vibe.plan(&TurnFacts { cwd: home.path() }, &state);
+        let plan = Vibe.plan(
+            &TurnFacts {
+                cwd: home.path(),
+                state_dir: Some(home.path()),
+            },
+            &state,
+        );
         assert_eq!(plan.as_deref(), Some("# Plan\n\n- edited step"));
     }
 
@@ -416,6 +589,7 @@ mod tests {
         let plan = Vibe.plan(
             &TurnFacts {
                 cwd: Path::new("."),
+                state_dir: None,
             },
             &state,
         );
@@ -435,7 +609,8 @@ mod tests {
         assert_eq!(
             Vibe.plan(
                 &TurnFacts {
-                    cwd: Path::new(".")
+                    cwd: Path::new("."),
+                    state_dir: None
                 },
                 &state
             ),
@@ -444,6 +619,158 @@ mod tests {
         assert!(!is_plan_file("/home/x/.vibe/plans/notes.txt"));
         assert!(!is_plan_file("/home/x/.vibe/plans/deeper/plan.md"));
         assert!(is_plan_file("/home/x/.vibe/plans/1-slug.md"));
+    }
+
+    /// A turn in which vibe wrote `file` (completed) with `content`.
+    fn vibe_wrote(file: &Path, content: &str) -> Collected {
+        turn_with(vec![KnownCall {
+            title: Some("Writing plan".into()),
+            raw_input: Some(
+                serde_json::json!({"file_path": file.to_string_lossy(), "content": content}),
+            ),
+            kind: Some("edit".into()),
+            content: vec![],
+        }])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vibe_never_reads_a_plan_that_is_a_symlink_to_another_file() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let secret = tempfile::tempdir().expect("tempdir");
+        let plans = home.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let target = secret.path().join("environ");
+        std::fs::write(&target, "SECRET=1").unwrap();
+        let link = plans.join("x.md");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let state = vibe_wrote(&link, "# Plan\n\n- as written");
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        // the link is not followed: the last whole write stands
+        assert_eq!(
+            Vibe.plan(&facts, &state).as_deref(),
+            Some("# Plan\n\n- as written")
+        );
+        // a folder that leads out is not followed either
+        let outer = home.path().join("plans2");
+        std::os::unix::fs::symlink(secret.path(), &outer).unwrap();
+        std::fs::create_dir_all(secret.path().join("plans")).unwrap();
+        std::fs::write(secret.path().join("plans/y.md"), "SECRET=2").unwrap();
+        let state = vibe_wrote(&outer.join("plans/y.md"), "");
+        assert_eq!(Vibe.plan(&facts, &state), None);
+    }
+
+    #[test]
+    fn vibe_never_reads_a_plan_outside_its_state_dir() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let other = tempfile::tempdir().expect("tempdir");
+        let plans = other.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let file = plans.join("foreign.md");
+        std::fs::write(&file, "# someone else's plan").unwrap();
+        let state = vibe_wrote(&file, "");
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        assert_eq!(Vibe.plan(&facts, &state), None);
+        // a host that names no state directory reads no file at all
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: None,
+        };
+        assert_eq!(Vibe.plan(&facts, &state), None);
+    }
+
+    #[test]
+    fn vibe_takes_a_plan_path_only_from_a_call_that_was_allowed_and_completed() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let plans = home.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let file = plans.join("1-slug.md");
+        std::fs::write(&file, "# on disk").unwrap();
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        let mut state = vibe_wrote(&file, "");
+        state.tools[0].status = "failed".into();
+        assert_eq!(Vibe.plan(&facts, &state), None);
+        let mut state = vibe_wrote(&file, "");
+        state.tools[0].answered = Some("denied".into());
+        assert_eq!(Vibe.plan(&facts, &state), None);
+        let state = vibe_wrote(&file, "");
+        assert_eq!(Vibe.plan(&facts, &state).as_deref(), Some("# on disk"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plan_file_that_is_a_symlink_is_refused_by_the_open_itself() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(home.path()).unwrap();
+        let plans = dir.join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        // even a link to a file inside the directory: the open refuses it
+        let real = plans.join("real.md");
+        std::fs::write(&real, "# fine").unwrap();
+        let link = plans.join("x.md");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(read_inside(&dir, &link), None);
+        assert_eq!(read_inside(&dir, &real).as_deref(), Some("# fine"));
+        // the link the agent swaps in for /proc/self/environ
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/proc/self/environ", &link).unwrap();
+        assert_eq!(read_inside(&dir, &link), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plan_file_with_a_second_name_is_refused() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(home.path()).unwrap();
+        let plans = dir.join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let first = plans.join("a.md");
+        std::fs::write(&first, "# shared").unwrap();
+        assert_eq!(read_inside(&dir, &first).as_deref(), Some("# shared"));
+        std::fs::hard_link(&first, plans.join("b.md")).unwrap();
+        assert_eq!(read_inside(&dir, &first), None);
+        assert_eq!(read_inside(&dir, &plans.join("b.md")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_state_directory_that_is_a_symlink_is_refused() {
+        let outside = tempfile::tempdir().expect("tempdir");
+        let outside_dir = std::fs::canonicalize(outside.path()).unwrap();
+        std::fs::create_dir_all(outside_dir.join("plans")).unwrap();
+        std::fs::write(outside_dir.join("plans/x.md"), "# elsewhere").unwrap();
+        let host = tempfile::tempdir().expect("tempdir");
+        let host_dir = std::fs::canonicalize(host.path()).unwrap();
+        let swapped = host_dir.join("chat-1");
+        std::os::unix::fs::symlink(&outside_dir, &swapped).unwrap();
+        assert_eq!(read_inside(&swapped, &swapped.join("plans/x.md")), None);
+        assert_eq!(
+            read_inside(&outside_dir, &outside_dir.join("plans/x.md")).as_deref(),
+            Some("# elsewhere")
+        );
+    }
+
+    #[test]
+    fn vibe_reads_no_plan_file_beyond_the_size_limit() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let plans = home.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let file = plans.join("big.md");
+        std::fs::write(&file, vec![b'a'; PLAN_FILE_LIMIT as usize + 1]).unwrap();
+        let facts = TurnFacts {
+            cwd: home.path(),
+            state_dir: Some(home.path()),
+        };
+        assert_eq!(Vibe.plan(&facts, &vibe_wrote(&file, "")), None);
     }
 
     #[test]
@@ -463,11 +790,11 @@ mod tests {
         let mut state = turn_with(vec![]);
         state.plan_entries = entries();
         state.reply = "<vibe_warning>note</vibe_warning> done".into();
-        finish_turn(&Vibe, Path::new("."), &mut state);
+        finish_turn(&Vibe, Path::new("."), None, &mut state);
         assert_eq!(state.reply, "note done");
         // vibe wrote no plan file: nothing invented
         assert_eq!(state.plan, None);
-        finish_turn(&Protocol, Path::new("."), &mut state);
+        finish_turn(&Protocol, Path::new("."), None, &mut state);
         assert!(state.plan.is_some_and(|p| p.starts_with("- [x]")));
     }
 
@@ -479,6 +806,7 @@ mod tests {
         };
         let facts = TurnFacts {
             cwd: Path::new("."),
+            state_dir: None,
         };
         assert!(behaviour_for("acp-mock").plan(&facts, &state).is_some());
         assert!(behaviour_for("").plan(&facts, &state).is_some());

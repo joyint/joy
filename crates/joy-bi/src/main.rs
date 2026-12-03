@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
-// SPDX-License-Identifier: LicenseRef-Commercial
+// SPDX-License-Identifier: MIT
 
 //! joy-bi: the reference Joy plugin (JOY-01E8, app ADR JAPP-0088). A plugin
 //! is a `joy-<name>` binary that computes on the project via joy-core and

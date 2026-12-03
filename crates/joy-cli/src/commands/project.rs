@@ -1753,7 +1753,7 @@ fn print_members_table(
         .collect();
     let max_member = display_names
         .iter()
-        .map(|n| n.len())
+        .map(|n| display_width(n))
         .max()
         .unwrap_or(6)
         .max(6);
@@ -1803,8 +1803,12 @@ fn print_members_table(
         .zip(auth_statuses.iter())
         .zip(display_names.iter())
     {
-        let display_id = truncate(display_name, w_member);
-        print!("  {:<w$}", display_id, w = w_member);
+        let display_id = crate::commands::ls::truncate_title(display_name, w_member);
+        print!(
+            "  {}{}",
+            display_id,
+            " ".repeat(w_member.saturating_sub(display_width(&display_id)))
+        );
         print!(" {}", pad_right(auth, w_auth));
 
         if wide_mode {
@@ -1991,17 +1995,6 @@ fn pad_right(s: &str, target: usize) -> String {
         s.to_string()
     } else {
         format!("{}{}", s, " ".repeat(target - w))
-    }
-}
-
-/// Truncate a string to max width, adding `…` if shortened.
-fn truncate(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        s.to_string()
-    } else if max <= 1 {
-        "…".to_string()
-    } else {
-        format!("{}…", &s[..max - 1])
     }
 }
 

@@ -799,6 +799,21 @@ mod tests {
         keys.iter().map(|s| (*s).to_string()).collect()
     }
 
+    /// CLI-04: the cut falls on a column, never inside a character
+    /// (release show, release record and the member table cut with this).
+    #[test]
+    fn a_title_is_cut_between_characters_not_inside_one() {
+        // "a" is one byte, every "Ü" two: a byte cut at 2 split the first
+        assert_eq!(truncate_title("aÜÜÜÜÜ", 5), "aÜ...");
+        assert_eq!(truncate_title("ÜÜÜÜÜÜ", 5), "ÜÜ...");
+        // an emoji is four bytes and two columns wide
+        assert_eq!(truncate_title("ab😀😀😀", 6), "ab...");
+        assert_eq!(truncate_title("a😀😀😀😀", 7), "a😀...");
+        // what fits is left alone, and the narrowest widths are dots
+        assert_eq!(truncate_title("Übersicht", 9), "Übersicht");
+        assert_eq!(truncate_title("Übersicht", 2), "..");
+    }
+
     #[test]
     fn columns_accepts_known_keys_and_aliases() {
         let extras = ExtraColumns::from_args(&cols(&["milestone", "assignee", "parent"])).unwrap();

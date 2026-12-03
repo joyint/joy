@@ -29,7 +29,7 @@ This tutorial covers a complete project setup, from `joy init` through encryptio
 
 ```sh
 mkdir cookbox && cd cookbox && git init
-joy init
+joy init --acronym CB
 joy add epic "Recipe Management"
 joy add story "Add a recipe" --parent CB-0001 --priority high
 joy add task "Set up database" --parent CB-0001 --priority critical
@@ -55,8 +55,10 @@ Create a fresh project:
 ```sh
 mkdir cookbox && cd cookbox
 git init
-joy init
+joy init --acronym CB
 ```
+
+The acronym is the prefix of every ID (`CB-0001`). Without `--acronym`, joy derives it from the project name, which is the folder name here, and takes the first three letters of a single word: `COO` for `cookbox`.
 
 Joy creates a `.joy/` directory inside your repo:
 
@@ -72,7 +74,7 @@ Joy creates a `.joy/` directory inside your repo:
 
 Everything is plain text, versioned with git. No database, no cloud dependency: if the working tree survives, the project plan survives.
 
-You can also name your project explicitly:
+You can name the project as well:
 
 ```sh
 joy init --name "Cookbox" --acronym CB
@@ -665,13 +667,13 @@ By default every status transition is allowed. Add gates only when the project n
 
 ```yaml
 status_rules:
-  review_to_closed:
+  review -> closed:
     allow_ai: false        # AI members may not close items
-  in_progress_to_review:
+  in-progress -> review:
     allow_ai: true
 ```
 
-Today only `allow_ai` is honored at runtime; more rule kinds (e.g. `requires_role`, `requires_ci`) are part of the vision and not yet enforced. The key follows the pattern `<from>_to_<to>` using the lower-case status names.
+Today only `allow_ai` is honored at runtime; more rule kinds (e.g. `requires_role`, `requires_ci`) are part of the vision and not yet enforced. The key follows the pattern `<from> -> <to>` using the lower-case status names.
 
 ### Solo to Enterprise
 
@@ -1130,21 +1132,13 @@ the private key is never persisted. A `joy crypt grant claude
 commit. Each operator's tokens then pick up the access:
 
 ```sh
-joy auth token add claude             # auth-only token, default 24h
-joy auth token add claude --crypt --ttl 30m   # auth + crypt, 30 min
+joy auth token add claude             # token, default 24 hours
+joy auth token add claude --ttl 2     # token valid for 2 hours
 joy crypt grant   claude --zone customer-x    # per-operator wraps
 joy crypt revoke  claude --zone customer-x    # remove all of them
 ```
 
-The `--crypt` flag embeds your delegation private key in the token
-itself. The AI then carries that key in its `JOY_SESSION` env var
-(never on disk) and can unwrap zone keys until the token expires. An
-auth-only token (no `--crypt`) lets the AI run joy commands but
-returns "no access to zone" on any decrypt activity.
-
-**Per-token expiry is honoured by the session.** A `--ttl 30m` token
-produces a 30-minute session, regardless of any longer session TTL
-default. The AI cannot extend its own access beyond the token window.
+`--ttl` takes whole hours.
 
 **Rotation when something looks off:**
 
@@ -1362,6 +1356,6 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy update --check` | Read-only audit of every joy-managed artefact |
 | `joy tutorial` | You are here |
 
-Most write commands accept `--author <MEMBER>` to attribute the action to a specific identity. Every command accepts the global `-w / --working-dir <PATH>` flag to run as if started from PATH.
+Every command accepts `--user <MEMBER>` to name the member for that one call. Every command accepts the global `-w / --working-dir <PATH>` flag to run as if started from PATH.
 
 See also: `joy --help`, `joy <command> --help`, `docs/dev/vision/`

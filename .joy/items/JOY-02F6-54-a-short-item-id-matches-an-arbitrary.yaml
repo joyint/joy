@@ -1,0 +1,19 @@
+id: JOY-02F6-54
+title: A short item id matches an arbitrary item when several share the counter
+type: bug
+status: review
+priority: critical
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:12:58.934542136Z
+updated: 2026-12-02T22:13:03.302673004Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding CORE-01. Cause: match_item_name searched the exact and the short form with the same prefix, so the first file in read_dir order won and the ambiguity branch was unreachable. Fix: an exact match is a file whose full id equals the input (also the legacy id); otherwise a short id with more than one candidate is an error listing the full ids. Test: a_short_id_shared_by_two_items_is_ambiguous and a_legacy_id_names_its_own_file_beside_suffixed_items in items.rs.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:13:03.252720943Z
+  text: '[x] exact by full id, short id ambiguous with the full ids listed, [x] two tests'

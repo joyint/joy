@@ -1,0 +1,19 @@
+id: JOY-02F3-73
+title: Status rules can be bypassed through add --status and edit --validity
+type: bug
+status: review
+priority: critical
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-02T22:10:00.064196011Z
+updated: 2026-12-02T22:10:05.634546960Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding CLI-02. Cause: joy add --status checked only CreateItem, joy edit --validity/--replaced-by closed a decision with only UpdateItem, so capability and gate rules of the status transition were skipped (jobs also skipped the job rule). Fix: the transition check of joy status is now one function (status::enforce_transition: guard action ChangeStatus or ChangeJobStatus, gates, job_step) and add and edit call it. Tests: five bats cases in guard.bats with an AI member lacking review or plan, for add closed, add open, add job open, edit --validity, edit --replaced-by.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-02T22:10:05.582632593Z
+  text: '[x] one transition check shared by status, add and edit, [x] five guard.bats cases'
