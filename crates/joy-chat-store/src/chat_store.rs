@@ -782,7 +782,7 @@ mod tests {
         let (dir, horst, _anna) = project();
         let project_file = joy_core::store::joy_dir(dir.path()).join(joy_core::store::PROJECT_FILE);
         let mut chat = Chat::new("eeee4444eeee4444eeee4444eeee4444", vec![], ts(0));
-        chat.kind = ChatKind::General;
+        chat.kind = ChatKind::Team;
         chat.messages
             .push(msg("m1", 1, "horst@example.com", "before the invitation"));
         save(dir.path(), &chat, &horst).unwrap();

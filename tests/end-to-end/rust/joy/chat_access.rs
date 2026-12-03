@@ -220,7 +220,7 @@ fn is_a_one_time_password(word: &str) -> bool {
 }
 
 #[test]
-fn a_new_member_reads_the_general_chat_right_after_redeeming() {
+fn a_new_member_reads_the_team_chat_right_after_redeeming() {
     // Someone adds me to a project, I redeem the one-time password, set
     // my passphrase and open the team chat: what was written before I
     // came is there, and nobody else has to do anything first
@@ -237,10 +237,15 @@ fn a_new_member_reads_the_general_chat_right_after_redeeming() {
     joy(
         &root,
         &home,
+        &["chat", "new", "Lounge", "--team", "--passphrase", PASS],
+    );
+    joy(
+        &root,
+        &home,
         &[
             "chat",
             "send",
-            "general",
+            "Lounge",
             "written before the invitation",
             "--passphrase",
             PASS,
@@ -279,7 +284,7 @@ fn a_new_member_reads_the_general_chat_right_after_redeeming() {
         &[
             "chat",
             "show",
-            "general",
+            "Lounge",
             "--user",
             NEWCOMER,
             "--passphrase",
