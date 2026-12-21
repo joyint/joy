@@ -1,0 +1,16 @@
+id: JOY-02FC-A6
+title: One read of an item names what the item points at
+type: bug
+status: review
+priority: medium
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-21T15:18:54.930092793Z
+updated: 2026-12-21T15:29:14.950989993Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  A mask that shows an item shows the title beside every id the item points at: parent, dependencies, the replacing item, a job's scope, the milestone. Since JAPP-01DC-C8 (2026-09-01) the app took those titles from the pickers' catalogue, which is fetched only when a picker opens, so the titles were missing until then and appeared at random.
+
+  joy-core answers them with the item: items::reference_titles(root, item) reads the file of each reference and returns id and title. A reference that cannot be read is left out. The hosts (platform GetItem/GetJob, desktop joy_get_item) carry the list with the one item; no listing is read.

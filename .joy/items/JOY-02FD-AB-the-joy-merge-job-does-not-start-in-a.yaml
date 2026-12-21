@@ -1,0 +1,22 @@
+id: JOY-02FD-AB
+title: The joy merge job does not start in a public GitHub repository
+type: bug
+status: new
+priority: high
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-21T15:51:16.726424683Z
+updated: 2026-12-21T15:51:16.726424683Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  joy writes .github/workflows/joy-merge.yml into every project. It listens on pull_request_target, on purpose: GitHub starts no pull_request job for a pull request that already conflicts, and that conflict is what the job looks at (JOY-02CE-55).
+
+  GitHub blocks pull_request_target in public repositories by default. The run ends as a startup failure with the annotation: "GitHub restricts pull_request_target on public repositories by default. To allow the event trigger, configure an Actions policy." Seen in joyint/joy on every pull request from 2026-12-02 22:56 UTC to 2026-12-21; the same file starts in the private joyint/platform.
+
+  So in every public repository of a joy user the job never starts, and the person gets a failed run per pull request instead of the advice.
+
+  Done for joyint/joy only, 2026-12-21: a repository Actions policy (id 37514) scoped to .github/workflows/joy-merge.yml that allows pull_request_target. After it the job started and passed on joy#120, and CI still started.
+
+  Open, to be decided with Horst before anything is built: how the job works in a public repository without each person setting a policy by hand. Known facts: pull_request does not start while the pull request conflicts; an Actions policy can be set per repository or organisation (Settings, Actions, Policies; REST /repos/{owner}/{repo}/actions/policies), scoped by workflow path.
