@@ -972,6 +972,58 @@ fn resolve_short_milestone_ref(root: &Path, item: &mut Item) {
     normalize_milestone_refs(std::slice::from_mut(item), &milestone_ids);
 }
 
+/// What an item points at, named: the ID as the item carries it and the
+/// title that stands beside it wherever the reference is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceTitle {
+    pub id: String,
+    pub title: String,
+}
+
+/// The titles of everything `item` points at: its parent, its
+/// dependencies, the item that replaces it, the items of a job's scope and
+/// its milestone, in that order and each once.
+///
+/// One read of an item answers with them, so a mask that shows the item
+/// names its references without asking for the whole project
+/// (JOY-02FC-A6). Each reference costs the read of its own file. One that
+/// cannot be read (deleted, or in a zone without a key) is left out: its
+/// ID is all there is to show.
+pub fn reference_titles(root: &Path, item: &Item) -> Vec<ReferenceTitle> {
+    let mut ids: Vec<&str> = Vec::new();
+    let scope = item.job.iter().flat_map(|job| job.scope.iter());
+    for id in item
+        .parent
+        .iter()
+        .chain(item.deps.iter())
+        .chain(item.replaced_by.iter())
+        .chain(scope)
+    {
+        if !ids.contains(&id.as_str()) {
+            ids.push(id);
+        }
+    }
+    let mut titles: Vec<ReferenceTitle> = ids
+        .into_iter()
+        .filter_map(|id| load_item(root, id).ok())
+        .map(|found| ReferenceTitle {
+            id: found.id,
+            title: found.title,
+        })
+        .collect();
+    if let Some(found) = item
+        .milestone
+        .as_deref()
+        .and_then(|id| crate::milestones::load_milestone(root, id).ok())
+    {
+        titles.push(ReferenceTitle {
+            id: found.id,
+            title: found.title,
+        });
+    }
+    titles
+}
+
 /// Delete an item by ID. Returns the deleted item.
 pub fn delete_item(root: &Path, id: &str) -> Result<Item, JoyError> {
     let path = find_item_file(root, id)?;
@@ -1132,6 +1184,75 @@ mod tests {
     fn setup_project(dir: &Path) {
         let joy_dir = dir.join(".joy");
         std::fs::create_dir_all(joy_dir.join("items")).unwrap();
+    }
+
+    #[test]
+    fn reference_titles_name_what_an_item_points_at() {
+        let dir = tempdir().unwrap();
+        setup_project(dir.path());
+        std::fs::create_dir_all(dir.path().join(".joy").join("milestones")).unwrap();
+        let task = |id: &str, title: &str| {
+            Item::new(
+                id.into(),
+                title.into(),
+                ItemType::Task,
+                Priority::Low,
+                vec![],
+            )
+        };
+        for (id, title) in [
+            ("T-0001-AA", "The parent"),
+            ("T-0002-BB", "A dependency"),
+            ("T-0003-CC", "The replacement"),
+        ] {
+            save_item(dir.path(), &task(id, title)).unwrap();
+        }
+        crate::milestones::save_milestone(
+            dir.path(),
+            &crate::model::milestone::Milestone::new("T-MS-01".into(), "First release".into()),
+        )
+        .unwrap();
+
+        let mut item = task("T-0004-DD", "The item");
+        item.parent = Some("T-0001-AA".into());
+        // the parent again, and one that is not there
+        item.deps = vec!["T-0002-BB".into(), "T-0001-AA".into(), "T-0009-EE".into()];
+        item.replaced_by = Some("T-0003-CC".into());
+        item.milestone = Some("T-MS-01".into());
+
+        let named: Vec<(String, String)> = reference_titles(dir.path(), &item)
+            .into_iter()
+            .map(|r| (r.id, r.title))
+            .collect();
+        assert_eq!(
+            named,
+            vec![
+                ("T-0001-AA".to_string(), "The parent".to_string()),
+                ("T-0002-BB".to_string(), "A dependency".to_string()),
+                ("T-0003-CC".to_string(), "The replacement".to_string()),
+                ("T-MS-01".to_string(), "First release".to_string()),
+            ]
+        );
+
+        // a job points at the items of its scope
+        let mut job = task("T-JOB-0001-FF", "The job");
+        job.job = Some(crate::model::item::JobSpec {
+            scope: vec!["T-0002-BB".into()],
+            budget: None,
+            feedback: None,
+            activity: Vec::new(),
+            base_branch: None,
+            result_branch: None,
+            runs_on: None,
+            token: None,
+        });
+        assert_eq!(
+            reference_titles(dir.path(), &job),
+            vec![ReferenceTitle {
+                id: "T-0002-BB".into(),
+                title: "A dependency".into(),
+            }]
+        );
     }
 
     #[test]
