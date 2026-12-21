@@ -442,8 +442,16 @@ check-host-key-pins:
     done < <(jq -r '.hosts[] | .host as $h | .keys[] | "\($h) \(.type) \(.key) \(.fingerprint)"' "$pins")
     # 2. the host still serves exactly the recorded blobs
     while read -r host port; do
-        scanned=$(ssh-keyscan -T 20 -p "$port" -t rsa,ecdsa,ed25519 "$host" 2>/dev/null \
-            | grep -v '^#' | awk '{print $2" "$3}' | sort)
+        # a host that gives no key leaves the scan empty, and neither
+        # that nor a search without a hit ends the recipe here: the
+        # lines below name the host
+        scanned=$({ ssh-keyscan -T 20 -p "$port" -t rsa,ecdsa,ed25519 "$host" 2>/dev/null || true; } \
+            | { grep -v '^#' || true; } | awk '{print $2" "$3}' | sort)
+        if [ -z "$scanned" ]; then
+            echo "pin $host:$port: the host gave no key (not reachable?)"
+            bad=1
+            continue
+        fi
         recorded=$(jq -r --arg h "$host" '.hosts[] | select(.host==$h) | .keys[] | "\(.type) \(.key)"' "$pins" | sort)
         if [ "$scanned" != "$recorded" ]; then
             echo "pin $host:$port: the keys the host serves are not the recorded ones"
