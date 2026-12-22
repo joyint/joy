@@ -39,6 +39,7 @@ pub mod milestones;
 pub mod model;
 pub mod privacy;
 pub mod project_meta;
+pub mod redact;
 pub mod releases;
 pub mod security_md;
 pub mod short_id;
