@@ -51,7 +51,7 @@ test-end-to-end group="all" *ARGS:
         cargo build --release -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
     fi
     if [ "$group" = all ] || [ "$group" = rust ]; then
-        cargo nextest run --release -p joy-end-to-end "$@"
+        cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
     fi
     if [ "$group" = all ] || [ "$group" = bats ]; then
         bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
