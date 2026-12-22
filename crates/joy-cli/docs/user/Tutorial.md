@@ -4,6 +4,8 @@ A reference walk-through for terminal-native product management with Joy.
 
 This tutorial covers a complete project setup, from `joy init` through encryption, AI delegation, and updates. Each chapter focuses on one verb (or small group of verbs) and shows the commands, expected output, and the decisions you typically make at that stage.
 
+On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
+
 ## Contents
 
 - [TL;DR](#tldr)

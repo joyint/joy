@@ -7,6 +7,10 @@
 joy_test_env::isolate!();
 
 mod auth_gate;
+/// The joy command as a person types it on this system, for every hint
+/// that names a command line: `joy.exe` on Windows, where a bare `joy` in
+/// PowerShell opens the Windows Game Controllers panel (`joy.cpl`).
+pub(crate) const JOY: &str = if cfg!(windows) { "joy.exe" } else { "joy" };
 mod color;
 mod commands;
 mod complete;
@@ -22,7 +26,6 @@ mod migrations;
 mod output;
 mod passphrase_meter;
 mod prompt;
-mod ps_alias;
 mod update_registry;
 
 use std::io::IsTerminal;
@@ -535,19 +538,7 @@ pub fn cli_main() -> anyhow::Result<()> {
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
 
     let raw: Vec<String> = member_names::modernise(std::env::args().collect());
-    // Use try_parse_from so we can append the Windows PowerShell alias tip to
-    // the very end of `joy help` / `joy -h` output (JOY-01C3-90). clap prints
-    // help/version and would otherwise exit before we get a chance.
-    let cli = match Cli::try_parse_from(rewrite_trailing_help(raw, &Cli::command())) {
-        Ok(cli) => cli,
-        Err(e) => {
-            let _ = e.print();
-            if e.kind() == clap::error::ErrorKind::DisplayHelp {
-                ps_alias::print_help_tip();
-            }
-            std::process::exit(e.exit_code());
-        }
-    };
+    let cli = Cli::parse_from(rewrite_trailing_help(raw, &Cli::command()));
 
     // Every run keeps its records on the device (JOY-0266-CA): the
     // tracing layer writes OTel-shaped JSON lines to the personal state

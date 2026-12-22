@@ -1,6 +1,6 @@
 ## Joy Integration
 
-This project uses [Joy](https://github.com/joyint/joy) for product management.
+This project uses [Joy](https://github.com/joyint/joy) for product management. On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
 
 Your Joy identity is `data.member` from `joy auth --token <TOKEN> --json`. Never infer it from the AI tool or these instructions. Use `data.session_env` as `--session` on every Joy write. Before redeeming a token, only use read-only Joy commands.
 

@@ -358,7 +358,10 @@ fn record(args: RecordArgs) -> Result<()> {
     }
     let markdown_notes = releases::render_release_markdown(&release);
     git.tag_annotated(&ctx.root, &version, &markdown_notes)?;
-    println!("Tag {version} created locally. Next: `joy release publish`.");
+    println!(
+        "Tag {version} created locally. Next: `{joy} release publish`.",
+        joy = crate::JOY
+    );
     Ok(())
 }
 
@@ -541,7 +544,10 @@ fn ls() -> Result<()> {
     }
 
     if all_releases.is_empty() {
-        println!("No releases yet. Create one with: joy release bump patch");
+        println!(
+            "No releases yet. Create one with: {joy} release bump patch",
+            joy = crate::JOY
+        );
         return Ok(());
     }
 

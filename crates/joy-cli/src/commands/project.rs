@@ -541,7 +541,10 @@ fn set_command(ctx: &Context, project: &mut Project, args: SetArgs) -> Result<()
         println!();
         println!("Local delegation keys have been migrated to the new acronym.");
         println!("Existing sessions and delegation tokens reference the old acronym");
-        println!("and are invalidated. Re-run `joy auth` and reissue any tokens.");
+        println!(
+            "and are invalidated. Re-run `{joy} auth` and reissue any tokens.",
+            joy = crate::JOY
+        );
     } else {
         println!("{key} = {value}");
     }
@@ -1245,14 +1248,17 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                     println!();
                     println!("Next steps:");
                     println!("  1. Issue a delegation token:");
-                    println!("       joy auth token add {}", id);
+                    println!("       {} auth token add {}", crate::JOY, id);
                     println!("  2. Share the token with the AI in chat.");
                     println!("  3. The AI redeems it with:");
-                    println!("       joy auth --token <TOKEN> --json");
+                    println!("       {} auth --token <TOKEN> --json", crate::JOY);
                     println!(
                         "     and picks up `member` as its identity and `session_env` as auth."
                     );
-                    println!("  4. The AI reads `joy ai tutorial` for the operational guide.");
+                    println!(
+                        "  4. The AI reads `{} ai tutorial` for the operational guide.",
+                        crate::JOY
+                    );
                     println!();
                     println!("Tip: rerun with `--with-token` to combine the two steps next time.");
                 } else if let Some(ref otp) = otp_opt {
@@ -1263,7 +1269,7 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                         "Share the OTP with {} via a trusted channel. They redeem it with:",
                         id
                     );
-                    println!("  joy auth --otp {otp}");
+                    println!("  {} auth --otp {otp}", crate::JOY);
                 }
             }
 

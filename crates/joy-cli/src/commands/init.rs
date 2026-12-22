@@ -170,12 +170,19 @@ pub fn run(args: InitArgs) -> Result<()> {
 
             println!();
             println!("Get started:");
-            println!("  joy add <TYPE> <TITLE>   Create an item");
-            println!("  joy ls                   List items");
-            println!("  joy status <ID> <STATUS> Change item status");
-            println!("  joy                      Board overview");
+            for (command, what) in [
+                (" add <TYPE> <TITLE>", "Create an item"),
+                (" ls", "List items"),
+                (" status <ID> <STATUS>", "Change item status"),
+                ("", "Board overview"),
+            ] {
+                println!("  {:<24} {what}", format!("{}{command}", crate::JOY));
+            }
             println!();
-            println!("Using AI tools? Run 'joy ai init' to configure integration.");
+            println!(
+                "Using AI tools? Run '{} ai init' to configure integration.",
+                crate::JOY
+            );
             let log_user = joy_core::identity::resolve_identity(&root)
                 .map(|id| id.log_user())
                 .unwrap_or_default();
@@ -209,7 +216,7 @@ pub fn run(args: InitArgs) -> Result<()> {
                     println!();
                     println!("This project has no founding member and nobody to ask for one.");
                     println!("  Name the founding member and re-run:");
-                    println!("    joy init --user you@example.com");
+                    println!("    {} init --user you@example.com", crate::JOY);
                 }
                 init::FounderHeal::AlreadyPresent => {}
             }

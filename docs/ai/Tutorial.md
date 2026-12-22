@@ -4,6 +4,8 @@ This is the CLI reference for AI assistants working in a Joy project. It tells y
 
 Re-run `joy ai tutorial` whenever a `joy` invocation prints `joy X.Y.Z: synced this repo (...)` mentioning this file, because operational details may have moved with the version.
 
+On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
+
 ## Session start
 
 At session start, pick up two things about this project.

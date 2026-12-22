@@ -12,7 +12,7 @@ Recommended setup (add the line to the shell's startup file):
   Bash:        source <(joy completions bash)                    # ~/.bashrc
   Zsh:         source <(COMPLETE=zsh joy)                        # ~/.zshrc
   Fish:        source (COMPLETE=fish joy | psub)                 # config.fish
-  PowerShell:  joy completions powershell | Out-String | Invoke-Expression   # $PROFILE
+  PowerShell:  joy.exe completions powershell | Out-String | Invoke-Expression   # $PROFILE
   Elvish:      eval (COMPLETE=elvish joy | slurp)                # rc.elv
 
 The COMPLETE= forms (zsh, fish, elvish) and the bash wrapper are dynamic:

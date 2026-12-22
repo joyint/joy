@@ -105,7 +105,7 @@ pub fn run(args: LsArgs) -> Result<()> {
                 locked: Vec::new(),
             });
         }
-        println!("No items. Run `joy add` to create one.");
+        println!("No items. Run `{joy} add` to create one.", joy = crate::JOY);
         return Ok(());
     }
 

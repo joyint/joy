@@ -721,11 +721,12 @@ impl<'a> Look<'a> {
     }
 
     fn empty_message(&self) -> String {
+        let joy = crate::JOY;
         match self.noun {
-            "job" => "No jobs. Run `joy add job \"Title\" <SCOPE>` to create one.".to_string(),
-            "decision" => "No decisions. Run `joy add decision \"...\"` to create one.".to_string(),
-            "idea" => "No ideas. Run `joy add idea \"...\"` to create one.".to_string(),
-            _ => "No items. Run `joy add` to create one.".to_string(),
+            "job" => format!("No jobs. Run `{joy} add job \"Title\" <SCOPE>` to create one."),
+            "decision" => format!("No decisions. Run `{joy} add decision \"...\"` to create one."),
+            "idea" => format!("No ideas. Run `{joy} add idea \"...\"` to create one."),
+            _ => format!("No items. Run `{joy} add` to create one."),
         }
     }
 
@@ -1421,17 +1422,16 @@ fn welcome_and_maybe_init(cwd: &std::path::Path) -> Result<()> {
     );
     println!();
     println!("No joy project here. Next steps:");
-    println!("  joy init             Initialize this directory as a project");
-    println!("  joy help             List all commands");
-    println!("  joy tutorial         Walkthrough");
+    for (command, what) in [
+        ("init", "Initialize this directory as a project"),
+        ("help", "List all commands"),
+        ("tutorial", "Walkthrough"),
+    ] {
+        println!("  {:<20} {what}", format!("{} {command}", crate::JOY));
+    }
     println!();
     println!("Docs: https://joyint.com/en/joy/docs");
     println!();
-
-    // Windows-only: offer to add the PowerShell `joy` alias so bare `joy`
-    // launches this tool instead of the Game Controllers panel (JOY-01C3-90).
-    // No-op off Windows / outside PowerShell / when already set.
-    crate::ps_alias::offer_alias_fix();
 
     if !prompt::is_interactive() {
         return Ok(());

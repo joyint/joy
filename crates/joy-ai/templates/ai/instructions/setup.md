@@ -24,7 +24,7 @@ write the answer into the document, then move to the next.
 ## CONTRIBUTING.md checklist
 - [ ] What coding conventions apply? (formatting, naming, linting)
 - [ ] How are commits structured? (conventional commits, message format)
-- [ ] How is testing done? (unit, integration, snapshot, coverage)
+- [ ] How is testing done? (unit, component, end-to-end, coverage)
 - [ ] How is CI/CD configured? (pipeline, triggers, artifacts)
 - [ ] What is the branching strategy?
 

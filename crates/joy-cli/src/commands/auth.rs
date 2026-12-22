@@ -447,7 +447,10 @@ pub(crate) fn run_init(
     println!();
     println!("    {}", recovery.to_display_string());
     println!();
-    println!("Use it with `joy auth recover --recovery-key` if you ever forget");
+    println!(
+        "Use it with `{joy} auth recover --recovery-key` if you ever forget",
+        joy = crate::JOY
+    );
     println!("your passphrase. Joy never stores the plaintext recovery key.");
 
     // Render SECURITY.md so first-time setup leaves the repo with the
@@ -604,7 +607,10 @@ fn migrate_to_wrapped_seed(
     println!();
     println!("    {}", recovery.to_display_string());
     println!();
-    println!("Use it with `joy auth recover --recovery-key` if you ever forget");
+    println!(
+        "Use it with `{joy} auth recover --recovery-key` if you ever forget",
+        joy = crate::JOY
+    );
     println!("your passphrase. Joy never stores the plaintext recovery key.");
     println!();
 
@@ -1002,9 +1008,12 @@ fn run_reset(args: ResetArgs) -> Result<()> {
 
     println!("Authentication reset for {}.", color::user(target));
     if resetting_other {
-        println!("They can re-initialize with `joy auth init`.");
+        println!(
+            "They can re-initialize with `{joy} auth init`.",
+            joy = crate::JOY
+        );
     } else {
-        println!("Run `joy auth init` to set up again.");
+        println!("Run `{joy} auth init` to set up again.", joy = crate::JOY);
     }
 
     joy_core::git_ops::auto_git_post_command(&root, &format!("auth reset {}", target), &acting);
@@ -1052,7 +1061,10 @@ fn run_token_add(args: TokenAddArgs, user_flag: Option<&str>) -> Result<()> {
     // stdout stays exactly the quoted token so it can be copied or piped
     // without stripping noise (JOY-0185-66). The redeem hint goes to stderr,
     // so it is visible to the operator but not part of the captured token.
-    eprintln!("To redeem within {hours}h: joy auth --token <TOKEN> --json");
+    eprintln!(
+        "To redeem within {hours}h: {joy} auth --token <TOKEN> --json",
+        joy = crate::JOY
+    );
     println!("\"{}\"", encoded);
 
     Ok(())
@@ -1470,7 +1482,10 @@ fn run_passphrase(new_flag: Option<&str>) -> Result<()> {
     let _ = session::remove_session(&project_id, &acting);
 
     println!("Passphrase changed for {}.", color::user(&acting));
-    println!("Prior sessions are invalidated. Run `joy auth` to start a fresh session.");
+    println!(
+        "Prior sessions are invalidated. Run `{joy} auth` to start a fresh session.",
+        joy = crate::JOY
+    );
 
     joy_core::git_ops::auto_git_post_command(&root, "auth passphrase", &acting);
 
@@ -1615,7 +1630,10 @@ fn run_auth_otp(otp: &str, user_flag: Option<&str>) -> Result<()> {
     println!();
     println!("    {}", outcome.recovery_key.to_display_string());
     println!();
-    println!("Use it with `joy auth recover --recovery-key` if you ever forget");
+    println!(
+        "Use it with `{joy} auth recover --recovery-key` if you ever forget",
+        joy = crate::JOY
+    );
     println!("your passphrase. Joy never stores the plaintext recovery key.");
 
     joy_core::git_ops::auto_git_post_command(&root, "auth otp", &outcome.member_key);
@@ -1717,7 +1735,10 @@ pub fn run_ai_rotate(member: &str) -> Result<()> {
     println!("Rotated delegation for {member}.");
     println!();
     println!("Any prior tokens and any sessions bound to them are invalidated.");
-    println!("Issue a fresh token with `joy auth token add {member}`.");
+    println!(
+        "Issue a fresh token with `{joy} auth token add {member}`.",
+        joy = crate::JOY
+    );
 
     joy_core::git_ops::auto_git_post_command(&root, &format!("ai rotate {}", member), &acting);
 
