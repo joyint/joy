@@ -58,15 +58,13 @@ test-end-to-end group="all" *ARGS:
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
         # The install a customer on this system makes: winget on Windows,
-        # the release installer everywhere else.
+        # the .deb and .rpm the release builds on Linux.
         if [ "${OS:-}" = Windows_NT ]; then
             tests/end-to-end/install/winget.sh
-        else
-            tests/end-to-end/install/check.sh
-        fi
-        # and on Linux the .deb and .rpm the release builds
-        if [ "$(uname -s)" = Linux ]; then
+        elif [ "$(uname -s)" = Linux ]; then
             tests/end-to-end/install/packages.sh
+        else
+            echo "install: no case for $(uname -s)"
         fi
     fi
 
@@ -860,11 +858,10 @@ publish-crates: sync-tutorial
 # session with "User interaction is not allowed".
 # Publish workspace crates, then push commits and tag. The forge release is
 # NOT created here (JOY-02E4-79): the Release workflow creates it together with
-# its installers (release.yml, "Create or update GitHub Release"), with
+# its archives (release.yml, "Create or update GitHub Release"), with
 # joy's notes from the annotated tag. Created here it was "Latest" for the
-# ten minutes the installers take to build, and every install of the
-# latest joy in that time (the joy-merge checks, the website's installer
-# check) got a 404.
+# ten minutes the archives take to build, and every download of the
+# latest joy in that time got a 404.
 publish: publish-crates
     joy release publish --forge none
 

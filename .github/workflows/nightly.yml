@@ -12,22 +12,12 @@
 # steps exist twice. The targets do not: both workflows read them from
 # dist-workspace.toml through `dist plan`.
 #
-# What a nightly is NOT, and must never become: something `joy update`
-# installs (operator, 2026-10-04). Four things keep it out, each on its
-# own, and the `guard` step at the end of the publish job checks them
-# after every run:
-#
-#   1. It is a prerelease. GitHub's `releases/latest` is "the most recent
-#      non-prerelease, non-draft release", and that is what joy update
-#      and every installer URL ask for.
-#   2. axoupdater's fallback, the release list, filters prereleases.
-#   3. Its tag is `nightly`, which carries no version. axoupdater parses
-#      a release's tag into a version and drops a release it cannot
-#      parse. For the same reason release.yml, which starts on a tag that
-#      looks like X.Y.Z, does not start on this one.
-#   4. It carries no installer script. axoupdater takes a release for
-#      installable only if it holds a `joy-cli-installer*` asset. A
-#      nightly is the archives and their checksums and nothing else.
+# What a nightly is NOT, and must never become: a release (operator,
+# 2026-10-04). It is a prerelease, so GitHub's `releases/latest`, the
+# release every package job and the release page follow, never names
+# it; its tag `nightly` carries no version, so release.yml, which starts
+# on a tag that looks like X.Y.Z, does not start on it either. The
+# `guard` step at the end of the publish job checks both after every run.
 #
 # If immutable releases are ever switched on for this repository, a
 # rolling tag stops working (tag and assets of a published release can
@@ -282,10 +272,7 @@ jobs:
           pattern: artifacts-build-local-*
           path: built/
           merge-multiple: true
-      # Archives and their checksums, and nothing else. No installer
-      # script (there is none among the local artifacts, and the check
-      # below keeps it that way), no dist-manifest.json: those are what
-      # makes a release installable to joy update.
+      # Archives and their checksums, and nothing else.
       - name: Select what a nightly carries
         shell: bash
         run: |
@@ -298,10 +285,6 @@ jobs:
           archives=$(find nightly -type f \( -name '*.tar.xz' -o -name '*.zip' \) | wc -l)
           if [ "$archives" -lt 1 ]; then
             echo "::error::no archive was built, there is nothing to publish"
-            exit 1
-          fi
-          if ls nightly | grep -qi 'installer'; then
-            echo "::error::an installer script is among the nightly files; joy update could take the release for installable"
             exit 1
           fi
       # The tag is moved to the built commit BEFORE the release is
@@ -327,7 +310,7 @@ jobs:
           cat > notes.md <<EOF
           The current \`main\` of joy, built on $today from commit $short.
 
-          This is not a release. \`joy update\`, winget and the installer script never install it; it is here for a machine that needs the current state and cannot build it. Download the archive for your platform, unpack it, and put \`joy\` and \`joy-forge\` on your PATH.
+          This is not a release. Package managers and \`joy update\` never offer it; it is here for a machine that needs the current state and cannot build it. Download the archive for your platform, unpack it, and put \`joy\` and \`joy-forge\` on your PATH.
 
           The Windows binaries are signed. The macOS binaries are not Developer ID signed.
           EOF
@@ -339,11 +322,11 @@ jobs:
               --title "Nightly ($today, $short)" --notes-file notes.md
           fi
           gh release upload nightly nightly/* --clobber
-      # The four things the header names, checked on the release as it
-      # now stands. A run that fails here has published something joy
-      # update might see, and says so loudly instead of quietly.
+      # What the header names, checked on the release as it
+      # now stands. A run that fails here has published something that
+      # could pass for a release, and says so loudly instead of quietly.
       - id: guard
-        name: Guard, joy update must not see the nightly
+        name: Guard, the nightly is no release
         shell: bash
         run: |
           set -euo pipefail
@@ -353,14 +336,10 @@ jobs:
             echo "::error::the nightly release is not marked as a prerelease"
             failed=1
           fi
-          if gh api "repos/$GH_REPO/releases/tags/nightly" -q '.assets[].name' | grep -qi 'installer'; then
-            echo "::error::the nightly release carries an installer asset"
-            failed=1
-          fi
           latest=$(gh api "repos/$GH_REPO/releases/latest" -q .tag_name)
           if ! printf '%s' "$latest" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+'; then
             echo "::error::the latest release is '$latest', which is not a version tag"
             failed=1
           fi
           if [ "$failed" != 0 ]; then exit 1; fi
-          echo "nightly is a prerelease without an installer; the latest release is $latest"
+          echo "nightly is a prerelease; the latest release is $latest"

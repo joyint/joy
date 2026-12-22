@@ -545,8 +545,8 @@ joy update --check               # Read-only: every joy-managed artefact
 joy update                       # Refresh anything that is stale
 ```
 
-`joy update` also handles the binary self-update when joy was
-installed via the cargo-dist installer. See "Updating joy" below.
+`joy update` also names the command that upgrades joy itself. See
+"Updating joy" below.
 
 ---
 
@@ -931,16 +931,16 @@ Key settings:
 
 ## 10. Updating joy
 
-Joy keeps two things current side by side: the `joy` binary on your
-machine, and the joy-managed artefacts in each clone (`.gitattributes`,
-the YAML merge driver registration, the commit-msg hook,
-`SECURITY.md`, AI tool instruction files, ...). Both are handled by a
-single command:
+The `joy` binary is upgraded by the package manager that installed it
+(winget, Homebrew, the .deb or .rpm, the AUR, cargo); an archive from
+the release page is replaced by the newer archive. `joy update` names
+that command, and keeps the joy-managed artefacts in each clone current
+(`.gitattributes`, the YAML merge driver registration, the commit-msg
+hook, `SECURITY.md`, AI tool instruction files, ...):
 
 ```sh
-joy update                       # Swap binary + refresh in-repo state
+joy update                       # Refresh in-repo state, name the upgrade
 joy update --check               # Read-only audit of every joy-managed artefact
-joy update --no-binary           # In-repo refresh only
 joy update --force               # Commit what the refresh changed without asking
 joy update --json                # Same, machine-readable envelope
 ```
@@ -952,13 +952,8 @@ commits right away. A file outside `.joy/` that you had already changed
 is left to you and named. With `workflow.auto-git: off` joy commits
 nothing.
 
-`joy update` is receipt-gated for the binary swap: only builds installed
-through the cargo-dist installer carry the receipt that lets joy update
-itself in place. Builds installed via `cargo install`, Homebrew, or a
-distro package skip the swap with a clear message and ask you to use the
-installer that placed the binary. The in-repo refresh runs in either
-case (when the binary on disk is at least as new as the repo's marker;
-see "Downgrade guard" below).
+The in-repo refresh runs when the binary is at least as new as the
+repo's marker; see "Downgrade guard" below.
 
 ### Auto-sync: the in-repo half is implicit
 
@@ -984,10 +979,9 @@ the only path that touches in-repo state.
 If the repo was last synced by a newer joy binary than the one you are
 running, joy refuses to roll repo state back. The first joy invocation
 prints a one-line warning, `joy update --check` reports the version
-marker as stale, and `joy update` runs the binary swap (so you can
-catch up) but skips the in-repo refresh from this still-running OLD
-process. Open a new shell once the new binary is in `$PATH` and the
-auto-sync (or another `joy update`) does the rest.
+marker as stale, and `joy update` names the upgrade and skips the
+in-repo refresh. Once the new binary is in `$PATH`, the auto-sync (or
+another `joy update`) does the rest.
 
 ### A project from a newer joy
 
@@ -1000,8 +994,7 @@ needs a newer joy, install the update. A project without the line is format
 ### Two real flows
 
 - **You have an older binary in a freshly synced repo.** `joy update`
-  swaps the binary and tells you to re-run from a new shell; the next
-  joy invocation in the new shell auto-syncs.
+  names the upgrade; after it the next joy invocation auto-syncs.
 - **You have a current binary in an older repo.** Nothing to do
   explicitly: the very next joy command (any of them) auto-syncs.
 
@@ -1215,17 +1208,9 @@ Locally this happens by itself. `joy init` teaches your clone the rules (`.gitat
 
 GitHub, GitLab and Gitea merge on their servers with plain git, and they do not run your merge driver: GitHub ignores the repository's `.gitattributes` altogether, GitLab reads only the built in rules, and Gitea would need joy installed on the server. So a pull request whose branch touched the same item as the target branch shows a conflict, and the merge button stays locked. What you would see there are conflict markers inside an item file, which is no place to decide anything.
 
-### What joy does about it
+### What to do then
 
-`joy init` writes a small CI file for your forge:
-
-| Forge | File |
-|---|---|
-| GitHub | `.github/workflows/joy-merge.yml` |
-| Gitea, Forgejo | `.gitea/workflows/joy-merge.yml` |
-| GitLab | `.joy/ci/gitlab.yml`, included from your `.gitlab-ci.yml` |
-
-You do not call anything. On a pull request the job checks whether the forge can merge it. If Joy files are in the way, it tells you what to run in your clone:
+Merge the target into your branch in your clone, where joy resolves the Joy files, and push:
 
 ```sh
 git switch <your branch>
@@ -1233,27 +1218,7 @@ git pull origin <target>
 git push
 ```
 
-The pull merges the Joy files, and the merge button turns green. GitHub and Gitea get this as a comment, GitLab in the log of the `joy-merge` job, which then shows a warning.
-
-Adding it later, or in a repository that has no forge yet:
-
-```sh
-joy init ci                      # for the forge your remote points at
-joy init ci --forge github       # or name it: github, gitlab, gitea
-```
-
-A clone that was set up before this existed gets the file from `joy update`, which also refreshes it when a newer joy ships a better one:
-
-```sh
-joy update --check               # says "CI merge file ... missing" when it is
-joy update                       # writes it
-```
-
-Joy never touches a file it did not write: a workflow of your own with the same name is left alone, and joy says so.
-
-### Without CI
-
-Nothing breaks. Merge the pull request in your clone, the way the forge's own instructions describe. Your local joy resolves the item files while doing so.
+The merge button turns green.
 
 ## Bonus: Cross-Directory Queries (`-w`)
 

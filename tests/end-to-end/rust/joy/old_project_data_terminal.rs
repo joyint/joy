@@ -189,7 +189,7 @@ fn joy_update_asks_and_a_yes_updates_the_project() {
     let (ok, seen) = joy_on_a_terminal(
         &root,
         &home,
-        &["update", "--no-binary", "--force", "--user", FOUNDER],
+        &["update", "--force", "--user", FOUNDER],
         &format!("y\n{FOUNDER_PASS}\n"),
     );
     assert!(ok, "{seen}");
@@ -205,7 +205,7 @@ fn joy_update_after_a_no_leaves_the_project_as_it_is() {
     let (ok, seen) = joy_on_a_terminal(
         &root,
         &home,
-        &["update", "--no-binary", "--force", "--user", FOUNDER],
+        &["update", "--force", "--user", FOUNDER],
         "n\n",
     );
     assert!(ok, "{seen}");

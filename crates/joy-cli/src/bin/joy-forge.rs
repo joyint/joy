@@ -6,8 +6,8 @@
 //! Three separate connectors cost 3.3 MB stripped, of which about 3 MB
 //! was a duplicated std, clap and serde floor. One binary carrying all
 //! three forges is the size of one of them, and it is a `[[bin]]` of
-//! the package that already produces `joy`: one archive, one installer
-//! change, one receipt and one sidecar per platform cover everything.
+//! the package that already produces `joy`: one archive and one sidecar
+//! per platform cover everything.
 //!
 //! The forge is the first argument (`joy-forge github claims ...`);
 //! `version` is the binary's own question and takes none.

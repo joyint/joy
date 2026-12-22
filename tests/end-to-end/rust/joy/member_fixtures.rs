@@ -258,7 +258,7 @@ fn still_works(fixture: &str, host: Host) {
 
     // `joy update` where nobody can be asked (no terminal here) says the
     // data is from an older joy, and leaves the project as it is.
-    let waits = project.joy(&["update", "--no-binary"]);
+    let waits = project.joy(&["update"]);
     assert!(waits.status.success(), "{ctx}: {}", text(&waits));
     assert!(
         text(&waits).contains("from an older joy, some features don't work"),
@@ -518,7 +518,7 @@ fn still_works_from_0_23(fixture: &str, host: Host) {
 
     // `joy update` where nobody can be asked says the data is from an
     // older joy and leaves it as it is.
-    let waits = project.joy(&["update", "--no-binary"]);
+    let waits = project.joy(&["update"]);
     assert!(waits.status.success(), "{ctx}: {}", text(&waits));
     assert!(
         text(&waits).contains("from an older joy, some features don't work"),

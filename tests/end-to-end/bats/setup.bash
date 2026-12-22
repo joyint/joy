@@ -97,11 +97,8 @@ setup() {
     git init --quiet
     git config user.email "$FOUNDER_EMAIL"
     git config user.name "Test User"
-    # Isolate per-user state between tests. axoupdater reads its
-    # install receipt from ~/.config/<pkg>/ (hard-coded relative to
-    # $HOME on Unix, ignoring XDG_CONFIG_HOME), so a real receipt left
-    # behind by a prior curl|sh install would otherwise leak into the
-    # test run. Overriding HOME isolates that too.
+    # Isolate per-user state between tests: nothing of the person's own
+    # home leaks into a test run.
     export HOME="$TEST_DIR"
     export XDG_STATE_HOME="$TEST_DIR/.state"
     export XDG_CONFIG_HOME="$TEST_DIR/.config"

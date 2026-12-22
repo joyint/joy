@@ -18,8 +18,8 @@ name = "joy"
 path = "src/main.rs"
 
 # The one forge connector: a bin of the package that
-# already produces `joy`, so one archive, one installer change, one
-# receipt and one sidecar per platform cover the connector too. The
+# already produces `joy`, so one archive, one package and one sidecar
+# per platform cover the connector too. The
 # legacy `joy-<forge>` names stay as bins of their own crates for the
 # deprecation window.
 [[bin]]
@@ -83,10 +83,6 @@ unicode-width = "0.2.0"
 toml_edit = "0.25.5"
 glob = "0.3.3"
 hex = "0.4"
-# Self-update for cargo-dist-distributed binaries. Receipt-gated, so
-# brew / cargo-install / distro-package builds opt out gracefully.
-# See JOY-0164-B5.
-axoupdater = { version = "0.10", features = ["blocking"] }
 
 [dev-dependencies]
 # What a test never inherits from the person's shell, said once

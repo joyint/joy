@@ -215,10 +215,9 @@ jobs:
       - run: just test-end-to-end ${{ matrix.group }}
         working-directory: joy
 
-  # The installs as a customer makes them: the published script fetched
-  # the way the website serves it on Linux and macOS, winget on Windows
-  # (`just test-end-to-end install` picks the one of the runner), and on
-  # Linux the .deb and .rpm the release builds, made from this checkout.
+  # The installs as a customer makes them: winget on Windows, and on
+  # Linux the .deb and .rpm the release builds, made from this checkout
+  # (`just test-end-to-end install` picks the one of the runner).
   end-to-end-install:
     name: End-to-end (install, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -226,7 +225,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     env:
       NFPM: v2.49.2
     steps:
@@ -258,9 +257,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y rpm
       - uses: extractions/setup-just@v3
       # The job token lifts the GitHub API's rate limit for the tag
-      # lookup of the check and for the installer and `joy update`.
+      # lookup of the winget check.
       - run: just test-end-to-end install
         working-directory: joy
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          JOY_CLI_GITHUB_TOKEN: ${{ github.token }}

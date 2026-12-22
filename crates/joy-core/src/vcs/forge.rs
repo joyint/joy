@@ -2991,8 +2991,6 @@ enum ConflictPolicy {
     /// A checkout joy owns (the server): the forge side wins, silently,
     /// so the checkout can never get stuck.
     Owned,
-    /// The CI merge: any such conflict ends in [`UnresolvedConflicts`].
-    Ci,
 }
 
 fn side_bytes(repo: &git2::Repository, entry: &Option<git2::IndexEntry>) -> Vec<u8> {
@@ -3006,9 +3004,9 @@ fn side_bytes(repo: &git2::Repository, entry: &Option<git2::IndexEntry>) -> Vec<
 /// Resolve the conflicts of a merged `index` in place by joy's own rules
 /// and return the paths it resolved ([`resolve_joy_conflict`]: a joy
 /// YAML file through the YAML engine, a log united, ciphertext newer side
-/// wins). The ONE rule set of every merge path ([`merge_from_tracking`],
-/// [`land_branch_yaml`], [`merge_resolving_joy`]). A file outside joy's
-/// own is a real disagreement and belongs to a person: any such
+/// wins). The ONE rule set of every merge path ([`merge_from_tracking`]
+/// and [`land_branch_yaml`]). A file outside joy's own is a real
+/// disagreement and belongs to a person: any such
 /// conflict ends in [`UnresolvedConflicts`] listing every path, and the
 /// caller has written nothing yet (VCS1-02).
 fn resolve_joy_conflicts(
@@ -4949,85 +4947,6 @@ pub fn refresh_branch_from_forge(repo_dir: &Path, branch: &str, auth: &Auth) {
     }
 }
 
-/// Whether this checkout can resolve `rev` (a branch, a remote branch
-/// or any other revision name).
-pub fn rev_exists(repo_dir: &Path, rev: &str) -> bool {
-    let Ok(repo) = open(repo_dir) else {
-        return false;
-    };
-    let found = repo.revparse_single(rev).is_ok();
-    found
-}
-
-/// What one CI merge did (JOY-02AC-53).
-#[derive(Debug)]
-pub struct JoyMerge {
-    /// False when the target was already contained: nothing to do.
-    pub merged: bool,
-    /// The merge commit, when one was written.
-    pub commit: Option<String>,
-    /// Joy files this merge resolved by Joy's own rules.
-    pub resolved: Vec<String>,
-}
-
-/// Merge `theirs` into HEAD and resolve the Joy files ourselves
-/// (JOY-02AC-53).
-///
-/// A forge merges with plain git and libgit2 runs no external merge
-/// driver, so neither of them applies the rules `.gitattributes` names.
-/// This is the same merge, with those rules applied in process: a Joy
-/// YAML file goes through [`crate::merge::merge_yaml_doc`], a Joy log
-/// unions both sides, an encrypted blob takes the newer side. Anything
-/// else stays a conflict and is reported by path, because a real
-/// disagreement belongs to a person.
-pub fn merge_resolving_joy(
-    repo_dir: &Path,
-    theirs: &str,
-    message: &str,
-    author_name: &str,
-    author_email: &str,
-) -> anyhow::Result<JoyMerge> {
-    let repo = open(repo_dir).map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    let head = repo.head()?.peel_to_commit()?;
-    let their = repo
-        .revparse_single(theirs)
-        .map_err(|e| anyhow::anyhow!("{theirs}: {}", e.message()))?
-        .peel_to_commit()
-        .map_err(|e| anyhow::anyhow!("{theirs} is no commit: {}", e.message()))?;
-
-    if repo.graph_descendant_of(head.id(), their.id())? || head.id() == their.id() {
-        return Ok(JoyMerge {
-            merged: false,
-            commit: None,
-            resolved: Vec::new(),
-        });
-    }
-
-    let mut index = repo.merge_commits(&head, &their, None)?;
-    let mut resolved = resolve_joy_conflicts(&repo, &mut index, &head, &their, ConflictPolicy::Ci)?;
-
-    let tree = repo.find_tree(index.write_tree_to(&repo)?)?;
-    // A machine's merge commit, not an item action: it carries no member
-    // key, because the CI runner is nobody in the project and answering
-    // "who are you" is not its job (JOY-02AC-53).
-    let sig = git2::Signature::now(author_name, author_email).map_err(err)?;
-    let oid = repo.commit(None, &sig, &sig, message, &tree, &[&head, &their])?;
-    move_head_to(
-        &repo,
-        &head_ref_name(&repo)?,
-        oid,
-        CheckoutMode::Safe,
-        "joy-vcs: merge",
-    )?;
-    repo.cleanup_state().ok();
-    resolved.sort();
-    Ok(JoyMerge {
-        merged: true,
-        commit: Some(oid.to_string()),
-        resolved,
-    })
-}
-
 fn conflict_path(conflict: &git2::IndexConflict) -> Option<String> {
     let entry = conflict
         .our
@@ -6316,163 +6235,6 @@ mod tests {
         // the command line has no picker, so the sentence names its remedy
         assert!(err.to_string().contains("--user <address>"), "{err}");
         assert!(matches!(err, crate::error::JoyError::UnknownActingMember));
-    }
-
-    /// Local end-to-end against a bare "forge" repo: clone, commit, push,
-    /// pull. No network, real git2 semantics.
-    /// What a forge does to a Joy project: two branches touch the same
-    /// item and the same day log, and plain git cannot put them back
-    /// together (JOY-02AC-53). merge_resolving_joy applies the rules
-    /// .gitattributes only names.
-    #[test]
-    fn a_ci_merge_resolves_items_and_logs_itself() {
-        let dir = std::env::temp_dir().join(format!("joy-ci-merge-{}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        let repo = git2::Repository::init(&dir).unwrap();
-        // These fixtures compare file bytes. A Windows runner has
-        // core.autocrlf=true globally, and the checkout below would then
-        // hand the log back with CRLF while the assertion reads LF.
-        repo.config()
-            .unwrap()
-            .set_bool("core.autocrlf", false)
-            .unwrap();
-        let sig = git2::Signature::now("Tester", "tester@example.com").unwrap();
-        let write = |rel: &str, body: &str| {
-            let path = dir.join(rel);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, body).unwrap();
-        };
-        fn commit<'r>(
-            repo: &'r git2::Repository,
-            sig: &git2::Signature<'_>,
-            msg: &str,
-            parents: &[&git2::Commit<'_>],
-        ) -> git2::Commit<'r> {
-            let mut index = repo.index().unwrap();
-            index
-                .add_all(["."], git2::IndexAddOption::DEFAULT, None)
-                .unwrap();
-            index.write().unwrap();
-            let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-            let oid = repo
-                .commit(Some("HEAD"), sig, sig, msg, &tree, parents)
-                .unwrap();
-            repo.find_commit(oid).unwrap()
-        }
-
-        write(
-            ".joy/items/D-1.yaml",
-            "id: D-1\nstatus: new\nupdated: 2026-09-10T08:00:00Z\ndescription: the bug\n",
-        );
-        write(".joy/logs/2026-09-16.log", "08:00 D-1 item.created\n");
-        let base = commit(&repo, &sig, "base", &[]);
-        let default_branch = repo.head().unwrap().name().unwrap().to_string();
-        repo.branch("target", &base, false).unwrap();
-
-        // the target branch comments, so status stays and the log grows
-        repo.set_head("refs/heads/target").unwrap();
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
-            .unwrap();
-        write(
-            ".joy/items/D-1.yaml",
-            "id: D-1\nstatus: new\nupdated: 2026-09-16T10:05:00Z\ndescription: the bug\ncomments:\n- author: philipp@example.com\n  date: 2026-09-16T10:05:00Z\n  text: seen on iOS too\n",
-        );
-        write(
-            ".joy/logs/2026-09-16.log",
-            "08:00 D-1 item.created\n10:05 D-1 comment.added\n",
-        );
-        commit(&repo, &sig, "comment on the target branch", &[&base]);
-
-        // the pull request branch starts the item, same day, same files
-        repo.set_head(&default_branch).unwrap();
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
-            .unwrap();
-        write(
-            ".joy/items/D-1.yaml",
-            "id: D-1\nstatus: in-progress\nupdated: 2026-09-16T09:12:00Z\ndescription: the bug\n",
-        );
-        write(
-            ".joy/logs/2026-09-16.log",
-            "08:00 D-1 item.created\n09:12 D-1 item.started\n",
-        );
-        commit(&repo, &sig, "start on the pull request branch", &[&base]);
-
-        let outcome = merge_resolving_joy(
-            &dir,
-            "target",
-            "Merge target into the pull request branch",
-            "Joy CI",
-            "tester@example.com",
-        )
-        .expect("the merge resolves");
-        assert!(outcome.merged);
-        assert_eq!(
-            outcome.resolved,
-            vec![".joy/items/D-1.yaml", ".joy/logs/2026-09-16.log"]
-        );
-
-        // both sides survive: the status from here, the comment from there
-        let item = std::fs::read_to_string(dir.join(".joy/items/D-1.yaml")).unwrap();
-        assert!(item.contains("status: in-progress"), "item was {item}");
-        assert!(item.contains("seen on iOS too"), "item was {item}");
-        // the log carries both lines, once each, in time order
-        let log = std::fs::read_to_string(dir.join(".joy/logs/2026-09-16.log")).unwrap();
-        assert_eq!(
-            log,
-            "08:00 D-1 item.created\n09:12 D-1 item.started\n10:05 D-1 comment.added\n"
-        );
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// A disagreement outside Joy's own files is not ours to settle: the
-    /// merge stops and says which file (JOY-02AC-53).
-    #[test]
-    fn a_ci_merge_stops_on_a_real_conflict() {
-        let dir = std::env::temp_dir().join(format!("joy-ci-merge-stop-{}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        let repo = git2::Repository::init(&dir).unwrap();
-        repo.config()
-            .unwrap()
-            .set_bool("core.autocrlf", false)
-            .unwrap();
-        let sig = git2::Signature::now("Tester", "tester@example.com").unwrap();
-        let write = |rel: &str, body: &str| std::fs::write(dir.join(rel), body).unwrap();
-        fn commit<'r>(
-            repo: &'r git2::Repository,
-            sig: &git2::Signature<'_>,
-            msg: &str,
-            parents: &[&git2::Commit<'_>],
-        ) -> git2::Commit<'r> {
-            let mut index = repo.index().unwrap();
-            index
-                .add_all(["."], git2::IndexAddOption::DEFAULT, None)
-                .unwrap();
-            index.write().unwrap();
-            let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-            let oid = repo
-                .commit(Some("HEAD"), sig, sig, msg, &tree, parents)
-                .unwrap();
-            repo.find_commit(oid).unwrap()
-        }
-        write("README.md", "one\n");
-        let base = commit(&repo, &sig, "base", &[]);
-        let default_branch = repo.head().unwrap().name().unwrap().to_string();
-        repo.branch("target", &base, false).unwrap();
-        repo.set_head("refs/heads/target").unwrap();
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
-            .unwrap();
-        write("README.md", "their line\n");
-        commit(&repo, &sig, "theirs", &[&base]);
-        repo.set_head(&default_branch).unwrap();
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
-            .unwrap();
-        write("README.md", "our line\n");
-        commit(&repo, &sig, "ours", &[&base]);
-
-        let err = merge_resolving_joy(&dir, "target", "m", "Joy CI", "tester@example.com")
-            .expect_err("a real conflict stops the merge");
-        assert!(err.to_string().contains("README.md"), "message was {err}");
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// JP-017A-0C, JOY-02DC-DA: a server checkout never initialises its

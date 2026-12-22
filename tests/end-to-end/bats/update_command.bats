@@ -3,25 +3,26 @@
 
 load setup
 
-@test "joy update --check guides a package-manager install to the right upgrade command" {
-    # The test binary has no axoupdater receipt, so it reads as foreign-managed.
+@test "joy update --check names the upgrade of a joy no package manager knows" {
+    # The test binary sits in a build tree: no package manager owns it.
     joy init --name "Test"
     git add -A && git commit -m "init [no-item]" --quiet
     run joy update --check
-    [[ "$output" == *"managed by"* ]]
-    [[ "$output" == *"upgrade with:"* ]]
-    [[ "$output" == *"curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.sh | sh"* ]]
+    [[ "$output" == *"no package manager"* ]]
+    [[ "$output" == *"upgrade with: the archive from https://github.com/joyint/joy/releases/latest"* ]]
     [[ "$output" == *"re-synced automatically"* ]]
+    [[ "$output" != *"curl"* ]]
 }
 
-@test "joy update points a package-manager install at the upgrade command, no binary swap" {
+@test "joy update names the upgrade and never replaces the binary" {
     joy init --name "Test"
     git add -A && git commit -m "init [no-item]" --quiet
+    before=$(sha256sum "$(command -v joy)")
     run joy update
     [ "$status" -eq 0 ]
-    [[ "$output" == *"managed by"* ]]
-    [[ "$output" == *"upgrade with: curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.sh | sh"* ]]
+    [[ "$output" == *"upgrade with: the archive from https://github.com/joyint/joy/releases/latest"* ]]
     [[ "$output" == *"re-synced automatically after you upgrade"* ]]
+    [ "$(sha256sum "$(command -v joy)")" = "$before" ]
 }
 
 @test "joy update --check reports the version marker in sync after a fresh init" {
@@ -137,7 +138,7 @@ stale_project() {
 @test "joy update --force commits what it changed as one commit" {
     stale_project
     commits=$(git rev-list --count HEAD)
-    run joy update --no-binary --force
+    run joy update --force
     [ "$status" -eq 0 ]
     [[ "$output" == *"Committed as "* ]]
     [ "$(git rev-list --count HEAD)" -eq $((commits + 1)) ]
@@ -151,7 +152,7 @@ stale_project() {
 @test "joy update without a terminal commits without asking" {
     stale_project
     commits=$(git rev-list --count HEAD)
-    run joy update --no-binary </dev/null
+    run joy update </dev/null
     [ "$status" -eq 0 ]
     [[ "$output" != *"[Y/n]"* ]]
     [[ "$output" == *"Committed as "* ]]
@@ -160,7 +161,7 @@ stale_project() {
 
 @test "joy update --json names the commit" {
     stale_project
-    out=$(joy --json update --no-binary 2>/dev/null)
+    out=$(joy --json update 2>/dev/null)
     [[ "$out" == *"\"committed\""* ]]
     [[ "$out" == *"$(git rev-parse HEAD)"* ]]
 }
@@ -169,7 +170,7 @@ stale_project() {
     stale_project
     echo "what an older joy wrote, edited by hand" > SECURITY.md
     head=$(git rev-parse HEAD)
-    run joy update --no-binary --force
+    run joy update --force
     [ "$status" -eq 0 ]
     [[ "$output" == *"Left for you to commit, changed before the sync: SECURITY.md"* ]]
     # whatever else the update committed, this file is not in it
@@ -182,7 +183,7 @@ stale_project() {
     # written by hand: a joy call here would run the sync before the switch
     printf 'version: 1\nworkflow:\n  auto-git: "off"\n' > .joy/config.yaml
     commits=$(git rev-list --count HEAD)
-    run joy update --no-binary --force
+    run joy update --force
     [ "$status" -eq 0 ]
     [[ "$output" == *"Not committed: workflow.auto-git is off."* ]]
     [ "$(git rev-list --count HEAD)" -eq "$commits" ]
@@ -208,7 +209,7 @@ stale_project() {
     # a file of joy's own as an older joy left it, in a repository that
     # has no commit at all
     echo "# what an older joy wrote" >> .joy/config.defaults.yaml
-    run joy update --no-binary --force
+    run joy update --force
     [ "$status" -eq 0 ]
     [[ "$output" == *"Not committed: this repository has no commit yet"* ]]
     run git rev-parse --verify --quiet HEAD

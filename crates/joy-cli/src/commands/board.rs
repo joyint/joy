@@ -1462,7 +1462,6 @@ fn welcome_and_maybe_init(cwd: &std::path::Path) -> Result<()> {
     // act as the person just named.
     std::env::set_var("JOY_USER", user.trim());
     init_cmd::run(InitArgs {
-        command: None,
         name: Some(name),
         acronym: Some(acronym),
         language: Some(language),
