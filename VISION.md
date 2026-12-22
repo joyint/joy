@@ -6,7 +6,7 @@ Joy is built for teams of all sizes - from solo founders with AI agent teams, th
 
 ## Naming and Distribution
 
-The user-facing command is `joy`. Packages are published as `joyint` (or `joyint-cli`) on crates.io, npm, and other registries to avoid naming collisions. The `.joy/` directory in repos and the `joy` binary name are the consistent brand touchpoints.
+The user-facing command is `joy`. Packages carry the `joyint` prefix where a bare `joy` would collide: `joyint-joy` (.deb, .rpm, AUR), `joyint/tap/joy` (Homebrew), `joyint.joy` (winget); the crate is `joy-cli`. The `.joy/` directory in repos and the `joy` binary name are the consistent brand touchpoints.
 
 The portal and sync service run under **joyint.com**. Self-hosting is supported with a commercial license for server components.
 
@@ -352,7 +352,7 @@ joy milestone edit [id]                 # Modify milestone
   joy milestone edit JOY-MS-01 --title "Beta" --date 2026-07-01
 ```
 
-### Sync and Collaboration
+### Sync and Collaboration (planned)
 
 ```sh
 joy sync                                # Bidirectional sync (default)
@@ -367,7 +367,7 @@ joy clone [url]                         # Clone project from remote
 ### App and Server
 
 ```sh
-joy app                                 # TUI (default)
+joy app                                 # TUI (planned)
 ```
 
 The server (`joyint-server`) is a separate binary in the platform repository. See `JOY-01CB-3C - ADR: Single CLI binary, separate server binary` for the rationale.
@@ -677,7 +677,7 @@ Joy as a tool/skill for external AI agents:
 
 ### Web UI and Portal
 
-- React/Next.js web frontend (board, item management, roadmap) for Joy and Jyn
+- SolidJS web app (board, item management, roadmap) for Joy and Jyn
 - CalDAV server for Jyn (VTODO bridge to Apple Reminders, Google Calendar)
 - Notification service (due dates, status changes, mentions)
 - joyint.com deployment (managed hosting)

@@ -50,8 +50,8 @@ The repository documents are README.md, VISION.md, ARCHITECTURE.md, and this fil
 ### Rust
 
 - **Edition:** 2021 (or latest stable).
-- **Formatting:** `rustfmt` with default settings; run `cargo fmt --all` before committing.
-- **Linting:** `clippy` at `warn` in CI, with `#[deny(clippy::all)]` in library crates. Run `cargo clippy --workspace -- -D warnings` before pushing.
+- **Formatting:** `rustfmt` with default settings; run `just fmt` before committing.
+- **Linting:** `clippy` with `-D warnings` on all targets and features (`just lint`), with `#[deny(clippy::all)]` in library crates.
 - **Naming:** types `PascalCase`, functions and modules `snake_case`, constants `SCREAMING_SNAKE_CASE`, crates kebab-case (`joy-core`).
 - **Error handling:** library crates (`joy-core`) use `thiserror` enums; the CLI (`joy-cli`) uses `anyhow`. No `unwrap()` or `expect()` in library code (allowed in tests and CLI `main()` only).
 - **Dependencies:** minimize; every new dependency must justify its inclusion.
@@ -79,40 +79,54 @@ There are three kinds of tests and they are never mixed.
   surface. Whatever lies beyond the interface is a mock that lives in test
   code. They need NO INFRASTRUCTURE.
 - **End-to-end tests** act as the user and check the product complete, exactly
-  as the customer has it. Only they may need infrastructure.
+  as the customer has it. Only they may need infrastructure: a database, a
+  container, a started server, the network, a third-party service, a built
+  binary, a browser or a display.
 
-Infrastructure is a database, a container, a started server, the network, a
-third-party service, a built binary, a browser or a display. A test that needs
-any of it is an end-to-end test and drives the real product from outside. A
-unit or component test never skips; an end-to-end test fails when its
-environment is missing.
-
-Test code never ships. Mocks, fakes and fixtures live in test code only, and
-product code has no switch, flag or path that exists for tests. A demo is not a
-test and a test is not a demo.
+A unit or component test never skips; an end-to-end test fails when its
+environment is missing. Test code never ships. Mocks, fakes and fixtures live
+in test code only, and product code has no switch, flag or path that exists
+for tests. A demo is not a test and a test is not a demo.
 
 | Command | Runs |
 |---|---|
+| `just check` | format check, lint, the static guards, the unit and component tests |
 | `just test-units` | the unit tests |
 | `just test-components` | the component tests |
-| `just test` | both, and prints the coverage statistics |
-| `just test-end-to-end` | the end-to-end tests |
-| `just check` | the static checks and `just test` |
+| `just test` | unit and component tests, with the coverage statistics |
+| `just test-end-to-end [group]` | the end-to-end tests: all, or one group |
 
-`just check` is the gate before every push. End-to-end tests run on demand and
-in the nightly CI. `just test-end-to-end` skips a selection (`all`, `rust`, `bats`, `install`) that
-passed on exactly these inputs before, as `just check` does; `--force` runs it
-anyway.
+**Workflow.** While you iterate, run `just check`: it is fast and needs no
+infrastructure; it is the gate before every push. Before a release or a rollout, run `just test-end-to-end`
+once. CI runs `just check` on every pull request and the end-to-end tests in
+the nightly run.
 
-In this repository the unit tests are the `#[cfg(test)]` modules in each crate's `src/`. The component tests live in `crates/<crate>/tests/components/`, one test target named `components` per crate, and drive the crate's interface in process against mocks from `crates/joy-test-env` and `crates/joy-forge-fake`, test crates that nothing shipped depends on. The end-to-end tests live in `tests/end-to-end/` and run against the release build: `bats/` drives `joy` from a shell, `rust/joy/` starts `joy` and `joy-forge` from Rust, `rust/network/` takes joy's forge contact to servers the tests start on the loopback interface, and `install/` installs joy as a customer does: through winget on Windows, and on Linux it builds the .deb and .rpm the release builds (`just packages`, nfpm with `packaging/linux/nfpm.yaml`) and checks their contents and a joy run from the unpacked .deb. A fake forge on the loopback interface is harness: test code the product talks to as it talks to a real forge. Every run goes through cargo-nextest, which gives each case a process of its own, and `joy_test_env::isolate!` in the root of every test binary keeps the developer's session, forge CLI and keychain out of every case (`just guard-test-env` holds it).
+**In this repository** `just check` also syncs the tutorial copy and
+type-checks the Windows-only code. `just check` and `just test-end-to-end`
+pass at once when exactly these inputs passed before (for the end-to-end
+tests: this selection, `all`, `rust`, `bats` or `install`); `--force` runs
+them anyway. Unit tests are the `#[cfg(test)]` modules in `src/`; component
+tests are `crates/<crate>/tests/components/`, against mocks from the test
+crates `joy-test-env` and `joy-forge-fake`, which nothing shipped depends on.
+`joy_test_env::isolate!` in the root of every test binary keeps the
+developer's session, forge CLI and keychain out of every case (`just
+guard-test-env` holds it). End-to-end groups, in `tests/end-to-end/`, all
+against the release build:
+
+| Group | Needs |
+|---|---|
+| `rust` | Rust; starts `joy` and `joy-forge`, forge servers on the loopback interface |
+| `bats` | bats, python3; drives `joy` from a shell against a fake forge |
+| `install` | Linux: nfpm, dpkg-deb, rpm (builds and checks the .deb and .rpm); Windows: winget |
+
+A filter after the group narrows it (a nextest filter for `rust`, a bats
+`--filter` for `bats`).
 
 ## CI/CD and Release
 
-**Before every push, run `just check`** and make sure it is green. It runs the toolchain check, tutorial sync, format check, lint, the guards and `just test` - the same gate CI enforces. Do not push a red tree.
+CI (`.github/workflows/ci.yaml`) runs the parts of `just check` on Linux and Windows for every push to `main` and every pull request, and the end-to-end groups and the host key pins every night and on manual dispatch. Do not push a red tree.
 
-Every push and pull request runs the same checks in CI (format check, lint, the unit and component tests on Linux and Windows). The end-to-end tests run in the nightly CI and on manual dispatch.
-
-Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
+Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries and the packages. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
 
 Between releases, `.github/workflows/nightly.yml` builds the current `main` for the same targets every night (and on demand) and replaces the archives of one rolling prerelease with the tag `nightly`. It is for a machine that needs the current state and cannot build it. No package manager offers a nightly: it is a prerelease and its tag carries no version; the workflow checks both after every run.
 
