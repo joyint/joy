@@ -360,7 +360,27 @@ fn rewrite_working_tree(
         rewrite_project_keeping_the_member_list(&project_file, replacements)?;
     }
     rewrite_dir(&joy.join(store::ITEMS_DIR), "yaml", replacements)?;
-    rewrite_dir(&joy.join(store::LOG_DIR), "log", replacements)?;
+    rewrite_logs(root, replacements)
+}
+
+/// The log in every layout: old day files, writer files in the day
+/// directories, flush files. Their checksums cover the actors, so every
+/// file is sealed again afterwards: flush files take the name of their
+/// new content and the `previous` links follow (JOY-02FF-73).
+fn rewrite_logs(root: &Path, replacements: &[(String, String)]) -> Result<(), JoyError> {
+    let logs = store::joy_dir(root).join(store::LOG_DIR);
+    if !logs.exists() {
+        return Ok(());
+    }
+    rewrite_dir(&logs, "log", replacements)?;
+    rewrite_dir(&logs, "yaml", replacements)?;
+    for entry in std::fs::read_dir(&logs).map_err(|e| io_err("read_dir", e))? {
+        let path = entry.map_err(|e| io_err("read_dir entry", e))?.path();
+        if path.is_dir() {
+            rewrite_dir(&path, "yaml", replacements)?;
+        }
+    }
+    crate::event_log::files::reseal(root)?;
     Ok(())
 }
 
@@ -615,8 +635,41 @@ mod tests {
             format!("2026-06-11T09:00:00Z T-0001 item.created [{EMAIL}]\n"),
         )
         .unwrap();
+        // the new layout: flush files of closed days, the later linking
+        // back to the earlier, and an open writer file
+        for (next_day, at) in [
+            ("2026-06-13", "2026-06-12T09:00:00.000Z"),
+            ("2026-06-14", "2026-06-13T09:00:00.000Z"),
+        ] {
+            crate::event_log::files::append(root, at, "T-0001", "item.updated", EMAIL, None)
+                .unwrap();
+            crate::event_log::files::flush(root, next_day).unwrap();
+        }
+        crate::event_log::files::append(
+            root,
+            "2026-06-14T09:00:00.000Z",
+            "T-0001",
+            "item.updated",
+            EMAIL,
+            None,
+        )
+        .unwrap();
+        assert!(crate::event_log::files::verify(root).unwrap().is_empty());
 
         project
+    }
+
+    fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() {
+                out.extend(files_under(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out
     }
 
     fn no_email_anywhere(root: &Path) -> bool {
@@ -628,8 +681,7 @@ mod tests {
             return false;
         }
         for dir in [store::ITEMS_DIR, store::LOG_DIR] {
-            for entry in std::fs::read_dir(joy.join(dir)).unwrap() {
-                let p = entry.unwrap().path();
+            for p in files_under(&joy.join(dir)) {
                 if std::fs::read(&p)
                     .unwrap()
                     .windows(EMAIL.len())
@@ -661,6 +713,15 @@ mod tests {
             no_email_anywhere(root),
             "no e-mail must remain after switch"
         );
+        // sealed again: checksums, flush names and links agree
+        assert_eq!(crate::event_log::files::verify(root).unwrap(), vec![]);
+        let actors: Vec<String> = crate::event_log::read_all_events(root)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.user.id().to_string())
+            .collect();
+        assert_eq!(actors.len(), 4);
+        assert!(actors.iter().all(|a| a == &id), "{actors:?}");
         assert!(members_file::exists(root));
         let raw = std::fs::read(members_file::members_path(root)).unwrap();
         assert!(looks_like_blob(&raw));
@@ -674,6 +735,11 @@ mod tests {
         // Switch back: e-mails restored, members.yaml gone.
         switch_to_open(root, &mut project, &seed).unwrap();
         assert!(!no_email_anywhere(root), "e-mail must be restored");
+        assert_eq!(crate::event_log::files::verify(root).unwrap(), vec![]);
+        assert!(crate::event_log::read_all_events(root)
+            .unwrap()
+            .iter()
+            .all(|e| e.user.id() == EMAIL));
         assert!(!members_file::exists(root));
         let pj2: Project =
             store::read_yaml(&store::joy_dir(root).join(store::PROJECT_FILE)).unwrap();

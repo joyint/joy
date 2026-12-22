@@ -1247,6 +1247,7 @@ pub fn update_item(root: &Path, item: &Item) -> Result<(), JoyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::item::{ItemType, Priority};
 
     fn sample_item() -> Item {
         let mut item = Item::new(
@@ -1410,8 +1411,6 @@ mod tests {
         assert!(!saved.contains("history"), "{saved}");
     }
 
-    use super::*;
-    use crate::model::item::{ItemType, Priority};
     use tempfile::tempdir;
 
     fn setup_project(dir: &Path) {
