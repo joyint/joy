@@ -27,6 +27,10 @@ set -euo pipefail
 BEFORE="$(realpath "${BEFORE:?set BEFORE to the target dir of the built release}")"
 OWNER="${1:?the person: an address}"
 OUT="$(realpath -m "${2:?where the bundle goes}")"
+# The hooks `joy init` installs call the first joy on PATH. A newer joy
+# there migrates the project under the commit, and the recording then
+# holds what the newer release made of it, not what this one wrote.
+export PATH="$BEFORE:$PATH"
 JOY="$BEFORE/joy"
 RECORD="$BEFORE/examples/record_chat"
 for built in "$JOY" "$RECORD"; do
