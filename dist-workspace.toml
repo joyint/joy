@@ -49,13 +49,12 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-da
 # That copy is the one thing a rotation cannot reach, which is why the
 # file in the archive wins wherever it is there.
 #
-# This key fills the archive and nothing else. An install has a prefix,
-# and writing the file to `<prefix>/share/joy/host-keys.json` belongs to
-# the hand written installers, whose acceptance now names
-# it. The installers dist generates from this file copy binaries only
-# and have no setting for a data file, so an install through them, and
-# every `joy update`, which runs them, carries no pin file; the rule names
-# that gap and the three ways out of it.
+# This key fills the archive and nothing else. The installers dist
+# generates from this file copy binaries only and have no setting for a
+# data file, so an install through them, and every `joy update`, which
+# runs them, carries no pin file and uses the pins compiled into the
+# binary. Only an archive unpacked as it is has the file beside the
+# binary.
 include = ["crates/joy-core/data/host-keys.json"]
 
 # Runners that replace dist's defaults. dist 0.31.0 puts

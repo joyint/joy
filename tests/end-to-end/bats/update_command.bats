@@ -10,7 +10,7 @@ load setup
     run joy update --check
     [[ "$output" == *"managed by"* ]]
     [[ "$output" == *"upgrade with:"* ]]
-    [[ "$output" == *"curl -fsSL get.joyint.com/joy | sh"* ]]
+    [[ "$output" == *"curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.sh | sh"* ]]
     [[ "$output" == *"re-synced automatically"* ]]
 }
 
@@ -20,7 +20,7 @@ load setup
     run joy update
     [ "$status" -eq 0 ]
     [[ "$output" == *"managed by"* ]]
-    [[ "$output" == *"upgrade with: curl -fsSL get.joyint.com/joy | sh"* ]]
+    [[ "$output" == *"upgrade with: curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.sh | sh"* ]]
     [[ "$output" == *"re-synced automatically after you upgrade"* ]]
 }
 

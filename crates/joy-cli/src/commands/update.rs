@@ -697,6 +697,19 @@ fn has_receipt() -> bool {
     updater.load_receipt().is_ok()
 }
 
+/// The command that installs the latest release with the installer each
+/// release ships, in the form a person types on this system: the sh one
+/// on Linux and macOS, on Windows the PowerShell one in a shell of its own
+/// with the policy it needs (a Windows default `Restricted` refuses it).
+/// The one place this command is written.
+fn release_installer_command() -> &'static str {
+    if cfg!(windows) {
+        r#"powershell -ExecutionPolicy Bypass -c "irm https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.ps1 | iex""#
+    } else {
+        "curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.sh | sh"
+    }
+}
+
 /// `Some((manager, cmd))` means the binary is managed elsewhere and joy must
 /// not touch it (no network) -- just show the upgrade command. `None` means joy
 /// updates it in place: either it carries a cargo-dist receipt, or it sits in
@@ -712,12 +725,9 @@ fn foreign_install() -> Option<(&'static str, String)> {
     } else if has_receipt() || path.contains("/.local/bin/") {
         None
     } else {
-        // A build tree or a manual copy elsewhere: advise via the canonical
+        // A build tree or a manual copy elsewhere: advise via the release
         // installer, without touching the network.
-        Some((
-            "another installer",
-            "curl -fsSL get.joyint.com/joy | sh".to_string(),
-        ))
+        Some(("another installer", release_installer_command().to_string()))
     }
 }
 
@@ -752,7 +762,7 @@ fn connector_row(missing: bool, foreign: Option<String>) -> Option<(&'static str
     if !missing {
         return None;
     }
-    let command = foreign.unwrap_or_else(|| "curl -fsSL get.joyint.com/joy | sh".to_string());
+    let command = foreign.unwrap_or_else(|| release_installer_command().to_string());
     Some(("missing (joy-forge)", format!("reinstall with: {command}")))
 }
 
@@ -883,7 +893,7 @@ mod tests {
             connector_row(true, None),
             Some((
                 "missing (joy-forge)",
-                "reinstall with: curl -fsSL get.joyint.com/joy | sh".to_string()
+                format!("reinstall with: {}", release_installer_command())
             ))
         );
         // the manager that owns this joy is the one to ask
