@@ -405,6 +405,42 @@ pub fn last_activity(root: &Path) -> Result<std::collections::BTreeMap<String, S
     Ok(last)
 }
 
+/// The newest event per log target, in one pass over the whole log:
+/// target -> (time, actor). What `updated` and `updated_by` of every item
+/// are derived from (JOY-02FF-73).
+pub fn last_change_by_target(
+    root: &Path,
+) -> Result<std::collections::HashMap<String, (String, String)>, JoyError> {
+    let mut last = std::collections::HashMap::<String, (String, String)>::new();
+    for (day, day_files) in files::days(root)? {
+        for line in files::day_lines(&day, &day_files)? {
+            match last.get_mut(&line.target) {
+                Some(seen) if seen.0 >= line.at => {}
+                Some(seen) => *seen = (line.at, line.by),
+                None => {
+                    last.insert(line.target, (line.at, line.by));
+                }
+            }
+        }
+    }
+    Ok(last)
+}
+
+/// The newest event about one item, read newest day first and stopped at
+/// the first day that names it: (time, actor).
+pub fn last_change_of(root: &Path, id: &str) -> Result<Option<(String, String)>, JoyError> {
+    for (day, day_files) in files::days(root)?.iter().rev() {
+        let newest = files::day_lines(day, day_files)?
+            .into_iter()
+            .rev()
+            .find(|l| files::names_item(&l.target, id));
+        if let Some(l) = newest {
+            return Ok(Some((l.at, l.by)));
+        }
+    }
+    Ok(None)
+}
+
 /// Find the timestamp of the last release.created event, if any.
 pub fn last_release_timestamp(root: &Path) -> Result<Option<String>, JoyError> {
     let events = read_all_events(root)?;

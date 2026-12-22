@@ -66,10 +66,14 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<MemberRef>,
     pub created: DateTime<Utc>,
+    /// When the item last changed: DERIVED from the event log when the
+    /// item is loaded, never written to the item file (JOY-02FF-73). It
+    /// stays in the model and in every output. An item file of joy before
+    /// may still hold it; the newer of the two counts until the 2026-12
+    /// migration takes it out of the file.
+    #[serde(default)]
     pub updated: DateTime<Utc>,
-    /// Identity of the last writer of any kind. Stays in sync with `updated`
-    /// and serves as a recency hint for sort/UI. `history` carries the
-    /// full attribute-change list; this field is the legacy summary.
+    /// Who changed it last, derived with `updated`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_by: Option<MemberRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

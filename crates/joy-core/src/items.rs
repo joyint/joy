@@ -210,6 +210,7 @@ pub fn load_items_with_locked(root: &Path) -> Result<(Vec<Item>, Vec<LockedItem>
     }
 
     normalize_id_refs(&mut items);
+    derive_updated_all(root, &mut items)?;
     let milestone_ids: Vec<String> = crate::milestones::load_milestones(root)
         .map(|list| list.into_iter().map(|m| m.id).collect())
         .unwrap_or_default();
@@ -243,7 +244,61 @@ pub fn load_jobs(root: &Path) -> Result<Vec<Item>, JoyError> {
         let item = item_from_bytes(&meta.path, bytes)?;
         jobs.push(item);
     }
+    derive_updated_all(root, &mut jobs)?;
     Ok(jobs)
+}
+
+/// The short form an item's log lines of joy before may name it by.
+fn log_names(id: &str) -> Vec<&str> {
+    let mut names = vec![id];
+    names.extend(short_form(id));
+    names
+}
+
+/// Give an item its `updated` / `updated_by` from the newest event about
+/// it (JOY-02FF-73). A value the item file still holds from joy before
+/// counts when it is newer; an item the log never names was last changed
+/// when it was created.
+fn apply_last_change(item: &mut Item, last: Option<(&str, &str)>) {
+    let from_file = item.updated != chrono::DateTime::<chrono::Utc>::default();
+    if let Some((at, by)) = last {
+        if let Ok(at) = at.parse::<chrono::DateTime<chrono::Utc>>() {
+            if !from_file || at >= item.updated {
+                item.updated = at;
+                item.updated_by = Some(by.into());
+                return;
+            }
+        }
+    }
+    if !from_file {
+        item.updated = item.created;
+        item.updated_by = item.created_by.clone();
+    }
+}
+
+/// [`apply_last_change`] for many items: one pass over the log.
+fn derive_updated_all(root: &Path, items: &mut [Item]) -> Result<(), JoyError> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let last = crate::event_log::last_change_by_target(root)?;
+    for item in items.iter_mut() {
+        let newest = log_names(&item.id)
+            .into_iter()
+            .filter_map(|n| last.get(n))
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(at, by)| (at.as_str(), by.as_str()));
+        apply_last_change(item, newest);
+    }
+    Ok(())
+}
+
+/// [`apply_last_change`] for one item: the log is read newest day first
+/// until a day names it.
+fn derive_updated(root: &Path, item: &mut Item) -> Result<(), JoyError> {
+    let last = crate::event_log::last_change_of(root, &item.id)?;
+    apply_last_change(item, last.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
+    Ok(())
 }
 
 /// Load the jobs whose scope contains `item_id` (current and past).
@@ -453,7 +508,8 @@ pub fn save_item(root: &Path, item: &Item) -> Result<(), JoyError> {
 /// passphrase verification); without an active key for the zone the
 /// write fails with `ZoneAccessDenied`. ADR-040.
 fn write_item_file(path: &Path, item: &Item) -> Result<(), JoyError> {
-    let yaml = serde_yaml_ng::to_string(item).map_err(JoyError::Yaml)?;
+    let value = serde_yaml_ng::to_value(item).map_err(JoyError::Yaml)?;
+    let yaml = item_file_text(value)?;
     let bytes = match item.crypt_zone.as_deref() {
         Some(zone) => {
             let zone_key =
@@ -465,6 +521,57 @@ fn write_item_file(path: &Path, item: &Item) -> Result<(), JoyError> {
         None => yaml.into_bytes(),
     };
     write_atomic(path, &bytes)
+}
+
+/// The text of an item file: the item without `updated` / `updated_by`
+/// (the log holds them, JOY-02FF-73), and a blank line after every field
+/// and every list entry, so two branches that change neighbouring fields
+/// or append to a list and edit its last entry merge without a conflict
+/// on a forge, where no merge driver runs. The blank lines change nothing
+/// a YAML reader sees; where they would (a block scalar that keeps its
+/// trailing newlines) the file is written without them.
+pub fn item_file_text(mut value: serde_yaml_ng::Value) -> Result<String, JoyError> {
+    if let serde_yaml_ng::Value::Mapping(m) = &mut value {
+        m.remove("updated");
+        m.remove("updated_by");
+    }
+    let plain = serde_yaml_ng::to_string(&value).map_err(JoyError::Yaml)?;
+    let spaced = spaced_yaml(&plain);
+    let same = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&spaced).is_ok_and(|v| v == value);
+    Ok(if same { spaced } else { plain })
+}
+
+/// A merged item or job file (the merge driver's, the sync's) written as
+/// [`save_item`] writes it; any other merged file stays as it is.
+pub fn merged_file_text(path: &str, merged: String) -> String {
+    let is_item = path.starts_with(".joy/items/") || path.starts_with(".joy/jobs/");
+    if !is_item {
+        return merged;
+    }
+    serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&merged)
+        .ok()
+        .and_then(|v| item_file_text(v).ok())
+        .unwrap_or(merged)
+}
+
+/// A blank line before every line that starts a top-level field or a
+/// list entry at the left edge (not between a field and its first entry),
+/// and one at the end.
+fn spaced_yaml(plain: &str) -> String {
+    let mut out = String::with_capacity(plain.len() + plain.len() / 8);
+    let mut previous = "";
+    for (i, line) in plain.lines().enumerate() {
+        let starts_entry = line.starts_with(|c: char| !c.is_whitespace());
+        let opens_block = previous.ends_with(':') && !previous.starts_with(' ');
+        if i > 0 && starts_entry && !opens_block {
+            out.push('\n');
+        }
+        previous = line;
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push('\n');
+    out
 }
 
 /// Lightweight item metadata available without authentication.
@@ -906,6 +1013,7 @@ pub fn load_item(root: &Path, id: &str) -> Result<Item, JoyError> {
     let (dir, names) = item_dir_names(root, id)?;
     let path = dir.join(match_item_name(&names, id)?);
     let mut item = read_item_file(&path)?;
+    derive_updated(root, &mut item)?;
     // Jobs carry no references that are normalized (see `load_jobs`).
     if !is_job_id(id) {
         resolve_short_id_refs(&mut item, &dir, &names);
@@ -1138,6 +1246,131 @@ pub fn update_item(root: &Path, item: &Item) -> Result<(), JoyError> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn sample_item() -> Item {
+        let mut item = Item::new(
+            "T-0001-AB".into(),
+            "Login page".into(),
+            ItemType::Story,
+            crate::model::item::Priority::High,
+            vec![],
+        );
+        item.tags = vec!["auth".into(), "web".into()];
+        item.deps = vec!["T-0002-CD".into()];
+        item.description = Some("Users sign in.\nOn phones too.\n".into());
+        item.comments = vec![crate::model::item::Comment {
+            author: "a@x".into(),
+            date: item.created,
+            text: "plan".into(),
+            edits: vec![],
+        }];
+        item.created_by = Some("a@x".into());
+        item
+    }
+
+    #[test]
+    fn an_item_file_has_no_updated_and_reads_back_the_same() {
+        let item = sample_item();
+        let value = serde_yaml_ng::to_value(&item).unwrap();
+        let text = super::item_file_text(value.clone()).unwrap();
+        assert!(!text.contains("updated"), "{text}");
+        assert!(
+            text.contains("title: Login page\n\ntype:"),
+            "blank line between fields:\n{text}"
+        );
+        assert!(
+            text.contains("tags:\n- auth\n\n- web\n"),
+            "blank line between entries:\n{text}"
+        );
+        assert!(text.ends_with("\n\n"), "blank line at the end:\n{text}");
+        let mut expected = value;
+        if let serde_yaml_ng::Value::Mapping(m) = &mut expected {
+            m.remove("updated");
+            m.remove("updated_by");
+        }
+        // serde_yaml_ng reads the spaced file exactly as the plain one
+        let read: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).unwrap();
+        assert_eq!(read, expected);
+        let plain = serde_yaml_ng::to_string(&expected).unwrap();
+        assert_eq!(
+            read,
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&plain).unwrap()
+        );
+        // and the typed item comes back whole
+        let back: Item = serde_yaml_ng::from_str(&text).unwrap();
+        assert_eq!(back.description, item.description);
+        assert_eq!(back.comments, item.comments);
+    }
+
+    #[test]
+    fn a_block_scalar_that_keeps_its_newlines_is_written_plain() {
+        let mut item = sample_item();
+        item.description = Some("ends with two\n\n".into());
+        let text = super::item_file_text(serde_yaml_ng::to_value(&item).unwrap()).unwrap();
+        let back: Item = serde_yaml_ng::from_str(&text).unwrap();
+        assert_eq!(back.description, item.description);
+    }
+
+    #[test]
+    fn updated_comes_from_the_newest_event_and_else_from_created() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".joy/items")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".joy/logs")).unwrap();
+        let item = sample_item();
+        super::save_item(dir.path(), &item).unwrap();
+        let loaded = super::load_item(dir.path(), "T-0001-AB").unwrap();
+        assert_eq!(loaded.updated, item.created, "never in the log: created");
+        assert_eq!(loaded.updated_by, item.created_by);
+
+        // an old log line names it by its short form, a new one by its id
+        std::fs::write(
+            dir.path().join(".joy/logs/2026-11-01.log"),
+            "2026-11-01T10:00:00.000Z T-0001 item.status_changed [old@x]\n",
+        )
+        .unwrap();
+        let loaded = super::load_item(dir.path(), "T-0001-AB").unwrap();
+        assert_eq!(loaded.updated.to_rfc3339(), "2026-11-01T10:00:00+00:00");
+        assert_eq!(loaded.updated_by.as_ref().map(|m| m.id()), Some("old@x"));
+
+        crate::event_log::files::append(
+            dir.path(),
+            "2026-12-22T08:00:00.123Z",
+            "T-0001-AB",
+            "item.updated",
+            "b@x",
+            None,
+        )
+        .unwrap();
+        let all = super::load_items(dir.path()).unwrap();
+        assert_eq!(all[0].updated.to_rfc3339(), "2026-12-22T08:00:00.123+00:00");
+        assert_eq!(all[0].updated_by.as_ref().map(|m| m.id()), Some("b@x"));
+        let one = super::load_item(dir.path(), "T-0001-AB").unwrap();
+        assert_eq!(one.updated, all[0].updated);
+    }
+
+    #[test]
+    fn an_updated_still_in_the_file_counts_when_it_is_newer() {
+        let dir = tempfile::tempdir().unwrap();
+        let items = dir.path().join(".joy/items");
+        std::fs::create_dir_all(&items).unwrap();
+        std::fs::create_dir_all(dir.path().join(".joy/logs")).unwrap();
+        std::fs::write(
+            items.join("T-0001-AB-old.yaml"),
+            "id: T-0001-AB\ntitle: old\ntype: task\nstatus: new\npriority: medium\n\
+             created: 2026-01-01T00:00:00Z\nupdated: 2026-06-01T00:00:00Z\nupdated_by: f@x\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(".joy/logs/2026-02-01.log"),
+            "2026-02-01T10:00:00.000Z T-0001-AB item.status_changed [old@x]\n",
+        )
+        .unwrap();
+        let loaded = super::load_item(dir.path(), "T-0001-AB").unwrap();
+        assert_eq!(loaded.updated.to_rfc3339(), "2026-06-01T00:00:00+00:00");
+        assert_eq!(loaded.updated_by.as_ref().map(|m| m.id()), Some("f@x"));
+    }
+
     #[test]
     fn a_stored_history_block_sheds_on_the_items_next_save() {
         // The migration (item_yaml) drops the retired key on read; the
