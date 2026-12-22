@@ -11,7 +11,7 @@
 //!
 //! - where something is READ that was written back then: a file, a
 //!   chat, a token, a log, a local store;
-//! - where a person TYPES it: an argument, a mention.
+//! - where a person TYPES it in a chat: a mention.
 //!
 //! Whoever reads a member from one of those calls [`read`] (or names one
 //! of the `de` functions on a serde field) and holds the name from then
@@ -52,7 +52,7 @@ fn bare(id: &str) -> &str {
         .unwrap_or(id)
 }
 
-/// A member as it was read or typed: an AI member's name, whichever
+/// A member as it was read or mentioned: an AI member's name, whichever
 /// form it came in; a person's id as it is. Takes the event log's
 /// `<member> delegated-by:<person>` too.
 pub fn read(read: &str) -> Cow<'_, str> {
@@ -79,15 +79,6 @@ pub fn read_owned(read: String) -> String {
 /// against what it was made over, never to write anything.
 pub fn legacy_form(name: &str) -> String {
     format!("{BEFORE}{name}{AFTER}")
-}
-
-/// Whether `word` is the legacy form of an AI member and nothing else:
-/// what a person may still type where a member is asked for.
-pub fn is_typed(word: &str) -> bool {
-    word.len() > BEFORE.len() + AFTER.len()
-        && word.starts_with(BEFORE)
-        && word.ends_with(AFTER)
-        && !word.contains(char::is_whitespace)
 }
 
 /// Read a member (serde `deserialize_with`).
@@ -178,15 +169,6 @@ mod tests {
     #[test]
     fn a_legacy_form_that_slipped_through_is_never_a_person() {
         assert!(crate::is_ai_member("ai:claude@joy"));
-    }
-
-    #[test]
-    fn only_a_whole_word_counts_as_typed() {
-        assert!(is_typed("ai:claude@joy"));
-        assert!(is_typed("ai:copilot-chat@joy"));
-        assert!(!is_typed("claude"));
-        assert!(!is_typed("ai:@joy"));
-        assert!(!is_typed("ask ai:claude@joy to look"));
     }
 
     #[test]

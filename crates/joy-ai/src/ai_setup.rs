@@ -846,6 +846,8 @@ pub fn update_gitignore(root: &Path, _configured_tools: &[&str]) -> Result<(), J
     Ok(())
 }
 
+/// Untrack AI tool files that are listed in the joy-managed `.gitignore`
+/// block but were committed before that entry existed (JOY-019E-3A).
 pub fn untrack_gitignored_tool_files(root: &Path) {
     let mut untracked: Vec<&str> = Vec::new();
     for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
@@ -856,44 +858,6 @@ pub fn untrack_gitignored_tool_files(root: &Path) {
         }
     }
     if !untracked.is_empty() {}
-}
-
-pub fn remove_legacy_ai_artifacts(root: &Path) -> Vec<String> {
-    let mut removed = Vec::new();
-    for rel in joy_core::init::LEGACY_AI_ARTIFACTS {
-        let full = root.join(rel);
-        if joy_core::vcs::path_is_tracked(root, rel)
-            && joy_core::vcs::rm_hard(root, rel)
-            && !full.exists()
-        {
-            removed.push((*rel).to_string());
-            continue;
-        }
-        // Untracked-but-present (or git rm left it behind): remove directly.
-        if full.exists() {
-            let res = if full.is_dir() {
-                fs::remove_dir_all(&full)
-            } else {
-                fs::remove_file(&full)
-            };
-            match res {
-                Ok(()) => removed.push((*rel).to_string()),
-                Err(e) => eprintln!("Warning: could not remove {rel}: {e}"),
-            }
-        }
-    }
-
-    // Prune an `.joy/ai/` that is now empty (nothing left to preserve).
-    let ai_dir = root.join(".joy/ai");
-    if ai_dir.is_dir()
-        && fs::read_dir(&ai_dir)
-            .map(|mut d| d.next().is_none())
-            .unwrap_or(false)
-    {
-        let _ = fs::remove_dir_all(&ai_dir);
-    }
-
-    removed
 }
 
 /// Is this program installed on this machine?
@@ -1826,75 +1790,6 @@ mod setup_tests {
         // No tool files tracked: must not panic or error.
         untrack_gitignored_tool_files(root);
         assert!(!joy_core::vcs::path_is_tracked(root, "AGENTS.md"));
-    }
-
-    #[test]
-    fn remove_legacy_ai_artifacts_removes_committed_and_preserves_runtime() {
-        // Pre-ADR-024 layout committed into a repo: the legacy files are
-        // removed from disk and the deletion is staged, while the current
-        // runtime dirs .joy/ai/jobs and .joy/ai/agents survive.
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        let git = |args: &[&str]| {
-            joy_process::command("git")
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .unwrap()
-        };
-        git(&["init", "-q"]);
-        git(&["config", "user.email", "t@example.com"]);
-        git(&["config", "user.name", "t"]);
-
-        // Legacy artefacts.
-        fs::create_dir_all(root.join(".joy/ai/instructions")).unwrap();
-        fs::create_dir_all(root.join(".joy/ai/skills/joy")).unwrap();
-        fs::create_dir_all(root.join(".joy/capabilities")).unwrap();
-        fs::write(root.join(".joy/ai/instructions.md"), "old").unwrap();
-        fs::write(root.join(".joy/ai/instructions/setup.md"), "old").unwrap();
-        fs::write(root.join(".joy/ai/skills/joy/SKILL.md"), "old").unwrap();
-        fs::write(root.join(".joy/capabilities/plan.md"), "old").unwrap();
-        // Current runtime data that must be preserved.
-        fs::create_dir_all(root.join(".joy/ai/jobs")).unwrap();
-        fs::create_dir_all(root.join(".joy/ai/agents")).unwrap();
-        fs::write(root.join(".joy/ai/jobs/j.yaml"), "id: 1").unwrap();
-        fs::write(root.join(".joy/ai/agents/a.yaml"), "id: 2").unwrap();
-        git(&["add", "-A"]);
-        git(&["commit", "-q", "-m", "seed"]);
-
-        let removed = remove_legacy_ai_artifacts(root);
-
-        assert_eq!(removed.len(), joy_core::init::LEGACY_AI_ARTIFACTS.len());
-        // Legacy gone from disk and no longer tracked.
-        assert!(!root.join(".joy/ai/instructions.md").exists());
-        assert!(!root.join(".joy/ai/instructions").exists());
-        assert!(!root.join(".joy/ai/skills").exists());
-        assert!(!root.join(".joy/capabilities").exists());
-        assert!(!joy_core::vcs::path_is_tracked(root, ".joy/capabilities/"));
-        // Runtime data preserved.
-        assert!(root.join(".joy/ai/jobs/j.yaml").is_file());
-        assert!(root.join(".joy/ai/agents/a.yaml").is_file());
-        assert!(root.join(".joy/ai").is_dir());
-
-        // Idempotent: a second pass finds nothing.
-        assert!(remove_legacy_ai_artifacts(root).is_empty());
-    }
-
-    #[test]
-    fn remove_legacy_ai_artifacts_prunes_empty_ai_dir() {
-        // When no jobs/agents remain, an emptied .joy/ai/ is pruned too.
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join(".joy/ai/skills/joy")).unwrap();
-        fs::write(root.join(".joy/ai/skills/joy/SKILL.md"), "old").unwrap();
-
-        let removed = remove_legacy_ai_artifacts(root);
-
-        assert!(removed.contains(&".joy/ai/skills".to_string()));
-        assert!(!root.join(".joy/ai").exists());
     }
 
     #[test]

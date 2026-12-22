@@ -7,8 +7,8 @@ use std::path::Path;
 
 use joy_ai::ai_setup::{
     is_tool_configured, is_tool_stale, plan_member_reset, remove_joy_block_or_file,
-    remove_legacy_ai_artifacts, shared_agents_md_needed, untrack_gitignored_tool_files,
-    update_gitignore, MemberResetPlan, TOOLS as ALL_TOOLS,
+    shared_agents_md_needed, untrack_gitignored_tool_files, update_gitignore, MemberResetPlan,
+    TOOLS as ALL_TOOLS,
 };
 
 use std::sync::atomic::AtomicBool;
@@ -241,17 +241,6 @@ fn ai_init(args: InitArgs) -> anyhow::Result<()> {
     let configured_tools = setup_new_tools(&root, args.tool.as_deref())?;
     update_gitignore(&root, &configured_tools)?;
     untrack_gitignored_tool_files(&root);
-    let removed_legacy = remove_legacy_ai_artifacts(&root);
-    if !removed_legacy.is_empty() {
-        dprintln!(
-            "{}",
-            color::warning(&format!(
-                "Removed {} legacy pre-ADR-024 artefact(s): {}. Commit the removal to finish.",
-                removed_legacy.len(),
-                removed_legacy.join(", ")
-            ))
-        );
-    }
     check_nested_projects(&root)?;
 
     if crate::output::is_json() {
@@ -1135,23 +1124,6 @@ fn confirm_default_yes() -> anyhow::Result<bool> {
     Ok(trimmed.is_empty() || trimmed.eq_ignore_ascii_case("y"))
 }
 
-/// Untrack AI tool files that are listed in the joy-managed `.gitignore`
-/// block but were committed before that entry existed (JOY-019E-3A).
-///
-/// True if any dead pre-ADR-024 artefact (see
-/// [`joy_core::init::LEGACY_AI_ARTIFACTS`]) still exists on disk under
-/// `root`. Read-only; drives the `joy update --check` row.
-pub(crate) fn legacy_ai_artifacts_present(root: &Path) -> bool {
-    joy_core::init::LEGACY_AI_ARTIFACTS
-        .iter()
-        .any(|rel| root.join(rel).exists())
-}
-
-/// Remove the dead pre-ADR-024 artefacts listed in
-/// [`joy_core::init::LEGACY_AI_ARTIFACTS`]. Hard removal: tracked paths are
-/// deleted from the working tree and the deletion is staged via `git rm`; a
-/// path that is present but untracked (a local-only leftover) is removed
-/// from disk directly. Idempotent -- returns the relative paths actually
 /// Scan subdirectories (max 2 levels) for nested Joy projects that lack AI tool config.
 fn check_nested_projects(root: &Path) -> anyhow::Result<()> {
     let mut unconfigured: Vec<String> = Vec::new();
@@ -1351,16 +1323,6 @@ mod tests {
         fs::write(docs.join("architecture.md"), "stub").unwrap();
         let suggestion = suggested_doc_path(tmp.path(), arch_spec());
         assert_eq!(suggestion, "docs/architecture.md");
-    }
-
-    #[test]
-    fn legacy_ai_artifacts_present_reflects_disk_state() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        assert!(!legacy_ai_artifacts_present(root));
-        fs::create_dir_all(root.join(".joy/capabilities")).unwrap();
-        fs::write(root.join(".joy/capabilities/plan.md"), "old").unwrap();
-        assert!(legacy_ai_artifacts_present(root));
     }
 
     #[test]

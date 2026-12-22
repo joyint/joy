@@ -32,49 +32,11 @@ pub use joy_core::update::{
 /// row ordering in the displayed output.
 pub fn all() -> Vec<Box<dyn UpdateItem>> {
     let mut v: Vec<Box<dyn UpdateItem>> = joy_chat_store::update::project_items();
-    v.push(Box::new(LegacyAiArtifactsItem));
     v.push(Box::new(GitignoreBlockItem));
-    v.push(Box::new(AiMemberAdapterItem));
     for id in ai::tool_ids() {
         v.push(Box::new(AiToolItem { id }));
     }
     v
-}
-
-// -- Repo state ---------------------------------------------------------
-
-/// Removes dead pre-ADR-024 artefacts under `.joy/` (legacy AI
-/// instruction/skill/capability files). See
-/// [`joy_core::init::LEGACY_AI_ARTIFACTS`] and [`ai::remove_legacy_ai_artifacts`].
-struct LegacyAiArtifactsItem;
-
-impl UpdateItem for LegacyAiArtifactsItem {
-    fn section(&self) -> &'static str {
-        SECTION_REPO
-    }
-    fn check(&self, root: &Path) -> UpdateResult<Vec<CheckRow>> {
-        let present = ai::legacy_ai_artifacts_present(root);
-        Ok(vec![CheckRow {
-            name: "legacy AI artefacts".into(),
-            mark: RowMark::from_ok(!present),
-            detail: if present {
-                "pre-ADR-024 files present (would be removed)".into()
-            } else {
-                "none".into()
-            },
-        }])
-    }
-    fn refresh(&self, root: &Path) -> UpdateResult<Vec<RefreshRow>> {
-        let removed = joy_ai::ai_setup::remove_legacy_ai_artifacts(root);
-        Ok(vec![RefreshRow {
-            name: "legacy AI artefacts".into(),
-            action: if removed.is_empty() {
-                None
-            } else {
-                Some("removed")
-            },
-        }])
-    }
 }
 
 // -- Git extensions -----------------------------------------------------
@@ -128,78 +90,6 @@ impl UpdateItem for GitignoreBlockItem {
         Ok(vec![RefreshRow {
             name: ".gitignore block".into(),
             action: if before { None } else { Some("registered") },
-        }])
-    }
-}
-
-// -- Embedded files -----------------------------------------------------
-
-// -- Auth artefacts -----------------------------------------------------
-
-/// Backfill the ACP adapter onto project.yaml AI members that predate the
-/// adapter moving there (JI-0164). Members registered before that carry no
-/// adapter, so the platform cannot route their turns; `joy update` sets it
-/// from the member's tool id. Removable once no such members remain.
-struct AiMemberAdapterItem;
-
-impl AiMemberAdapterItem {
-    /// AI members missing an adapter that a known tool id supplies.
-    fn missing(root: &Path) -> Vec<String> {
-        let Ok(project) = joy_core::store::load_project(root) else {
-            return Vec::new();
-        };
-        project
-            .members()
-            .filter(|(key, m)| {
-                m.kind == joy_core::model::project::MemberKind::Ai
-                    && m.adapter.as_deref().unwrap_or("").trim().is_empty()
-                    && Self::adapter_for(key).is_some()
-            })
-            .map(|(key, _)| key.clone())
-            .collect()
-    }
-    /// The adapter of the tool an AI member is named after, if it is one.
-    fn adapter_for(member_key: &str) -> Option<&'static str> {
-        joy_ai::naming::tool_adapter(member_key)
-    }
-}
-
-impl UpdateItem for AiMemberAdapterItem {
-    fn section(&self) -> &'static str {
-        SECTION_AI
-    }
-    fn check(&self, root: &Path) -> UpdateResult<Vec<CheckRow>> {
-        let missing = Self::missing(root);
-        Ok(vec![CheckRow {
-            name: "AI member adapters".into(),
-            mark: RowMark::from_ok(missing.is_empty()),
-            detail: if missing.is_empty() {
-                "set on project.yaml members".into()
-            } else {
-                format!("{} member(s) missing an adapter", missing.len())
-            },
-        }])
-    }
-    fn refresh(&self, root: &Path) -> UpdateResult<Vec<RefreshRow>> {
-        let missing = Self::missing(root);
-        if !missing.is_empty() {
-            let mut project = joy_core::store::load_project(root)?;
-            for key in &missing {
-                if let (Some(adapter), Some(m)) =
-                    (Self::adapter_for(key), project.member_by_key_mut(key))
-                {
-                    m.adapter = Some(adapter.to_string());
-                }
-            }
-            joy_core::store::save_project(root, &project)?;
-        }
-        Ok(vec![RefreshRow {
-            name: "AI member adapters".into(),
-            action: if missing.is_empty() {
-                None
-            } else {
-                Some("backfilled")
-            },
         }])
     }
 }

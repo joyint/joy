@@ -124,6 +124,19 @@ fn message_key(m: &ChatMessage) -> String {
     }
 }
 
+/// A chat from before the interaction levels keeps them under `modes`;
+/// the legacy reader reads them under their name.
+fn levels_under_their_name(mut meta: serde_yaml_ng::Value) -> serde_yaml_ng::Value {
+    if let Some(map) = meta.as_mapping_mut() {
+        if let Some(levels) = map.remove("modes") {
+            if !map.contains_key("interaction-levels") {
+                map.insert("interaction-levels".into(), levels);
+            }
+        }
+    }
+    meta
+}
+
 /// LEGACY READER — the sealing migration's eyes only. Reads the retired
 /// plaintext `meta.yaml` + `messages/` layout so
 /// `migrations::m_2026_07_sealed_chat_layout` can convert it; no product
@@ -137,7 +150,8 @@ fn read_chat_tree(repo: &Repository, chat_tree: &Tree) -> Result<Option<Chat>, J
         .map_err(git)?
         .peel_to_blob()
         .map_err(git)?;
-    let mut chat: Chat = serde_yaml_ng::from_slice(meta_blob.content())?;
+    let meta = levels_under_their_name(serde_yaml_ng::from_slice(meta_blob.content())?);
+    let mut chat: Chat = serde_yaml_ng::from_value(meta)?;
     chat.messages.clear();
     if let Some(msgs_entry) = chat_tree.get_name(MESSAGES_DIR) {
         if let Ok(msgs_tree) = msgs_entry.to_object(repo).map_err(git)?.peel_to_tree() {
@@ -915,6 +929,21 @@ mod tests {
     /// JOY-023B-7E: two writers that read the SAME tip must not overwrite
     /// each other. The second commit is refused, its caller retries, and
     /// nothing that was already on the ref disappears.
+    #[test]
+    fn a_retired_meta_reads_its_modes_as_interaction_levels() {
+        let meta: serde_yaml_ng::Value = serde_yaml_ng::from_str(
+            "id: c\ncreated: 2026-07-11T00:00:00Z\nupdated: 2026-07-11T00:00:00Z\n\
+             participants:\n  - horst@example.com\nmodes:\n  claude:\n    \
+             horst@example.com: accept-edits\n",
+        )
+        .unwrap();
+        let chat: Chat = serde_yaml_ng::from_value(levels_under_their_name(meta)).unwrap();
+        assert_eq!(
+            chat.interaction_level_override("claude", "horst@example.com"),
+            Some(joy_core::model::config::InteractionLevel::Confirmed)
+        );
+    }
+
     #[test]
     fn a_second_writer_on_the_same_tip_is_refused_instead_of_winning() {
         let dir = repo();

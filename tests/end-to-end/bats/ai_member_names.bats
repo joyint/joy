@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
-# An AI member is known by its name (JI-019D-46). Its legacy form may still
-# be typed: it is cut down to the name at once, one line says so, and
-# nothing joy writes or prints carries it. These are the only CLI tests
-# that spell the legacy form out.
+# An AI member is known by its name (JI-019D-46), and nothing joy writes
+# or prints carries its legacy form. These are the only CLI tests that
+# spell the legacy form out.
 
 load setup
 
@@ -15,31 +14,6 @@ load setup
     ! members_grep -q "ai:helper@joy"
 }
 
-@test "the old spelling is taken for the name and says so once" {
-    setup_human_auth
-    run --separate-stderr joy project member add ai:helper@joy --passphrase "$TEST_PASSPHRASE"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"Added member helper"* ]]
-    [ "$stderr" = "note: ai:helper@joy is now called helper" ]
-    [ -n "$(member_file helper)" ]
-
-    # every command that takes a member takes the old spelling
-    run --separate-stderr joy auth token add ai:helper@joy --passphrase "$TEST_PASSPHRASE"
-    [ "$status" -eq 0 ]
-    [[ "$stderr" == *"note: ai:helper@joy is now called helper"* ]]
-    run joy project member show ai:helper@joy
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"helper"* ]]
-}
-
-@test "output for a program carries no note" {
-    setup_human_auth
-    joy project member add helper --passphrase "$TEST_PASSPHRASE"
-    run --separate-stderr joy project member show ai:helper@joy --json
-    [ "$status" -eq 0 ]
-    [ -z "$stderr" ]
-}
-
 @test "an old id inside a text stays as the person wrote it" {
     setup_human_auth
     joy add task "Named in a comment"
@@ -48,15 +22,6 @@ load setup
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
     grep -q "ask ai:helper@joy about this" .joy/items/"$ITEM_ID"-*.yaml
-}
-
-@test "a token issued under the old spelling still redeems" {
-    setup_human_auth
-    joy project member add helper --passphrase "$TEST_PASSPHRASE"
-    TOKEN=$(joy auth token add ai:helper@joy --passphrase "$TEST_PASSPHRASE" 2>/dev/null | tr -d '"')
-    run joy auth --token "$TOKEN" --json
-    [ "$status" -eq 0 ]
-    [[ "$output" == *'"member":"helper"'* ]]
 }
 
 # ---------------------------------------------------------------
@@ -127,17 +92,4 @@ load setup
     # taking an assignment away asks nothing of the name
     run joy assign "$id" helper --unassign
     [ "$status" -eq 0 ]
-}
-
-@test "an assignment made under the name is taken away under the old spelling" {
-    setup_human_auth
-    joy project member add helper --passphrase "$TEST_PASSPHRASE"
-    run joy add task "Handed over"
-    local id; id="$(echo "$output" | grep -oE 'TP-[0-9A-F]{4}-[0-9A-F]{2}' | head -1)"
-    joy assign "$id" helper
-
-    run --separate-stderr joy assign "$id" ai:helper@joy --unassign
-    [ "$status" -eq 0 ]
-    run joy show "$id"
-    [[ "$output" != *"helper"* ]]
 }

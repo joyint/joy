@@ -24,30 +24,21 @@ For fully case-insensitive completion (so 'p<TAB>' finds Peter.*) put
 
   set completion-ignore-case on
 
-into ~/.inputrc; this is a readline setting and applies to all commands.
-
-Use --static-only for the legacy bash output without colon handling and
-without item/member ID completion.")]
+into ~/.inputrc; this is a readline setting and applies to all commands.")]
 pub struct CompletionsArgs {
     /// Target shell (bash, zsh, fish, powershell, elvish)
     shell: String,
-
-    /// Emit the legacy static script (subcommands and flags only).
-    /// Bash only; other shells already produce static output.
-    #[arg(long)]
-    static_only: bool,
 }
 
 pub fn run(args: CompletionsArgs, cmd: &mut clap::Command) -> Result<()> {
     let shell_lc = args.shell.to_lowercase();
 
-    if shell_lc == "bash" && !args.static_only {
+    if shell_lc == "bash" {
         print!("{}", BASH_DYNAMIC_COLON_AWARE);
         return Ok(());
     }
 
     let shell = match shell_lc.as_str() {
-        "bash" => Shell::Bash,
         "zsh" => Shell::Zsh,
         "fish" => Shell::Fish,
         "powershell" => Shell::PowerShell,

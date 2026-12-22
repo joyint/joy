@@ -235,10 +235,10 @@ pub struct JobSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<JobFeedback>,
     /// Append-only list of execution records, the job's activity
-    /// (JOY-027B-09; `attempts` in files written before). Retries and
+    /// (JOY-027B-09). Retries and
     /// rework are entries here, not separate objects and not a second
     /// status axis: a job being retried simply stays `in-progress`.
-    #[serde(default, alias = "attempts", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activity: Vec<JobActivity>,
     /// The branch the job forks from and its result merges into
     /// (JOY-0279-BD): the branch the person who started it was on.

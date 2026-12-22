@@ -500,9 +500,8 @@ impl UpdateItem for ProjectYamlSchemaItem {
     }
 }
 
-/// Filesystem-aware repo-layout migrations (see
-/// `crate::migrations::repo`). Currently the one-shot doc-path
-/// reconcile for JOY-01C7-CB; removable once that window closes.
+/// The dated repo migrations (see `crate::migrations::repo`), as rows of
+/// `joy update`.
 struct DocPathsMigrationItem;
 
 impl UpdateItem for DocPathsMigrationItem {

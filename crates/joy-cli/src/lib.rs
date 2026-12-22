@@ -20,7 +20,6 @@ mod editor;
 mod effort;
 mod forge;
 mod job_handover;
-mod member_names;
 mod member_resolver;
 mod migrations;
 mod output;
@@ -537,7 +536,7 @@ pub fn cli_main() -> anyhow::Result<()> {
 
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
 
-    let raw: Vec<String> = member_names::modernise(std::env::args().collect());
+    let raw: Vec<String> = std::env::args().collect();
     let cli = Cli::parse_from(rewrite_trailing_help(raw, &Cli::command()));
 
     // Every run keeps its records on the device (JOY-0266-CA): the
