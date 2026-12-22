@@ -18,7 +18,7 @@ Timestamps are displayed in your local timezone.
 
 Examples:
   joy log                     Show last 20 events
-  joy log JOY-0001            Events of one item (short or full ID)
+  joy log PROJ-0001           Events of one item (short or full ID)
   joy log --limit 50          Show last 50 events
   joy log --since 7d          Show events from last 7 days")]
 pub struct LogArgs {

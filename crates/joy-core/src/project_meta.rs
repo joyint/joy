@@ -104,15 +104,15 @@ pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
         }
         "language" => {
             // the rule a new project's language holds: two letters
-            project.language = crate::model::project::validate_language(value)
-                .map_err(|e| anyhow::anyhow!(e))?;
+            project.language =
+                crate::model::project::validate_language(value).map_err(|e| anyhow::anyhow!(e))?;
         }
         "forge" => project.forge = normalize_forge_value(value)?,
         "privacy" => match value.trim() {
             "none" => project.set_privacy_non_anonymous(None)?,
             "open" => project.set_privacy_non_anonymous(Some(PrivacyMode::Open))?,
             "anonymous" => anyhow::bail!(
-                "privacy: anonymous is not yet implemented; it arrives with the mode-transition task JOY-01BF-2E"
+                "privacy: anonymous is not yet implemented; it arrives with the mode transition"
             ),
             other => {
                 anyhow::bail!("invalid privacy mode '{other}'; expected: none, open, or anonymous")

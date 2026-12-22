@@ -61,7 +61,7 @@ enum CryptCommand {
 
 #[derive(Args)]
 struct AddArgs {
-    /// Item ID (e.g. JOY-0123) or path glob (e.g. data/customer-x/).
+    /// Item ID (e.g. PROJ-0123) or path glob (e.g. data/customer-x/).
     /// Required unless `--all` is given.
     #[arg(value_hint = clap::ValueHint::AnyPath)]
     target: Option<String>,
@@ -74,7 +74,7 @@ struct AddArgs {
 
 #[derive(Args)]
 struct RmArgs {
-    /// Item ID (e.g. JOY-0123) or path glob (e.g. data/customer-x/).
+    /// Item ID (e.g. PROJ-0123) or path glob (e.g. data/customer-x/).
     /// Required unless `--all` is given.
     #[arg(value_hint = clap::ValueHint::AnyPath)]
     target: Option<String>,

@@ -14,7 +14,7 @@ Creates a .joy/ directory in the current folder with:
   project.yaml   Project metadata (name, acronym)
 
 The acronym is used as prefix for all item and milestone IDs
-(e.g. JOY-0001, JOY-MS-01). If omitted it is derived from the project name
+(e.g. PROJ-0001, PROJ-MS-01). If omitted it is derived from the project name
 (a single word gives its first three letters).
 If no git repository exists, one is initialized.
 
