@@ -27,12 +27,12 @@ test: test-unit test-cmd _test-int
 # binaries (JI-01AC-24); it does not run doctests, so `cargo test --doc`
 # runs them beside it.
 test-unit:
-    cargo nextest run --workspace --features fast-kdf,joy-ai/acp
-    cargo test --doc --workspace --features fast-kdf,joy-ai/acp
+    cargo nextest run --workspace --features joy-ai/acp
+    cargo test --doc --workspace --features joy-ai/acp
 
 # Snapshot tests (trycmd)
 test-cmd:
-    cargo nextest run -p joy-cli --test cmd --features fast-kdf
+    cargo nextest run -p joy-cli --test cmd
 
 # Integration tests (bats), unless exactly these inputs passed before (--force)
 test-int *ARGS: (_once "_test-int" "./ crypt" "rustc -V; cargo -V; bats --version" "" ARGS)
@@ -40,7 +40,7 @@ test-int *ARGS: (_once "_test-int" "./ crypt" "rustc -V; cargo -V; bats --versio
 # The steps of `just test-int`; `just test` runs them every time
 [private]
 _test-int:
-    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea --features joy-cli/fast-kdf
+    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
     bats tests/integration/*.bats
 
 # The functional core, in seconds: the handful of bats cases tagged
@@ -49,7 +49,7 @@ _test-int:
 # commit is gated on the product still WORKING, not only on it
 # compiling; the full suite rides in `just check-all`.
 test-smoke:
-    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea --features joy-cli/fast-kdf
+    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
     bats --filter-tags smoke tests/integration/*.bats
 
 # Snapshot tests (insta)

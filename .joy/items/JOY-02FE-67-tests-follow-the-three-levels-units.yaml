@@ -1,0 +1,13 @@
+id: JOY-02FE-67
+title: 'Tests follow the three levels: units, components, end-to-end'
+type: rework
+status: in-progress
+priority: high
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-22T10:28:26.719376914Z
+updated: 2026-12-22T10:28:26.719376914Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Rework the whole test stock of this repository to the three test levels stated in CONTRIBUTING.md (operator order 2026-12-22). Unit tests: small things, also GUI components, NO INFRASTRUCTURE. Component tests: the interfaces, without GUI, everything beyond the interface replaced by mocks that live in test code, NO INFRASTRUCTURE. End-to-end tests: simulate the user against the product as the customer has it; only these may need infrastructure. The levels are never mixed. Recipes are the same in every repository: just test-units, just test-components, just test (both, with coverage statistics), just test-end-to-end (explicit and nightly only), just check (static checks plus just test). Product code carries no test code and no test demo. Old lanes, names, scripts and documentation are replaced, not kept beside the new ones.'

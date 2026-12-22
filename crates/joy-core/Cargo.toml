@@ -143,7 +143,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [features]
-fast-kdf = ["joy-crypt/fast-kdf"]   # Use minimal Argon2id params (for testing only, NOT secure)
 # Shared tutorial / markdown rendering and interactive chapter browsing,
 # reused by joy-cli and jyn-cli. Off by default so library-only consumers
 # stay lean.

@@ -10,8 +10,7 @@
 //!
 //! Storage format in `project.yaml` member.otp_hash field:
 //! `"<salt_hex>:<hash_hex>"` where both halves are 32 hex-encoded bytes.
-//! Argon2id with the derive-module's parameters is reused so debug and
-//! `fast-kdf` builds stay cheap.
+//! Argon2id with the derive-module's parameters.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use rand::distributions::{Alphanumeric, DistString};
@@ -52,13 +51,8 @@ pub fn verify_otp(otp: &str, stored: &str) -> Result<bool, JoyError> {
 }
 
 fn argon2id_raw(material: &[u8], salt: &[u8]) -> Result<[u8; 32], JoyError> {
-    // Mirror joy_crypt::kdf::derive_argon2id params so debug/fast-kdf
-    // builds stay cheap. Kept inline here to avoid dragging the OTP path
-    // into joy-crypt's surface area.
-    #[cfg(any(feature = "fast-kdf", debug_assertions))]
-    let params = Params::new(256, 1, 1, Some(32))
-        .map_err(|e| JoyError::AuthFailed(format!("argon2 params: {e}")))?;
-    #[cfg(not(any(feature = "fast-kdf", debug_assertions)))]
+    // The parameters of joy_crypt::kdf::derive_argon2id. Kept inline here
+    // to avoid dragging the OTP path into joy-crypt's surface area.
     let params: Params = Params::new(65536, 3, 4, Some(32))
         .map_err(|e| JoyError::AuthFailed(format!("argon2 params: {e}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);

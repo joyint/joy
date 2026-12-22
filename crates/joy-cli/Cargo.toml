@@ -111,7 +111,6 @@ default = ["tui"]
 tui = ["dep:ratatui"]
 server = ["dep:axum", "dep:tower-http"]
 full = ["tui", "server"]
-fast-kdf = ["joy-core/fast-kdf"]
 
 # A terminal for the founding question: the only way to prove what
 # `joy init` does for a person at a terminal is to give it one, and
