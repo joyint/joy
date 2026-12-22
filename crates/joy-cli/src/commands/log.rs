@@ -148,7 +148,28 @@ pub fn run(args: LogArgs) -> Result<()> {
         );
     }
 
+    if let Some(tip) = flush_tip(&root) {
+        println!("{}", color::inactive(&tip));
+    }
+
     Ok(())
+}
+
+/// One line when open log files of days more than a month back lie
+/// around. Flushing on the main branch gives the fewest files: a flush
+/// on a branch sees only that branch's files, and the rest of the day
+/// arrives later as one more file (nothing is lost or doubled, the files
+/// are only more).
+fn flush_tip(root: &std::path::Path) -> Option<String> {
+    let cutoff = (Utc::now() - chrono::Duration::days(30))
+        .format("%Y-%m-%d")
+        .to_string();
+    let days = event_log::files::open_days_before(root, &cutoff).ok()?;
+    (days > 0).then(|| {
+        format!(
+            "Tip: {days} old days are not flushed; run `joy log flush`, best on the main branch."
+        )
+    })
 }
 
 /// `joy log flush`: the closed UTC days, each into one file.

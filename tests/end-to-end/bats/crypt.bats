@@ -63,17 +63,17 @@ setup_bob_with_crypt() {
     JOY_PASSPHRASE="$PASS_BOB" joy start CT-0001 >/dev/null
 
     # No user-authored payload anywhere in the log file.
-    run grep -F "content that must not leak" .joy/logs/*.log
+    run grep -rF "content that must not leak" .joy/logs
     [ "$status" -ne 0 ]
-    run grep -F "private note that must not leak" .joy/logs/*.log
+    run grep -rF "private note that must not leak" .joy/logs
     [ "$status" -ne 0 ]
 
     # Structural events still recorded.
-    run grep -E "CT-0001.* item.created" .joy/logs/*.log
+    run log_grep -E "CT-0001.* item.created"
     [ "$status" -eq 0 ]
-    run grep -E "CT-0001.* comment.added" .joy/logs/*.log
+    run log_grep -E "CT-0001.* comment.added"
     [ "$status" -eq 0 ]
-    run grep -F "new -> in-progress" .joy/logs/*.log
+    run log_grep -F "new -> in-progress"
     [ "$status" -eq 0 ]
 }
 

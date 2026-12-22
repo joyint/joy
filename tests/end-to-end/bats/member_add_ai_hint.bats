@@ -66,7 +66,7 @@ load setup
     [ "$status" -eq 0 ]
 
     # Verify the created item is recorded with the AI as author in the event log.
-    run grep -l "copilot-chat" .joy/logs/*.log
+    run log_grep -q "copilot-chat"
     [ "$status" -eq 0 ]
 }
 

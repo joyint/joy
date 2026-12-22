@@ -84,7 +84,7 @@ After session start:
 
 ## Authentication
 
-A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy forge status`, `joy forge plugins`.
+A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy forge status`, `joy forge plugins`.
 
 ### Get a session
 
@@ -271,6 +271,8 @@ Joy ships exactly one intentionally minimal workflow, not a templated or selecta
 | `joy board show <ID\|TITLE>` | A board: the fixed `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one; filter options apply to the call (`edit --pin` writes them into a saved board, `edit --unpin` takes them back). |
 | `joy board ls` | Boards you see, ID first; `joy board show <BOARD>` lists a board's groups with their counts. |
 | `joy board add\|edit\|rm\|share\|unshare` | Manage saved boards (`.joy/config/boards/`); only a board's members change it, `--everyone` needs manage. |
+| `joy log [ID]` | Events, newest first, in local time; the files under `.joy/logs/` hold UTC. Never edit them: `joy log verify` finds a changed line. |
+| `joy log flush` | Folds closed UTC days into one file per day. Run it only when your person asks. |
 
 Run `joy <command> --help` for the full surface.
 
@@ -325,7 +327,7 @@ Never read or write files under `.joy/` directly. The `joy` CLI is the only corr
 
 The CLI may auto-stage files it creates or modifies (controlled by `joy config get workflow.auto-git`). When you run `git commit`, those staged changes are picked up automatically; review `git status` before committing so you know what is going in.
 
-That rule holds during a merge too. Items, comments and logs are files, so two branches that touched the same item meet here. Merge in the checkout (`git merge`, `git pull`, `git rebase`): joy resolves its own files, taking a status from one side and a comment from the other, and unions the day log. If you ever see conflict markers inside a file under `.joy/`, do NOT edit them out: the merge ran without joy's rules (a forge merged it, or the clone was never `joy init`ed). Abort the merge, say so, and let the person decide; a hand-repaired item file is a corrupted one.
+That rule holds during a merge too. Items, comments and logs are files, so two branches that touched the same item meet here. Merge in the checkout (`git merge`, `git pull`, `git rebase`): joy resolves its own files, taking a status from one side and a comment from the other; the log needs no resolving, since every clone writes its own file per branch and UTC day under `.joy/logs/<day>/`. If you ever see conflict markers inside a file under `.joy/`, do NOT edit them out: the merge ran without joy's rules (a forge merged it, or the clone was never `joy init`ed). Abort the merge, say so, and let the person decide; a hand-repaired item file is a corrupted one.
 
 A forge merges with plain git and cannot run those rules. When its merge button shows a conflict in Joy files, run in your checkout: `git switch <branch>`, `git pull origin <target>`, `git push`.
 

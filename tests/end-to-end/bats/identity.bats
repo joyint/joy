@@ -20,7 +20,7 @@ load setup
     setup_ai_session testai
     joy comment "$ITEM_ID" "Delegated action"
     # Event log should contain delegated-by
-    grep -q "testai delegated-by:test@example.com" .joy/logs/*.log
+    log_grep -q "testai delegated-by:test@example.com"
 }
 
 @test "AI session sets comment author" {
@@ -70,7 +70,7 @@ load setup
     run joy add task "Created by AI"
     [ "$status" -eq 0 ]
     # Event log should show AI as creator with delegated-by
-    grep -q "testai delegated-by:test@example.com" .joy/logs/*.log
+    log_grep -q "testai delegated-by:test@example.com"
 }
 
 @test "AI session works on status command" {
@@ -81,7 +81,7 @@ load setup
     setup_ai_session testai
     run joy status "$ITEM_ID" in-progress
     [ "$status" -eq 0 ]
-    grep -q "testai delegated-by:test@example.com" .joy/logs/*.log
+    log_grep -q "testai delegated-by:test@example.com"
 }
 
 @test "AI session works on assign command" {
@@ -103,7 +103,7 @@ load setup
     ITEM_ID=$(joy ls 2>/dev/null | grep "Delegation test" | awk '{print $1}')
     setup_ai_session testai
     joy comment "$ITEM_ID" "Via session"
-    grep -q "testai delegated-by:test@example.com" .joy/logs/*.log
+    log_grep -q "testai delegated-by:test@example.com"
 }
 
 @test "no warning on read-only commands with AI members" {

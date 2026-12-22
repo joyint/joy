@@ -16,7 +16,7 @@ load setup
     git config --local merge.joy-yaml.driver | grep -q -- "--theirs-rev %Y"
 }
 
-@test "merge of conflicting field changes resolves to single 'updated' line and keeps both edits" {
+@test "merge of field changes on two branches keeps both edits and writes no updated" {
     joy init --name "Test"
     joy add task "Mergeable" --effort 2
     git add -A && git commit -m "init [no-item]" --quiet
@@ -37,7 +37,7 @@ load setup
     run git merge --no-edit -q branch-a
     [ "$status" -eq 0 ]
 
-    [ "$(grep -c '^updated:' "$ITEM_FILE")" -eq 1 ]
+    ! grep -q '^updated' "$ITEM_FILE"
     grep -q '^priority: high' "$ITEM_FILE"
     grep -q 'integration' "$ITEM_FILE"
     joy show "$ITEM_ID" >/dev/null
@@ -89,10 +89,10 @@ load setup
 
     # Titles are not in the log (JOY-0175-9B); both per-branch
     # creation events must survive the union merge by ID.
-    grep -hq "$A_ID item.created" .joy/logs/*.log
-    grep -hq "$B_ID item.created" .joy/logs/*.log
+    log_grep -q "$A_ID item.created"
+    log_grep -q "$B_ID item.created"
     # No conflict markers leaked into any log file.
-    ! grep -lq '^<<<<<<< ' .joy/logs/*.log 2>/dev/null
+    ! grep -rlq '^<<<<<<< ' .joy/logs 2>/dev/null
 }
 
 @test "JOYCRYPT blob is never byte-merged; later commit timestamp wins" {

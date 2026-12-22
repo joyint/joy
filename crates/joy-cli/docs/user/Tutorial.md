@@ -346,14 +346,33 @@ joy log CB-0005                  # Events for a specific item
 joy log --limit 50               # Show more entries
 ```
 
-Every joy command leaves a trace in `.joy/logs/` - one file per day, append-only, timestamped to the millisecond:
+Every joy command leaves a trace in `.joy/logs/`, timestamped to the millisecond in UTC (`joy log` shows your local time). Each clone writes a file of its own per branch and UTC day, so two people, two branches or two machines never append to the same file and merge without a conflict:
 
 ```
-2026-03-11T16:14:32.320Z CB-0005 item.created [mac@example.com]
-2026-03-11T16:15:01.440Z CB-0005 item.status_changed "new -> in-progress" [mac@example.com]
-2026-03-11T16:42:18.100Z CB-0005 comment.added [pete@example.com]
-2026-03-11T17:00:00.000Z CB-0005 comment.added [claude delegated-by:mac@example.com]
+.joy/logs/2026-03-11/1c9e04a2-7b30d5f1.yaml
 ```
+
+```yaml
+branch: "main"
+day: 2026-03-11
+checksum: { value: "sha256:6f1d...", by: "claude delegated-by:mac@example.com", at: "2026-03-11T17:00:00.000Z", events: 4 }
+events:
+- { at: "2026-03-11T16:14:32.320Z", target: "CB-0005", event: item.created, by: "mac@example.com" }
+- { at: "2026-03-11T16:15:01.440Z", target: "CB-0005", event: item.status_changed, by: "mac@example.com", details: "new -> in-progress" }
+- { at: "2026-03-11T16:42:18.100Z", target: "CB-0005", event: comment.added, by: "pete@example.com" }
+- { at: "2026-03-11T17:00:00.000Z", target: "CB-0005", event: comment.added, by: "claude delegated-by:mac@example.com" }
+```
+
+The name is computed, nothing is remembered: the first part comes from the branch, the second from the machine and the folder of the clone. Once a day is over, `joy log flush` folds its files into one file per day, `.joy/logs/2026-03-11-<hash>.yaml`, named by its content and never changed again; each flush file names the one before it with its checksum. Flushing where all work comes together, usually the main branch, gives the fewest files; a file that arrives later gets a flush file of its own, and every event is still shown once. `joy log flush` also converts the day files of earlier joy versions (`.joy/logs/2026-03-11.log`), which joy keeps reading until then. `joy log` mentions the flush when days more than a month back are still open.
+
+```sh
+joy log flush                    # Fold the closed UTC days into one file per day
+joy log verify                   # Check the checksums and links of the log files
+```
+
+`joy log verify` recomputes every checksum and follows the links between the flush files; it shows the file and the problem where a line was changed by hand.
+
+When an item last changed, and who changed it, is read from the log too: `joy show`, `joy ls --updated 7d` and the boards show it, and the item file does not hold it.
 
 The log records only structural facts: who did what, when, on which item. Titles, descriptions, and comment text are not written to the log - they live in the item file itself, behind whatever Crypt zone protects it. The log stays as a faithful audit trail even when item content is later encrypted. State transitions (`new -> in-progress`), member IDs, and item / milestone IDs do appear, because they are needed to interpret the event.
 
@@ -1209,7 +1228,7 @@ An AI can send from the CLI itself: with its session (`--session`, or `JOY_SESSI
 
 ## 13. Merging branches
 
-Your items, comments and logs are files in your repository, so they take part in every merge. Two branches that touch the same item are a merge like any other, and joy resolves it: a status from one side and a comment from the other end up in one item, and the day log keeps both sides' lines.
+Your items, comments and logs are files in your repository, so they take part in every merge. Two branches that touch the same item are a merge like any other, and joy resolves it: a status from one side and a comment from the other end up in one item, and where both sides changed the same field, the side whose last change in the log is newer wins. The log merges without joy at all: every clone writes its own file per branch and day.
 
 Locally this happens by itself. `joy init` teaches your clone the rules (`.gitattributes` plus a merge driver in your git config), and every `git merge`, `git pull` and `git rebase` uses them.
 
@@ -1313,6 +1332,8 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy kanban` | The kanban board (items by status) |
 | `joy roadmap` | The roadmap board (items by milestone, nested by parent) |
 | `joy log` | Event log (audit trail) |
+| `joy log flush` | Fold the closed UTC days into one file per day |
+| `joy log verify` | Check the checksums and links of the log files |
 | `joy release bump <BUMP>` | Step 1: patch version strings in configured files |
 | `joy release record <BUMP>` | Step 2: record, commit, tag (local only) |
 | `joy release publish [--forge VALUE]` | Step 3: push + create the forge release (auto-detects forge from git remotes; `--forge` overrides per run) |
