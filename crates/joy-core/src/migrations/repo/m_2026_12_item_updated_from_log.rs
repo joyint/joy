@@ -13,6 +13,11 @@
 //! two fields go out of every plaintext item and job file. An encrypted
 //! file is left for its next save, which writes it without them.
 //!
+//! A project that still waits for the person's update (member files,
+//! JOY-02CC-C1) is left as it is: that update is where the person agrees
+//! that everyone needs a newer joy, and nothing changes what an older
+//! joy reads before it.
+//!
 //! One-shot, filesystem-aware, idempotent. Remove this module and its
 //! entries in `repo::apply` / `repo::pending` after the deprecation
 //! window.
@@ -30,6 +35,9 @@ const MOVED: &str = "read from the log from now on";
 /// The plaintext item and job files that still hold either field.
 fn holding(root: &Path) -> Vec<(PathBuf, serde_yaml_ng::Value)> {
     let mut out = Vec::new();
+    if crate::migrations::waiting(root).is_some() {
+        return out;
+    }
     for sub in [store::ITEMS_DIR, store::JOBS_DIR] {
         let dir = store::joy_dir(root).join(sub);
         let Ok(entries) = std::fs::read_dir(&dir) else {

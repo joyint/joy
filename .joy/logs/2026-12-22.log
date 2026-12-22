@@ -4,3 +4,4 @@
 2026-12-22T20:55:18.127Z auth auth.session_created "session created for claude via delegation token" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-22T20:55:31.957Z JOY-02FF-73 item.created [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-22T20:55:34.825Z JOY-02FF-73 item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-22T21:26:46.070Z JOY-02FF-73 comment.added [claude delegated-by:horst.schwarz@joydev.com]

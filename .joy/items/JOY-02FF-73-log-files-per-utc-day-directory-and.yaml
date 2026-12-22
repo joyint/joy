@@ -12,7 +12,7 @@ capabilities:
 - conceive
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-22T20:55:31.951418976Z
-updated: 2026-12-22T20:55:34.819638151Z
+updated: 2026-12-22T21:26:46.066570672Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Context: one log file per UTC day (.joy/logs/YYYY-MM-DD.log, merge=union) conflicts on every forge merge (GitHub, GitLab, Gitea ignore merge=union and run no merge driver), and items conflict on updated/updated_by.
@@ -28,3 +28,7 @@ description: |-
   8. Accepted conflict cases (edge cases, measured in our repositories: 0 squash merges, at most 22 of 655 pull requests continue a merged branch the same day): squash then the same branch continues the same day; a branch merged, continued the same day while the target flushed in between. The local merge driver resolves writer files: one side a prefix of the other, the longer wins; otherwise unite the lines, sort, drop duplicates, recompute the checksum.
 
   Lab (real git, no driver, no attributes): two branches same day, several machines on one branch with pull merge and rebase, long-lived branch with back-merges, three branches in sequence, branch from branch, rebase onto moved main, criss-cross, fork with the same branch name: all clean, no event lost. Flush: late arrival after flush, flush on a branch, two lines flushing different sets with hash names: clean; fixed day file name: add/add; raw lines without w/n: rename/rename.
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-22T21:26:46.066569751Z
+  text: 'Decision 4 changed during the build: joy log flush converts the old .log day files of closed UTC days into flush files (w 00000000-00000000, n = line number, chained by previous) and removes them; byte-identical on every machine (log_days.bats). joy keeps reading unflushed .log files and never rewrites them on its own. An older joy appending to a .log that another line flushed gives git''s modify/delete, where no driver runs: keep the file, flush again, the late events get a further flush file and show once. Deviations: the event key is target (not item), because releases, milestones and boards are targets too; the checksum by/at in headers are those of the newest event so flush files stay deterministic; the warning before a flush on a branch is dropped because it needs git state. joy log names the flush once days more than a month back are open, best on the main branch (fewest files; correctness is the same anywhere).'

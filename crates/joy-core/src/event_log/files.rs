@@ -216,13 +216,15 @@ pub fn days(root: &Path) -> Result<BTreeMap<String, DayFiles>, JoyError> {
         } else if let Some(day) = name.strip_suffix(".log").filter(|d| is_day(d)) {
             out.entry(day.to_string()).or_default().legacy = Some(path);
         } else if let Some(stem) = name.strip_suffix(".yaml") {
-            if stem.len() == 19 && is_day(&stem[..10]) && &stem[10..11] == "-" {
-                if is_hex8(&stem[11..]) {
-                    out.entry(stem[..10].to_string())
-                        .or_default()
-                        .flushes
-                        .push(path);
-                }
+            if stem.len() == 19
+                && is_day(&stem[..10])
+                && &stem[10..11] == "-"
+                && is_hex8(&stem[11..])
+            {
+                out.entry(stem[..10].to_string())
+                    .or_default()
+                    .flushes
+                    .push(path);
             }
         }
     }
