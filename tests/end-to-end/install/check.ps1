@@ -5,12 +5,14 @@
 # without winget does, done here, once in every PowerShell the machine has
 # (Windows PowerShell 5.1, which every Windows ships, and PowerShell 7).
 #
-#   1. A fresh install: the installer of the latest release, as
-#      `irm <url> | iex` in a PowerShell of its own, and the installed
-#      joy.exe and joy-forge.exe answer.
-#   2. An update: the installer of the release before it, then
-#      `joy.exe update --force`, after which joy.exe is the latest release
-#      and joy-forge.exe is there and answers.
+#   1. A fresh install: the installer of the latest release in the form
+#      the README gives, `<shell> -ExecutionPolicy Bypass -c "irm <url> |
+#      iex"` (a Windows default policy `Restricted` refuses the bare
+#      `irm | iex`), and the installed joy.exe and joy-forge.exe answer.
+#   2. An update: the installer of the release before it the same way,
+#      then `joy.exe update --force` from a shell under the machine's own
+#      policy, no bypass, after which joy.exe is the latest release and
+#      joy-forge.exe is there and answers.
 #
 #   pwsh -NoProfile -File tests/end-to-end/install/check.ps1
 #
@@ -62,17 +64,21 @@ foreach ($candidate in 'powershell.exe', 'pwsh.exe') {
 }
 
 Write-Host ''
-Write-Host "  release installer (PowerShell): latest $latest, previous $previous, in $($shells -join ' and ')"
+Write-Host "  release installer (PowerShell): latest $latest, previous $previous, in $($shells -join ' and '), execution policy $(Get-ExecutionPolicy)"
 Write-Host ''
 
 # One program run in the sandbox's environment, bounded so a run that
 # waits for something nobody answers fails instead of holding the job.
 function Invoke-Sandboxed($sandbox, $file, [string[]]$arguments) {
     $saved = @{}
+    # PSModulePath is left unset: a Windows PowerShell 5.1 started from
+    # PowerShell 7 would inherit 7's module path and fail to load its own
+    # modules; without the variable each PowerShell builds its own.
     $vars = @{
         JOY_CLI_INSTALL_DIR    = Join-Path $sandbox 'bin'
         JOY_CLI_NO_MODIFY_PATH = '1'
         XDG_CONFIG_HOME        = Join-Path $sandbox 'config'
+        PSModulePath           = $null
     }
     foreach ($name in $vars.Keys) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -99,9 +105,14 @@ function Invoke-Sandboxed($sandbox, $file, [string[]]$arguments) {
     }
 }
 
-# The installer of one release, as a customer runs it.
+# The installer of one release, in exactly the form the README gives.
 function Install-Release($shell, $sandbox, $url) {
-    Invoke-Sandboxed $sandbox $shell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "irm '$url' | iex")
+    Invoke-Sandboxed $sandbox $shell @('-ExecutionPolicy', 'Bypass', '-c', "`"irm $url | iex`"")
+}
+
+# joy.exe update, from a shell under the machine's own policy: no bypass.
+function Update-Joy($shell, $sandbox, $joy) {
+    Invoke-Sandboxed $sandbox $shell @('-NoProfile', '-c', "`"& '$joy' update --force; exit `$LASTEXITCODE`"")
 }
 
 function Version-Of($exe) {
@@ -146,7 +157,7 @@ foreach ($shell in $shells) {
         }
         if ($installed) {
             Check "${shell}: joy.exe update --force brings joy.exe from $($previous.TrimStart('v')) to $($latest.TrimStart('v'))" {
-                Invoke-Sandboxed $sandbox $joy @('update', '--force')
+                Update-Joy $shell $sandbox $joy
                 $version = Version-Of $joy
                 if ($version -ne $latest.TrimStart('v')) { throw "joy.exe --version says $version" }
             }

@@ -68,7 +68,7 @@ curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-instal
 Every release ships an installer for macOS / Linux (above) and one for Windows:
 
 ```powershell
-irm https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.ps1 | iex
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.ps1 | iex"
 ```
 
 Both put `joy` and its forge connector `joy-forge` into `~/.local/bin` and add that directory to your PATH (the shell profile on macOS / Linux, the user PATH on Windows; no administrator rights). An install through them updates with `joy update`. In PowerShell call `joy.exe`: a bare `joy` finds Windows' own `joy.cpl` first.
