@@ -24,8 +24,15 @@ ci = "github"
 # joy's own forge-release step. See release.yml comment block.
 allow-dirty = ["ci"]
 # Installers we still want cargo-dist to produce as build artifacts (the
-# hand-written workflow uploads them).
-installers = ["shell", "powershell"]
+# hand-written workflow uploads them). `homebrew` is the formula the
+# release's homebrew job commits into the tap below; the formula is named
+# `joy` in crates/joy-cli/Cargo.toml, so a customer types
+# `brew install joyint/tap/joy`.
+installers = ["shell", "powershell", "homebrew"]
+# The tap the formula goes to (github.com/joyint/homebrew-tap). dist's own
+# publish job is not used: release.yml is hand-maintained and its homebrew
+# job pushes the formula.
+tap = "joyint/homebrew-tap"
 # Where the installer script drops the binary (Linux/macOS). Inside PATH
 # on most distributions; the script warns the user and offers to add it
 # if missing.

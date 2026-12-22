@@ -8,6 +8,11 @@ repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 readme = "README.md"
 
+# The Homebrew formula is named after the command, not the package:
+# `brew install joyint/tap/joy`.
+[package.metadata.dist]
+formula = "joy"
+
 [[bin]]
 name = "joy"
 path = "src/main.rs"

@@ -675,3 +675,51 @@ jobs:
     with:
       version: ${{ needs.plan.outputs.tag }}
     secrets: inherit
+
+  # Homebrew: the formula dist built (joy.rb, in artifacts-build-global)
+  # goes into Formula/ of github.com/joyint/homebrew-tap, so that
+  # `brew install joyint/tap/joy` installs this release. `needs: host` is
+  # the ordering guarantee, as for winget: the archives the formula points
+  # at are on the release before the tap names them. Nothing needs this
+  # job, so its failure never holds the release; a missing token fails it
+  # with a sentence that names the secret. A prerelease is not published.
+  homebrew:
+    needs:
+      - plan
+      - host
+    if: ${{ always() && needs.host.result == 'success' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: "ubuntu-22.04"
+    permissions:
+      contents: read
+    env:
+      # Fine-grained token with contents: write on joyint/homebrew-tap.
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - name: Refuse without the tap token
+        if: env.HOMEBREW_TAP_TOKEN == ''
+        run: |
+          echo "::error::HOMEBREW_TAP_TOKEN is not set, the formula for $TAG was not pushed to joyint/homebrew-tap"
+          exit 1
+      - name: Fetch the formula
+        uses: actions/download-artifact@v7
+        with:
+          name: artifacts-build-global
+          path: global
+      - name: Push the formula to joyint/homebrew-tap
+        shell: bash
+        run: |
+          test -f global/joy.rb || { echo "::error::the release built no joy.rb"; exit 1; }
+          git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/joyint/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp global/joy.rb tap/Formula/joy.rb
+          cd tap
+          git config user.name "joyint-release"
+          git config user.email "release@joyint.com"
+          git add Formula/joy.rb
+          if git diff --cached --quiet; then
+            echo "Formula/joy.rb is already the one of $TAG"
+            exit 0
+          fi
+          git commit -m "joy ${TAG#v}"
+          git push origin HEAD:main
