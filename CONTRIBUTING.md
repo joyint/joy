@@ -121,7 +121,9 @@ against the release build:
 | `install` | Linux: nfpm, dpkg-deb, rpm (builds and checks the .deb and .rpm); Windows: winget |
 
 A filter after the group narrows it (a nextest filter for `rust`, a bats
-`--filter` for `bats`).
+`--filter` for `bats`). A fake forge on the loopback interface is harness:
+test code the product talks to as it talks to a real forge. Every run goes
+through cargo-nextest, which gives each case a process of its own.
 
 ## CI/CD and Release
 
