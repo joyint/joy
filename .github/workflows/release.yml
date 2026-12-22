@@ -681,7 +681,7 @@ jobs:
   # `brew install joyint/tap/joy` installs this release. `needs: host` is
   # the ordering guarantee, as for winget: the archives the formula points
   # at are on the release before the tap names them. Nothing needs this
-  # job, so its failure never holds the release; a missing token fails it
+  # job, so its failure never holds the release; a missing key fails it
   # with a sentence that names the secret. A prerelease is not published.
   homebrew:
     needs:
@@ -692,30 +692,39 @@ jobs:
     permissions:
       contents: read
     env:
-      # Fine-grained token with contents: write on joyint/homebrew-tap.
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      # Deploy key with write access on joyint/homebrew-tap and nothing else.
+      HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      - name: Refuse without the tap token
-        if: env.HOMEBREW_TAP_TOKEN == ''
+      - name: Refuse without the tap key
+        if: env.HOMEBREW_TAP_DEPLOY_KEY == ''
         run: |
-          echo "::error::HOMEBREW_TAP_TOKEN is not set, the formula for $TAG was not pushed to joyint/homebrew-tap"
+          echo "::error::HOMEBREW_TAP_DEPLOY_KEY is not set, the formula for $TAG was not pushed to joyint/homebrew-tap"
           exit 1
       - name: Fetch the formula
         uses: actions/download-artifact@v7
         with:
           name: artifacts-build-global
           path: global
+      # The host key is pinned to GitHub's ed25519 key, the one
+      # crates/joy-core/data/host-keys.json carries from api.github.com/meta
+      # (SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU), never scanned.
       - name: Push the formula to joyint/homebrew-tap
         shell: bash
         run: |
           test -f global/joy.rb || { echo "::error::the release built no joy.rb"; exit 1; }
-          git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/joyint/homebrew-tap.git" tap
+          ssh="$RUNNER_TEMP/ssh"
+          install -d -m 700 "$ssh"
+          printf '%s\n' "$HOMEBREW_TAP_DEPLOY_KEY" > "$ssh/tap"
+          chmod 600 "$ssh/tap"
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh/tap -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh/known_hosts"
+          git clone --depth 1 git@github.com:joyint/homebrew-tap.git tap
           mkdir -p tap/Formula
           cp global/joy.rb tap/Formula/joy.rb
           cd tap
-          git config user.name "joyint-release"
-          git config user.email "release@joyint.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/joy.rb
           if git diff --cached --quiet; then
             echo "Formula/joy.rb is already the one of $TAG"
@@ -723,3 +732,63 @@ jobs:
           fi
           git commit -m "joy ${TAG#v}"
           git push origin HEAD:main
+
+  # The .deb and .rpm packages (joyint-joy), files on the release beside the
+  # archives: nfpm repacks the Linux archive the host job published
+  # (packaging/linux/nfpm.yaml) and uploads each package with its .sha256
+  # in the form dist writes. `needs: host` is the ordering guarantee; nothing
+  # needs this job, so a failure shows here and holds nothing else. Not in
+  # the nightly, and not for a prerelease.
+  linux-packages:
+    needs:
+      - plan
+      - host
+    if: ${{ always() && needs.host.result == 'success' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: "ubuntu-22.04"
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            arch: amd64
+          - target: aarch64-unknown-linux-gnu
+            arch: arm64
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      NFPM: v2.49.2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install nfpm
+        shell: bash
+        run: |
+          base="https://github.com/goreleaser/nfpm/releases/download/$NFPM"
+          tarball="nfpm_${NFPM#v}_Linux_x86_64.tar.gz"
+          curl -fsSLO "$base/$tarball"
+          curl -fsSL "$base/checksums.txt" | grep " $tarball\$" | sha256sum -c -
+          tar -xzf "$tarball" nfpm
+          sudo install -m 0755 nfpm /usr/local/bin/nfpm
+      - name: Build and upload the packages
+        shell: bash
+        env:
+          NFPM_ARCH: ${{ matrix.arch }}
+        run: |
+          archive="joy-cli-${{ matrix.target }}.tar.xz"
+          gh release download "$TAG" --pattern "$archive" --pattern "$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          mkdir -p packaging/linux/pkg
+          tar -xJf "$archive" -C packaging/linux/pkg --strip-components=1
+          export NFPM_VERSION="${TAG#v}"
+          mkdir -p out
+          nfpm package --config packaging/linux/nfpm.yaml --packager deb --target out/
+          nfpm package --config packaging/linux/nfpm.yaml --packager rpm --target out/
+          cd out
+          for package in *; do
+            sha256sum --binary "$package" > "$package.sha256"
+          done
+          ls -l
+          gh release upload "$TAG" ./* --clobber --repo "$GITHUB_REPOSITORY"

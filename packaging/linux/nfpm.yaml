@@ -1,0 +1,61 @@
+# The .deb and .rpm packages of joy (joyint-joy), built by nfpm from the
+# release archive joy-cli-<target>.tar.xz: the release workflow unpacks
+# it into packaging/linux/pkg/ and runs
+#
+#   NFPM_VERSION=<version> NFPM_ARCH=<amd64|arm64> \
+#     nfpm package --config packaging/linux/nfpm.yaml --packager <deb|rpm>
+#
+# from the repository root. The name is the one joy has on every Linux
+# distribution (AUR joyint-joy-bin, the app's joyint-app); the commands
+# stay joy and joy-forge. The pinned ssh host keys go where joy reads them
+# in a prefix install, <prefix>/share/joy/host-keys.json
+# (joy_core::vcs::known_hosts::pins::candidates). A package `joy` of
+# another project, a programming language in the AUR, installs a
+# /usr/bin/joy of its own: the two conflict.
+name: joyint-joy
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${NFPM_VERSION}
+release: 1
+section: devel
+priority: optional
+# The maintainer field wants an address; none is chosen yet.
+maintainer: Joydev GmbH (https://joydev.com)
+description: Joy, product management that lives in your Git repository (CLI)
+vendor: Joydev GmbH
+homepage: https://joyint.com/en/joy
+license: MIT
+conflicts:
+  - joy
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.34)
+      - libgcc-s1
+      - zlib1g
+  rpm:
+    depends:
+      - glibc >= 2.34
+      - libgcc
+      - zlib
+contents:
+  - src: packaging/linux/pkg/joy
+    dst: /usr/bin/joy
+    file_info:
+      mode: 0755
+  - src: packaging/linux/pkg/joy-forge
+    dst: /usr/bin/joy-forge
+    file_info:
+      mode: 0755
+  - src: packaging/linux/pkg/host-keys.json
+    dst: /usr/share/joy/host-keys.json
+    file_info:
+      mode: 0644
+  - src: packaging/linux/pkg/LICENSE
+    dst: /usr/share/licenses/joyint-joy/LICENSE
+    file_info:
+      mode: 0644
+  - src: packaging/linux/pkg/README.md
+    dst: /usr/share/doc/joyint-joy/README.md
+    file_info:
+      mode: 0644
