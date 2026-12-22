@@ -377,12 +377,7 @@ mod tests {
         ] {
             assert!(is_inherited_state(OsStr::new(name)), "{name}");
         }
-        for name in [
-            "HOME",
-            "PATH",
-            "GIT_CONFIG_NOSYSTEM",
-            "ENJOY_THIS",
-        ] {
+        for name in ["HOME", "PATH", "GIT_CONFIG_NOSYSTEM", "ENJOY_THIS"] {
             assert!(!is_inherited_state(OsStr::new(name)), "{name}");
         }
         // The case of a name counts where the system says it does.
@@ -445,7 +440,10 @@ mod tests {
         assert!(inherited_state().is_empty());
         let entry = keyring::Entry::new("joy-test-env", "probe").expect("an entry");
         assert!(
-            matches!(entry.get_password(), Err(keyring::Error::NoStorageAccess(_))),
+            matches!(
+                entry.get_password(),
+                Err(keyring::Error::NoStorageAccess(_))
+            ),
             "and the process meets no credential store"
         );
     }

@@ -98,7 +98,7 @@ joy-test-env = { path = "../joy-test-env" }
 assert_cmd = "2"
 # The in process fake forge API the connector tests speak to. A dev
 # dependency, so a shipped connector never carries it.
-joy-forge-net = { workspace = true, features = ["fake-api"] }
+joy-forge-fake = { path = "../joy-forge-fake" }
 # Reading back what joy committed (the signature fields). joy-core
 # already builds this exact git2; the tests just look at the result.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }

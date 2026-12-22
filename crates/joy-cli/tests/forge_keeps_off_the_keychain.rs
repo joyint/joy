@@ -26,7 +26,7 @@ joy_test_env::isolate!();
 use std::io::Write;
 use std::process::Stdio;
 
-use joy_forge_net::fake::{FakeForge, Reply};
+use joy_forge_fake::{FakeForge, Reply};
 use serde_json::Value;
 
 /// The connector as cargo built it for this test run.

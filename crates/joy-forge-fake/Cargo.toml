@@ -1,0 +1,21 @@
+[package]
+name = "joy-forge-fake"
+# Test code only: the fakes the forge connection's end-to-end tests
+# drive joy against. Never published, never a dependency of a shipped
+# crate; the crates that use it name it as a path only dev-dependency.
+version.workspace = true
+edition = "2021"
+license = "MIT"
+description = "The fake forge, clock and credential store of joy's tests"
+repository = "https://github.com/joyint/joy"
+publish = false
+
+# Not a cargo-dist App: only joy-cli is (design D2.1).
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+joy-forge-net = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+keyring = { version = "3.6", default-features = false }

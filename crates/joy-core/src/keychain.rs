@@ -68,17 +68,13 @@ pub fn get(service: &str, user: &str) -> Result<String, Error> {
 
 /// Store `secret` under `service` and `user`, replacing what was there.
 pub fn set(service: &str, user: &str, secret: &str) -> Result<(), Error> {
-    through(service, user, |entry| {
-        entry.set_password(secret)
-    })
+    through(service, user, |entry| entry.set_password(secret))
 }
 
 /// Remove what is stored under `service` and `user`. [`Error::NoEntry`]
 /// when nothing was.
 pub fn delete(service: &str, user: &str) -> Result<(), Error> {
-    through(service, user, |entry| {
-        entry.delete_credential()
-    })
+    through(service, user, |entry| entry.delete_credential())
 }
 
 /// One call through a new entry.
@@ -120,13 +116,11 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            through("joy-core-test", "probe", |entry| entry
-                .get_password()),
+            through("joy-core-test", "probe", |entry| entry.get_password()),
             Err(Error::NoEntry)
         );
         assert_eq!(
-            through("joy-core-test", "probe", |entry| entry
-                .delete_credential()),
+            through("joy-core-test", "probe", |entry| entry.delete_credential()),
             Err(Error::NoEntry)
         );
         assert!(matches!(

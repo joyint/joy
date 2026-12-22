@@ -1,16 +1,20 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! An in process fake forge API, for the connector's own tests.
+//! The fakes the end-to-end tests of the forge connection drive joy
+//! against. Test code only: a dev-dependency of the end-to-end tests,
+//! never published, never in a shipped binary.
 //!
-//! The connectors now speak HTTP themselves, so their tests need
-//! a forge to speak to. This is one: a tiny HTTP/1.1 server on the
-//! loopback interface that answers whatever the test's handler says and
-//! records every request it saw, so a test can assert on the URL a
-//! connector built and on the header a token travelled in.
-//!
-//! No real network is ever touched: the address is `127.0.0.1` on a
-//! port the operating system picks.
+//! - [`FakeForge`]: a tiny HTTP/1.1 server on the loopback interface
+//!   that answers whatever the test's handler says and records every
+//!   request it saw, so a test can assert on the URL a connector built
+//!   and on the header a token travelled in. No real network is ever
+//!   touched: the address is `127.0.0.1` on a port the operating system
+//!   picks.
+//! - [`TestForge`]: a forge whose every endpoint is the fake.
+//! - [`NoWait`]: a clock that waits nothing.
+//! - [`MemoryKeychain`]: a credential store that persists across
+//!   entries, installed as keyring's default builder.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -282,7 +286,7 @@ fn reason(status: u16) -> &'static str {
 pub struct TestForge {
     /// The fake's base URL, e.g. `http://127.0.0.1:34567`.
     pub base: String,
-    pub flow: crate::auth::oauth::Flow,
+    pub flow: joy_forge_net::auth::oauth::Flow,
     pub client_id: String,
     /// What a forge CLI would report as signed in on this host.
     pub foreign: Vec<String>,
@@ -298,7 +302,7 @@ fn owner_record_is_walled(
     host: &str,
     repo_path: &str,
     token: &str,
-    ctx: &crate::forge::Ctx,
+    ctx: &joy_forge_net::forge::Ctx,
     base: &str,
 ) -> bool {
     let owner = repo_path.trim_matches('/').split('/').next().unwrap_or("");
@@ -323,7 +327,7 @@ impl TestForge {
     pub fn device(base: impl Into<String>) -> TestForge {
         TestForge {
             base: base.into(),
-            flow: crate::auth::oauth::Flow::Device,
+            flow: joy_forge_net::auth::oauth::Flow::Device,
             client_id: "test-client".to_string(),
             foreign: Vec::new(),
             walls_orgs: false,
@@ -334,7 +338,7 @@ impl TestForge {
     pub fn pkce(base: impl Into<String>) -> TestForge {
         TestForge {
             base: base.into(),
-            flow: crate::auth::oauth::Flow::Pkce,
+            flow: joy_forge_net::auth::oauth::Flow::Pkce,
             client_id: "test-client".to_string(),
             foreign: Vec::new(),
             walls_orgs: false,
@@ -354,7 +358,7 @@ impl TestForge {
     }
 }
 
-impl crate::forge::Forge for TestForge {
+impl joy_forge_net::forge::Forge for TestForge {
     fn id(&self) -> &'static str {
         "github"
     }
@@ -363,56 +367,68 @@ impl crate::forge::Forge for TestForge {
         "TestForge"
     }
 
-    fn claims(&self, _host: &str, _ctx: &crate::forge::Ctx) -> bool {
+    fn claims(&self, _host: &str, _ctx: &joy_forge_net::forge::Ctx) -> bool {
         true
     }
 
-    fn identity(&self, _t: &crate::forge::Target, _c: &crate::forge::Ctx) -> serde_json::Value {
-        crate::forge::unknown()
+    fn identity(
+        &self,
+        _t: &joy_forge_net::forge::Target,
+        _c: &joy_forge_net::forge::Ctx,
+    ) -> serde_json::Value {
+        joy_forge_net::forge::unknown()
     }
 
     fn resolve(&self, _email: &str) -> serde_json::Value {
-        crate::forge::unknown()
+        joy_forge_net::forge::unknown()
     }
 
-    fn store(&self, _t: &crate::forge::Target, _c: &crate::forge::Ctx) -> serde_json::Value {
-        crate::forge::unknown_state()
+    fn store(
+        &self,
+        _t: &joy_forge_net::forge::Target,
+        _c: &joy_forge_net::forge::Ctx,
+    ) -> serde_json::Value {
+        joy_forge_net::forge::unknown_state()
     }
 
-    fn files(&self, _t: &crate::forge::Target, _c: &crate::forge::Ctx) -> serde_json::Value {
-        crate::forge::unknown_state()
+    fn files(
+        &self,
+        _t: &joy_forge_net::forge::Target,
+        _c: &joy_forge_net::forge::Ctx,
+    ) -> serde_json::Value {
+        joy_forge_net::forge::unknown_state()
     }
 
     fn repositories(
         &self,
-        _t: &crate::forge::Target,
-        _l: &crate::forge::Listing,
-        _c: &crate::forge::Ctx,
+        _t: &joy_forge_net::forge::Target,
+        _l: &joy_forge_net::forge::Listing,
+        _c: &joy_forge_net::forge::Ctx,
     ) -> serde_json::Value {
-        crate::forge::unknown_state()
+        joy_forge_net::forge::unknown_state()
     }
 
     fn create_repository(
         &self,
-        _t: &crate::forge::Target,
-        _n: &crate::forge::NewRepository,
-        _c: &crate::forge::Ctx,
+        _t: &joy_forge_net::forge::Target,
+        _n: &joy_forge_net::forge::NewRepository,
+        _c: &joy_forge_net::forge::Ctx,
     ) -> serde_json::Value {
-        crate::forge::unknown_state()
+        joy_forge_net::forge::unknown_state()
     }
 
     fn release(
         &self,
-        _t: &crate::forge::Target,
-        _r: &crate::forge::ReleaseRequest,
-        _c: &crate::forge::Ctx,
+        _t: &joy_forge_net::forge::Target,
+        _r: &joy_forge_net::forge::ReleaseRequest,
+        _c: &joy_forge_net::forge::Ctx,
     ) -> anyhow::Result<serde_json::Value> {
         Ok(serde_json::json!({ "unsupported": true }))
     }
 
-    fn scopes(&self, purpose: crate::auth::Purpose) -> &'static str {
+    fn scopes(&self, purpose: joy_forge_net::auth::Purpose) -> &'static str {
         match purpose {
-            crate::auth::Purpose::Read => "repo:read user:email",
+            joy_forge_net::auth::Purpose::Read => "repo:read user:email",
             _ => "repo user:email",
         }
     }
@@ -420,10 +436,10 @@ impl crate::forge::Forge for TestForge {
     fn oauth(
         &self,
         _host: &str,
-        purpose: crate::auth::Purpose,
-        _ctx: &crate::forge::Ctx,
-    ) -> Option<crate::auth::oauth::OAuth> {
-        Some(crate::auth::oauth::OAuth {
+        purpose: joy_forge_net::auth::Purpose,
+        _ctx: &joy_forge_net::forge::Ctx,
+    ) -> Option<joy_forge_net::auth::oauth::OAuth> {
+        Some(joy_forge_net::auth::oauth::OAuth {
             client_id: self.client_id.clone(),
             flow: self.flow,
             device_endpoint: format!("{}/login/device/code", self.base),
@@ -437,9 +453,9 @@ impl crate::forge::Forge for TestForge {
         &self,
         host: &str,
         token: &str,
-        ctx: &crate::forge::Ctx,
-    ) -> crate::forge::AccountAnswer {
-        use crate::forge::AccountAnswer;
+        ctx: &joy_forge_net::forge::Ctx,
+    ) -> joy_forge_net::forge::AccountAnswer {
+        use joy_forge_net::forge::AccountAnswer;
         let http = match ctx.http(host) {
             Ok(http) => http,
             Err(error) => return AccountAnswer::Unreachable(error.to_string()),
@@ -461,7 +477,7 @@ impl crate::forge::Forge for TestForge {
         let Some(login) = body.get("login").and_then(|v| v.as_str()) else {
             return AccountAnswer::Refused;
         };
-        AccountAnswer::Known(crate::forge::Account {
+        AccountAnswer::Known(joy_forge_net::forge::Account {
             login: login.to_string(),
             user_id: body
                 .get("id")
@@ -480,7 +496,7 @@ impl crate::forge::Forge for TestForge {
             // The granted set, space separated, as the rule asks for it.
             scopes: answer
                 .header("x-oauth-scopes")
-                .map(|raw| crate::scope::parse_granted(raw).join(" ")),
+                .map(|raw| joy_forge_net::scope::parse_granted(raw).join(" ")),
         })
     }
 
@@ -489,8 +505,8 @@ impl crate::forge::Forge for TestForge {
         host: &str,
         repo_path: &str,
         token: &str,
-        ctx: &crate::forge::Ctx,
-    ) -> Option<crate::forge::Reach> {
+        ctx: &joy_forge_net::forge::Ctx,
+    ) -> Option<joy_forge_net::forge::Reach> {
         let http = ctx.http(host).ok()?;
         let answer = http
             .get(&format!("{}/repos/{repo_path}", self.base))
@@ -505,12 +521,12 @@ impl crate::forge::Forge for TestForge {
                 && answer.status == 403
                 && answer.body.contains("OAuth App access restrictions")
             {
-                return Some(crate::forge::Reach::org_wall());
+                return Some(joy_forge_net::forge::Reach::org_wall());
             }
-            return Some(crate::forge::Reach::default());
+            return Some(joy_forge_net::forge::Reach::default());
         }
         let body = answer.json().unwrap_or_default();
-        Some(crate::forge::Reach {
+        Some(joy_forge_net::forge::Reach {
             read: true,
             push: body
                 .pointer("/permissions/push")
@@ -526,7 +542,13 @@ impl crate::forge::Forge for TestForge {
         })
     }
 
-    fn org_wall(&self, host: &str, repo_path: &str, token: &str, ctx: &crate::forge::Ctx) -> bool {
+    fn org_wall(
+        &self,
+        host: &str,
+        repo_path: &str,
+        token: &str,
+        ctx: &joy_forge_net::forge::Ctx,
+    ) -> bool {
         // The paid reading: is the OWNER's own record refused with the
         // restriction named? Membership is not a reading, because every
         // mistyped repository under an organisation a person belongs to
@@ -534,15 +556,19 @@ impl crate::forge::Forge for TestForge {
         self.walls_orgs && owner_record_is_walled(host, repo_path, token, ctx, &self.base)
     }
 
-    fn web_url(&self, target: &crate::forge::Target, ctx: &crate::forge::Ctx) -> serde_json::Value {
-        crate::auth::verbs::https_twin(target, ctx)
+    fn web_url(
+        &self,
+        target: &joy_forge_net::forge::Target,
+        ctx: &joy_forge_net::forge::Ctx,
+    ) -> serde_json::Value {
+        joy_forge_net::auth::verbs::https_twin(target, ctx)
     }
 
     fn revoke(
         &self,
         host: &str,
-        record: &crate::auth::store::Record,
-        ctx: &crate::forge::Ctx,
+        record: &joy_forge_net::auth::store::Record,
+        ctx: &joy_forge_net::forge::Ctx,
     ) -> bool {
         let Some(client_id) = record.client_id.as_deref() else {
             return false;
@@ -571,5 +597,140 @@ impl crate::forge::Forge for TestForge {
 
     fn foreign_logins(&self, _host: &str) -> Vec<String> {
         self.foreign.clone()
+    }
+}
+
+// -- a clock that waits nothing ---------------------------------------
+
+/// A clock that records what it was asked to wait and waits nothing.
+///
+/// Its `now` moves by exactly what it was asked to sleep, so a fifteen
+/// minute device grant is proved in a millisecond and the countdown the
+/// events carry is the one a real clock would produce.
+pub struct NoWait {
+    waits: Mutex<Vec<std::time::Duration>>,
+    started: std::time::Instant,
+}
+
+impl Default for NoWait {
+    fn default() -> Self {
+        NoWait {
+            waits: Mutex::new(Vec::new()),
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+impl NoWait {
+    /// Every wait this clock was asked for, in order.
+    pub fn waits(&self) -> Vec<std::time::Duration> {
+        self.waits.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl joy_forge_net::auth::oauth::Clock for NoWait {
+    fn sleep(&self, how_long: std::time::Duration) {
+        self.waits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(how_long);
+    }
+
+    fn now(&self) -> std::time::Instant {
+        self.started + self.waits().iter().sum::<std::time::Duration>()
+    }
+}
+
+// -- a credential store that keeps what it is given -------------------
+
+/// An in process credential store with the semantics an operating
+/// system's one has: it persists across `Entry` objects, which is
+/// exactly the property keyring's own mock lacks and which the read back
+/// of the vault's checked write tests for. [`MemoryKeychain::install`]
+/// makes it keyring's default builder in this process, so
+/// `joy_core::keychain` and every vault built with `Keys::Os` reach it
+/// and never the person's keychain.
+#[derive(Debug, Default, Clone)]
+pub struct MemoryKeychain {
+    entries: Arc<Mutex<Entries>>,
+}
+
+/// The secrets of a [`MemoryKeychain`], by service and user.
+type Entries = std::collections::BTreeMap<(String, String), Vec<u8>>;
+
+impl MemoryKeychain {
+    /// A new, empty store, installed as keyring's default builder.
+    pub fn install() -> MemoryKeychain {
+        let store = MemoryKeychain::default();
+        keyring::set_default_credential_builder(Box::new(store.clone()));
+        store
+    }
+
+    /// How many entries the store holds. Never what is in them.
+    pub fn len(&self) -> usize {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Whether the store holds nothing.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+struct MemoryEntry {
+    store: MemoryKeychain,
+    key: (String, String),
+}
+
+impl keyring::credential::CredentialApi for MemoryEntry {
+    fn set_secret(&self, secret: &[u8]) -> keyring::Result<()> {
+        self.store
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(self.key.clone(), secret.to_vec());
+        Ok(())
+    }
+
+    fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+        self.store
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&self.key)
+            .cloned()
+            .ok_or(keyring::Error::NoEntry)
+    }
+
+    fn delete_credential(&self) -> keyring::Result<()> {
+        self.store
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key)
+            .map(|_| ())
+            .ok_or(keyring::Error::NoEntry)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl keyring::credential::CredentialBuilderApi for MemoryKeychain {
+    fn build(
+        &self,
+        _: Option<&str>,
+        service: &str,
+        user: &str,
+    ) -> keyring::Result<Box<keyring::credential::Credential>> {
+        Ok(Box::new(MemoryEntry {
+            store: self.clone(),
+            key: (service.to_string(), user.to_string()),
+        }))
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }

@@ -18,7 +18,7 @@
 // (JOY-02BB-C7).
 joy_test_env::isolate!();
 
-use joy_forge_net::fake::{FakeForge, Reply};
+use joy_forge_fake::{FakeForge, Reply};
 use joy_forge_net::gitconfig::GitConfig;
 use joy_forge_net::http::Http;
 use joy_forge_net::trust::Trust;

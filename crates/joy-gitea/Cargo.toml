@@ -35,4 +35,4 @@ anyhow = { workspace = true }
 # What a test never inherits from the person's shell and session, said
 # once (JOY-02BB-C7). Path only, so a publish drops it.
 joy-test-env = { path = "../joy-test-env" }
-joy-forge-net = { workspace = true, features = ["fake-api"] }
+joy-forge-fake = { path = "../joy-forge-fake" }

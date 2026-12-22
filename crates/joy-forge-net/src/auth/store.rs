@@ -222,21 +222,6 @@ enum Keys {
     /// The operating system's, through `joy_core::keychain` and
     /// nothing else.
     Os,
-    /// An in process store with the same semantics an operating
-    /// system's one has: it persists across `Entry` objects, which is
-    /// exactly the property keyring's own mock lacks and which the read
-    /// back of [`Keys::put_checked`] tests for. Behind `fake-api`, so a
-    /// shipped connector never carries it, and it is what lets a test
-    /// execute the keychain half at all: every test that drove
-    /// the file alone left the entry addressing, the login index and
-    /// the mock detector unproven.
-    #[cfg(feature = "fake-api")]
-    Fake(std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>),
-    /// A store that takes every write and persists none of them, the
-    /// way keyring's own mock does: what the read back of
-    /// [`Keys::put_checked`] exists to detect. Behind `fake-api`.
-    #[cfg(feature = "fake-api")]
-    Forgetful,
 }
 
 /// Rule 1 of this module's parent: the in process store of a test holds
@@ -247,14 +232,6 @@ impl std::fmt::Debug for Keys {
         match self {
             Keys::None => write!(f, "Keys::None"),
             Keys::Os => write!(f, "Keys::Os"),
-            #[cfg(feature = "fake-api")]
-            Keys::Fake(store) => write!(
-                f,
-                "Keys::Fake({} entries)",
-                store.lock().unwrap_or_else(|e| e.into_inner()).len()
-            ),
-            #[cfg(feature = "fake-api")]
-            Keys::Forgetful => write!(f, "Keys::Forgetful"),
         }
     }
 }
@@ -274,14 +251,6 @@ impl Keys {
                 let (service, user) = (service.to_string(), user.to_string());
                 bounded(move || joy_core::keychain::get(&service, &user).ok()).flatten()
             }
-            #[cfg(feature = "fake-api")]
-            Keys::Fake(store) => store
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&fake_key(service, user))
-                .cloned(),
-            #[cfg(feature = "fake-api")]
-            Keys::Forgetful => None,
         }
     }
 
@@ -294,16 +263,6 @@ impl Keys {
                 bounded(move || joy_core::keychain::set(&service, &user, &secret).is_ok())
                     .unwrap_or(false)
             }
-            #[cfg(feature = "fake-api")]
-            Keys::Fake(store) => {
-                store
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(fake_key(service, user), secret.to_string());
-                true
-            }
-            #[cfg(feature = "fake-api")]
-            Keys::Forgetful => true,
         }
     }
 
@@ -315,14 +274,6 @@ impl Keys {
                 bounded(move || joy_core::keychain::delete(&service, &user).is_ok())
                     .unwrap_or(false)
             }
-            #[cfg(feature = "fake-api")]
-            Keys::Fake(store) => store
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&fake_key(service, user))
-                .is_some(),
-            #[cfg(feature = "fake-api")]
-            Keys::Forgetful => false,
         }
     }
 
@@ -387,13 +338,6 @@ fn bounded<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Opti
     }
 }
 
-/// The key of one entry in the in process store, which addresses an
-/// entry by service and user exactly as `Entry::new` does.
-#[cfg(feature = "fake-api")]
-fn fake_key(service: &str, user: &str) -> String {
-    format!("{service}\n{user}")
-}
-
 impl Vault {
     /// The real vault: the credential store first, joy's own file
     /// behind it.
@@ -434,41 +378,11 @@ impl Vault {
         }
     }
 
-    /// A vault whose credential store is an in process one and whose
-    /// file sits under `dir`: the shape [`Vault::real`] has on a
-    /// machine with a working store, with both halves somewhere a test
-    /// may write. Behind `fake-api`.
-    #[cfg(feature = "fake-api")]
-    pub fn fake_keychain_at(dir: impl AsRef<Path>) -> Self {
-        Vault {
-            keys: Keys::Fake(std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new()))),
-            file: dir.as_ref().join(FALLBACK_FILE),
-            read_only: false,
-        }
-    }
-
-    /// A vault that asks the OPERATING SYSTEM's credential store and
-    /// falls back to a file under `dir`. Behind `fake-api`, and only a
-    /// test binary whose door to the store is closed may build one
-    /// (`joy_test_env::isolate!` closes it in every one, see
-    /// `joy_core::keychain`): with it open this writes into the person's
-    /// own keychain.
-    #[cfg(feature = "fake-api")]
+    /// The real vault with its file under `dir`: the credential store
+    /// first, the file behind it.
     pub fn os_keychain_at(dir: impl AsRef<Path>) -> Self {
         Vault {
             keys: Keys::Os,
-            file: dir.as_ref().join(FALLBACK_FILE),
-            read_only: false,
-        }
-    }
-
-    /// A vault whose credential store takes every write and persists
-    /// none, the way keyring's own mock does, with the file under
-    /// `dir`. Behind `fake-api`.
-    #[cfg(feature = "fake-api")]
-    pub fn forgetful_keychain_at(dir: impl AsRef<Path>) -> Self {
-        Vault {
-            keys: Keys::Forgetful,
             file: dir.as_ref().join(FALLBACK_FILE),
             read_only: false,
         }
@@ -1086,10 +1000,10 @@ mod tests {
     /// keyring call itself is the one line this cannot cover, and the
     /// case below covers what happens when a store does NOT persist.
     #[test]
-    #[cfg(feature = "fake-api")]
     fn the_credential_store_holds_the_entry_the_index_and_nothing_in_the_file() {
+        let _store = joy_forge_fake::MemoryKeychain::install();
         let dir = tempfile::tempdir().unwrap();
-        let vault = Vault::fake_keychain_at(dir.path());
+        let vault = Vault::os_keychain_at(dir.path());
         assert_eq!(
             vault.put("github.com", &record("gho_a", "work")).unwrap(),
             Source::Keychain
@@ -1127,14 +1041,14 @@ mod tests {
     ///
     /// keyring's own mock keeps the password inside the `Entry` object
     /// (`CredentialPersistence::EntryOnly`), so the read back through a
-    /// NEW entry finds nothing, and so does this store. joy must then
+    /// NEW entry finds nothing. joy must then
     /// write its own 0600 file instead of believing a store that stored
     /// nothing, and must say `"stored":"file"` truthfully.
     #[test]
-    #[cfg(feature = "fake-api")]
     fn a_store_that_persists_nothing_is_detected_and_the_file_takes_over() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
         let dir = tempfile::tempdir().unwrap();
-        let vault = Vault::forgetful_keychain_at(dir.path());
+        let vault = Vault::os_keychain_at(dir.path());
         assert_eq!(
             vault.put("github.com", &record("gho_a", "work")).unwrap(),
             Source::File,
@@ -1151,12 +1065,11 @@ mod tests {
         );
     }
 
-    /// The operating system's store, behind the door a test run closes
-    /// (`joy_core::keychain`): the vault meets a store that cannot
-    /// answer, and every read and write is the 0600 file's.
+    /// A machine whose credential store cannot answer (the store a test
+    /// binary meets, `joy_test_env::NoStore`): every read and write is
+    /// the 0600 file's.
     #[test]
-    #[cfg(feature = "fake-api")]
-    fn a_closed_door_is_a_store_that_cannot_answer_and_the_file_takes_over() {
+    fn a_store_that_cannot_answer_leaves_every_write_to_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::os_keychain_at(dir.path());
         assert_eq!(

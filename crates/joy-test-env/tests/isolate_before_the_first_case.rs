@@ -13,7 +13,10 @@ joy_test_env::isolate!();
 fn the_process_was_swept_before_the_first_case_ran() {
     let entry = keyring::Entry::new("joy-test-env", "probe").expect("an entry");
     assert!(
-        matches!(entry.get_password(), Err(keyring::Error::NoStorageAccess(_))),
+        matches!(
+            entry.get_password(),
+            Err(keyring::Error::NoStorageAccess(_))
+        ),
         "the loader ran isolate! ahead of main, and the process meets no credential store"
     );
     assert!(

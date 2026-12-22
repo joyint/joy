@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use joy_core::forge_plugins::{self, CallContext, CallerFacts, Target};
-use joy_forge_net::fake::{FakeForge, Reply};
+use joy_forge_fake::{FakeForge, Reply};
 
 mod process_list;
 

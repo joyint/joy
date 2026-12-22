@@ -16,10 +16,11 @@ joy_test_env::isolate!();
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use joy_forge_net::auth::oauth::{Events, NoWait};
+use joy_forge_fake::NoWait;
+use joy_forge_fake::{FakeForge, Reply, TestForge};
+use joy_forge_net::auth::oauth::Events;
 use joy_forge_net::auth::store::{Record, Vault};
 use joy_forge_net::auth::{verbs, Purpose};
-use joy_forge_net::fake::{FakeForge, Reply, TestForge};
 use joy_forge_net::forge::{Ctx, HostKind, Target};
 use serde_json::{json, Value};
 
@@ -82,7 +83,8 @@ fn a_login_stores_its_token_in_the_credential_store_and_token_reads_it_back() {
     });
     let dir = tempfile::tempdir().unwrap();
     let forge = TestForge::device(fake.base());
-    let vault = Vault::fake_keychain_at(dir.path().join("config"));
+    let _store = joy_forge_fake::MemoryKeychain::install();
+    let vault = Vault::os_keychain_at(dir.path().join("config"));
     let ctx = interactive(
         Ctx::bare(dir.path().join("project"))
             .with_vault(vault.clone())

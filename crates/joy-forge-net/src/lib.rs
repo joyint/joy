@@ -26,8 +26,6 @@ joy_test_env::isolate!();
 pub mod auth;
 pub mod cli;
 pub mod config;
-#[cfg(feature = "fake-api")]
-pub mod fake;
 pub mod foreign;
 pub mod forge;
 pub mod gitconfig;

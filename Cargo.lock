@@ -2431,6 +2431,7 @@ dependencies = [
  "joy-chat-store",
  "joy-core",
  "joy-crypt",
+ "joy-forge-fake",
  "joy-forge-net",
  "joy-gitea",
  "joy-github",
@@ -2524,6 +2525,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "joy-forge-fake"
+version = "0.24.2"
+dependencies = [
+ "anyhow",
+ "joy-forge-net",
+ "keyring",
+ "serde_json",
+]
+
+[[package]]
 name = "joy-forge-net"
 version = "0.24.2"
 dependencies = [
@@ -2533,9 +2544,10 @@ dependencies = [
  "clap",
  "hex",
  "joy-core",
- "joy-forge-net",
+ "joy-forge-fake",
  "joy-process",
  "joy-test-env",
+ "keyring",
  "rand 0.8.8",
  "rustls-pki-types",
  "serde",
@@ -2551,6 +2563,7 @@ name = "joy-gitea"
 version = "0.24.2"
 dependencies = [
  "anyhow",
+ "joy-forge-fake",
  "joy-forge-net",
  "joy-test-env",
  "serde",
@@ -2562,6 +2575,7 @@ name = "joy-github"
 version = "0.24.2"
 dependencies = [
  "anyhow",
+ "joy-forge-fake",
  "joy-forge-net",
  "joy-test-env",
  "serde",
@@ -2574,6 +2588,7 @@ name = "joy-gitlab"
 version = "0.24.2"
 dependencies = [
  "anyhow",
+ "joy-forge-fake",
  "joy-forge-net",
  "joy-test-env",
  "serde",
