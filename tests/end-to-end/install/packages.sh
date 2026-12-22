@@ -30,7 +30,6 @@ rpm="$work/out/joyint-joy-${version}-1.${rpm_arch}.rpm"
 
 files="/usr/bin/joy
 /usr/bin/joy-forge
-/usr/share/doc/joyint-joy/README.md
 /usr/share/licenses/joyint-joy/LICENSE"
 in_deb=$(dpkg-deb -c "$deb" | awk '$1 !~ /^d/ { sub(/^\./, "", $6); print $6 }' | sort)
 [ "$in_deb" = "$files" ] || fail "the .deb holds

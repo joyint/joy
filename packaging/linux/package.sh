@@ -26,12 +26,11 @@ id=$(cargo pkgid -p joy-cli)
 version="${id##*[#@]}"
 
 cargo build --release -p joy-cli
-# What the release archive joy-cli-<target>.tar.xz holds.
+# The files of the release archive joy-cli-<target>.tar.xz the packages take.
 pkg=packaging/linux/pkg
 rm -rf "$pkg"
 mkdir -p "$pkg" "$out"
 cp target/release/joy target/release/joy-forge LICENSE "$pkg/"
-cp crates/joy-cli/README.md "$pkg/"
 for packager in deb rpm; do
     NFPM_VERSION="$version" NFPM_ARCH="$arch" \
         nfpm package --config packaging/linux/nfpm.yaml --packager "$packager" --target "$out/"

@@ -30,5 +30,4 @@ package() {
   install -Dm755 joy "$pkgdir/usr/bin/joy"
   install -Dm755 joy-forge "$pkgdir/usr/bin/joy-forge"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

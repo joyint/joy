@@ -51,7 +51,3 @@ contents:
     dst: /usr/share/licenses/joyint-joy/LICENSE
     file_info:
       mode: 0644
-  - src: packaging/linux/pkg/README.md
-    dst: /usr/share/doc/joyint-joy/README.md
-    file_info:
-      mode: 0644
