@@ -7,9 +7,7 @@
 #
 # from the repository root. The name is the one joy has on every Linux
 # distribution (AUR joyint-joy-bin, the app's joyint-app); the commands
-# stay joy and joy-forge. The pinned ssh host keys go where joy reads them
-# in a prefix install, <prefix>/share/joy/host-keys.json
-# (joy_core::vcs::known_hosts::pins::candidates). A package `joy` of
+# stay joy and joy-forge. A package `joy` of
 # another project, a programming language in the AUR, installs a
 # /usr/bin/joy of its own: the two conflict.
 name: joyint-joy
@@ -49,10 +47,6 @@ contents:
     dst: /usr/bin/joy-forge
     file_info:
       mode: 0755
-  - src: packaging/linux/pkg/host-keys.json
-    dst: /usr/share/joy/host-keys.json
-    file_info:
-      mode: 0644
   - src: packaging/linux/pkg/LICENSE
     dst: /usr/share/licenses/joyint-joy/LICENSE
     file_info:

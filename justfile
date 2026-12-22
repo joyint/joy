@@ -411,8 +411,8 @@ guard-interactive manifest="../platform/Cargo.toml":
     exit $bad
 
 # Take the pinned host keys off the three public forges again and check
-# them against crates/joy-core/data/host-keys.json, the pin file a
-# release ships (the Codeberg pin is a blob taken once
+# them against crates/joy-core/data/pinned_keys.json, the pins compiled
+# into joy (the Codeberg pin is a blob taken once
 # and checked against a page that publishes fingerprints only). This is
 # the build step, and CI runs it every night
 # (.github/workflows/ci.yaml, job host-key-pins), so a rotation or a
@@ -423,7 +423,7 @@ check-host-key-pins:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{justfile_directory()}}"
-    pins=crates/joy-core/data/host-keys.json
+    pins=crates/joy-core/data/pinned_keys.json
     bad=0
     # 1. every recorded blob is the key its recorded fingerprint names
     while read -r host type key fingerprint; do
@@ -559,16 +559,11 @@ setup:
 # queries, JOY-0251-AA)
 #
 # The layout an install has (JOY-029E-9D): joy and joy-forge in the bin
-# directory, so joy resolves the connector by the name order,
-# and the host key pin file under the prefix's share
-# directory, which is the second candidate of pins::candidates and the
-# path the installers write. Not into ~/.local/bin: a pin file
-# there is the first candidate and would shadow the share copy for
-# good. The `rm` line clears exactly that, because an earlier revision
-# of this recipe wrote one. The three legacy names stay in the recipe
-# on purpose: a machine that carries them is the shadowing case.
+# directory, so joy resolves the connector by the name order. The three
+# legacy names stay in the recipe on purpose: a machine that carries
+# them is the shadowing case.
 install:
-    cargo build --release -p joy-cli -p joy-bi -p joy-github -p joy-gitlab -p joy-gitea && mkdir -p ~/.local/bin ~/.local/share/joy && cp target/release/joy target/release/joy-forge target/release/joy-bi target/release/joy-github target/release/joy-gitlab target/release/joy-gitea ~/.local/bin/ && rm -f ~/.local/bin/host-keys.json && cp crates/joy-core/data/host-keys.json ~/.local/share/joy/
+    cargo build --release -p joy-cli -p joy-bi -p joy-github -p joy-gitlab -p joy-gitea && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi target/release/joy-github target/release/joy-gitlab target/release/joy-gitea ~/.local/bin/
 
 # Auto-commit known generated files (.joy/, lockfiles)
 [private]

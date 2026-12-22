@@ -355,7 +355,7 @@ impl Trust {
 
     /// What the pinned keys of the three public forges say about this
     /// key. Consulted only where no file holds a line for the host,
-    /// and only for the hosts the pin file names.
+    /// and only for the hosts the pins name.
     fn pin_says(&self, host: &str, key_type: &str, key: &[u8]) -> Pin {
         let Some(pin) = pins::consulted_for(host) else {
             return Pin::Published(None);
@@ -533,7 +533,7 @@ impl Trust {
     }
 }
 
-/// What the pin file says about a key no known_hosts file knows.
+/// What the pins say about a key no known_hosts file knows.
 enum Pin {
     /// Nothing, or "this is the published key", which is a note for the
     /// question and not a verdict of its own.

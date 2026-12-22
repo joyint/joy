@@ -44,25 +44,6 @@ install-path = "~/.local/bin"
 install-updater = true
 # Target platforms to build for (Rust target-triple syntax).
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
-# The pinned host keys travel with the binaries as data,
-# not as code inside them, so that a key rotation at a pinned forge is a
-# file that is replaced and not a joy that is rebuilt. The file lands in
-# the archive root, where the binaries land, and that is the first place
-# the loader looks: joy_core::vcs::known_hosts::pins::candidates reads
-# `<dir of the running binary>/host-keys.json` and then
-# `<prefix>/share/joy/host-keys.json`. An archive that lost the file
-# still runs; the loader then falls back to the copy compiled into the
-# binary, which carries the same pins the archive would have carried.
-# That copy is the one thing a rotation cannot reach, which is why the
-# file in the archive wins wherever it is there.
-#
-# This key fills the archive and nothing else. The installers dist
-# generates from this file copy binaries only and have no setting for a
-# data file, so an install through them, and every `joy update`, which
-# runs them, carries no pin file and uses the pins compiled into the
-# binary. Only an archive unpacked as it is has the file beside the
-# binary.
-include = ["crates/joy-core/data/host-keys.json"]
 
 # Runners that replace dist's defaults. dist 0.31.0 puts
 # aarch64-apple-darwin on macos-14, a hosted image GitHub is retiring;

@@ -12,7 +12,7 @@ const GITHUB_ED25519_FINGERPRINT: &str = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMS
 /// for the host below.
 const OTHER_ED25519: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB";
 const OTHER_ED25519_FINGERPRINT: &str = "SHA256:mIlxA9k46MmM6qdJOdMnAQpzGxF4WIVVL+fj+wZbw0g";
-/// A host no pin file names, for every case that is about an UNKNOWN
+/// A host no pin names, for every case that is about an UNKNOWN
 /// host rather than about a pinned one. github.com is pinned now, so a
 /// test that wants "this machine has never seen it and nothing else
 /// speaks for it" has to name a host the pins say nothing about.
@@ -652,7 +652,7 @@ fn a_pinned_host_that_presents_another_key_names_the_joy_version_and_the_page() 
     }
 }
 
-/// The acceptance of the pin file itself, through the loader every
+/// The acceptance of the pins themselves, through the lookup every
 /// contact uses and not through a fixture: a `Background` host on a
 /// fresh machine, with an empty known_hosts and no way to ask anybody,
 /// accepts the github.com key GitHub publishes and refuses a different
@@ -660,8 +660,8 @@ fn a_pinned_host_that_presents_another_key_names_the_joy_version_and_the_page() 
 /// partly into yes.
 #[test]
 fn a_background_host_on_a_fresh_machine_accepts_the_pinned_github_key() {
-    // the key under test is the one the shipped file records, read the
-    // way a contact reads it
+    // the key under test is the one joy pins, read the way a contact
+    // reads it
     let pin = known_hosts::pins::consulted_for("github.com").expect("github.com is pinned");
     let pinned = pin
         .keys
@@ -692,7 +692,7 @@ fn a_background_host_on_a_fresh_machine_accepts_the_pinned_github_key() {
         ),
         "the pinned key is accepted with no file and no person"
     );
-    // nothing was recorded, so a replaced pin file takes effect at once
+    // nothing was recorded on this machine
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "");
     // and any other key on the same host is refused, with the page
     let (code, sentence) = refusal(site().host_key(
@@ -704,6 +704,8 @@ fn a_background_host_on_a_fresh_machine_accepts_the_pinned_github_key() {
     assert!(sentence.contains(OTHER_ED25519_FINGERPRINT), "{sentence}");
     assert!(sentence.contains(GITHUB_ED25519_FINGERPRINT), "{sentence}");
     assert!(sentence.contains(&pin.published_at), "{sentence}");
+    // and it says that a newer joy helps when the forge rotated its key
+    assert!(sentence.contains("update joy"), "{sentence}");
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "");
 }
 
@@ -955,7 +957,7 @@ fn a_fresh_machine_is_offered_the_fingerprint_github_publishes() {
     assert_eq!(request.port, 22);
     // whichever type libssh2 negotiated, the fingerprint is one GitHub
     // publishes
-    let published = pins::recorded_for("github.com").expect("github.com is parked");
+    let published = pins::consulted_for("github.com").expect("github.com is parked");
     assert!(
         published
             .keys

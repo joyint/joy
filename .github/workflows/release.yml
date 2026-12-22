@@ -101,9 +101,8 @@ jobs:
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
       # JOY-029E-9D: the shape the rule asks for, checked before anything
       # is built. One App, so the winget step below finds exactly one asset;
-      # joy and the connector in every archive, so an install has both; the
-      # host key pin file beside them, so the loader finds it next
-      # to the binary. A publishable crate that grows a binary would
+      # joy and the connector in every archive, so an install has both.
+      # A publishable crate that grows a binary would
       # otherwise become an App of its own at the next tag: give it
       # `[package.metadata.dist] dist = false`, the way every crate beside
       # joy-cli has it.
@@ -120,7 +119,7 @@ jobs:
           missing=$(jq -r '
             .artifacts | to_entries[]
             | select(.value.kind == "executable-zip") | . as $archive
-            | (["joy", "joy-forge", "host-keys.json"] - [$archive.value.assets[].name])
+            | (["joy", "joy-forge"] - [$archive.value.assets[].name])
             | select(length > 0)
             | "\($archive.key) is missing \(join(", "))"' plan-dist-manifest.json)
           if [ -n "$missing" ]; then
@@ -140,7 +139,7 @@ jobs:
             echo "$windows" >&2
             exit 1
           fi
-          echo "one App, joy and joy-forge and host-keys.json in every archive, one Windows asset: $windows"
+          echo "one App, joy and joy-forge in every archive, one Windows asset: $windows"
       - name: "Upload dist-manifest.json"
         uses: actions/upload-artifact@v6
         with:
@@ -648,7 +647,7 @@ jobs:
           # (JOY-029E-9D).
           #
           # Watch the first tag after JOY-029E-9D by hand: that zip now holds
-          # joy.exe, joy-forge.exe and host-keys.json where it used to hold
+          # joy.exe and joy-forge.exe where it used to hold
           # one binary, and the joyint.joy manifest is a zip package whose
           # NestedInstallerFiles list names joy.exe alone. Whether komac
           # keeps that list or re-detects the nested files, and what it makes
@@ -706,8 +705,8 @@ jobs:
         with:
           name: artifacts-build-global
           path: global
-      # The host key is pinned to GitHub's ed25519 key, the one
-      # crates/joy-core/data/host-keys.json carries from api.github.com/meta
+      # The host key is pinned to GitHub's ed25519 key from
+      # api.github.com/meta
       # (SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU), never scanned.
       - name: Push the formula to joyint/homebrew-tap
         shell: bash

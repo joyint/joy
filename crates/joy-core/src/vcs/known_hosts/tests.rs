@@ -439,7 +439,7 @@ fn a_certificate_host_key_is_named_by_its_own_blob() {
     assert_eq!(key_type_in_blob(&[]), None);
 }
 
-/// The data half of the pin file: every blob it records really is the
+/// The data half of the pins: every blob they record really is the
 /// key whose fingerprint the forge publishes, so a pin can never turn
 /// into "joy refuses the forge's own key". The fingerprints are the
 /// ones the forges' own pages carry; `just check-host-key-pins` takes
@@ -447,7 +447,7 @@ fn a_certificate_host_key_is_named_by_its_own_blob() {
 /// the live pages, and the nightly CI job runs it.
 #[test]
 fn pins_match_the_published_fingerprints() {
-    let hosts = pins::recorded();
+    let hosts = pins::all();
     let names: Vec<&str> = hosts.iter().map(|pin| pin.host.as_str()).collect();
     assert_eq!(
         names,
@@ -502,7 +502,7 @@ fn pins_match_the_published_fingerprints() {
         }
     }
     // github.com's ed25519 fingerprint, as GitHub publishes it
-    let github = pins::recorded_for("github.com").expect("github.com is pinned");
+    let github = pins::consulted_for("github.com").expect("github.com is pinned");
     assert_eq!(
         github
             .keys
@@ -516,13 +516,13 @@ fn pins_match_the_published_fingerprints() {
         ("github.com", "ssh.github.com"),
         ("gitlab.com", "altssh.gitlab.com"),
     ] {
-        let main: Vec<&str> = pins::recorded_for(main)
+        let main: Vec<&str> = pins::consulted_for(main)
             .unwrap()
             .keys
             .iter()
             .map(|k| k.key.as_str())
             .collect();
-        let alternate: Vec<&str> = pins::recorded_for(alternate)
+        let alternate: Vec<&str> = pins::consulted_for(alternate)
             .unwrap()
             .keys
             .iter()
@@ -532,76 +532,18 @@ fn pins_match_the_published_fingerprints() {
     }
 }
 
-/// The operator approved the pins, so the pin file a release ships
-/// carries the three public forges and a contact may consult them.
-/// `shipped` reads the release the running binary belongs to and
-/// `recorded` reads the file in this source tree; in a test binary,
-/// which belongs to no release, the two are the same file, and this is
-/// the test that would notice if they stopped being.
+/// The operator approved the pins, so joy carries the three public
+/// forges and a contact may consult them.
 #[test]
-fn the_pin_file_a_release_ships_carries_the_three_public_forges() {
-    let shipped: Vec<&str> = pins::shipped()
-        .iter()
-        .map(|pin| pin.host.as_str())
-        .collect();
-    let recorded: Vec<&str> = pins::recorded()
-        .iter()
-        .map(|pin| pin.host.as_str())
-        .collect();
-    assert_eq!(shipped, recorded);
+fn joy_carries_the_pins_of_the_three_public_forges() {
     let github = pins::consulted_for("github.com").expect("github.com is pinned");
     assert_eq!(github.forge, "GitHub");
     assert!(github.keys.iter().any(|key| key.key_type == "ssh-ed25519"));
     // and a host nobody pinned is still a host with no pin
     assert!(pins::consulted_for("forge.example.com").is_none());
-}
-
-/// The rule asks for the pins as DATA in the release: a key rotation at a
-/// pinned forge has to be a file that is replaced, never a joy that is
-/// rebuilt. So the file is looked for in the release, in both layouts
-/// the installers produce, and the compiled-in copy answers only where
-/// a binary stands alone.
-#[test]
-fn the_pin_file_is_read_from_the_release_and_not_only_from_the_binary() {
-    let dir = Path::new("/opt/joy/bin");
-    assert_eq!(
-        pins::candidates(dir),
-        vec![
-            PathBuf::from("/opt/joy/bin/host-keys.json"),
-            PathBuf::from("/opt/joy/share/joy/host-keys.json"),
-        ]
-    );
-    // a binary with no directory above it still has the one beside it
-    assert_eq!(
-        pins::candidates(Path::new("/")),
-        vec![PathBuf::from("/host-keys.json")]
-    );
-    // and a file that is really there is really read, which is what
-    // makes a key rotation at a pinned forge a file that is replaced
-    let release = tempfile::tempdir().unwrap();
-    let bin = release.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    assert!(pins::file_beside(&bin).is_none());
-    let share = release.path().join("share").join("joy");
-    std::fs::create_dir_all(&share).unwrap();
-    let one = r#"{"hosts": [{"host": "forge.example.com", "port": 22, "forge": "Example",
-        "source": "https://example.com/meta", "published_at": "https://example.com/keys",
-        "taken": "2026-09-18", "keys": []}]}"#;
-    std::fs::write(share.join("host-keys.json"), one).unwrap();
-    let (path, text) = pins::file_beside(&bin).expect("the release carries a pin file");
-    assert_eq!(path, share.join("host-keys.json"));
-    let hosts = pins::hosts_in(&text, "a test release");
-    assert_eq!(hosts.len(), 1);
-    assert_eq!(hosts[0].host, "forge.example.com");
-    // the copy beside the binary wins over the one in the share
-    // directory, because that is the one an installer drops
-    std::fs::write(bin.join("host-keys.json"), r#"{"hosts": []}"#).unwrap();
-    let (path, text) = pins::file_beside(&bin).expect("the release carries a pin file");
-    assert_eq!(path, bin.join("host-keys.json"));
-    assert!(pins::hosts_in(&text, "a test release").is_empty());
-    // and a pin file joy cannot read leaves joy without pins, never
+    // and pin data joy cannot read leaves joy without pins, never
     // without a contact
-    assert!(pins::hosts_in("{ not json", "a broken pin file").is_empty());
+    assert!(pins::hosts_in("{ not json", "broken pin data").is_empty());
 }
 
 /// The file libgit2 reads by itself, which is the file the

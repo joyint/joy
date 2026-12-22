@@ -31,7 +31,6 @@ rpm="$work/out/joyint-joy-${version}-1.${rpm_arch}.rpm"
 files="/usr/bin/joy
 /usr/bin/joy-forge
 /usr/share/doc/joyint-joy/README.md
-/usr/share/joy/host-keys.json
 /usr/share/licenses/joyint-joy/LICENSE"
 in_deb=$(dpkg-deb -c "$deb" | awk '$1 !~ /^d/ { sub(/^\./, "", $6); print $6 }' | sort)
 [ "$in_deb" = "$files" ] || fail "the .deb holds
@@ -61,9 +60,5 @@ dpkg-deb -x "$deb" "$root"
 [ "$("$root/usr/bin/joy" --version)" = "joy $version" ] || fail "joy --version: $("$root/usr/bin/joy" --version)"
 "$root/usr/bin/joy-forge" version | grep -qF "\"plugin\":\"joy-forge $version\"" ||
     fail "joy-forge version: $("$root/usr/bin/joy-forge" version)"
-# joy looks for the pins in <bin>/../share/joy (pins::candidates); the
-# package puts the file of this checkout exactly there.
-cmp "$root/usr/bin/../share/joy/host-keys.json" crates/joy-core/data/host-keys.json ||
-    fail "the pin file in the package is not the one of this checkout"
 
 echo "packages: $(basename "$deb") and $(basename "$rpm") hold what they should, joy $version runs from the unpacked .deb"

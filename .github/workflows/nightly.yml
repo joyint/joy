@@ -113,8 +113,7 @@ jobs:
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
       # The shape a person unpacks (design D2.1, as release.yml checks it):
-      # joy and the connector in every archive, the host key pin file of
-      # D1.4a beside them.
+      # joy and the connector in every archive.
       - name: Check the archive shape
         if: ${{ steps.decide.outputs.build == 'true' }}
         shell: bash
@@ -123,7 +122,7 @@ jobs:
           missing=$(jq -r '
             .artifacts | to_entries[]
             | select(.value.kind == "executable-zip") | . as $archive
-            | (["joy", "joy-forge", "host-keys.json"] - [$archive.value.assets[].name])
+            | (["joy", "joy-forge"] - [$archive.value.assets[].name])
             | select(length > 0)
             | "\($archive.key) is missing \(join(", "))"' plan-dist-manifest.json)
           if [ -n "$missing" ]; then
