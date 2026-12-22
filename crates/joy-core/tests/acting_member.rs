@@ -326,7 +326,6 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
             r#"{"known":true,"login":"dana","user_id":"1","emails":["dana@example.com"]}"#,
         ),
     );
-    std::env::remove_var(forge_plugins::PLUGIN_DIR_ENV);
     forge_plugins::set_plugin_dirs(vec![plugins.path().to_path_buf()]);
     assert_eq!(
         acting_member(root, &project, None).unwrap(),

@@ -458,7 +458,6 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
             r#"{"known":true,"login":"dana","user_id":"1","emails":["dana@example.com"]}"#,
         ),
     );
-    std::env::remove_var(forge_plugins::PLUGIN_DIR_ENV);
     forge_plugins::set_plugin_dirs(vec![plugins.path().to_path_buf()]);
     add_member(root, "dana@example.com");
     assert_eq!(

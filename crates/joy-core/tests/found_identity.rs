@@ -98,7 +98,6 @@ fn what_this_machine_offers_with_and_without_git_and_forge() {
     })
     .unwrap();
     let project = joy_core::store::load_project(root).unwrap();
-    std::env::remove_var(forge_plugins::PLUGIN_DIR_ENV);
     let plugins = tempfile::tempdir().unwrap();
     forge_plugins::set_plugin_dirs(vec![plugins.path().to_path_buf()]);
 

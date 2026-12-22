@@ -182,7 +182,8 @@ fn write_script(path: &std::path::Path, body: &str) {
 }
 
 /// One machine per case: its own HOME, its own configuration and state
-/// directories, and its own connector directory.
+/// directories, and its own install directory, where `joy` sits the way
+/// an installer puts it and the connectors of the case sit beside it.
 struct Machine {
     dir: tempfile::TempDir,
 }
@@ -193,6 +194,8 @@ impl Machine {
         for sub in ["home", "config/joy", "state", "plugins"] {
             std::fs::create_dir_all(dir.path().join(sub)).expect("the sandbox directories");
         }
+        let joy = dir.path().join("plugins").join("joy");
+        std::fs::copy(env!("CARGO_BIN_EXE_joy"), &joy).expect("install joy");
         Machine { dir }
     }
 
@@ -222,10 +225,10 @@ impl Machine {
     }
 
     /// `joy`, with nothing of the developer's machine in reach: no
-    /// PATH, no forge CLI, no session, and the connector of this
-    /// machine as the only one findable.
+    /// PATH, no forge CLI, no session, and the connector beside the
+    /// installed joy as the only one findable.
     fn joy(&self, args: &[&str]) -> std::process::Command {
-        let mut command = joy_test_env::command(env!("CARGO_BIN_EXE_joy"));
+        let mut command = joy_test_env::command(self.plugins().join("joy"));
         command
             .args(args)
             .current_dir(self.path())
@@ -237,11 +240,7 @@ impl Machine {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             // No credential store answers joy or the connector it
             // starts.
-            .env("DBUS_SESSION_BUS_ADDRESS", joy_test_env::NO_SESSION_BUS)
-            // The documented test hook, and the reason it
-            // exists: a case has to be able to say which binary
-            // answers.
-            .env("JOY_PLUGIN_DIR", self.plugins());
+            .env("DBUS_SESSION_BUS_ADDRESS", joy_test_env::NO_SESSION_BUS);
         command
     }
 
@@ -1037,7 +1036,7 @@ fn plugins_names_the_file_that_answers_and_the_stale_one_beside_it() {
     );
     assert_eq!(github["problem"], "shadowed-legacy");
     assert_eq!(
-        github["found_in"], "JOY_PLUGIN_DIR",
+        github["found_in"], "executable directory",
         "the row says which step of the search order found the file"
     );
     assert_eq!(

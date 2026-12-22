@@ -9,9 +9,8 @@
 //! protocol 1 binary beside a protocol 2 one, and an event stream a
 //! caller reads while the child is still running. They live in their own
 //! test binary because the resolution contract has process-wide state
-//! (the registered directories of `set_plugin_dirs` and the test hook
-//! `JOY_PLUGIN_DIR`), and they take one lock so that state belongs to
-//! one case at a time.
+//! (the registered directories of `set_plugin_dirs`), and they take one
+//! lock so that state belongs to one case at a time.
 //!
 //! Unix only: the stubs are shell scripts. The rules they prove are not
 //! unix rules, but a Windows stub is a different file format and a
@@ -32,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use joy_core::forge_plugins::{
     self, CallContext, CallerFacts, CancelToken, EventSink, FilesAnswer, ForgePluginSpec, FoundIn,
-    PluginError, StreamBounds, Target, COMBINED_BINARY, PLUGIN_DIR_ENV,
+    PluginError, StreamBounds, Target, COMBINED_BINARY,
 };
 use joy_core::host::HostKind;
 
@@ -40,8 +39,7 @@ use joy_core::host::HostKind;
 // The harness
 // ---------------------------------------------------------------------
 
-/// One case at a time: the search order and the test hook are process
-/// state, so two cases sharing them would test each other.
+/// One case at a time: the search order is process state, so two cases sharing them would test each other.
 fn lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -58,7 +56,6 @@ fn github() -> &'static ForgePluginSpec {
 
 /// Point the resolution at one directory and nothing else.
 fn only(dir: &Path) {
-    std::env::remove_var(PLUGIN_DIR_ENV);
     forge_plugins::set_plugin_dirs(vec![dir.to_path_buf()]);
 }
 
@@ -234,11 +231,10 @@ fn joy_forge_wins_the_name_order_over_a_stale_legacy_binary() {
 /// A binary placed next to the CALLING executable is
 /// found on macOS and Linux without PATH. This test binary is the
 /// caller, so the directory is the one its own executable sits in, and
-/// no directory is registered and no test hook is set.
+/// no directory is registered.
 #[test]
 fn a_connector_beside_the_calling_executable_is_found_without_path() {
     let _guard = lock();
-    std::env::remove_var(PLUGIN_DIR_ENV);
     forge_plugins::set_plugin_dirs(Vec::new());
     let exe = std::env::current_exe().expect("this test binary");
     let exe_dir = exe.parent().expect("its directory").to_path_buf();
@@ -255,28 +251,6 @@ fn a_connector_beside_the_calling_executable_is_found_without_path() {
     assert_eq!(resolved.resolved_path, placed);
     assert_eq!(resolved.found_in, FoundIn::ExecutableDir);
     assert_eq!(resolved.protocol, 2);
-}
-
-/// The test hook is a hook: in a DEVELOPMENT build it is
-/// searched before everything the host registered, which is what makes
-/// it useful to a test, and a shipped joy does not read it at all,
-/// which is what keeps it from being a product switch. The case is
-/// compiled for the build that has it, for the same reason.
-#[cfg(debug_assertions)]
-#[test]
-fn the_test_hook_is_searched_first() {
-    let _guard = lock();
-    let registered = tempfile::tempdir().expect("a registered directory");
-    let hook = tempfile::tempdir().expect("a hooked directory");
-    stub(registered.path(), COMBINED_BINARY, PROTOCOL_2);
-    stub(hook.path(), COMBINED_BINARY, PROTOCOL_2);
-    forge_plugins::set_plugin_dirs(vec![registered.path().to_path_buf()]);
-    std::env::set_var(PLUGIN_DIR_ENV, hook.path());
-    let resolved = forge_plugins::resolve_plugin(github()).expect("the hooked binary");
-    std::env::remove_var(PLUGIN_DIR_ENV);
-    forge_plugins::set_plugin_dirs(Vec::new());
-    assert_eq!(resolved.resolved_path, hook.path().join(COMBINED_BINARY));
-    assert_eq!(resolved.found_in, FoundIn::TestHook);
 }
 
 /// The handshake is asked of the FILE, once per path and mtime.

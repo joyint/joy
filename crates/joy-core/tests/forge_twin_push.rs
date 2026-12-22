@@ -478,7 +478,6 @@ fn machine_with(connector: Option<(&str, &str)>) -> Machine {
     std::env::set_var("USERPROFILE", home.path());
     std::env::set_var("XDG_STATE_HOME", home.path().join("state"));
     std::env::remove_var("SSH_AUTH_SOCK");
-    std::env::remove_var(forge_plugins::PLUGIN_DIR_ENV);
     resolver::set_state_file(Some(home.path().join("forge-state.json")));
     resolver::invalidate_all_facts();
     contact::set_gaps("127.0.0.1=0,joy-test.invalid=0,default=0");
