@@ -57,10 +57,10 @@ test-end-to-end group="all" *ARGS:
         bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
-        # The release installer a customer on this system runs: the
-        # PowerShell one on Windows, the sh one everywhere else.
+        # The install a customer on this system makes: winget on Windows,
+        # the release installer everywhere else.
         if [ "${OS:-}" = Windows_NT ]; then
-            pwsh -NoProfile -File tests/end-to-end/install/check.ps1
+            tests/end-to-end/install/winget.sh
         else
             tests/end-to-end/install/check.sh
         fi
