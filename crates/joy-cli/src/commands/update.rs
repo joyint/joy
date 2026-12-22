@@ -718,12 +718,47 @@ fn foreign_install() -> Option<(&'static str, String)> {
         .unwrap_or_default();
     if let Some(manager) = manager_by_path(&path) {
         Some(manager)
+    } else if let Some(manager) = system_package(&path, |file| file.exists()) {
+        Some(manager)
     } else if has_receipt() || path.contains("/.local/bin/") {
         None
     } else {
         // A build tree or a manual copy elsewhere: advise the install
         // command, without touching the network.
         Some(("another installer", install_command().to_string()))
+    }
+}
+
+/// Where the latest release and its .deb and .rpm packages are.
+const LATEST_RELEASE: &str = "https://github.com/joyint/joy/releases/latest";
+
+/// The system package a binary in /usr/bin belongs to, read from what the
+/// package left on disk and nothing else: dpkg keeps a file list per
+/// installed package, the .rpm puts its licence under the package's own
+/// name, the AUR package under its own. `exists` is the file system.
+fn system_package(
+    path: &str,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> Option<(&'static str, String)> {
+    if path != "/usr/bin/joy" && path != "/usr/bin/joy-forge" {
+        return None;
+    }
+    let new_package = format!("the new package from {LATEST_RELEASE}");
+    if exists(std::path::Path::new("/var/lib/dpkg/info/joyint-joy.list")) {
+        Some(("the .deb package joyint-joy", new_package))
+    } else if exists(std::path::Path::new(
+        "/usr/share/licenses/joyint-joy/LICENSE",
+    )) {
+        Some(("the .rpm package joyint-joy", new_package))
+    } else if exists(std::path::Path::new(
+        "/usr/share/licenses/joyint-joy-bin/LICENSE",
+    )) {
+        Some((
+            "the AUR package joyint-joy-bin",
+            "yay -Syu joyint-joy-bin".to_string(),
+        ))
+    } else {
+        None
     }
 }
 
@@ -899,6 +934,43 @@ mod tests {
             Some("Left for you to commit, changed before the sync: .gitignore, SECURITY.md")
         );
         assert_eq!(left_line(&joy_core::update::Changed::default()), None);
+    }
+
+    #[test]
+    fn a_system_package_is_told_where_the_new_one_is() {
+        let only = |present: &'static str| {
+            move |file: &std::path::Path| file == std::path::Path::new(present)
+        };
+        let deb = system_package("/usr/bin/joy", only("/var/lib/dpkg/info/joyint-joy.list"));
+        assert_eq!(
+            deb,
+            Some((
+                "the .deb package joyint-joy",
+                "the new package from https://github.com/joyint/joy/releases/latest".to_string()
+            ))
+        );
+        let rpm = system_package(
+            "/usr/bin/joy",
+            only("/usr/share/licenses/joyint-joy/LICENSE"),
+        );
+        assert_eq!(
+            rpm.map(|(manager, _)| manager),
+            Some("the .rpm package joyint-joy")
+        );
+        let aur = system_package(
+            "/usr/bin/joy",
+            only("/usr/share/licenses/joyint-joy-bin/LICENSE"),
+        );
+        assert_eq!(
+            aur,
+            Some((
+                "the AUR package joyint-joy-bin",
+                "yay -Syu joyint-joy-bin".to_string()
+            ))
+        );
+        // a /usr/bin/joy no package of ours names, and a binary elsewhere
+        assert_eq!(system_package("/usr/bin/joy", |_| false), None);
+        assert_eq!(system_package("/usr/local/bin/joy", |_| true), None);
     }
 
     #[test]
