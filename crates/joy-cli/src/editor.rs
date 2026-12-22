@@ -30,12 +30,7 @@ pub fn edit_text(
     let editor = resolve_editor(editor_flag)?;
 
     let path = scratch_path(file_suffix);
-    fs::write(&path, initial)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
+    joy_core::util::private_file::write_private(&path, initial.as_bytes())?;
 
     let status = joy_process::command("sh")
         .arg("-c")

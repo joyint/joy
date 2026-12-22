@@ -502,20 +502,14 @@ pub fn save_session(project_id: &str, token: &SessionToken) -> Result<(), JoyErr
         session_storage_id(project_id, &token.claims)
     ));
     let json = serde_json::to_string_pretty(token).expect("session serialize");
-    std::fs::write(&path, &json).map_err(|e| JoyError::WriteFile {
-        path: path.clone(),
-        source: e,
-    })?;
-    // Restrict to owner-only (session files contain signed claims)
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(&path, perms).map_err(|e| JoyError::WriteFile {
+    // Owner-only from the first byte (JOY-02FE-EF): the file carries the
+    // signed claims, and for a person the zone key and the chat seed.
+    crate::util::private_file::write_private(&path, json.as_bytes()).map_err(|e| {
+        JoyError::WriteFile {
             path: path.clone(),
             source: e,
-        })?;
-    }
+        }
+    })?;
     Ok(())
 }
 
@@ -1035,6 +1029,64 @@ mod tests {
         remove_session("TST", "test@example.com").unwrap();
         assert!(load_session("TST", "test@example.com").unwrap().is_none());
 
+        // SAFETY: test cleanup
+        unsafe { std::env::remove_var("XDG_STATE_HOME") };
+    }
+
+    /// The session file is owner-only from its first byte, under the
+    /// widest umask there is, and on every save (JOY-02FE-EF). It used
+    /// to be written with the umask's rights and narrowed afterwards.
+    #[cfg(unix)]
+    #[test]
+    fn the_session_file_is_never_wider_than_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = env_lock();
+        let (kp, _) = test_keypair();
+        let dir = tempdir().unwrap();
+        // SAFETY: env mutation serialized via ENV_LOCK; umask has no
+        // preconditions and is restored below.
+        unsafe { std::env::set_var("XDG_STATE_HOME", dir.path()) };
+        let sessions = dir.path().join("joy").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        // A reader beside the writer: every file it can see in the
+        // directory while the saves run, staging files included, must
+        // already be 0600.
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher = {
+            let (done, sessions) = (done.clone(), sessions.clone());
+            std::thread::spawn(move || {
+                let mut widest = 0o600;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    for entry in std::fs::read_dir(&sessions).into_iter().flatten().flatten() {
+                        if let Ok(meta) = entry.metadata() {
+                            widest |= meta.permissions().mode() & 0o777;
+                        }
+                    }
+                }
+                widest
+            })
+        };
+        let old = unsafe { libc::umask(0) };
+        let saved: Result<Vec<()>, _> = (0..200)
+            .map(|i| {
+                // a project per save, so every save creates its file
+                let project = format!("TST{i}");
+                save_session(&project, &create_session(&kp, "a@b.c", &project, None))
+            })
+            .collect();
+        unsafe { libc::umask(old) };
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        saved.unwrap();
+        assert_eq!(watcher.join().unwrap(), 0o600, "a reader saw a wider mode");
+        for entry in std::fs::read_dir(&sessions).unwrap() {
+            let path = entry.unwrap().path();
+            assert!(
+                path.extension().is_some_and(|e| e == "json"),
+                "{path:?} left"
+            );
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{path:?}");
+        }
         // SAFETY: test cleanup
         unsafe { std::env::remove_var("XDG_STATE_HOME") };
     }
