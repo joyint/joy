@@ -2009,7 +2009,6 @@ name = "joy-core"
 version = "0.24.2"
 dependencies = [
  "anyhow",
- "argon2",
  "base64ct",
  "chrono",
  "filetime",
@@ -2020,6 +2019,7 @@ dependencies = [
  "hmac",
  "inquire",
  "insta",
+ "joy-chat",
  "joy-crypt",
  "joy-model",
  "joy-passphrase",

@@ -61,14 +61,14 @@ fn sealing_members(project: &Project) -> Vec<sealed::Member> {
         .members()
         .filter(|(_, m)| m.kind != joy_core::model::project::MemberKind::Platform)
         .filter_map(|(id, m)| {
-            let key = match m.verify_key.as_ref() {
-                Some(hex) => joy_core::auth::PublicKey::from_hex(hex).ok()?,
-                // An invited member has no key of their own yet. Their
-                // invitation names one that only the holder of the
-                // one-time password can rebuild, and a chat is sealed
-                // for that until they redeem (JOY-02F0-B6).
-                None => joy_core::auth::otp::invitation_key(m.enrollment_verifier.as_deref()?)?,
-            };
+            // An invited member has no key of their own yet. Their
+            // invitation names one that only the holder of the one-time
+            // password can rebuild, and a chat is sealed for that until
+            // they redeem (JOY-02F0-B6). The browser asks the same rule.
+            let key = joy_chat::invitation::sealing_key(
+                m.verify_key.as_deref(),
+                m.enrollment_verifier.as_deref(),
+            )?;
             Some(sealed::Member {
                 id: id.clone(),
                 verify_key: key,
@@ -218,8 +218,13 @@ pub fn save(root: &std::path::Path, chat: &Chat, seed: &[u8; 32]) -> Result<(), 
 /// write first. A chat whose recipients all hold their slot already
 /// gets no new object.
 pub fn seal_for_current_members(root: &std::path::Path, seed: &[u8; 32]) -> Result<(), JoyError> {
-    for chat in load_all(root, seed)? {
-        save(root, &chat, seed)?;
+    let project = joy_core::store::load_project(root)
+        .map_err(|_| JoyError::AuthFailed("sealed chats need a Joy project".into()))?;
+    let members = sealing_members(&project);
+    for (cid, held) in snapshot_all(root)? {
+        if let Some(write) = sealed::reseal(&cid, &held, &members, seed).map_err(from_chat)? {
+            commit(root, &cid, &write)?;
+        }
     }
     Ok(())
 }

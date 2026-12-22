@@ -1,7 +1,7 @@
 id: JOY-02F0-B6
 title: A new member reads the team chats right after setting a passphrase
 type: story
-status: in-progress
+status: review
 priority: high
 assignees:
 - member: claude
@@ -11,7 +11,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-03T07:35:00.309801223Z
-updated: 2026-12-03T13:16:59.005929256Z
+updated: 2026-12-22T23:45:25.977652174Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Operator 2026-12-03. Someone adds me to a project and sends me the link. I open the project, set my passphrase, go to the chats, and the team chats are there. Today they are not: a new member gets a key slot in a team chat only when a member who is already in it saves that chat the next time (chat_store, test adding_a_message_appends_and_a_late_member_joins; sealed::recipients covers members that hold a verify key at the time of the save). Until somebody else writes, the newcomer sees nothing. Read from the code; no test covers the case and no path was found that lets the newcomer in without another member acting.
@@ -50,3 +50,9 @@ comments:
     Tests: the CLI reproduction is green; unit tests for the password and key, the old invitation shape, the whole way in the chat store. just check green (1793 passed, 4 skipped).
 
     Open in this item: the desktop app and the platform issue the new invitation already (both call hash_otp) but do not yet seal the chats at inviting and at redeeming; the web app redeems in the browser and needs the same two acts there, and the member list it seals for has to carry the invitation key. A member added without an invitation stays as before.
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-22T22:41:51.862830676Z
+  text: 'Picked up 2026-12-22 on fix/invited-member-reads-chats (based on feat/log-day-directories): the core and CLI commits come over from the demo branch. Plan: review the cryptography, keep the invitation rule in joy-chat so the browser derives the same key, rotate on the next write by anyone once a covered key is no longer the member''s, seal at invitation and at redeeming on the desktop and in the web too (JAPP and JP items), end-to-end on the three paths.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-22T23:45:25.936369873Z
+  text: 'Done on fix/invited-member-reads-chats in joy, platform (JP-01AC-15) and app (JAPP-037E-68), local commits, not pushed. The invitation verifier lives in joy-chat (salt:hash:key); the next write by anyone retires the invitation key. End-to-end CLI, web and desktop: the inviter writes, invites and is gone; the member redeems and reads. Security notes: on the web the platform generates the OTP and receives it at redemption, so the server can read the team chats until redemption.'
