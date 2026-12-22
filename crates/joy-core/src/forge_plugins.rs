@@ -587,8 +587,12 @@ impl PluginError {
 
 /// The first `limit` characters of a connector's own text, on one line.
 /// Its message is what a person needs; its layout is not.
+///
+/// Redacted before it is cut (JOY-02FE-EF): what a connector writes can
+/// quote a token it was given or a URL with a password, and this text
+/// goes into the warn log and into the errors a person and a host see.
 fn one_line(text: &str, limit: usize) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let joined = crate::redact::redact_text(&text.split_whitespace().collect::<Vec<_>>().join(" "));
     if joined.chars().count() <= limit {
         return joined;
     }
@@ -2354,6 +2358,14 @@ pub fn responsible_plugin(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connector's stderr reaches the warn log and the errors through
+    /// `one_line`, and a token it quotes does not (JOY-02FE-EF).
+    #[test]
+    fn a_connectors_text_is_redacted_before_it_is_logged() {
+        let stderr = "gh: HTTP 401\n  token ghp_abcdefghijklmnop0123 rejected\n";
+        assert_eq!(one_line(stderr, 200), "gh: HTTP 401 [redacted] rejected");
+    }
 
     #[test]
     fn the_registry_answers_by_id_case_insensitively() {

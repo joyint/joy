@@ -228,7 +228,7 @@ fn ai_init(args: InitArgs) -> anyhow::Result<()> {
     if let Some(bootstrapped) = ensure_human_auth_initialized(&root)? {
         // The passphrase just chosen serves the attestations below through
         // the auth gate, so it is not asked a second time.
-        std::env::set_var("JOY_PASSPHRASE", bootstrapped);
+        crate::auth_gate::give_passphrase(bootstrapped);
     }
     if let Some(filter) = args.tool.as_deref() {
         if !ALL_TOOLS.iter().any(|(_, id, _, _)| *id == filter) {
