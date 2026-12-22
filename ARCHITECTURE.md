@@ -10,7 +10,7 @@ For the product vision and data model see [VISION.md](./VISION.md); for conventi
 
 ## Technology Stack
 
-Rust (edition 2021, latest stable toolchain), built as a single binary. Key libraries by role: **clap** (CLI and shell completion), **ratatui** (TUI), **serde** + **serde_yml** (YAML for `.joy/` files, JSON for machine output), **thiserror** (typed errors in library crates) and **anyhow** (CLI error propagation), **insta** (snapshot tests). The exact, current versions are in [`Cargo.toml`](./Cargo.toml); this document does not restate them.
+Rust (edition 2021, latest stable toolchain), built as the `joy` binary and its forge connector `joy-forge`. Key libraries by role: **clap** (CLI and shell completion), **serde** + **serde_yaml_ng** (YAML for `.joy/` files, JSON for machine output), **git2** (every Git and forge contact, no git process), **thiserror** (typed errors in library crates) and **anyhow** (CLI error propagation), **insta** (snapshot tests). The exact, current versions are in [`Cargo.toml`](./Cargo.toml); this document does not restate them.
 
 ### Versioning Policy
 
@@ -18,10 +18,12 @@ Dependencies are pinned to their current stable major.minor. Stable minor releas
 
 ## Components
 
-Two MIT-licensed crates (`crates/`):
+The MIT-licensed crates (`crates/`); the two the others build on:
 
-- **joy-core** - the shared foundation. Data model (`model/`), YAML storage and project-root detection (`store.rs`), item and milestone logic with collision-safe IDs and dependency-cycle detection (`items.rs`, `milestones.rs`), status workflow and capability gates (`guard.rs`), identity and delegation auth (`identity.rs`, `member_id.rs`, `members_file.rs`, `auth/`), client-side encryption usage (`crypt.rs`; the implementation is the separate [crypt](https://github.com/joyint/crypt) project), VCS and forge integration (`vcs.rs`, `git_ops.rs`), the append-only audit log (`event_log.rs`), embedded-file sync (`embedded.rs`), templating (`templates.rs`, `ai_templates.rs`), and schema migrations (`migrations/`). Jyn's `jyn-core` depends on this crate and extends `Item` with recurrence.
-- **joy-cli** - the `joy` binary: CLI commands (`commands/`, clap), the TUI (ratatui), semantic colour output, shell completion, and forge and release helpers.
+- **joy-core** - the shared foundation. Data model (`model/`), YAML storage and project-root detection (`store.rs`), item and milestone logic with collision-safe IDs and dependency-cycle detection (`items.rs`, `milestones.rs`), status workflow and capability gates (`guard.rs`), identity and delegation auth (`identity.rs`, `member_id.rs`, `members_file.rs`, `auth/`), client-side encryption usage (`crypt.rs`; the implementation is the separate [crypt](https://github.com/joyint/crypt) project), VCS and forge integration (`vcs/`, `git_ops.rs`), the append-only audit log (`event_log.rs`), embedded-file sync (`embedded.rs`), templating (`templates.rs`), and schema migrations (`migrations/`). Jyn's `jyn-core` depends on this crate and extends `Item` with recurrence.
+- **joy-cli** - the `joy` binary: CLI commands (`commands/`, clap), semantic colour output, shell completion, and forge and release helpers; and the `joy-forge` connector binary.
+
+Beside them: **joy-model** (member references and interaction levels, shared with the browser build), **joy-ai** (AI tool setup and the turn engine), **joy-chat** and **joy-chat-store** (the sealed chats and their Git storage), **joy-forge-net** with **joy-github**, **joy-gitlab** and **joy-gitea** (the forges `joy-forge` carries), **joy-bi** (the reference plugin), **joy-telemetry**, **joy-process**, and for tests only **joy-test-env** and **joy-forge-fake**.
 
 AI members use Joy the way humans do: an AI agent (for example Claude Code) invokes the `joy` CLI for its work on the item store - `joy show`, `joy ls`, `joy add`, `joy comment` - and `joy-core` governs those calls exactly as it governs a human caller (capabilities, status gates and `allow_ai`, signed delegation, and the audit log). The agent's execution sandbox and orchestration, and the platform's server side, live in the separate, commercially licensed platform and app projects.
 
@@ -32,7 +34,7 @@ For Antigravity, `joy ai init` detects the `agy` launcher and generates a projec
 ```mermaid
 graph TD
     CORE[joy-core<br/>data model, storage, status + gates,<br/>identity/auth, vcs/forge, audit log]
-    CLI[joy-cli<br/>joy binary: commands, TUI]
+    CLI[joy-cli<br/>joy and joy-forge binaries]
     JYN[jyn-core<br/>external: extends Item with recurrence]
     APP[app<br/>external: Tauri app]
 
@@ -51,8 +53,9 @@ joy/
 ├── README.md  VISION.md  ARCHITECTURE.md  CONTRIBUTING.md  SECURITY.md
 ├── crates/
 │   ├── joy-core/           # shared library (data model, storage, auth, vcs, guard)
-│   ├── joy-cli/            # the `joy` binary (commands, TUI)
-│   └── joy-ai/             # AI tool dispatch, job tracking
+│   ├── joy-cli/            # the `joy` and `joy-forge` binaries
+│   ├── joy-ai/             # AI tool setup, turn engine
+│   └── ...                 # the crates listed above
 ├── docs/                   # public, longer-form docs (e.g. user/Tutorial.md)
 ├── tests/end-to-end/       # end-to-end tests against the release build (see CONTRIBUTING.md)
 ├── .github/workflows/      # CI
@@ -105,7 +108,6 @@ Ecosystem-wide decisions (naming, open-core licensing, terminology, AI governanc
 - `joy` overview: < 100 ms on a project with 100 items
 - `joy ls`: < 50 ms for an unfiltered list
 - `joy add`: < 200 ms including file write and Git staging
-- Binary size: < 10 MB for the CLI and TUI
 
 ## References
 
