@@ -91,7 +91,11 @@ pub struct Delegator {
 }
 
 /// A session token: claims + Ed25519 signature.
-#[derive(Debug, Serialize, Deserialize)]
+///
+/// Its `Debug` is written by hand (JOY-02FE-EF): the zone key and the
+/// chat seed it may carry are secrets, and a `{:?}` in a log line, an
+/// error or a panic must not print them.
+#[derive(Serialize, Deserialize)]
 pub struct SessionToken {
     pub claims: SessionClaims,
     /// Hex-encoded Ed25519 signature over the serialized claims.
@@ -112,6 +116,18 @@ pub struct SessionToken {
     /// in its session credential instead; this field is the person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_seed: Option<String>,
+}
+
+impl std::fmt::Debug for SessionToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let held = |secret: &Option<String>| secret.as_ref().map(|_| "[redacted]");
+        f.debug_struct("SessionToken")
+            .field("claims", &self.claims)
+            .field("signature", &self.signature)
+            .field("members_zone_key", &held(&self.members_zone_key))
+            .field("chat_seed", &held(&self.chat_seed))
+            .finish()
+    }
 }
 
 /// Default session duration: 24 hours.
@@ -1089,6 +1105,20 @@ mod tests {
         }
         // SAFETY: test cleanup
         unsafe { std::env::remove_var("XDG_STATE_HOME") };
+    }
+
+    /// A session's `{:?}` says a key is there and prints none of it.
+    #[test]
+    fn the_debug_of_a_session_prints_no_key() {
+        let (kp, _) = test_keypair();
+        let mut token = create_session(&kp, "a@b.c", "TST", None);
+        token.members_zone_key = Some("ab".repeat(32));
+        token.chat_seed = Some("cd".repeat(32));
+        let shown = format!("{token:?} {token:#?}");
+        assert!(!shown.contains(&"ab".repeat(32)), "{shown}");
+        assert!(!shown.contains(&"cd".repeat(32)), "{shown}");
+        assert!(shown.contains("chat_seed: Some(\"[redacted]\")"), "{shown}");
+        assert!(shown.contains("a@b.c"), "the claims stay readable: {shown}");
     }
 
     #[test]
