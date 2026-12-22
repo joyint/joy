@@ -327,7 +327,7 @@ jobs:
           cat > notes.md <<EOF
           The current \`main\` of joy, built on $today from commit $short.
 
-          This is not a release. \`joy update\`, winget and the installer scripts never install it; it is here for a machine that needs the current state and cannot build it. Download the archive for your platform, unpack it, and put \`joy\` and \`joy-forge\` on your PATH.
+          This is not a release. \`joy update\`, winget and the installer script never install it; it is here for a machine that needs the current state and cannot build it. Download the archive for your platform, unpack it, and put \`joy\` and \`joy-forge\` on your PATH.
 
           The Windows binaries are signed. The macOS binaries are not Developer ID signed.
           EOF

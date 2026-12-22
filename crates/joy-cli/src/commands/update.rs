@@ -68,6 +68,14 @@ pub struct UpdateArgs {
 }
 
 pub fn run(args: UpdateArgs) -> Result<()> {
+    if !args.no_binary && foreign_install().is_none() {
+        let exe = std::env::current_exe().unwrap_or_default();
+        if let Some(sentence) =
+            unpublished_installer(cfg!(windows), has_receipt(), &exe, install_command())
+        {
+            anyhow::bail!(sentence);
+        }
+    }
     if args.check {
         if crate::output::is_json() {
             return run_check_json();
@@ -704,6 +712,25 @@ fn install_command() -> &'static str {
     }
 }
 
+/// On Windows joy is installed by winget or from the archive, and no
+/// installer script is published for it. A joy there that carries an
+/// installer receipt has no release `joy update` could install from:
+/// this says so, with the install command and the file to delete.
+fn unpublished_installer(
+    windows: bool,
+    receipt: bool,
+    exe: &std::path::Path,
+    command: &str,
+) -> Option<String> {
+    (windows && receipt).then(|| {
+        format!(
+            "this joy was installed with an installer that is no longer published. \
+             Install joy with `{command}`, then delete {}",
+            exe.display()
+        )
+    })
+}
+
 /// `Some((manager, cmd))` means the binary is managed elsewhere and joy must
 /// not touch it (no network) -- just show the upgrade command. `None` means joy
 /// updates it in place: either it carries a cargo-dist receipt, or it sits in
@@ -885,6 +912,24 @@ fn swap_binary_status() -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Windows joy from the installer script that is no longer
+    /// published ends in the install command and the file to delete,
+    /// never in a failed download; nowhere else does this apply.
+    #[test]
+    fn a_windows_install_from_the_unpublished_installer_is_told_to_use_winget() {
+        let exe = std::path::Path::new(r"C:\Users\troi\.local\bin\joy.exe");
+        let command = "winget install -s winget joyint.joy";
+        let sentence = unpublished_installer(true, true, exe, command).expect("a sentence");
+        assert!(sentence.contains("no longer published"), "{sentence}");
+        assert!(sentence.contains(command), "{sentence}");
+        assert!(
+            sentence.contains(r"C:\Users\troi\.local\bin\joy.exe"),
+            "{sentence}"
+        );
+        assert!(unpublished_installer(true, false, exe, command).is_none());
+        assert!(unpublished_installer(false, true, exe, command).is_none());
+    }
 
     /// A current `joy` without `joy-forge` is not "up to date" for someone
     /// whose release just failed: the row names the gap and the command,

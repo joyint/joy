@@ -28,7 +28,7 @@ allow-dirty = ["ci"]
 # release's homebrew job commits into the tap below; the formula is named
 # `joy` in crates/joy-cli/Cargo.toml, so a customer types
 # `brew install joyint/tap/joy`.
-installers = ["shell", "powershell", "homebrew"]
+installers = ["shell", "homebrew"]
 # The tap the formula goes to (github.com/joyint/homebrew-tap). dist's own
 # publish job is not used: release.yml is hand-maintained and its homebrew
 # job pushes the formula.
