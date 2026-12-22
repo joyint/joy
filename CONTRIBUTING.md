@@ -69,32 +69,46 @@ Every source file starts with an [SPDX](https://spdx.dev/learn/handling-license-
 // SPDX-License-Identifier: MIT
 ```
 
-## Testing Strategy
+## Testing
 
-**Test-driven development** is the default: write the test first, watch it fail, implement the minimum to pass, refactor. This matters most in `joy-core`, where the data model and status logic must be correct.
+There are three kinds of tests and they are never mixed.
 
-- **Unit tests** (Rust `#[cfg(test)]`): every public function in core libraries, serialization roundtrips, status-transition validation, dependency-cycle detection, ID generation.
-- **Snapshot tests** (`crates/joy-cli/tests/cmd/`, `trycmd`): CLI output as `.toml` cases (command, args, expected stdout, exit code); use `...` for varying output. For formatting changes and exit-code contracts.
-- **Integration tests** (`tests/integration/`, `bats`): the real `joy` binary against real `.joy/` directories, each test setting up a temp project. For new commands/flags and multi-step workflows.
+- **Unit tests** check small things: a function, a module, a single graphical
+  component. They need NO INFRASTRUCTURE.
+- **Component tests** check the interfaces of the product, without a graphical
+  surface. Whatever lies beyond the interface is a mock that lives in test
+  code. They need NO INFRASTRUCTURE.
+- **End-to-end tests** act as the user and check the product complete, exactly
+  as the customer has it. Only they may need infrastructure.
 
-A test inherits nothing of the developer's shell and session (JOY-02BB-C7 - One list of the variables a test never inherits from the person's shell): no `JOY_` variable, no git identity variable, no forge CLI token or signed-in `gh`, `glab` or `tea`, and no operating system credential store: `JOY_TEST_NO_KEYCHAIN=1` closes `joy_core::keychain`, the one door to it (JOY-02DB-25), so on every system a test and every process it starts meet a machine without a keychain and take the 0600 file. The variable exists for tests alone. `crates/joy-test-env` says the rule once. The root of every Rust test binary says `joy_test_env::isolate!();` (each file directly under a `tests` directory, and under `#[cfg(test)]` each crate root; joy-process, which joy-test-env is built on, is left out), a test starts a process with `joy_test_env::command`, and `tests/integration/setup.bash` holds the same rule for bats. `just guard-test-env` refuses a test binary without the line and a plain command under a `tests` directory. A case that needs a home directory brings its own: the person's HOME is not taken away.
+Infrastructure is a database, a container, a started server, the network, a
+third-party service, a built binary, a browser or a display. A test that needs
+any of it is an end-to-end test and drives the real product from outside. A
+unit or component test never skips; an end-to-end test fails when its
+environment is missing.
 
-Every new CLI command or flag gets at least one integration test; output-critical commands also get a snapshot test. Tests are part of "done", written with the implementation, not deferred. When closing a bug, reference the covering test in a comment.
+Test code never ships. Mocks, fakes and fixtures live in test code only, and
+product code has no switch, flag or path that exists for tests. A demo is not a
+test and a test is not a demo.
 
-Run `just test` (all layers) before closing any implementation item; all must pass. Aim for over 80% line coverage in core libraries (a signal, not a gate).
+| Command | Runs |
+|---|---|
+| `just test-units` | the unit tests |
+| `just test-components` | the component tests |
+| `just test` | both, and prints the coverage statistics |
+| `just test-end-to-end` | the end-to-end tests |
+| `just check` | the static checks and `just test` |
 
-```sh
-just test        # all (unit + snapshot + integration)
-just test-unit   # Rust unit tests
-just test-cmd    # snapshot tests (trycmd)
-just test-int    # integration tests (bats)
-```
+`just check` is the gate before every push. End-to-end tests run on demand and
+in the nightly CI.
+
+In this repository the unit tests are the `#[cfg(test)]` modules in each crate's `src/`. The component tests live in `crates/<crate>/tests/components/`, one test target named `components` per crate, and drive the crate's interface in process against mocks from `crates/joy-test-env` and `crates/joy-forge-fake`, test crates that nothing shipped depends on. The end-to-end tests live in `tests/end-to-end/` and run against the release build: `bats/` drives `joy` from a shell, `rust/joy/` starts `joy` and `joy-forge` from Rust, `rust/network/` takes joy's forge contact to servers the tests start on the loopback interface, and `install/` installs the published release with the script a customer runs. A fake forge on the loopback interface is harness: test code the product talks to as it talks to a real forge. Every run goes through cargo-nextest, which gives each case a process of its own, and `joy_test_env::isolate!` in the root of every test binary keeps the developer's session, forge CLI and keychain out of every case (`just guard-test-env` holds it).
 
 ## CI/CD and Release
 
-**Before every push, run `just check`** and make sure it is green. It runs the toolchain check, tutorial sync, format check, lint, and the full test suite - the same gate CI enforces. Do not push a red tree.
+**Before every push, run `just check`** and make sure it is green. It runs the toolchain check, tutorial sync, format check, lint, the guards and `just test` - the same gate CI enforces. Do not push a red tree.
 
-Every push and pull request runs the same checks in CI (format check, lint, full test suite) plus a debug build.
+Every push and pull request runs the same checks in CI (format check, lint, the unit and component tests on Linux and Windows). The end-to-end tests run in the nightly CI and on manual dispatch.
 
 Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
 

@@ -12,7 +12,7 @@
 //! The hooks are bash, so the run needs a shell. A machine without one
 //! has no hooks at all (git would not run them either) and gets the in
 //! process validator instead, which
-//! `joy-core/tests/commit_msg_rule.rs` covers.
+//! `crates/joy-core/tests/components/commit_msg_rule.rs` covers.
 
 use std::path::Path;
 use std::process::Output;

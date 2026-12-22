@@ -8,7 +8,7 @@
 //! credential lookup as parameters, so these tests decide nothing for
 //! each other and nothing for the rest of the crate. The one test that
 //! really sets `HTTPS_PROXY` is the end to end one in
-//! tests/proxy_basic_auth.rs, which owns its own process.
+//! tests/end-to-end/rust/network/proxy_basic_auth.rs, which owns its own process.
 
 use super::*;
 

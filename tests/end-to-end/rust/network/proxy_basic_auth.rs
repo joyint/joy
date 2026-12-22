@@ -18,7 +18,7 @@
 //! proxy can return objects.
 //!
 //! Two notes on how literally to read it. The first test's remote
-//! speaks plain http, as in tests/forge_request_budget.rs, so the
+//! speaks plain http, as in forge_request_budget.rs, so the
 //! variable that decides there is `HTTP_PROXY`. `HTTPS_PROXY` is the
 //! second test's: an https remote tunnels through the same proxy with
 //! `CONNECT`, and the credential joy injected into the proxy URL

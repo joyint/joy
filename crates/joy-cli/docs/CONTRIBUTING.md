@@ -8,10 +8,6 @@
 
 <!-- Message format, types, scopes -->
 
-## Testing
-
-<!-- How to run tests, what kinds of tests, coverage targets -->
-
 ## CI/CD
 
 <!-- Pipeline configuration, triggers, build matrix, artifacts -->

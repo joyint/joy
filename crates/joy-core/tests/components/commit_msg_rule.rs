@@ -150,7 +150,7 @@ fn a_project_without_an_acronym_has_no_rule() {
 /// No joy command takes a commit message from a person, so on a machine
 /// WITHOUT git there is nothing else for this half to refuse.
 /// On a machine with git the person's own `git commit` is refused by
-/// the installed hook, which `joy-cli/tests/hooks_chain.rs` drives
+/// the installed hook, which `tests/end-to-end/rust/joy/hooks_chain.rs` drives
 /// end to end.
 #[test]
 fn the_one_refusing_call_site_would_refuse_a_message_without_the_bypass() {

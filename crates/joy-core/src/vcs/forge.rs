@@ -2000,7 +2000,7 @@ pub fn clone(
 /// this crate that clone from a path: the local transport refuses any
 /// depth at all, and a test repository on disk has no progress worth
 /// counting. The depth and the callback are exercised where they can be,
-/// against a server in process (tests/clone_depth_and_progress.rs).
+/// against a server in process (tests/end-to-end/rust/network/clone_depth_and_progress.rs).
 #[cfg(test)]
 fn clone_full(url: &str, auth: &Auth, dest: &Path) -> anyhow::Result<()> {
     clone(url, auth, dest, CLONE_DEPTH_FULL, &mut |_| true)
@@ -8027,7 +8027,7 @@ mod credential_shape_tests {
     /// does not rename is handed to libgit2 exactly as configured, with
     /// its name and its refspecs. The rewrite itself, and the settings
     /// that keep coming from the alias's own `Host` block, are pinned
-    /// in tests/ssh_config_alias.rs, which owns HOME.
+    /// in tests/components/ssh_config_alias.rs, which owns HOME.
     /// `remote.<name>.pushurl`, which git honours for a push and
     /// libgit2 only half does: it picks the transport from the push url
     /// and then hands the local transport `remote->url`
@@ -8312,7 +8312,7 @@ mod credential_shape_tests {
 mod resolver_assembly_tests {
     //! The rules the engine applies BETWEEN two legs of a plan.
     //! The twin push itself has a
-    //! real forge behind it in `tests/forge_twin_push.rs`; what is
+    //! real forge behind it in `tests/end-to-end/rust/network/forge_twin_push.rs`; what is
     //! decided here is which failure is followed and which row it
     //! writes, and neither needs a socket.
     use super::*;

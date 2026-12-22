@@ -5,9 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # For the host key pins alone (job host-key-pins): the three public
-  # forges rotate keys, and a pin that nothing checks again is a pin
-  # that is right until the day it is not.
+  # The nightly run: the end-to-end tests (jobs end-to-end and
+  # end-to-end-install) and the host key pins (job host-key-pins). The
+  # three public forges rotate keys, and a pin that nothing checks again
+  # is a pin that is right until the day it is not.
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
@@ -42,10 +43,10 @@ jobs:
   fmt:
     name: Format
     runs-on: ubuntu-latest
-    # The nightly schedule is for the pins and nothing else. Every
-    # other job needs this one, and a skipped job skips what needs it,
-    # so this single condition keeps the build and test matrix off the
-    # nightly run.
+    # The nightly schedule is for the end-to-end tests and the pins.
+    # Every job of the per-push gate needs this one, and a skipped job
+    # skips what needs it, so this single condition keeps the gate off
+    # the nightly run.
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +61,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - run: cargo fmt --all -- --check
+      - uses: extractions/setup-just@v3
+      - run: just fmt-check
         working-directory: joy
 
   lint:
@@ -87,9 +89,9 @@ jobs:
           # iterating on a red build does not recompile every dependency from
           # scratch on the next run (matters most for the slow windows leg).
           cache-on-failure: true
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-        working-directory: joy
       - uses: extractions/setup-just@v3
+      - run: just lint
+        working-directory: joy
       # The interactive gate: the sign in verbs may be
       # compiled into joy-cli and the desktop and into nothing else. The
       # half that reads the manifests runs here; the half that reads the
@@ -99,6 +101,10 @@ jobs:
       - run: just guard-interactive
         working-directory: joy
 
+  # The unit and component tests (CONTRIBUTING.md, Testing). Linux runs
+  # `just test`, the two with the coverage summary; Windows runs them
+  # without it. Each case runs under cargo-nextest in a process of its
+  # own.
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -106,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,9 +124,14 @@ jobs:
           path: crypt
           token: ${{ secrets.ORG_READ_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: joy
+          # Persist the cache even when the job fails, so iterating on a
+          # red build does not recompile every dependency from scratch
+          # (matters most for the slow windows leg).
           cache-on-failure: true
       # joy-core's identity resolution reads git user.email as the local
       # fallback identity; GitHub-hosted runners have none configured, so set
@@ -129,58 +140,19 @@ jobs:
         run: |
           git config --global user.email "ci@joyint.dev"
           git config --global user.name "Joyint CI"
-      # The tests run under cargo-nextest, each in its own process and in
-      # parallel across all test binaries, as `just test-unit` runs them
-      # (JOY-02EB-84). nextest does not run doctests; `cargo test --doc`
-      # runs them beside it.
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest@0.9.152
-      # --no-fail-fast: run every test even if an earlier one fails,
-      # so a single CI run surfaces all platform-specific failures at once
-      # (important for the slow windows-latest leg). See JOY-01A4-5B.
-      # joy-ai/acp: the ACP lane and its tests exist only with that
-      # feature, which no member of this workspace turns on.
-      - run: cargo nextest run --workspace --no-fail-fast --features joy-ai/acp
+          tool: cargo-nextest@0.9.152,cargo-llvm-cov
+      - uses: extractions/setup-just@v3
+      - if: runner.os == 'Linux'
+        run: just test
         working-directory: joy
-      - run: cargo test --doc --workspace --no-fail-fast --features joy-ai/acp
-        working-directory: joy
-
-  # Split out of the matrix so the windows leg can differ from linux when a
-  # venue needs it. It runs everywhere: GitHub uses hosted runners, the
-  # internal Gitea mirror serves windows-latest from the Windows VM on zara
-  # (infra: win-provision-gitea).
-  test-windows:
-    name: Test (windows-latest)
-    runs-on: windows-latest
-    needs: fmt
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: joy
-      - uses: actions/checkout@v4
-        with:
-          repository: joyint/crypt
-          ref: ${{ inputs.crypt-ref || 'main' }}
-          path: crypt
-          token: ${{ secrets.ORG_READ_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: joy
-          cache-on-failure: true
-      - name: Configure a git identity for the tests
+      # --no-fail-fast: every case runs even when an earlier one fails,
+      # so one run shows every platform-specific failure (JOY-01A4-5B).
+      - if: runner.os == 'Windows'
         run: |
-          git config --global user.email "ci@joyint.dev"
-          git config --global user.name "Joyint CI"
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.152
-      # joy-ai/acp as on the Linux leg: the ACP lane tests run here too,
-      # under nextest, with the doctests beside it.
-      - run: cargo nextest run --workspace --no-fail-fast --features joy-ai/acp
-        working-directory: joy
-      - run: cargo test --doc --workspace --no-fail-fast --features joy-ai/acp
+          just test-units --no-fail-fast
+          just test-components --no-fail-fast
         working-directory: joy
 
   # The Codeberg pin build step, run again: every
@@ -204,10 +176,16 @@ jobs:
       - run: just check-host-key-pins
         working-directory: joy
 
-  integration:
-    name: Integration (bats)
+  # The end-to-end tests against the release build (`just
+  # test-end-to-end`): nightly and on demand, never on a pull request.
+  end-to-end:
+    name: End-to-end (${{ matrix.group }})
     runs-on: ubuntu-latest
-    needs: fmt
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [rust, bats]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -223,15 +201,36 @@ jobs:
         with:
           workspaces: joy
           cache-on-failure: true
-      - name: Install bats
+      - name: Configure a git identity for the tests
+        run: |
+          git config --global user.email "ci@joyint.dev"
+          git config --global user.name "Joyint CI"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - uses: extractions/setup-just@v3
+      - if: matrix.group == 'bats'
+        name: Install bats
         run: sudo apt-get update && sudo apt-get install -y bats
-      # The bats suite drives the debug joy binary built with fast-kdf
-      # (minimal Argon2id) for speed, matching `just test-int`. The
-      # setup helper finds it at target/debug/joy. Windows coverage is
-      # tracked separately (JOY-01A7-35).
-      # the forge plugins ride the bats PATH too (forge_alias.bats,
-      # JOY-0251-AA); fast-kdf stays a joy-cli-only feature
-      - run: cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
+      - run: just test-end-to-end ${{ matrix.group }}
         working-directory: joy
-      - run: bats tests/integration/*.bats
+
+  # The installers as a customer runs them: the published script fetched
+  # the way the website serves it installs the latest release, and the
+  # installed joy has to answer. sh on Linux and macOS, PowerShell on
+  # Windows (`just test-end-to-end install` picks the one of the runner).
+  end-to-end-install:
+    name: End-to-end (install, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: joy
+      - uses: extractions/setup-just@v3
+      - run: just test-end-to-end install
         working-directory: joy
