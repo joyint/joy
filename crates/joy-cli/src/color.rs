@@ -478,11 +478,8 @@ fn is_color_enabled() -> bool {
 
 /// Detect terminal width, falling back to 80 columns.
 pub fn terminal_width() -> usize {
-    #[cfg(feature = "tui")]
-    {
-        if let Ok((cols, _)) = crossterm::terminal::size() {
-            return cols as usize;
-        }
+    if let Ok((cols, _)) = crossterm::terminal::size() {
+        return cols as usize;
     }
     std::env::var("COLUMNS")
         .ok()

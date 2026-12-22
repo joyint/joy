@@ -32,7 +32,6 @@ glob = "0.3.3"
 serde = { workspace = true }
 serde_yaml_ng = { workspace = true }
 serde_json = { workspace = true }
-toml_edit = "0.25.5"
 thiserror = { workspace = true }
 chrono = { workspace = true }
 sha2 = "0.10.9"
@@ -47,9 +46,7 @@ hex = "0.4"
 # File::set_modified cannot (a loose object carries the read only
 # attribute there).
 filetime = "0.2"
-zeroize = { version = "1", features = ["derive"] }
 base64ct = { version = "1", features = ["alloc"] }
-uuid = { version = "1", features = ["v4", "v7", "serde"] }
 minijinja = { workspace = true }
 # The vcs::forge engine (JOY-0265-D7) is the ONE headless git layer for
 # every consumer; local plumbing needs no transport, so the lean default

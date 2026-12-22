@@ -168,11 +168,8 @@ struct LockedRow {
 
 /// Detect terminal width: crossterm -> COLUMNS env var -> 80.
 fn terminal_width() -> usize {
-    #[cfg(feature = "tui")]
-    {
-        if let Ok((cols, _)) = crossterm::terminal::size() {
-            return cols as usize;
-        }
+    if let Ok((cols, _)) = crossterm::terminal::size() {
+        return cols as usize;
     }
     std::env::var("COLUMNS")
         .ok()

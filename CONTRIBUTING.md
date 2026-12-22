@@ -116,7 +116,7 @@ Between releases, `.github/workflows/nightly.yml` builds the current `main` for 
 
 ## Commit Messages
 
-Conventional commits: `type(scope): description`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`. Scopes: `core`, `cli`, `tui`, `ai`, `docs`.
+Conventional commits: `type(scope): description`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`. Scopes: `core`, `cli`, `ai`, `docs`.
 
 Every commit subject references at least one Joy item id (for example `JOY-0042-AB`), or `[no-item]` for infrastructure commits with no logical backlog item. A `commit-msg` hook enforces this. No emoji.
 

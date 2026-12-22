@@ -1357,11 +1357,8 @@ fn print_node(node: &Node, prefix: &str, is_last: bool) {
 }
 
 fn terminal_width() -> usize {
-    #[cfg(feature = "tui")]
-    {
-        if let Ok((cols, _)) = crossterm::terminal::size() {
-            return cols as usize;
-        }
+    if let Ok((cols, _)) = crossterm::terminal::size() {
+        return cols as usize;
     }
     std::env::var("COLUMNS")
         .ok()
@@ -1370,11 +1367,8 @@ fn terminal_width() -> usize {
 }
 
 fn terminal_height() -> usize {
-    #[cfg(feature = "tui")]
-    {
-        if let Ok((_, rows)) = crossterm::terminal::size() {
-            return rows as usize;
-        }
+    if let Ok((_, rows)) = crossterm::terminal::size() {
+        return rows as usize;
     }
     std::env::var("LINES")
         .ok()
