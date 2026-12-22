@@ -232,5 +232,10 @@ jobs:
         with:
           path: joy
       - uses: extractions/setup-just@v3
+      # The job token lifts the GitHub API's rate limit for the tag
+      # lookup of the check and for the installer and `joy update`.
       - run: just test-end-to-end install
         working-directory: joy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          JOY_CLI_GITHUB_TOKEN: ${{ github.token }}

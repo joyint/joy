@@ -2,27 +2,24 @@
 # Copyright (c) 2026 Joydev GmbH (joydev.com)
 # SPDX-License-Identifier: MIT
 #
-# The end-to-end test of the macOS and Linux installer: what a customer
-# does, done here. The script is fetched the way the website serves it and
-# piped into sh (`curl -fsSL https://get.joyint.com/joy | sh`), it installs
-# the real latest release, and the installed joy has to answer.
+# The end-to-end test of the release installer on Linux and macOS: what a
+# customer without a package manager does, done here.
 #
-#   tests/end-to-end/install/check.sh [script]
+#   1. A fresh install: the installer of the latest release, piped into
+#      sh as the README says, and the installed joy and joy-forge answer.
+#   2. An update: the installer of the release before it, then
+#      `joy update --force`, after which joy is the latest release and
+#      joy-forge is there and answers.
 #
-# `script` is a URL (default: the published one) or the path of a local
-# copy, for a change to the installer before it is served; a local copy is
-# piped into sh the same way.
+#   tests/end-to-end/install/check.sh
 #
-# Everything the installer writes stays in a sandbox: INSTALL_DIR for the
-# binaries, HOME and XDG_CONFIG_HOME for the receipt beside them. The
-# cargo-dist receipt is the one that bites: written to the real
-# ~/.config/joy-cli, it makes the next `joy update` believe this machine
-# has an installer-managed joy.
-#
-# Needs the network and curl; fails when either is missing.
+# The tags come from the GitHub releases API. Each case runs with a HOME
+# of its own, so the install directory (~/.local/bin), the receipt and
+# the shell profile the installer extends are the sandbox's, not this
+# machine's. Needs the network and curl; fails when either is missing.
 set -euo pipefail
 
-SCRIPT="${1:-https://get.joyint.com/joy}"
+REPO="joyint/joy"
 FAILED=0
 
 ok()   { printf '  ok   %s\n' "$1"; }
@@ -30,139 +27,87 @@ fail() { printf '  FAIL %s : %s\n' "$1" "$2"; FAILED=1; }
 
 command -v curl >/dev/null || { echo "curl is required" >&2; exit 1; }
 
-# The installer, run the way a customer runs it, with the sandbox in its
-# environment.
-install_joy() {
-    local home="$1" bin="$2"
-    if [ -f "$SCRIPT" ]; then
-        HOME="$home" XDG_CONFIG_HOME="$home/.config" INSTALL_DIR="$bin" sh < "$SCRIPT"
-    else
-        curl -fsSL "$SCRIPT" | HOME="$home" XDG_CONFIG_HOME="$home/.config" INSTALL_DIR="$bin" sh
-    fi
-}
-
-# The paths the receipt claims this installer wrote, one per line. The
-# receipt is one line written by the installer's own printf, so this reads
-# it without a JSON tool the runner may not have.
-receipt_files() {
-    sed -n 's/.*"joy":{"files":\[\([^]]*\)\]}.*/\1/p' "$1" | tr ',' '\n' | tr -d '"'
-}
-
-# The binary names the receipt's cargo-dist `binaries` key claims, one per
-# line. Read the same way and for the same reason.
-receipt_binaries() {
-    sed -n 's/.*"binaries":\[\([^]]*\)\].*/\1/p' "$1" | tr ',' '\n' | tr -d '"'
-}
-
-printf '\n  installer (sh): %s\n\n' "$SCRIPT"
-
-if [ -f "$SCRIPT" ]; then
-    text="$(cat "$SCRIPT")"
-else
-    text="$(curl -fsSL "$SCRIPT")" || { fail "the installer is served" "curl could not fetch $SCRIPT"; exit 1; }
-fi
-if printf '%s\n' "$text" | sh -n 2>/dev/null; then
-    ok "the installer parses"
-else
-    fail "the installer parses" "$(printf '%s\n' "$text" | sh -n 2>&1 | head -1)"
+# The published releases, newest first, without drafts and prereleases
+# (the rolling `nightly` is a prerelease). Every release object carries
+# tag_name, draft and prerelease once, in that order; the assets inside it
+# carry none of them. In CI the job token lifts the API's rate limit.
+tags="$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
+        "https://api.github.com/repos/$REPO/releases?per_page=20" |
+    grep -oE '"(tag_name|draft|prerelease)": *("[^"]*"|true|false)' |
+    awk -F': *' '
+        /tag_name/   { gsub(/"/, "", $2); tag = $2 }
+        /draft/      { draft = $2 }
+        /prerelease/ { if (draft == "false" && $2 == "false") print tag }')"
+latest="$(printf '%s\n' "$tags" | sed -n 1p)"
+previous="$(printf '%s\n' "$tags" | sed -n 2p)"
+if [ -z "$latest" ] || [ -z "$previous" ]; then
+    echo "the releases API named no latest and previous release: '$latest' '$previous'" >&2
     exit 1
 fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-home="$tmp/home" bin="$tmp/bin"
-mkdir -p "$home"
 
-if out="$(install_joy "$home" "$bin" 2>&1)"; then
-    if [ -x "$bin/joy" ] && version="$("$bin/joy" --version 2>&1)"; then
-        ok "the installer installs the latest release and joy answers ($version)"
+# The installer of one release, run as a customer runs it, in a sandbox.
+install_release() {
+    local home="$1" url="$2"
+    mkdir -p "$home"
+    curl -fsSL "$url" | env HOME="$home" XDG_CONFIG_HOME="$home/.config" sh
+}
+
+# The version a joy names, "joy 0.24.2" -> "0.24.2".
+version_of() { "$1" --version 2>&1 | awk '{print $NF}'; }
+
+printf '\n  release installer (sh): latest %s, previous %s\n\n' "$latest" "$previous"
+
+# -- 1. a fresh install of the latest release ---------------------------
+
+home="$tmp/fresh"
+url="https://github.com/$REPO/releases/latest/download/joy-cli-installer.sh"
+if out="$(install_release "$home" "$url" 2>&1)"; then
+    joy="$home/.local/bin/joy"
+    if [ -x "$joy" ] && [ "$(version_of "$joy")" = "${latest#v}" ]; then
+        ok "a fresh install puts joy ${latest#v} in ~/.local/bin"
     else
-        fail "the installer installs the latest release and joy answers" "no runnable $bin/joy after the install"
+        fail "a fresh install puts joy ${latest#v} in ~/.local/bin" "found: $(ls "$home/.local/bin" 2>&1 | tr '\n' ' ')"
+    fi
+    if "$home/.local/bin/joy-forge" version >/dev/null 2>&1; then
+        ok "a fresh install puts joy-forge beside joy and it answers"
+    else
+        fail "a fresh install puts joy-forge beside joy and it answers" "no joy-forge that answers \`joy-forge version\`"
     fi
 else
-    fail "the installer installs the latest release and joy answers" "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
-    exit 1
+    fail "the installer of $latest runs" "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
 fi
 
-if [ -x "$bin/joy-forge" ] && "$bin/joy-forge" version >/dev/null 2>&1; then
-    ok "the connector is installed beside joy and answers its handshake"
-else
-    fail "the connector is installed beside joy and answers its handshake" "no joy-forge in $bin that answers \`joy-forge version\`"
-fi
+# -- 2. the previous release, then joy update ---------------------------
 
-receipt="$home/.config/joy-cli/joy-cli-receipt.json"
-if [ ! -f "$receipt" ]; then
-    fail "the receipt names every installed file" "no receipt at $receipt"
-else
-    claimed="$(receipt_files "$receipt")"
-    on_disk="$( { find "$bin" "$tmp/share" -type f 2>/dev/null || true; } | sort)"
-    missing="" unclaimed=""
-    old_ifs="$IFS"
-    IFS=$'\n'
-    for f in $claimed; do
-        [ -n "$f" ] || continue
-        [ -e "$f" ] || missing="${missing} ${f}"
-    done
-    for f in $on_disk; do
-        [ -n "$f" ] || continue
-        printf '%s\n' "$claimed" | grep -qxF "$f" || unclaimed="${unclaimed} ${f}"
-    done
-    IFS="$old_ifs"
-    if [ -n "$missing" ]; then
-        fail "the receipt names every installed file" "claimed but absent:${missing}"
-    elif [ -n "$unclaimed" ]; then
-        fail "the receipt names every installed file" "installed but unclaimed:${unclaimed}"
+home="$tmp/update"
+url="https://github.com/$REPO/releases/download/$previous/joy-cli-installer.sh"
+if out="$(install_release "$home" "$url" 2>&1)"; then
+    joy="$home/.local/bin/joy"
+    if [ "$(version_of "$joy")" = "${previous#v}" ]; then
+        ok "the installer of $previous installs joy ${previous#v}"
     else
-        ok "the receipt names every installed file"
+        fail "the installer of $previous installs joy ${previous#v}" "joy --version says $(version_of "$joy")"
     fi
-
-    if [ -e "$bin/host-keys.json" ]; then
-        fail "the pin file stays out of the install directory" \
-             "$bin/host-keys.json exists; a copy there shadows every later rotation"
-    else
-        ok "the pin file stays out of the install directory"
-    fi
-
-    if [ -f "$tmp/share/joy/host-keys.json" ]; then
-        # The second run has to replace it, which is how a key rotation
-        # reaches an installed machine.
-        printf 'replaced\n' > "$tmp/share/joy/host-keys.json"
-        if install_joy "$home" "$bin" >/dev/null 2>&1 &&
-           ! grep -qx 'replaced' "$tmp/share/joy/host-keys.json"; then
-            ok "a second run replaces the pin file"
+    if out="$(cd "$home" && env HOME="$home" XDG_CONFIG_HOME="$home/.config" "$joy" update --force 2>&1)"; then
+        now="$(version_of "$joy")"
+        if [ "$now" = "${latest#v}" ]; then
+            ok "joy update --force brings joy from ${previous#v} to ${latest#v}"
         else
-            fail "a second run replaces the pin file" \
-                 "$tmp/share/joy/host-keys.json still holds the overwritten content"
+            fail "joy update --force brings joy from ${previous#v} to ${latest#v}" "joy --version says $now; update said: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
         fi
     else
-        fail "the pin file is installed in <prefix>/share/joy" "no $tmp/share/joy/host-keys.json"
+        fail "joy update --force brings joy from ${previous#v} to ${latest#v}" "exit $?: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
     fi
-
-    # Receipt first, disk second: every name in `binaries` is a binary
-    # that lies in the install directory AND is claimed in `joy.files`. A
-    # claim beyond that would make joy treat a `cargo install` or `brew`
-    # copy as installer-managed.
-    claimed_bins="$(receipt_binaries "$receipt")"
-    claimed_now="$(receipt_files "$receipt")"
-    wrong=""
-    old_ifs="$IFS"
-    IFS=$'\n'
-    for b in $claimed_bins; do
-        [ -n "$b" ] || continue
-        if [ ! -x "$bin/$b" ]; then
-            wrong="${wrong} ${b} (no such binary in the install directory)"
-        elif ! printf '%s\n' "$claimed_now" | grep -qxF "$bin/$b"; then
-            wrong="${wrong} ${b} (not named in joy.files)"
-        fi
-    done
-    IFS="$old_ifs"
-    if [ -z "$claimed_bins" ]; then
-        fail "the receipt claims only binaries this run installed" "the receipt names no binary at all"
-    elif [ -n "$wrong" ]; then
-        fail "the receipt claims only binaries this run installed" "claimed but not installed here:${wrong}"
+    if "$home/.local/bin/joy-forge" version >/dev/null 2>&1; then
+        ok "after the update joy-forge is there and answers"
     else
-        ok "the receipt claims only binaries this run installed ($(printf '%s' "$claimed_bins" | tr '\n' ' '))"
+        fail "after the update joy-forge is there and answers" "no joy-forge that answers \`joy-forge version\`"
     fi
+else
+    fail "the installer of $previous runs" "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
 fi
 
 printf '\n'

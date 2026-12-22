@@ -36,7 +36,7 @@ test:
 
 # The end-to-end tests against the release build: all groups, or one
 # group (rust, bats, install) with what narrows it (a nextest filter, a
-# bats --filter, the installer's path or URL)
+# bats --filter)
 [positional-arguments]
 test-end-to-end group="all" *ARGS:
     #!/usr/bin/env bash
@@ -57,12 +57,12 @@ test-end-to-end group="all" *ARGS:
         bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
-        # The installer a customer on this system runs: the PowerShell one
-        # on Windows, the sh one everywhere else.
+        # The release installer a customer on this system runs: the
+        # PowerShell one on Windows, the sh one everywhere else.
         if [ "${OS:-}" = Windows_NT ]; then
-            pwsh -NoProfile -File tests/end-to-end/install/check.ps1 "$@"
+            pwsh -NoProfile -File tests/end-to-end/install/check.ps1
         else
-            tests/end-to-end/install/check.sh "$@"
+            tests/end-to-end/install/check.sh
         fi
     fi
 
