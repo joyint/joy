@@ -16,7 +16,6 @@ joy_test_env::isolate!();
 
 mod acting_member;
 mod ca_locations_linux;
-mod clone_config_environment;
 mod commit_msg_rule;
 mod commit_signature;
 mod credential_helper_no_git;

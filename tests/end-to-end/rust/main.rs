@@ -49,6 +49,8 @@ mod joy {
 }
 
 mod network {
+    mod chat_sync_offline;
+    mod clone_config_environment;
     mod clone_depth_and_progress;
     mod forge_request_budget;
     mod forge_twin_push;
@@ -58,6 +60,7 @@ mod network {
     mod proxy_basic_auth;
     mod proxy_used;
     mod sign_in_against_fakes;
+    mod silent_forge;
 }
 
 mod live {
