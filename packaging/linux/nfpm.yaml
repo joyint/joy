@@ -19,8 +19,10 @@ version: ${NFPM_VERSION}
 release: 1
 section: devel
 priority: optional
-# The maintainer field wants an address; none is chosen yet.
-maintainer: Joydev GmbH (https://joydev.com)
+# The value the desktop app's packages carry: tauri.conf.json names no
+# publisher and no Cargo.toml names authors, so Tauri writes the second
+# part of the identifier com.joydev.joyint.
+maintainer: joydev
 description: Joy, product management that lives in your Git repository (CLI)
 vendor: Joydev GmbH
 homepage: https://joyint.com/en/joy

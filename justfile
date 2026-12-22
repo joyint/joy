@@ -64,7 +64,16 @@ test-end-to-end group="all" *ARGS:
         else
             tests/end-to-end/install/check.sh
         fi
+        # and on Linux the .deb and .rpm the release builds
+        if [ "$(uname -s)" = Linux ]; then
+            tests/end-to-end/install/packages.sh
+        fi
     fi
+
+# Build the .deb and .rpm from the release build into target/packages,
+# as the release job builds them from the release archive
+packages:
+    packaging/linux/package.sh target/packages
 
 # Format all code
 fmt:
@@ -521,7 +530,7 @@ lint-commits base="main":
 doctor:
     #!/usr/bin/env bash
     red=$'\033[31m' orange=$'\033[38;5;208m' reset=$'\033[0m'
-    ok()   { local v; v=$("$1" --version 2>/dev/null) && echo "  $2: $v" || echo "  $2: ok"; }
+    ok()   { local v; v=$("$1" --version 2>/dev/null | head -n1) && [ -n "$v" ] && echo "  $2: $v" || echo "  $2: ok"; }
     miss() { printf "  %s%s: MISSING%s\n" "$red" "$1" "$reset"; }
     opt()  { printf "  %s%s: MISSING (optional, %s)%s\n" "$orange" "$1" "$2" "$reset"; }
     command -v cargo         >/dev/null && ok cargo cargo           || miss cargo
@@ -533,6 +542,9 @@ doctor:
     cargo --list 2>/dev/null | grep -q 'llvm-cov' && echo "  cargo-llvm-cov: ok" || miss "cargo-llvm-cov (cargo install cargo-llvm-cov --locked)"
     command -v bats          >/dev/null && ok bats bats             || opt "bats" "pacman -S bats, for just test-end-to-end"
     command -v jq            >/dev/null && ok jq jq                 || miss "jq (pacman -S jq)"
+    command -v nfpm          >/dev/null && echo "  nfpm: $(nfpm --version 2>/dev/null | awk '/^GitVersion:/ {print $2}')" || opt "nfpm" "https://nfpm.goreleaser.com/docs/install/, for just packages and just test-end-to-end install"
+    command -v dpkg-deb      >/dev/null && ok dpkg-deb dpkg-deb     || opt "dpkg-deb" "apt install dpkg, for just test-end-to-end install"
+    command -v rpm           >/dev/null && ok rpm rpm               || opt "rpm" "apt install rpm, for just test-end-to-end install"
     command -v gh            >/dev/null && ok gh "gh (GitHub CLI)" || opt "gh" "https://cli.github.com"
 
 # Install cargo tools for development
