@@ -57,6 +57,15 @@ build() {
         mkdir -p "$OUT/$name/dot-joy/$(dirname "${f#.joy/}")"
         cp "$work/project/$f" "$OUT/$name/dot-joy/${f#.joy/}"
     done
+    # The log is filed under the day it was written. A test that opens the
+    # fixture writes to the log of ITS day, and on the day of a regeneration
+    # that is the same file, which the test then sees rewritten. The log
+    # moves to the day the fixtures were first made, a day no run meets.
+    for log in "$OUT/$name/dot-joy/logs/"*.log; do
+        [ "$(basename "$log")" = 2026-10-07.log ] && continue
+        sed 's/^[0-9-]*T/2026-10-07T/' "$log" >> "$OUT/$name/dot-joy/logs/2026-10-07.log"
+        rm "$log"
+    done
     cp "$work/token" "$OUT/$name/ai-token"
     rm -rf "$work"
     echo "wrote $OUT/$name"
