@@ -33,8 +33,9 @@ pub struct InitArgs {
     #[arg(long)]
     pub language: Option<String>,
 
-    /// Start the project in anonymous privacy mode. The founder is
-    /// recorded under an opaque id from the very first written file, so the
+    /// Start the project in anonymous privacy mode
+    ///
+    /// The founder is recorded under an opaque id from the very first written file, so the
     /// git e-mail never lands in a committed project. Authentication is set up
     /// immediately, so a passphrase is required.
     #[arg(long)]

@@ -28,8 +28,9 @@ struct GetArgs {
     #[arg(add = clap_complete::engine::ArgValueCompleter::new(crate::complete::complete_config_key))]
     key: String,
 
-    /// Append a one-line semantic description to each value. Useful for
-    /// AI tools that need to know what each setting actually does.
+    /// Add a one-line description to each value
+    ///
+    /// Useful for AI tools that need to know what each setting actually does.
     #[arg(long)]
     describe: bool,
 }

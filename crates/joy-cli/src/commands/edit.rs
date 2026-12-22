@@ -68,11 +68,15 @@ pub struct EditArgs {
     #[arg(short = 'v', long)]
     version: Option<String>,
 
-    /// Decision validity: proposed|accepted|rejected|replaced|retired (use "none" to remove)
+    /// Decision validity (use "none" to remove)
+    ///
+    /// One of proposed|accepted|rejected|replaced|retired.
     #[arg(long)]
     validity: Option<String>,
 
-    /// ID of the item that replaces this one (use "none" to remove); implies validity=replaced
+    /// Item that replaces this one (use "none" to remove)
+    ///
+    /// Implies validity=replaced.
     #[arg(long = "replaced-by")]
     replaced_by: Option<String>,
 

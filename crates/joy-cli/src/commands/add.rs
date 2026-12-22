@@ -100,7 +100,9 @@ pub struct AddArgs {
     #[arg(long)]
     allow_duplicate: bool,
 
-    /// The level an AI assignee works a job at: proposing or autonomous. Default: proposing.
+    /// The level an AI assignee works a job at
+    ///
+    /// Proposing or autonomous. Default: proposing.
     #[arg(long, value_name = "LEVEL")]
     level: Option<String>,
 }

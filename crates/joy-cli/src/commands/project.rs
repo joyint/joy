@@ -115,8 +115,9 @@ struct GetArgs {
     #[arg(add = clap_complete::engine::ArgValueCompleter::new(complete_project_key))]
     key: String,
 
-    /// Append a one-line semantic description to each value. Same flag
-    /// and shape as `joy config get --describe`.
+    /// Add a one-line description to each value
+    ///
+    /// Same flag and shape as `joy config get --describe`.
     #[arg(long)]
     describe: bool,
 }
@@ -130,16 +131,19 @@ struct SetArgs {
     /// comma-separated list replaces the whole list; an empty string
     /// clears it. Omit when using --add or --rm.
     value: Option<String>,
-    /// Append a single entry to a list-typed key. Idempotent: warns
-    /// and exits 0 if the entry is already configured.
+    /// Append one entry to a list-typed key
+    ///
+    /// Idempotent: warns and exits 0 if the entry is already configured.
     #[arg(long, conflicts_with = "rm", conflicts_with = "value")]
     add: Option<String>,
-    /// Remove a single entry from a list-typed key. Errors if the
-    /// entry is not configured.
+    /// Remove one entry from a list-typed key
+    ///
+    /// Errors if the entry is not configured.
     #[arg(long, conflicts_with = "value")]
     rm: Option<String>,
-    /// Editor command to use when VALUE is omitted (overrides config /
-    /// $VISUAL / $EDITOR). Mirrors `joy comment`.
+    /// Editor to use when VALUE is omitted
+    ///
+    /// Overrides config / $VISUAL / $EDITOR. Mirrors `joy comment`.
     #[arg(long)]
     editor: Option<String>,
 }
@@ -160,8 +164,10 @@ enum MemberCommand {
     Edit(MemberEditArgs),
     /// Remove a project member
     Rm(MemberRmArgs),
-    /// Erase a member's e-mail/name from the encrypted members.yaml (GDPR
-    /// Art. 17), keeping the opaque id and audit trail. Anonymous mode only.
+    /// Erase a member's e-mail and name (anonymous mode only)
+    ///
+    /// Removes them from the encrypted members.yaml (GDPR Art. 17), keeping
+    /// the opaque id and audit trail.
     Erase(MemberEraseArgs),
 }
 
@@ -200,7 +206,9 @@ struct MemberAddArgs {
     #[arg(long)]
     adapter: Option<String>,
 
-    /// The model an AI member runs on for everybody. Default: each person picks their own.
+    /// The model an AI member runs on for everybody
+    ///
+    /// Default: each person picks their own.
     #[arg(long)]
     model: Option<String>,
 
@@ -242,7 +250,9 @@ struct MemberEditArgs {
     #[arg(long)]
     project: bool,
 
-    /// The model an AI member runs on: with --project for everybody, without for yourself.
+    /// The model an AI member runs on
+    ///
+    /// With --project for everybody, without for yourself.
     #[arg(long)]
     model: Option<String>,
 }

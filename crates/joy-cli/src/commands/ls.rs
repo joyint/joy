@@ -25,7 +25,9 @@ pub struct LsArgs {
     #[arg(long)]
     tree: bool,
 
-    /// Extra columns to show (comma-separated: milestone, assignee, parent, validity, from, until)
+    /// Extra columns to show, comma-separated
+    ///
+    /// Available: milestone, assignee, parent, validity, from, until.
     #[arg(short, long, value_delimiter = ',')]
     columns: Vec<String>,
 
