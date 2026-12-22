@@ -54,7 +54,7 @@ joy/
 │   ├── joy-cli/            # the `joy` binary (commands, TUI)
 │   └── joy-ai/             # AI tool dispatch, job tracking
 ├── docs/                   # public, longer-form docs (e.g. user/Tutorial.md)
-├── tests/                  # integration and snapshot tests
+├── tests/end-to-end/       # end-to-end tests against the release build (see CONTRIBUTING.md)
 ├── .github/workflows/      # CI
 └── justfile                # task runner
 ```
