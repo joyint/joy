@@ -10,7 +10,8 @@
 //! and nothing taken away: the person's session bus is still in reach.
 //! It stores a pasted token, which on a machine with a working store
 //! lands in the store, and it answers that the 0600 file took it,
-//! because the door to the store is closed (`joy_test_env::NO_KEYCHAIN`).
+//! because the session bus it is given answers nobody
+//! (`joy_test_env::NO_SESSION_BUS`).
 //!
 //! On Linux the same case is the proof that nothing was asked: run
 //! under a private session bus with a Secret Service on it and a

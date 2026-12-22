@@ -26,13 +26,14 @@
 //! client that was gone in the middle of its negotiation; a watch on the
 //! bus then showed the suite asking the Secret Service for its test
 //! hosts. Every call into that store goes through one door,
-//! `joy_core::keychain`, and [`NO_KEYCHAIN`] closes it: the store then
-//! answers like a machine that has none, and every caller takes the
-//! fallback it already has, the connector its 0600 file. The sweep sets
-//! it in this process and [`command`] on every process a test starts, so
-//! a `joy-forge` a case runs inherits it, on every system: a bus address
-//! nothing answers at was Linux alone, the macOS keychain and the
-//! Windows credential manager are behind no such variable.
+//! `joy_core::keychain`, which builds its entries with keyring's default
+//! credential builder. The sweep replaces that builder in this process
+//! with [`NoStore`], a store that answers every call as unavailable: the
+//! test meets a machine without a credential store, on every system, and
+//! every caller takes the fallback it already has, the connector its
+//! 0600 file. The product has no switch for it; the store is replaced in
+//! the test process alone. A process a test starts is the real product
+//! and meets the store of the machine it runs on.
 //!
 //! The fourth is the person's forge CLI. joy asks `gh`, `glab` and `tea`
 //! for the token they hold, so that nobody signs in twice, and a test
@@ -66,7 +67,8 @@
 //!   root of every crate (`lib.rs`, `main.rs`, `src/bin/*.rs`). It sweeps
 //!   the process when the binary loads, before the first case runs, so
 //!   everything a case reaches in its own process, and everything
-//!   joy-core starts from there, runs without the person's session.
+//!   joy-core starts from there, runs without the person's session and
+//!   without their credential store.
 //! - [`command`] for every process a test starts itself, `joy` and
 //!   anything that may start it (a hook, a shell).
 //!
@@ -116,18 +118,66 @@ fn path_without_the_persons_forge_clis() -> OsString {
     std::env::join_paths(std::iter::once(stand_ins.clone()).chain(rest)).unwrap_or(inherited)
 }
 
-/// The variable that closes `joy_core::keychain`, the one door to the
-/// operating system's credential store, set to `1`. It exists for tests
-/// alone. The name is joy-core's `keychain::TEST_SWITCH`, said twice
-/// because joy-core is built on this crate and not the other way round;
-/// joy-core's own test holds the two together.
-pub const NO_KEYCHAIN: &str = "JOY_TEST_NO_KEYCHAIN";
+/// A credential store that answers every call as unavailable: a machine
+/// without one. [`isolate!`] installs it as keyring's default builder,
+/// so `joy_core::keychain` in a test binary never reaches the person's
+/// keychain.
+#[derive(Debug, Default)]
+pub struct NoStore;
+
+#[derive(Debug)]
+struct NoCredential;
+
+impl keyring::credential::CredentialApi for NoCredential {
+    fn set_secret(&self, _: &[u8]) -> keyring::Result<()> {
+        Err(NoStore::unavailable())
+    }
+
+    fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+        Err(NoStore::unavailable())
+    }
+
+    fn delete_credential(&self) -> keyring::Result<()> {
+        Err(NoStore::unavailable())
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl NoStore {
+    fn unavailable() -> keyring::Error {
+        keyring::Error::NoStorageAccess("no credential store in a test binary".into())
+    }
+}
+
+impl keyring::credential::CredentialBuilderApi for NoStore {
+    fn build(
+        &self,
+        _: Option<&str>,
+        _: &str,
+        _: &str,
+    ) -> keyring::Result<Box<keyring::credential::Credential>> {
+        Ok(Box::new(NoCredential))
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The session bus address a process a test starts is given: a path
+/// that cannot exist, so no Secret Service answers it and the real
+/// product meets a Linux machine without a credential store. This is
+/// the machine's environment, not a switch of the product; elsewhere the
+/// variable means nothing.
+pub const NO_SESSION_BUS: &str = "unix:path=/dev/null/no-session-bus";
 
 /// Is `name` a variable a test must not inherit?
 ///
 /// Windows reads a variable whatever the case of its name, so there
 /// `Joy_Session` is `JOY_SESSION` and is compared that way.
-/// [`NO_KEYCHAIN`] is not one of them: it is what this crate sets.
 pub fn is_inherited_state(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
@@ -137,7 +187,7 @@ pub fn is_inherited_state(name: &OsStr) -> bool {
     } else {
         name.to_string()
     };
-    (name.starts_with(JOY_PREFIX) && name != NO_KEYCHAIN)
+    name.starts_with(JOY_PREFIX)
         || GIT_IDENTITY.contains(&name.as_str())
         || FORGE_CLI.contains(&name.as_str())
 }
@@ -152,30 +202,28 @@ pub fn inherited_state() -> Vec<OsString> {
 }
 
 /// A [`Command`] for `program` that inherits none of the person's joy
-/// state and cannot reach their credential store:
-/// [`joy_process::command`], with every variable of [`inherited_state`]
-/// removed and [`NO_KEYCHAIN`] set. A case that wants one of them sets
-/// it on the returned command. A case that clears the environment of
-/// the command sets [`NO_KEYCHAIN`] again after that.
+/// state: [`joy_process::command`], with every variable of
+/// [`inherited_state`] removed, the forge CLI stand-ins first on PATH
+/// and [`NO_SESSION_BUS`] as its session bus. A case that wants one of
+/// them sets it on the returned command.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = joy_process::command(program);
     for name in inherited_state() {
         command.env_remove(name);
     }
-    command.env(NO_KEYCHAIN, "1");
     command.env("PATH", path_without_the_persons_forge_clis());
+    command.env("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS);
     command
 }
 
-/// Sweep THIS process: remove the person's joy state, close the door to
-/// the credential store and put the forge CLI stand-ins first on PATH.
-/// The door is closed after the removal, which would take a `JOY_`
-/// variable away again.
+/// Sweep THIS process: remove the person's joy state, replace the
+/// credential store with [`NoStore`] and put the forge CLI stand-ins
+/// first on PATH.
 fn sweep() {
     for name in inherited_state() {
         std::env::remove_var(name);
     }
-    std::env::set_var(NO_KEYCHAIN, "1");
+    keyring::set_default_credential_builder(Box::new(NoStore));
     std::env::set_var("PATH", path_without_the_persons_forge_clis());
 }
 
@@ -334,7 +382,6 @@ mod tests {
             "PATH",
             "GIT_CONFIG_NOSYSTEM",
             "ENJOY_THIS",
-            NO_KEYCHAIN,
         ] {
             assert!(!is_inherited_state(OsStr::new(name)), "{name}");
         }
@@ -374,13 +421,6 @@ mod tests {
             assert!(removed(&command, name), "{name} is removed");
         }
 
-        assert!(
-            command.get_envs().any(|(key, value)| {
-                key == OsStr::new(NO_KEYCHAIN) && value == Some(OsStr::new("1"))
-            }),
-            "the command cannot reach the person's credential store"
-        );
-
         let path = command
             .get_envs()
             .find_map(|(key, value)| (key == OsStr::new("PATH")).then_some(value))
@@ -403,10 +443,10 @@ mod tests {
             assert!(std::env::var_os(name).is_none(), "{name} left the process");
         }
         assert!(inherited_state().is_empty());
-        assert_eq!(
-            std::env::var_os(NO_KEYCHAIN).as_deref(),
-            Some(OsStr::new("1")),
-            "and the process cannot reach the credential store"
+        let entry = keyring::Entry::new("joy-test-env", "probe").expect("an entry");
+        assert!(
+            matches!(entry.get_password(), Err(keyring::Error::NoStorageAccess(_))),
+            "and the process meets no credential store"
         );
     }
 }

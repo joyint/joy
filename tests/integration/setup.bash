@@ -46,9 +46,10 @@ fi
 # directory of a forge CLI, and no operating system credential store. A
 # stale JOY_SESSION answered for the developer instead of the person a
 # case builds, and with the store in reach the connector asked the
-# developer's own keychain. JOY_TEST_NO_KEYCHAIN=1 closes the one door
-# to it (joy_core::keychain, JOY-02DB-25) on every system; it is set
-# after the sweep, which would take a JOY_ variable away again.
+# developer's own keychain. The session bus is a path that cannot
+# exist, so on Linux no Secret Service answers and joy meets a machine
+# without a credential store, as crates/joy-test-env gives every process
+# a Rust test starts.
 for name in $(compgen -e); do
     case "$name" in
         JOY_BIN) ;;
@@ -58,7 +59,7 @@ for name in $(compgen -e); do
     esac
 done
 unset name
-export JOY_TEST_NO_KEYCHAIN=1
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null/no-session-bus
 
 # Nor the developer's forge CLI. joy asks gh, glab and tea for the token
 # they hold, and with the developer's PATH it asks the developer's own gh
