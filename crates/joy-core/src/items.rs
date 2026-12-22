@@ -1966,11 +1966,8 @@ mod tests {
             None,
             "troi@example.com",
         );
-        let log = std::fs::read_dir(dir.path().join(".joy/logs"))
-            .unwrap()
-            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
-            .collect::<String>();
-        assert!(log.contains("open -> closed"), "{log}");
-        assert_eq!(log.lines().count(), 1, "{log}");
+        let log = crate::event_log::read_all_events(dir.path()).unwrap();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0].details.as_deref(), Some("open -> closed"));
     }
 }

@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::Path;
 
 use chrono::Utc;
 
 use crate::error::JoyError;
-use crate::store;
+
+pub mod files;
 use crate::vcs::Vcs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,59 +142,23 @@ pub struct Event {
     pub user: String,
 }
 
-/// Append an event to .joy/log/YYYY-MM-DD.log.
+/// Append an event to this checkout's file of the current UTC day,
+/// `.joy/logs/<day>/<b8>-<w8>.yaml` (see [`files`]).
 pub fn append_event(root: &Path, event: &Event) -> Result<(), JoyError> {
-    let now = Utc::now();
-    let date_str = now.format("%Y-%m-%d").to_string();
-    let timestamp = now.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-
-    let log_dir = store::joy_dir(root).join(store::LOG_DIR);
-    fs::create_dir_all(&log_dir).map_err(|e| JoyError::CreateDir {
-        path: log_dir.clone(),
-        source: e,
-    })?;
-
-    let log_file = log_dir.join(format!("{date_str}.log"));
-
-    let effective_details = if event.event_type.carries_user_content() {
+    let at = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let details = if event.event_type.carries_user_content() {
         None
     } else {
         event.details.as_deref()
     };
-
-    let line = match effective_details {
-        Some(details) => {
-            let escaped = escape_details(details);
-            format!(
-                "{timestamp} {target} {event_type} \"{escaped}\" [{user}]\n",
-                event_type = event.event_type,
-                target = event.target,
-                user = event.user,
-            )
-        }
-        None => format!(
-            "{timestamp} {target} {event_type} [{user}]\n",
-            event_type = event.event_type,
-            target = event.target,
-            user = event.user,
-        ),
-    };
-
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_file)
-        .map_err(|e| JoyError::WriteFile {
-            path: log_file.clone(),
-            source: e,
-        })?;
-
-    file.write_all(line.as_bytes())
-        .map_err(|e| JoyError::WriteFile {
-            path: log_file.clone(),
-            source: e,
-        })?;
-    let rel = format!("{}/{}/{}.log", store::JOY_DIR, store::LOG_DIR, date_str);
+    let rel = files::append(
+        root,
+        &at,
+        &event.target,
+        &event.event_type.to_string(),
+        &event.user,
+        details,
+    )?;
     crate::git_ops::auto_git_add(root, &[&rel]);
     Ok(())
 }
@@ -224,80 +187,43 @@ fn id_matches(target: &str, filter: &str) -> bool {
             && target.as_bytes()[filter.len()] == b'-')
 }
 
-/// Read events from .joy/log/ files, newest first.
+fn entry_of(line: files::Line) -> LogEntry {
+    LogEntry {
+        timestamp: line.at,
+        event_type: line.event,
+        target: line.target,
+        details: line.details,
+        user: line.by.into(),
+    }
+}
+
+/// Read events, newest first: the day files of `joy log flush`, the open
+/// day directories and the old `.log` files alike, each event once.
+/// `since` is a UTC day (YYYY-MM-DD); older days are not read.
 pub fn read_events(
     root: &Path,
     since: Option<&str>,
     item_filter: Option<&str>,
     limit: usize,
 ) -> Result<Vec<LogEntry>, JoyError> {
-    let log_dir = store::joy_dir(root).join(store::LOG_DIR);
-    if !log_dir.is_dir() {
-        return Ok(Vec::new());
-    }
-
-    let mut log_files: Vec<_> = fs::read_dir(&log_dir)
-        .map_err(|e| JoyError::ReadFile {
-            path: log_dir.clone(),
-            source: e,
-        })?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "log"))
-        .collect();
-
-    // Sort descending by filename (newest day first)
-    log_files.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
-
-    // Filter by date if --since is provided
-    let since_date = since.map(|s| s.to_string());
-
     let mut entries = Vec::new();
-
-    for file_entry in &log_files {
-        let filename = file_entry.file_name();
-        let filename = filename.to_string_lossy();
-        let file_date = filename.trim_end_matches(".log");
-
-        if let Some(ref since) = since_date {
-            if file_date < since.as_str() {
-                break;
-            }
-        }
-
-        let content = fs::read_to_string(file_entry.path()).map_err(|e| JoyError::ReadFile {
-            path: file_entry.path(),
-            source: e,
-        })?;
-
-        // Parse lines in reverse (newest first within a day)
-        let mut day_entries: Vec<LogEntry> = Vec::new();
-        for line in content.lines() {
-            if let Some(entry) = parse_log_line(line) {
-                if let Some(filter) = item_filter {
-                    if !id_matches(&entry.target, filter) {
-                        continue;
-                    }
-                }
-                day_entries.push(entry);
-            }
-        }
-
-        day_entries.reverse();
-        entries.extend(day_entries);
-
-        if entries.len() >= limit {
-            entries.truncate(limit);
+    for (day, day_files) in files::days(root)?.iter().rev() {
+        if since.is_some_and(|s| day.as_str() < s) {
             break;
         }
+        let mut lines = files::day_lines(day, day_files)?;
+        lines.reverse();
+        for line in lines {
+            if item_filter.is_some_and(|f| !id_matches(&line.target, f)) {
+                continue;
+            }
+            entries.push(entry_of(line));
+            if entries.len() >= limit {
+                return Ok(entries);
+            }
+        }
     }
-
-    entries.truncate(limit);
     Ok(entries)
-}
-
-/// Escape newlines and backslashes in details for single-line log format.
-fn escape_details(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\n', "\\n")
 }
 
 /// Unescape details read from log files.
@@ -327,7 +253,9 @@ fn is_valid_timestamp(s: &str) -> bool {
     s.len() >= 20 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && s.as_bytes()[10] == b'T'
 }
 
-/// Parse a single log line into a LogEntry.
+/// Parse one line of an old `.log` file into a LogEntry: the reader of
+/// the files joy wrote before the day directories (JOY-02FF-73). New
+/// events are never written in this format.
 fn parse_log_line(line: &str) -> Option<LogEntry> {
     let line = line.trim();
     if line.is_empty() {
@@ -433,37 +361,16 @@ pub fn attribute_history_by_item(
     Ok(map)
 }
 
+/// Every event of the log, oldest first, each once.
 pub fn read_all_events(root: &Path) -> Result<Vec<LogEntry>, JoyError> {
-    let log_dir = store::joy_dir(root).join(store::LOG_DIR);
-    if !log_dir.is_dir() {
-        return Ok(Vec::new());
-    }
-
-    let mut log_files: Vec<_> = fs::read_dir(&log_dir)
-        .map_err(|e| JoyError::ReadFile {
-            path: log_dir.clone(),
-            source: e,
-        })?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "log"))
-        .collect();
-
-    // Sort ascending by filename (oldest day first)
-    log_files.sort_by_key(|e| e.file_name());
-
     let mut entries = Vec::new();
-    for file_entry in &log_files {
-        let content = fs::read_to_string(file_entry.path()).map_err(|e| JoyError::ReadFile {
-            path: file_entry.path(),
-            source: e,
-        })?;
-        for line in content.lines() {
-            if let Some(entry) = parse_log_line(line) {
-                entries.push(entry);
-            }
-        }
+    for (day, day_files) in files::days(root)? {
+        entries.extend(
+            files::day_lines(&day, &day_files)?
+                .into_iter()
+                .map(entry_of),
+        );
     }
-
     Ok(entries)
 }
 
@@ -665,6 +572,7 @@ pub fn log_event_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::tempdir;
 
     fn setup_project(dir: &Path) {
@@ -832,12 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_roundtrip() {
-        assert_eq!(escape_details("simple"), "simple");
-        assert_eq!(escape_details("line1\nline2"), "line1\\nline2");
-        assert_eq!(escape_details("back\\slash"), "back\\\\slash");
-        assert_eq!(escape_details("both\nand\\"), "both\\nand\\\\");
-
+    fn old_files_unescape() {
         assert_eq!(unescape_details("simple"), "simple");
         assert_eq!(unescape_details("line1\\nline2"), "line1\nline2");
         assert_eq!(unescape_details("back\\\\slash"), "back\\slash");
