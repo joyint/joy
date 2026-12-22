@@ -927,6 +927,15 @@ Key settings:
 | `output.fortune` | `true` | Show occasional quotes in output |
 | `auto-sync` | `true` | Refresh joy-managed state when the binary version moves ahead of this clone's marker |
 
+Environment variables that override these for one shell:
+
+| Variable | What it does |
+|----------|-------------|
+| `NO_COLOR` | Any value: no color while `output.color` is `auto` |
+| `JOY_NO_EMOJI` | Any value: no emoji, whatever `output.emoji` says |
+| `JOY_SHORT` | Any value: compact list output, whatever `output.short` says |
+| `JOY_LOG` | `error`, `warn`, `info`, `debug` or `trace`: the level of the records joy keeps in `telemetry.jsonl` under your state directory; else `telemetry.level` in `~/.config/joy/config.yaml`, else `info` |
+
 ---
 
 ## 10. Updating joy

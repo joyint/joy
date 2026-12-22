@@ -150,6 +150,9 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+      # The commit the binaries are built from: joy-telemetry stamps it on
+      # every record as joyint.build.
+      JOY_BUILD_HASH: ${{ github.sha }}
     steps:
       - name: enable windows longpaths
         run: |
