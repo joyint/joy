@@ -58,6 +58,25 @@ install_release() {
 # The version a joy names, "joy 0.24.2" -> "0.24.2".
 version_of() { "$1" --version 2>&1 | awk '{print $NF}'; }
 
+# An install directory that holds joy and joy-forge and nothing else of
+# joy's. Asserted where every installer that ran is one of a release
+# after 0.24.2 (the version given is the oldest of them); 0.24.2 and the
+# releases before it put a third program there, and a later installer
+# leaves it in place.
+only_joy_and_forge() {
+    local name="$1" bin="$2" version="$3" found
+    if [ "$(printf '%s\n' 0.24.2 "$version" | sort -V | tail -n 1)" = 0.24.2 ]; then
+        printf '  --   %s: not asserted for %s\n' "$name" "$version"
+        return
+    fi
+    found="$(ls "$bin" | grep '^joy' | tr '\n' ' ')"
+    if [ "$found" = "joy joy-forge " ]; then
+        ok "$name"
+    else
+        fail "$name" "found: $found"
+    fi
+}
+
 printf '\n  release installer (sh): latest %s, previous %s\n\n' "$latest" "$previous"
 
 # -- 1. a fresh install of the latest release ---------------------------
@@ -76,6 +95,7 @@ if out="$(install_release "$home" "$url" 2>&1)"; then
     else
         fail "a fresh install puts joy-forge beside joy and it answers" "no joy-forge that answers \`joy-forge version\`"
     fi
+    only_joy_and_forge "a fresh install puts nothing but joy and joy-forge into ~/.local/bin" "$home/.local/bin" "${latest#v}"
 else
     fail "the installer of $latest runs" "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
 fi
@@ -106,6 +126,7 @@ if out="$(install_release "$home" "$url" 2>&1)"; then
     else
         fail "after the update joy-forge is there and answers" "no joy-forge that answers \`joy-forge version\`"
     fi
+    only_joy_and_forge "after the update ~/.local/bin holds nothing but joy and joy-forge" "$home/.local/bin" "${previous#v}"
 else
     fail "the installer of $previous runs" "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
 fi

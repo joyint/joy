@@ -284,8 +284,8 @@ jobs:
           merge-multiple: true
       # Archives and their checksums, and nothing else. No installer
       # script (there is none among the local artifacts, and the check
-      # below keeps it that way), no dist-manifest.json, no `-update`
-      # helper: those are what makes a release installable to joy update.
+      # below keeps it that way), no dist-manifest.json: those are what
+      # makes a release installable to joy update.
       - name: Select what a nightly carries
         shell: bash
         run: |
