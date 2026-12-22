@@ -90,7 +90,17 @@ fn run_driver(args: DriverArgs) -> Result<()> {
     let theirs = String::from_utf8(theirs_bytes)
         .with_context(|| format!("other {} is not valid UTF-8", args.other.display()))?;
 
-    let merged = merge::merge_yaml_doc(&base, &ours, &theirs).with_context(|| {
+    // A writer file of the log (JOY-02FF-73): the longer side, or both
+    // sides' lines united.
+    if joy_core::event_log::files::is_writer_path(&args.path) {
+        let merged = joy_core::event_log::files::merge_writer_file(&ours, &theirs);
+        std::fs::write(&args.current, merged)
+            .with_context(|| format!("write merged result to {}", args.current.display()))?;
+        return Ok(());
+    }
+
+    let newer = item_id(&ours, &theirs).and_then(|id| newer_by_log(&args, &id));
+    let merged = merge::merge_yaml_doc_with(&base, &ours, &theirs, newer).with_context(|| {
         format!(
             "merge {}",
             if args.path.is_empty() {
@@ -101,10 +111,32 @@ fn run_driver(args: DriverArgs) -> Result<()> {
         )
     })?;
 
+    let merged = joy_core::items::merged_file_text(&args.path, merged);
     std::fs::write(&args.current, merged)
         .with_context(|| format!("write merged result to {}", args.current.display()))?;
 
     Ok(())
+}
+
+/// The `id` of an item file, from either side.
+fn item_id(ours: &str, theirs: &str) -> Option<String> {
+    [ours, theirs].iter().find_map(|text| {
+        let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).ok()?;
+        v.get("id")?.as_str().map(String::from)
+    })
+}
+
+/// Which side changed the item last: the newest event about it in the
+/// log each side's revision holds. An item file no longer says when it
+/// changed (JOY-02FF-73).
+fn newer_by_log(args: &DriverArgs, id: &str) -> Option<merge::Side> {
+    let newest = |rev: &str| {
+        joy_core::event_log::files::newest_event_at_rev(std::path::Path::new("."), rev, id)
+    };
+    merge::newer_side(
+        newest(&args.ours_rev).as_deref(),
+        newest(&args.theirs_rev).as_deref(),
+    )
 }
 
 fn pick_newer_encrypted(args: &DriverArgs, ours: Vec<u8>, theirs: Vec<u8>) -> Vec<u8> {

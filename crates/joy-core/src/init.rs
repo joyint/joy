@@ -561,6 +561,8 @@ pub const GITIGNORE_BASE_ENTRIES: &[(&str, &str)] = &[
     (".joy/credentials.yaml", "secrets"),
     (".joy/hooks/", "git hooks"),
     (".joy/project.defaults.yaml", "embedded project defaults"),
+    (".joy/logs/.lock", "the log writers' lock"),
+    (".joy/logs/*/*.tmp", "a log file being written"),
 ];
 
 /// Update the joy-managed block in .gitignore with the given entries.
@@ -632,9 +634,9 @@ pub const GITATTRIBUTES_BLOCK_END: &str = "### joy:end";
 /// `.gitattributes` block. The YAML driver covers every Joy YAML file
 /// (items, milestones, releases, project metadata). The sync merge reads
 /// this list too and adds a few paths of its own
-/// ([`crate::vcs::forge`]). The log entry uses
-/// Git's built-in union driver as an interim until JOY-0112 (Merkle-DAG
-/// log) ships.
+/// ([`crate::vcs::forge`]). A writer file of the log (one per branch,
+/// checkout and UTC day, JOY-02FF-73) goes through the same driver, which
+/// knows it by its path; the old `.log` files keep Git's union driver.
 pub const GITATTRIBUTES_BASE_ENTRIES: &[&str] = &[
     ".joy/items/*.yaml merge=joy-yaml",
     ".joy/milestones/*.yaml merge=joy-yaml",
@@ -645,6 +647,7 @@ pub const GITATTRIBUTES_BASE_ENTRIES: &[&str] = &[
     ".joy/project.yaml merge=joy-yaml",
     ".joy/config.defaults.yaml merge=joy-yaml",
     ".joy/logs/*.log merge=union",
+    ".joy/logs/*/*.yaml merge=joy-yaml",
 ];
 
 pub const MERGE_DRIVER_NAME_KEY: &str = "merge.joy-yaml.name";
@@ -731,6 +734,9 @@ pub fn ensure_lazy_activation(root: &Path) -> Result<(), JoyError> {
         return Ok(());
     }
     ensure_gitattributes(root)?;
+    // the log's lock and half-written files (JOY-02FF-73) stay out of git
+    // in clones made before joy wrote them
+    ensure_gitignore(root)?;
     register_merge_driver(root)?;
     Ok(())
 }
@@ -773,6 +779,7 @@ pub fn clone_state(root: &Path) -> Option<CloneState> {
 /// it is missing or stale, and nothing is asked of the repository again.
 pub fn ensure_lazy_activation_for(root: &Path, state: &CloneState) -> Result<(), JoyError> {
     ensure_gitattributes(root)?;
+    ensure_gitignore(root)?;
     if !state.merge_driver_registered {
         register_merge_driver(root)?;
     }
@@ -1121,6 +1128,7 @@ mod tests {
         assert!(content.contains(".joy/project.yaml merge=joy-yaml"));
         assert!(content.contains(".joy/config.defaults.yaml merge=joy-yaml"));
         assert!(content.contains(".joy/logs/*.log merge=union"));
+        assert!(content.contains(".joy/logs/*/*.yaml merge=joy-yaml"));
     }
 
     #[test]

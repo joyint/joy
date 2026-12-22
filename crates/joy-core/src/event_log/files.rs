@@ -1211,6 +1211,15 @@ pub fn newest_event_in_tree(
     newest
 }
 
+/// How many days before `day` (a UTC date, exclusive) still have files
+/// a flush would fold: writer files or an old `.log` file.
+pub fn open_days_before(root: &Path, day: &str) -> Result<usize, JoyError> {
+    Ok(days(root)?
+        .iter()
+        .filter(|(d, f)| d.as_str() < day && (f.legacy.is_some() || !f.writers.is_empty()))
+        .count())
+}
+
 /// [`newest_event_in_tree`] for a revision named as git names it (the
 /// merge driver's `%X` / `%Y`), in the repository that holds `dir`.
 pub fn newest_event_at_rev(dir: &Path, rev: &str, id: &str) -> Option<String> {
