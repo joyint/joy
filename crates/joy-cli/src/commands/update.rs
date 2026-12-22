@@ -709,19 +709,40 @@ fn install_command() -> &'static str {
 /// updates it in place: either it carries a cargo-dist receipt, or it sits in
 /// the install dir (~/.local/bin, e.g. a `just install` build).
 fn foreign_install() -> Option<(&'static str, String)> {
+    // The binary itself, not a link to it: Homebrew links
+    // /usr/local/bin/joy into its Cellar on Intel Macs, and
+    // /usr/local/bin alone says nothing about who put it there.
     let path = std::env::current_exe()
+        .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
         .map(|p| p.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if path.contains("microsoft\\winget") || path.contains("microsoft/winget") {
-        Some(("winget", "winget upgrade -s winget joyint.joy".to_string()))
-    } else if path.contains("/.cargo/") || path.contains("\\.cargo\\") {
-        Some(("cargo", "cargo install joy-cli".to_string()))
+    if let Some(manager) = manager_by_path(&path) {
+        Some(manager)
     } else if has_receipt() || path.contains("/.local/bin/") {
         None
     } else {
         // A build tree or a manual copy elsewhere: advise the install
         // command, without touching the network.
         Some(("another installer", install_command().to_string()))
+    }
+}
+
+/// The package manager a binary at `path` (lower case) belongs to, with
+/// the command that upgrades it there.
+fn manager_by_path(path: &str) -> Option<(&'static str, String)> {
+    if path.contains("microsoft\\winget") || path.contains("microsoft/winget") {
+        Some(("winget", "winget upgrade -s winget joyint.joy".to_string()))
+    } else if path.contains("/.cargo/") || path.contains("\\.cargo\\") {
+        Some(("cargo", "cargo install joy-cli".to_string()))
+    } else if path.contains("/cellar/")
+        || path.starts_with("/opt/homebrew/")
+        || path.contains("/.linuxbrew/")
+    {
+        // The Cellar on an Intel Mac and in Linuxbrew, /opt/homebrew on
+        // Apple silicon, ~/.linuxbrew or /home/linuxbrew/.linuxbrew on Linux.
+        Some(("Homebrew", "brew upgrade joyint/tap/joy".to_string()))
+    } else {
+        None
     }
 }
 
@@ -878,6 +899,27 @@ mod tests {
             Some("Left for you to commit, changed before the sync: .gitignore, SECURITY.md")
         );
         assert_eq!(left_line(&joy_core::update::Changed::default()), None);
+    }
+
+    #[test]
+    fn a_homebrew_install_is_told_to_upgrade_through_brew() {
+        let brew = Some(("Homebrew", "brew upgrade joyint/tap/joy".to_string()));
+        for path in [
+            "/usr/local/cellar/joy/0.24.2/bin/joy",
+            "/opt/homebrew/cellar/joy/0.24.2/bin/joy",
+            "/opt/homebrew/bin/joy",
+            "/home/linuxbrew/.linuxbrew/cellar/joy/0.24.2/bin/joy",
+            "/home/someone/.linuxbrew/bin/joy",
+        ] {
+            assert_eq!(manager_by_path(path), brew, "{path}");
+        }
+        // what is not Homebrew's stays nobody's
+        assert_eq!(manager_by_path("/usr/local/bin/joy"), None);
+        assert_eq!(manager_by_path("/home/someone/.local/bin/joy"), None);
+        assert_eq!(
+            manager_by_path("/home/someone/.cargo/bin/joy").map(|(m, _)| m),
+            Some("cargo")
+        );
     }
 
     #[test]
