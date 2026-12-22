@@ -83,8 +83,9 @@ There are three kinds of tests and they are never mixed.
   container, a started server, the network, a third-party service, a built
   binary, a browser or a display.
 
-A unit or component test never skips; an end-to-end test fails when its
-environment is missing. Test code never ships. Mocks, fakes and fixtures live
+A test that needs any of it is an end-to-end test and drives the real
+product from outside. A unit or component test never skips; an end-to-end
+test fails when its environment is missing. Test code never ships. Mocks, fakes and fixtures live
 in test code only, and product code has no switch, flag or path that exists
 for tests. A demo is not a test and a test is not a demo.
 
