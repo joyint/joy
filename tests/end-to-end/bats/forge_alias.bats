@@ -52,7 +52,7 @@ setup_project_with_alice() {
     [ -n "$otp" ]
     # alice enrolls normally, under her primary address
     joy auth --otp "$otp" --user alice@example.com --passphrase "$ALICE_PASSPHRASE"
-    # a GitHub remote makes joy-github the responsible plugin
+    # a GitHub remote makes the GitHub connector the responsible one
     git remote add origin git@github.com:example/forge-alias.git
 }
 

@@ -48,7 +48,7 @@ test-end-to-end group="all" *ARGS:
         *) echo "unknown group: $group (all, rust, bats, install)" >&2; exit 1 ;;
     esac
     if [ "$group" != install ]; then
-        cargo build --release -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
+        cargo build --release -p joy-cli
     fi
     if [ "$group" = all ] || [ "$group" = rust ]; then
         cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
@@ -552,16 +552,10 @@ setup:
     rustup component add llvm-tools-preview
     cargo install cargo-llvm-cov --locked
 
-# Install to ~/.local/bin/ (joy plus the plugins: joy-bi, the connector
-# joy-forge, and the legacy forge plugins joy-core's identity fallback
-# queries, JOY-0251-AA)
-#
-# The layout an install has (JOY-029E-9D): joy and joy-forge in the bin
-# directory, so joy resolves the connector by the name order. The three
-# legacy names stay in the recipe on purpose: a machine that carries
-# them is the shadowing case.
+# Install to ~/.local/bin/ (joy plus the plugins: joy-bi and the
+# connector joy-forge, side by side as an install has them, JOY-029E-9D)
 install:
-    cargo build --release -p joy-cli -p joy-bi -p joy-github -p joy-gitlab -p joy-gitea && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi target/release/joy-github target/release/joy-gitlab target/release/joy-gitea ~/.local/bin/
+    cargo build --release -p joy-cli -p joy-bi && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi ~/.local/bin/
 
 # Auto-commit known generated files (.joy/, lockfiles)
 [private]

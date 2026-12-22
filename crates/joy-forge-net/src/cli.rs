@@ -1,13 +1,8 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The connector's command line: one parser for the combined binary and
-//! for every legacy name.
-//!
-//! `joy-forge` carries every forge and takes the forge id as its first
-//! argument; `joy-github`, `joy-gitlab` and `joy-gitea` carry one forge
-//! each and take none. Both are this module with a different list, so
-//! the protocol cannot drift between them.
+//! The connector's command line: `joy-forge` carries every forge and
+//! takes the forge id as its first argument.
 //!
 //! The `version` verb is asked of the BINARY and never of a forge
 //! inside it, so it comes first and alone.
@@ -497,7 +492,7 @@ fn version_answer(forges: &[&dyn Forge], manifest: &Manifest) -> Value {
 /// Take the forge id off the front where the binary carries more than
 /// one forge. `version` is the binary's own question and never has one.
 fn split_forge_id(forges: &[&dyn Forge], argv: Vec<OsString>) -> (Option<String>, Vec<OsString>) {
-    if forges.len() < 2 || argv.len() < 2 {
+    if argv.len() < 2 {
         return (None, argv);
     }
     let candidate = argv[1].to_string_lossy().to_string();
@@ -509,8 +504,7 @@ fn split_forge_id(forges: &[&dyn Forge], argv: Vec<OsString>) -> (Option<String>
     (Some(candidate), rest)
 }
 
-/// Which forge answers: the id from the argument list, or the only one
-/// this binary carries.
+/// Which forge answers: the id from the argument list.
 fn pick<'a>(forges: &[&'a dyn Forge], id: Option<&str>) -> Result<&'a dyn Forge, String> {
     match id {
         Some(id) => forges
@@ -518,7 +512,6 @@ fn pick<'a>(forges: &[&'a dyn Forge], id: Option<&str>) -> Result<&'a dyn Forge,
             .copied()
             .find(|forge| forge.id() == id)
             .ok_or_else(|| format!("joy: this connector does not carry the forge '{id}'")),
-        None if forges.len() == 1 => Ok(forges[0]),
         None => Err(format!(
             "joy: name the forge first: one of {}",
             forges
@@ -643,23 +636,6 @@ mod tests {
         );
         assert_eq!(id, None);
         assert_eq!(rest[1], OsString::from("version"));
-    }
-
-    #[test]
-    fn a_legacy_binary_carries_one_forge_and_needs_no_id() {
-        let only = Stub("github");
-        let forges: Vec<&dyn Forge> = vec![&only];
-        let (id, rest) = split_forge_id(
-            &forges,
-            ["joy-github", "claims", "--remote", "x"]
-                .iter()
-                .map(OsString::from)
-                .collect(),
-        );
-        assert_eq!(id, None);
-        assert_eq!(rest.len(), 4);
-        assert_eq!(pick(&forges, None).unwrap().id(), "github");
-        assert!(pick(&forges, Some("gitlab")).is_err());
     }
 
     #[test]

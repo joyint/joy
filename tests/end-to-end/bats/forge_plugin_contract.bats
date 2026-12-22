@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 #
-# The forge-plugin contract (JOY-0252-1A): every plugin is a binary that
-# answers three questions on stdout as JSON, and joy-core and the platform
+# The forge-plugin contract (JOY-0252-1A): the connector `joy-forge`
+# answers, per forge, three questions on stdout as JSON, and joy-core and the platform
 # both ask exactly these. Driven here the way they drive it, so a plugin
 # that changes its answers is caught before a host notices.
 #
@@ -14,24 +14,24 @@
 load setup
 load forge_fake
 
-@test "claims: each plugin answers for its own domains and no others" {
-    run -0 joy-github claims --remote git@github.com:example/r.git
+@test "claims: each forge answers for its own domains and no others" {
+    run -0 joy-forge github claims --remote git@github.com:example/r.git
     [ "$output" = '{"claims":true}' ]
-    run -0 joy-github claims --remote https://github.com/example/r.git
+    run -0 joy-forge github claims --remote https://github.com/example/r.git
     [ "$output" = '{"claims":true}' ]
     # a lookalike is not the product domain
-    run -0 joy-github claims --remote git@github.com.evil.example:example/r.git
+    run -0 joy-forge github claims --remote git@github.com.evil.example:example/r.git
     [ "$output" = '{"claims":false}' ]
-    run -0 joy-github claims --remote git@gitlab.com:example/r.git
+    run -0 joy-forge github claims --remote git@gitlab.com:example/r.git
     [ "$output" = '{"claims":false}' ]
 
-    run -0 joy-gitlab claims --remote git@gitlab.com:example/r.git
+    run -0 joy-forge gitlab claims --remote git@gitlab.com:example/r.git
     [ "$output" = '{"claims":true}' ]
-    run -0 joy-gitlab claims --remote git@github.com:example/r.git
+    run -0 joy-forge gitlab claims --remote git@github.com:example/r.git
     [ "$output" = '{"claims":false}' ]
 
     # a remote with no host at all is nobody's business
-    run -0 joy-github claims --remote /srv/local/repo.git
+    run -0 joy-forge github claims --remote /srv/local/repo.git
     [ "$output" = '{"claims":false}' ]
 }
 
@@ -41,43 +41,43 @@ load forge_fake
     printf 'logins:\n- name: codeberg\n  url: https://codeberg.org/\n  user: alice\n' \
         > "$TEA_CONFIG_DIR/config.yml"
 
-    run -0 joy-gitea claims --remote git@codeberg.org:example/r.git
+    run -0 joy-forge gitea claims --remote git@codeberg.org:example/r.git
     [ "$output" = '{"claims":true}' ]
     # a self-hosted instance nobody is signed in to stays unclaimed; the
     # project.yaml forge override is its road, not a guess by hostname
-    run -0 joy-gitea claims --remote https://gitea.example.com/o/r.git
+    run -0 joy-forge gitea claims --remote https://gitea.example.com/o/r.git
     [ "$output" = '{"claims":false}' ]
-    run -0 joy-gitea claims --remote git@github.com:o/r.git
+    run -0 joy-forge gitea claims --remote git@github.com:o/r.git
     [ "$output" = '{"claims":false}' ]
 }
 
 @test "resolve is pure: the address alone decides, and it never vouches" {
     # GitHub's two forms, current and legacy
-    run -0 joy-github resolve --email 777+alice-login@users.noreply.github.com
+    run -0 joy-forge github resolve --email 777+alice-login@users.noreply.github.com
     [[ "$output" == *'"known":true'* ]]
     [[ "$output" == *'"login":"alice-login"'* ]]
     [[ "$output" == *'"user_id":"777"'* ]]
     # pure means: no addresses are claimed here, that is identity's job
     [[ "$output" == *'"emails":[]'* ]]
 
-    run -0 joy-github resolve --email alice-login@users.noreply.github.com
+    run -0 joy-forge github resolve --email alice-login@users.noreply.github.com
     [[ "$output" == *'"login":"alice-login"'* ]]
     [[ "$output" == *'"user_id":null'* ]]
 
     # GitLab writes a dash where GitHub writes a plus
-    run -0 joy-gitlab resolve --email 4711-alice@users.noreply.gitlab.com
+    run -0 joy-forge gitlab resolve --email 4711-alice@users.noreply.gitlab.com
     [[ "$output" == *'"login":"alice"'* ]]
     [[ "$output" == *'"user_id":"4711"'* ]]
 
     # Gitea's shape carries no id
-    run -0 joy-gitea resolve --email alice-login@noreply.codeberg.org
+    run -0 joy-forge gitea resolve --email alice-login@noreply.codeberg.org
     [[ "$output" == *'"login":"alice-login"'* ]]
     [[ "$output" == *'"user_id":null'* ]]
 }
 
 @test "resolve: an ordinary address is honestly unknown" {
-    for plugin in joy-github joy-gitlab joy-gitea; do
-        run -0 "$plugin" resolve --email plain@example.com
+    for forge in github gitlab gitea; do
+        run -0 joy-forge "$forge" resolve --email plain@example.com
         [[ "$output" == *'"known":false'* ]]
     done
 }
@@ -90,7 +90,7 @@ load forge_fake
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
     export GH_TOKEN="s3cr3t-value"
 
-    run -0 joy-github identity --login alice-login --user-id 777 --token-env GH_TOKEN
+    run -0 joy-forge github identity --login alice-login --user-id 777 --token-env GH_TOKEN
     [[ "$output" == *'"known":true'* ]]
     [[ "$output" == *'"login":"alice-login"'* ]]
     [[ "$output" == *'alice@example.com'* ]]
@@ -99,12 +99,12 @@ load forge_fake
 
     # a variable that holds nothing yields an honest empty answer rather
     # than a guess
-    run -0 joy-github identity --login alice-login --token-env NOT_SET_ANYWHERE
+    run -0 joy-forge github identity --login alice-login --token-env NOT_SET_ANYWHERE
     [[ "$output" != *'alice@example.com'* ]]
     stop_fake_forge
 }
 
-@test "version: every connector name answers the protocol handshake" {
+@test "version: the connector answers the protocol handshake" {
     # The question is about the BINARY, so no forge id goes in
     # front of it, and the answer names every forge the file carries.
     run -0 joy-forge version
@@ -112,10 +112,6 @@ load forge_fake
     [[ "$output" == *'"github"'* ]]
     [[ "$output" == *'"gitlab"'* ]]
     [[ "$output" == *'"gitea"'* ]]
-    for plugin in joy-github joy-gitlab joy-gitea; do
-        run -0 "$plugin" version
-        [[ "$output" == *'"protocol":2'* ]]
-    done
 }
 
 @test "claims: an internal host in forges.yaml is claimed with no forge CLI" {
@@ -129,12 +125,12 @@ load forge_fake
   api_base: https://git.internal.test/api/v1
 YAML
 
-    run -0 joy-gitea claims --remote git@git.internal.test:team/app.git
+    run -0 joy-forge gitea claims --remote git@git.internal.test:team/app.git
     [ "$output" = '{"claims":true}' ]
     # and it stays the Gitea operator's host, not everybody's
-    run -0 joy-github claims --remote git@git.internal.test:team/app.git
+    run -0 joy-forge github claims --remote git@git.internal.test:team/app.git
     [ "$output" = '{"claims":false}' ]
-    run -0 joy-gitea claims --remote git@stranger.test:team/app.git
+    run -0 joy-forge gitea claims --remote git@stranger.test:team/app.git
     [ "$output" = '{"claims":false}' ]
 }
 
@@ -143,6 +139,6 @@ YAML
     # so a connector claims its remotes even where nothing else does.
     joy init --name "Override" --acronym OV >/dev/null
     run -0 joy project set forge gitea
-    run -0 joy-gitea claims --remote https://git.nobody-knows.test/o/r.git
+    run -0 joy-forge gitea claims --remote https://git.nobody-knows.test/o/r.git
     [ "$output" = '{"claims":true}' ]
 }
