@@ -44,13 +44,7 @@ Joy is a small Rust CLI that keeps your backlog next to your code: epics, storie
 
 ## Install
 
-macOS / Linux:
-
-```sh
-curl -fsSL get.joyint.com/joy | sh
-```
-
-Windows:
+Windows (winget):
 
 ```powershell
 winget install -s winget joyint.joy
@@ -62,20 +56,26 @@ Arch Linux (AUR):
 yay -S joyint-joy-bin
 ```
 
-From source:
+macOS and other Linux distributions have no package yet; the installer of the release is the way there:
 
 ```sh
-cargo install joy-cli
+curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.sh | sh
 ```
 
 <details>
-<summary>Windows without winget, PATH and updates</summary>
+<summary>Without a package manager, PATH and updates</summary>
+
+Every release ships an installer for macOS / Linux (above) and one for Windows:
 
 ```powershell
-irm get.joyint.com/joy.ps1 | iex
+irm https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.ps1 | iex
 ```
 
-The script installers drop `joy` and its forge connector `joy-forge` into `~/.local/bin`. The Windows script also adds that directory to your user PATH (no administrator rights required); on macOS / Linux add it yourself if it isn't already (`export PATH="$HOME/.local/bin:$PATH"` in your shell rc). A winget install is managed by winget and updates with `winget upgrade`, an AUR install by your AUR helper (`yay -Syu`); a script install updates with `joy update`.
+Both put `joy` and its forge connector `joy-forge` into `~/.local/bin` and add that directory to your PATH (the shell profile on macOS / Linux, the user PATH on Windows; no administrator rights). An install through them updates with `joy update`. In PowerShell call `joy.exe`: a bare `joy` finds Windows' own `joy.cpl` first.
+
+A winget install updates with `winget upgrade`, an AUR install with your AUR helper (`yay -Syu`).
+
+From source: `cargo install joy-cli`.
 
 </details>
 
