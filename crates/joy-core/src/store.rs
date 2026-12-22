@@ -1217,7 +1217,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Interaction-level defaults loading integration tests
+    // Loading the interaction-level defaults
     // -----------------------------------------------------------------------
 
     use crate::model::config::InteractionLevel;

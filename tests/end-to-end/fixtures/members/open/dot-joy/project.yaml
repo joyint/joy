@@ -1,0 +1,84 @@
+name: Fixture open
+acronym: FX
+language: en
+members:
+  ai:claude@joy:
+    capabilities:
+      conceive: {}
+      plan: {}
+      design: {}
+      implement: {}
+      test: {}
+      review: {}
+      document: {}
+      create: {}
+      assign: {}
+    adapter: claude
+    verify_key: a1bd589e3e8ee0639aa36004390e83e0556c74f249313894543f3e29ac88cb6b
+    attestation:
+      attester: founder@example.com
+      signed_fields:
+        email: ai:claude@joy
+        capabilities:
+          conceive: {}
+          plan: {}
+          design: {}
+          implement: {}
+          test: {}
+          review: {}
+          document: {}
+          create: {}
+          assign: {}
+      signed_at: 2026-12-22T10:48:56.577659102Z
+      signature: 375cc1dc16e20396a6b765f86b621ac439740a87515c25a032d75bdcd8a5aac8aed47149a7aac726a0321307613890d5674c5fa0856026265660690abf920701
+  founder@example.com:
+    capabilities: all
+    verify_key: 467127a51875887e08c9ea0bf4063b0cb57e9670343400a696cffb69f8250db7
+    kdf_nonce: 79175dea2b611f35891366306338b59c708a56b8aee18a22538cdf754c1daf99
+    seed_wrap_passphrase: 84f0480dc61894b757d57d700d50aafd189d67bf926afbc7c56343fe63a9c1bd50a125c795c9d6bf8cb88bec84d4be3a4381d9320244b6ecc63625d8
+    seed_wrap_recovery: dd16c035e5da19db32a697560c58a1d858e7bcbf2fe91044987eb5bf9bc438673405df7ca96ca9a72273b992f19705e76f5e51fc03544955519980f2
+    ai_delegations:
+      ai:claude@joy:
+        delegation_verifier: a1bd589e3e8ee0639aa36004390e83e0556c74f249313894543f3e29ac88cb6b
+        delegation_salt: 6bf55720f12dbe581fe672062dce92008483df2d1cab2a49746b68764541db8c
+        created: 2026-12-22T10:48:56.796797952Z
+    attestation:
+      attester: second@example.com
+      signed_fields:
+        email: founder@example.com
+        capabilities: all
+      signed_at: 2026-12-22T10:48:56.113142637Z
+      signature: a6b261645b4f46cf9e217799350037983cc7fb793caae8f79e4c48c772dca72f647b4af9c70314487be92b0c29b706194f90b8313ea01024a31e78cf2dc2a000
+  second@example.com:
+    capabilities:
+      conceive: {}
+      plan: {}
+      design: {}
+      implement: {}
+      test: {}
+      review: {}
+      document: {}
+      create: {}
+      assign: {}
+    verify_key: 859589d6b008478aa485c3c7e3ab88ac5ada385d390f9077d7515843c5672d19
+    kdf_nonce: 69a5d9c09defbd1c43cfe0dc7f733104acf55eed8773efe2d053f6ff111f0133
+    seed_wrap_passphrase: abd4c453137302aec6d762275b2b4fbb0ea8acd1d8847d9db332ccb01feeca9da413343f8e487194b3cd7619f844f7c4fbf38755a4f341daed3f6098
+    seed_wrap_recovery: e0d130d499743e782783cd7e52c6283d44115bc899ed59a7398aed49aec40636726b0b7ca38d3e377157b0db5e2e4db915a4e95550e800be1b565bff
+    attestation:
+      attester: founder@example.com
+      signed_fields:
+        email: second@example.com
+        capabilities:
+          conceive: {}
+          plan: {}
+          design: {}
+          implement: {}
+          test: {}
+          review: {}
+          document: {}
+          create: {}
+          assign: {}
+        otp_hash: 55ef5dc64429ecda443fc204b427bf29cc5024991c15f9d49a6b127170dc70fa:e13eab051ae46f0237c43c3bd4009b0a34815deb78d69f3e38b458c10c8cebcb
+      signed_at: 2026-12-22T10:48:55.494978131Z
+      signature: 73537559549076cd33177a44dc0d4d85722c151cc2998cdfb772d6dcd9910730a0306ba4146f4e55344b9a072da2132bcc80484b9cef090605279a5b44d59608
+created: 2026-12-22T10:48:54.801326567Z

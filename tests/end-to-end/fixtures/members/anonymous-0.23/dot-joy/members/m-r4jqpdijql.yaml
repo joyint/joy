@@ -1,0 +1,20 @@
+capabilities:
+- conceive
+- plan
+- design
+- implement
+- test
+- review
+- document
+- create
+- assign
+origin:
+  attester: m-zat4shri6e
+  signed_at: 2026-12-22T10:48:57.556692540Z
+verify_key: d1f05103a62c5a69d00577762b5dadd80279c2bfed0fc2697f14c8a6db332ace
+kdf_nonce: 54af3f8b0347a53963746ef3960ec920c4f1a4983023ac561c5ae8365ccdf78c
+seed_wrap_passphrase: 0ffa90f7e82ffa6d25ac9a0b205ef2586633f61dc856e5ec4c97d5a12e2a811538631c8086079b876497aa68bc8329edd5970972e9af9cdc6a4192fd
+seed_wrap_recovery: 3e12bce0e3b600dc2608322cd496717a74bef40426f489f5ff925fc6fc3b6300c9a16dd5b0c448a828b084260484d838f69b257d8112d015541e1859
+email_match: 3a19352bd1fc3b300ee724abd945c6a9312b6108def5697e1b3119ee42c812df
+members_wrap: 3340c1f04fae67eebf2da0b744112f354ccc6eab53f8fb6da680dfb2f045d7dd6d4f4321edce3770dde0bd9e6aea17e80e73fb6731b10df868edf095c1eef449bb0e4add29234e0d2949afb257e13881a1ce76e5a5417471a7bc951f
+updated: 2026-12-22T10:52:29.330546024Z

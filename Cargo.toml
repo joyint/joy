@@ -16,6 +16,7 @@ members = [
     "crates/joy-process",
     "crates/joy-test-env",
     "crates/joy-forge-fake",
+    "tests/end-to-end",
 ]
 
 [workspace.package]

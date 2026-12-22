@@ -1,0 +1,44 @@
+[package]
+name = "joy-end-to-end"
+# The end-to-end tests of joy written in Rust. Test code only: never
+# published, never a dependency of a shipped crate, never built by a
+# release. `just test-end-to-end` runs it against the release build of
+# this workspace.
+version.workspace = true
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/joyint/joy"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[[test]]
+name = "end_to_end"
+path = "rust/main.rs"
+
+[dev-dependencies]
+joy-test-env = { path = "../../crates/joy-test-env" }
+joy-forge-fake = { path = "../../crates/joy-forge-fake" }
+joy-core = { workspace = true, features = ["forge-net", "keychain", "interactive"] }
+joy-chat-store = { path = "../../crates/joy-chat-store" }
+joy-forge-net = { workspace = true }
+joy-github = { workspace = true }
+joy-gitlab = { workspace = true }
+joy-gitea = { workspace = true }
+joy-ai = { path = "../../crates/joy-ai", features = ["acp"] }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
+tempfile = "3"
+chrono = { workspace = true }
+base64ct = { version = "1", features = ["alloc"] }
+trycmd = "0.15"
+tracing = "0.1"
+tokio = { workspace = true }
+
+# A terminal for the founding question: the only way to prove what
+# `joy init` does for a person at a terminal is to give it one, and
+# `openpty` is the whole of what that takes. Unix only.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

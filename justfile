@@ -1,5 +1,5 @@
 # Joy -- Task Runner
-# See docs/dev/CONTRIBUTING.md for full documentation
+# See CONTRIBUTING.md for how joy is developed and tested
 
 # Load `.env` so release recipes can read credentials like
 # CARGO_REGISTRY_TOKEN from the environment. just searches from the
@@ -13,64 +13,52 @@ set dotenv-load
 default:
     @just --list
 
-# Run all tests (unit + snapshot + integration)
-test: test-unit test-cmd _test-int
-
-# Rust tests: lib AND integration tests (crates/*/tests/*.rs) — matches
-# what CI runs (cargo nextest run --workspace). Do NOT re-add --lib: it
-# silently skips the integration tests (e.g. job_session_mint) and lets a
-# red CI slip past a green local check. fast-kdf keeps Argon2id minimal
-# for speed. joy-ai/acp: the ACP lane and its tests exist only with that
+# The three kinds of tests are described in CONTRIBUTING.md (Testing).
+# Every run goes through cargo-nextest, which gives each case a process
+# of its own. joy-ai/acp: the ACP lane and its tests exist only with that
 # feature, and no member of this workspace turns it on (the platform and
 # the desktop do), so without it here the lane tests ran nowhere.
-# nextest runs each test in its own process, in parallel across all test
-# binaries (JI-01AC-24); it does not run doctests, so `cargo test --doc`
-# runs them beside it.
-test-unit:
-    cargo nextest run --workspace --features joy-ai/acp
-    cargo test --doc --workspace --features joy-ai/acp
 
-# Snapshot tests (trycmd)
-test-cmd:
-    cargo nextest run -p joy-cli --test cmd
+# The unit tests: the #[cfg(test)] modules in src/ (a filter narrows the run)
+test-units *ARGS:
+    cargo nextest run --workspace --lib --bins --features joy-ai/acp {{ARGS}}
 
-# Integration tests (bats), unless exactly these inputs passed before (--force)
-test-int *ARGS: (_once "_test-int" "./ crypt" "rustc -V; cargo -V; bats --version" "" ARGS)
+# The component tests: crates/*/tests/components (a filter narrows the run)
+test-components *ARGS:
+    cargo nextest run --workspace --test components --features joy-ai/acp {{ARGS}}
 
-# The steps of `just test-int`; `just test` runs them every time
-[private]
-_test-int:
-    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
-    bats tests/integration/*.bats
+# The unit and component tests, with the coverage statistics over both
+test:
+    cargo llvm-cov clean --workspace
+    cargo llvm-cov nextest --no-report --workspace --lib --bins --features joy-ai/acp
+    cargo llvm-cov nextest --no-report --workspace --test components --features joy-ai/acp
+    cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|forge-fake)/'
 
-# The functional core, in seconds: the handful of bats cases tagged
-# `smoke` (item lifecycle, authentication, a guard refusal, the chat
-# lifecycle, forge identity resolution). `just check` runs these so a
-# commit is gated on the product still WORKING, not only on it
-# compiling; the full suite rides in `just check-all`.
-test-smoke:
-    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
-    bats --filter-tags smoke tests/integration/*.bats
-
-# Snapshot tests (insta)
-test-snap:
-    cargo insta test --workspace --test-runner nextest
-
-# Update snapshots
-test-snap-update:
-    cargo insta test --workspace --test-runner nextest --review
-
-# Coverage report (terminal summary)
-test-coverage:
-    cargo llvm-cov nextest --workspace
-
-# Coverage report (HTML, opens in browser)
-test-coverage-html:
-    cargo llvm-cov nextest --workspace --html --open
-
-# Re-run tests on change
-test-watch:
-    cargo watch -x 'nextest run --workspace'
+# The end-to-end tests against the release build: all groups, or one
+# group (rust, bats, install) with what narrows it (a nextest filter, a
+# bats --filter, the installer's path or URL)
+[positional-arguments]
+test-end-to-end group="all" *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    group="$1"
+    shift
+    case "$group" in all|rust|bats|install) ;;
+        *) echo "unknown group: $group (all, rust, bats, install)" >&2; exit 1 ;;
+    esac
+    if [ "$group" != install ]; then
+        cargo build --release -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea
+    fi
+    if [ "$group" = all ] || [ "$group" = rust ]; then
+        cargo nextest run --release -p joy-end-to-end "$@"
+    fi
+    if [ "$group" = all ] || [ "$group" = bats ]; then
+        bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
+    fi
+    if [ "$group" = all ] || [ "$group" = install ]; then
+        tests/end-to-end/install/check.sh "$@"
+    fi
 
 # Format all code
 fmt:
@@ -114,14 +102,13 @@ sync-tutorial:
     cp docs/user/Tutorial.md crates/joy-cli/docs/user/Tutorial.md
     cp docs/ai/Tutorial.md crates/joy-cli/docs/ai/Tutorial.md
 
-# The fast gate, for every commit: static checks plus the functional
-# core. Seconds, not minutes, so nobody is tempted to skip it.
-# Run fmt-check, lint, test, unless exactly these inputs passed before (--force)
-check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; bats --version" "" ARGS)
+# The gate before every push: the static checks and `just test`.
+# Run them, unless exactly these inputs passed before (--force)
+check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
 
 # The steps of `just check`
 [private]
-_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env test-unit test-cmd test-smoke
+_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env test
 
 # Run a recipe unless exactly its inputs passed it before (--force)
 [private]
@@ -258,53 +245,44 @@ guard-vcs:
 # (JOY-02BB-C7 - One list of the variables a test never inherits from the
 # person's shell). A developer's shell carries JOY_SESSION, sometimes
 # JOY_USER or JOY_PASSPHRASE, git's identity variables, a forge CLI that
-# is signed in, and their keychain. Every
-# test binary used to keep its own list of what to remove, the lists
-# drifted, and under a shell that had the three variables set 47 cases
-# failed while others asked the developer's keychain and their gh.
-# crates/joy-test-env says the rule once, and this guard holds its two
-# halves:
+# is signed in, and their keychain. crates/joy-test-env says the rule
+# once, and this guard holds its two halves:
 #
 #   1. Every test binary sweeps its process when it loads:
-#      `joy_test_env::isolate!();` stands in each file directly under a
-#      tests directory and, under #[cfg(test)], in the root of every
-#      crate. Which case reaches the outside cannot be read off its
-#      source, so the only crates left out are the two below the rule:
-#      joy-test-env itself, whose own cases are about the sweep, and
-#      joy-process, which joy-test-env is built on. A crate does not
-#      depend on what depends on it, and the cases of joy-process start
-#      nothing but their own test binary, which they hand a JOY_
-#      variable of their own that the sweep would take away.
+#      `joy_test_env::isolate!();` stands in the root of every test
+#      target (crates/*/tests/components/main.rs and
+#      tests/end-to-end/rust/main.rs) and, under #[cfg(test)], in the
+#      root of every crate. The sweep also puts a credential store in
+#      front of keyring that answers nothing, so no case reaches the
+#      person's keychain. Left out are joy-test-env itself, whose own
+#      cases are about the sweep, joy-process, which joy-test-env is built
+#      on, and joy-forge-fake, which is test code with no cases of its own.
 #   2. A test starts a process with joy_test_env::command and no other
-#      way. A mention in a comment is prose, not a spawn.
-#
-# Measured, not assumed: with stray variables in the shell, a canary gh,
-# glab and tea first on PATH and dbus-monitor on the session bus, a run
-# of the unit and bats suites is green, reaches no canary and makes no
-# call to org.freedesktop.Secret.Service. Since the store has one door
-# that JOY_TEST_NO_KEYCHAIN closes (JOY-02DB-25), the session bus is no
-# longer taken away: on 2026-10-18 `just test` under a private bus with
-# an unlocked gnome-keyring on it made no call to
-# org.freedesktop.secrets, and the connector case
-# forge_keeps_off_the_keychain with the door open made 29.
+#      way, which gives it the same rule and a session bus that answers
+#      nothing. A mention in a comment is prose, not a spawn.
 guard-test-env:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{justfile_directory()}}"
     bad=0
-    for f in crates/*/tests/*.rs crates/*/src/lib.rs crates/*/src/main.rs crates/*/src/bin/*.rs; do
+    for f in crates/*/tests/components/main.rs tests/end-to-end/rust/main.rs crates/*/src/lib.rs crates/*/src/main.rs crates/*/src/bin/*.rs; do
         [ -f "$f" ] || continue
-        case "$f" in crates/joy-test-env/*|crates/joy-process/*) continue ;; esac
+        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*) continue ;; esac
         if ! grep -qE '^joy_test_env::isolate!\(\);$' "$f"; then
             echo "guard-test-env: $f is the root of a test binary and does not say joy_test_env::isolate!();"
             bad=1
         fi
     done
+    for f in crates/*/tests/*.rs; do
+        [ -f "$f" ] || continue
+        echo "guard-test-env: $f is a test outside the three kinds; a component test lives in tests/components, an end-to-end test in tests/end-to-end"
+        bad=1
+    done
     spawn='(joy_process::command|Command::new)\('
     while IFS=: read -r file line _; do
         echo "guard-test-env: $file:$line starts a process past joy_test_env::command"
         bad=1
-    done < <(grep -rnE "$spawn" crates/*/tests --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
+    done < <(grep -rnE "$spawn" crates/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
     exit $bad
 
 # The ONE `certificate_check` closure. git2 0.21 holds
@@ -320,8 +298,8 @@ guard-certificate-check:
     owner='crates/joy-core/src/vcs/certificates'
     installer='crates/joy-core/src/vcs/forge.rs'
     # EVERY Rust file of the workspace, not only crates/*/src: a
-    # builder in an integration test or in a build script takes the
-    # decision away from joy just as quietly as one beside the engine.
+    # builder in a test or in a build script takes the decision away
+    # from joy just as quietly as one beside the engine.
     # Both spellings of the builder count, `new()` and `default()`.
     builder='RemoteCallbacks::(new|default)\('
     bad=0
@@ -332,7 +310,7 @@ guard-certificate-check:
         esac
         echo "guard-certificate-check: $file:$line installs a second certificate_check; the one closure lives in $owner.rs"
         bad=1
-    done < <(grep -rn --include='*.rs' 'certificate_check(' crates || true)
+    done < <(grep -rn --include='*.rs' 'certificate_check(' crates tests || true)
     # occurrences, not lines: two installs written on one line are two
     installs=$(grep -o 'certificate_check(' "$installer" | wc -l | tr -d '[:space:]')
     if [ "$installs" != "1" ]; then
@@ -349,7 +327,7 @@ guard-certificate-check:
         esac
         echo "guard-certificate-check: $file:$line builds a RemoteCallbacks outside $installer, so it carries no certificate_check"
         bad=1
-    done < <(grep -rnE --include='*.rs' "$builder" crates || true)
+    done < <(grep -rnE --include='*.rs' "$builder" crates tests || true)
     builds=$(grep -oE "$builder" "$installer" | wc -l | tr -d '[:space:]')
     if [ "$builds" != "1" ]; then
         echo "guard-certificate-check: $installer builds RemoteCallbacks $builds times, expected exactly 1"
@@ -490,9 +468,6 @@ check-host-key-pins:
     if [ "$bad" = "0" ]; then echo "host key pins: all blobs, hosts, published fingerprints and pages agree"; fi
     exit $bad
 
-# Everything, for the nightly run and before a release.
-check-all: _toolchain-check sync-tutorial fmt-check lint test
-
 # Lint commit messages for Joy item references (default: main..HEAD)
 lint-commits base="main":
     #!/usr/bin/env bash
@@ -549,9 +524,8 @@ doctor:
     command -v git           >/dev/null && ok git git               || miss git
     cargo --list 2>/dev/null | grep -q insta    && echo "  cargo-insta: ok"    || miss "cargo-insta"
     cargo --list 2>/dev/null | grep -q nextest  && echo "  cargo-nextest: ok"  || miss "cargo-nextest (cargo install cargo-nextest --locked)"
-    cargo --list 2>/dev/null | grep -q 'llvm-cov' && echo "  cargo-llvm-cov: ok" || opt "cargo-llvm-cov" "cargo install cargo-llvm-cov"
-    cargo --list 2>/dev/null | grep -q watch    && echo "  cargo-watch: ok"    || opt "cargo-watch" "cargo install cargo-watch"
-    command -v bats          >/dev/null && ok bats bats             || miss "bats (pacman -S bats)"
+    cargo --list 2>/dev/null | grep -q 'llvm-cov' && echo "  cargo-llvm-cov: ok" || miss "cargo-llvm-cov (cargo install cargo-llvm-cov --locked)"
+    command -v bats          >/dev/null && ok bats bats             || opt "bats" "pacman -S bats, for just test-end-to-end"
     command -v jq            >/dev/null && ok jq jq                 || miss "jq (pacman -S jq)"
     command -v gh            >/dev/null && ok gh "gh (GitHub CLI)" || opt "gh" "https://cli.github.com"
 
@@ -559,6 +533,8 @@ doctor:
 setup:
     cargo install cargo-insta
     cargo install cargo-nextest --locked
+    rustup component add llvm-tools-preview
+    cargo install cargo-llvm-cov --locked
 
 # Install to ~/.local/bin/ (joy plus the plugins: joy-bi, the connector
 # joy-forge, and the legacy forge plugins joy-core's identity fallback

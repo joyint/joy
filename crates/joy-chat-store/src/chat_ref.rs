@@ -1028,7 +1028,7 @@ mod tests {
 
         // A fresh reader finds the commit the ref names. Before the fix
         // this was NotFound, class Odb: the error `joy chat show general`
-        // failed on in tests/integration/chat_concurrent_writes.bats.
+        // failed on in tests/end-to-end/bats/chat_concurrent_writes.bats.
         let reader = Repository::open(dir.path()).unwrap();
         assert_eq!(reader.refname_to_id(CHATS_REF).unwrap(), x);
         assert!(reader.find_commit(x).is_ok());
@@ -1471,7 +1471,7 @@ mod tests {
     /// The chats here are `save_sealed_stub` fixtures, so "all chats
     /// intact" is asserted against this crate's own writer shape and not
     /// against a message written through the CLI. The CLI path is
-    /// asserted where it lives, in tests/integration/chat_store_maintenance.bats.
+    /// asserted where it lives, in tests/end-to-end/bats/chat_store_maintenance.bats.
     #[test]
     fn the_sweep_reclaims_lost_writes_and_every_chat_survives() {
         let dir = repo();

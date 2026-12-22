@@ -95,25 +95,13 @@ sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 # What a test never inherits from the person's shell, said once
 # (JOY-02BB-C7). Path only, so a publish drops it.
 joy-test-env = { path = "../joy-test-env" }
-assert_cmd = "2"
-# The in process fake forge API the connector tests speak to. A dev
-# dependency, so a shipped connector never carries it.
-joy-forge-fake = { path = "../joy-forge-fake" }
 # Reading back what joy committed (the signature fields). joy-core
 # already builds this exact git2; the tests just look at the result.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
-predicates = "3"
 tempfile = "3"
-trycmd = "0.15"
 
 [features]
 default = ["tui"]
 tui = ["dep:ratatui"]
 server = ["dep:axum", "dep:tower-http"]
 full = ["tui", "server"]
-
-# A terminal for the founding question: the only way to prove what
-# `joy init` does for a person at a terminal is to give it one, and
-# `openpty` is the whole of what that takes. Tests only, unix only.
-[target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"

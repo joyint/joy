@@ -204,7 +204,7 @@ keychain-vendored = ["keychain", "keyring?/vendored"]
 joy-test-env = { path = "../joy-test-env" }
 insta = { version = "1.41", features = ["yaml"] }
 tempfile = "3"
-# An integration test sees only the dev-dependencies, so the two crates
+# A component test sees only the dev-dependencies, so the two crates
 # the connector runner's tests read answers and log lines with are named
 # again here. Same versions as above, so cargo unifies them and nothing
 # extra is compiled.

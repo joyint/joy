@@ -1,0 +1,89 @@
+name: Fixture anonymous
+acronym: FX
+language: en
+privacy: anonymous
+members:
+  ai:claude@joy:
+    capabilities:
+      conceive: {}
+      plan: {}
+      design: {}
+      implement: {}
+      test: {}
+      review: {}
+      document: {}
+      create: {}
+      assign: {}
+    adapter: claude
+    verify_key: 725f706069190fe104cec4610191244103e8d76a4e74da2b3477f915ada7f5b1
+    attestation:
+      attester: m-zat4shri6e
+      signed_fields:
+        email: ai:claude@joy
+        capabilities:
+          conceive: {}
+          plan: {}
+          design: {}
+          implement: {}
+          test: {}
+          review: {}
+          document: {}
+          create: {}
+          assign: {}
+      signed_at: 2026-12-22T10:48:58.347987160Z
+      signature: 1ffbbf3bad1022a561e908b5314bfdf899a70901c2d39bf649f4cba9f304fb062fbce693a5b002297616779f1f9883b725dd3381e114ec2403cc06cedf64ff0c
+  m-r4jqpdijql:
+    capabilities:
+      conceive: {}
+      plan: {}
+      design: {}
+      implement: {}
+      test: {}
+      review: {}
+      document: {}
+      create: {}
+      assign: {}
+    verify_key: d1f05103a62c5a69d00577762b5dadd80279c2bfed0fc2697f14c8a6db332ace
+    kdf_nonce: 54af3f8b0347a53963746ef3960ec920c4f1a4983023ac561c5ae8365ccdf78c
+    seed_wrap_passphrase: 0ffa90f7e82ffa6d25ac9a0b205ef2586633f61dc856e5ec4c97d5a12e2a811538631c8086079b876497aa68bc8329edd5970972e9af9cdc6a4192fd
+    seed_wrap_recovery: 3e12bce0e3b600dc2608322cd496717a74bef40426f489f5ff925fc6fc3b6300c9a16dd5b0c448a828b084260484d838f69b257d8112d015541e1859
+    email_match: 3a19352bd1fc3b300ee724abd945c6a9312b6108def5697e1b3119ee42c812df
+    members_wrap: 3340c1f04fae67eebf2da0b744112f354ccc6eab53f8fb6da680dfb2f045d7dd6d4f4321edce3770dde0bd9e6aea17e80e73fb6731b10df868edf095c1eef449bb0e4add29234e0d2949afb257e13881a1ce76e5a5417471a7bc951f
+    attestation:
+      attester: m-zat4shri6e
+      signed_fields:
+        email: m-r4jqpdijql
+        capabilities:
+          conceive: {}
+          plan: {}
+          design: {}
+          implement: {}
+          test: {}
+          review: {}
+          document: {}
+          create: {}
+          assign: {}
+        otp_hash: f01fd831d5b6900460d1da37e7a3d66ee3f942c00e0415831fba6ddae05a4255:c541ec6e8aa596856150530689d72dfc586b8dcad62fa0eece317ec42a1e258a
+      signed_at: 2026-12-22T10:48:57.556692540Z
+      signature: 50654354a8109e6c088a42b7c7d1649db24d8d0f210ea8db83be66386ba2005e5953e9674fe8185508fef3d82628d3083b550f70de4828331147e2d66308b007
+  m-zat4shri6e:
+    capabilities: all
+    verify_key: 3340c1f04fae67eebf2da0b744112f354ccc6eab53f8fb6da680dfb2f045d7dd
+    kdf_nonce: 33e51703dab579ebca926e1d5448a33409aa7176cda04a90d6ffab5399421bf8
+    seed_wrap_passphrase: 208e8c59b619d3e39eb61059ccf5edd2ab122e0d4de28dccc97d9a663644fc257f1624f01f0b506af1621fc4fbb229319171b0a605a3afab311deeff
+    seed_wrap_recovery: ca48638978dc35632890a8dd770a7613c38ec8a2e8a05e9eb9dcdfc45ee52c4e95ab371be75d8685c4a22c5e39a9483b3006ea40b6d46ab462be3535
+    ai_delegations:
+      ai:claude@joy:
+        delegation_verifier: 725f706069190fe104cec4610191244103e8d76a4e74da2b3477f915ada7f5b1
+        delegation_salt: 29a57f38254deeb45c7da8b2c96ae6c6a337655d9aafffc807a141429a7dd085
+        created: 2026-12-22T10:48:58.634067726Z
+    email_match: c3b227f4b9ea2dbc339e17307c8cc30d55c4f31eddb31a0f86d161729d3cf4d3
+    members_wrap: 3340c1f04fae67eebf2da0b744112f354ccc6eab53f8fb6da680dfb2f045d7dda6ffe557e7746007f9aeb7ff845d200548b297c896617d0e0bc550fe40b7e538f1e06b90a2f46fa398a88d57b5a4b2a84c6a3ab0bd5cec7479569e37
+    attestation:
+      attester: m-r4jqpdijql
+      signed_fields:
+        email: m-zat4shri6e
+        capabilities: all
+      signed_at: 2026-12-22T10:48:58.087850055Z
+      signature: 25b84d5cfb79831503ad6af9c02153f0469f1c002482f3ac90aedfc45dc582698216f9d40e20858658caab54b1017a89e8454aa1869c3fea94c9320abfd4470f
+created: 2026-12-22T10:48:56.908003355Z

@@ -398,13 +398,19 @@ pub fn rm_hard(root: &Path, path: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// The address of the repository the process stands in. The case
+    /// moves the working directory, which cargo-nextest allows: every
+    /// case runs in a process of its own.
     #[test]
-    #[ignore] // requires git user.email configured
     fn git_vcs_user_email() {
-        let vcs = GitVcs;
-        let result = vcs.user_email();
-        assert!(result.is_ok());
-        assert!(!result.unwrap().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("user.email", "someone@example.com")
+            .unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        assert_eq!(GitVcs.user_email().unwrap(), "someone@example.com");
     }
 
     /// `remote_exists` moved from a `git remote get-url` spawn to

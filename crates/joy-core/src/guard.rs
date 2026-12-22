@@ -1216,7 +1216,7 @@ mod tests {
         ));
     }
 
-    /// Integration test: realistic team with lead, developer, and AI agent.
+    /// A realistic team with lead, developer, and AI agent.
     /// Verifies the full gate enforcement across a typical workflow.
     #[test]
     fn team_workflow_gate_enforcement() {
