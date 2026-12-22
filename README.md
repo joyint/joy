@@ -50,7 +50,7 @@ Windows (winget):
 winget install -s winget joyint.joy
 ```
 
-On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
+On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`). Without winget, take the archive for Windows from the [release page](https://github.com/joyint/joy/releases/latest).
 
 Arch Linux (AUR):
 
@@ -65,17 +65,11 @@ curl -fsSL https://github.com/joyint/joy/releases/latest/download/joy-cli-instal
 ```
 
 <details>
-<summary>Without a package manager, PATH and updates</summary>
+<summary>PATH and updates</summary>
 
-Every release ships an installer for macOS / Linux (above) and one for Windows:
+The installer puts `joy` and its forge connector `joy-forge` into `~/.local/bin` and adds that directory to your PATH in the shell profile (no administrator rights). An install through it updates with `joy update`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/joyint/joy/releases/latest/download/joy-cli-installer.ps1 | iex"
-```
-
-Both put `joy` and its forge connector `joy-forge` into `~/.local/bin` and add that directory to your PATH (the shell profile on macOS / Linux, the user PATH on Windows; no administrator rights). An install through them updates with `joy update` (`joy.exe update` on Windows).
-
-A winget install updates with `winget upgrade`, an AUR install with your AUR helper (`yay -Syu`).
+A winget install updates with `winget upgrade -s winget joyint.joy`, an AUR install with your AUR helper (`yay -Syu`).
 
 From source: `cargo install joy-cli`.
 
