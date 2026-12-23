@@ -44,9 +44,14 @@ test-end-to-end group="all" *ARGS:
     cd "{{justfile_directory()}}"
     group="$1"
     shift
-    case "$group" in all|rust|bats|install) ;;
-        *) echo "unknown group: $group (all, rust, bats, install)" >&2; exit 1 ;;
+    case "$group" in all|rust|bats|install|release) ;;
+        *) echo "unknown group: $group (all, rust, bats, install, release)" >&2; exit 1 ;;
     esac
+    if [ "$group" = all ] || [ "$group" = release ]; then
+        # `just release` against a local origin, joy and cargo stood in
+        bats tests/end-to-end/release/release.bats
+    fi
+    [ "$group" != release ] || exit 0
     if [ "$group" != install ]; then
         cargo build --release -p joy-cli
     fi
