@@ -24,6 +24,11 @@ use crate::store;
 #[derive(Debug, Clone)]
 pub enum Action {
     CreateItem,
+    /// Create a job, or make an item one: the jobs capability, as every
+    /// other step of a job (JOY-0300-09). An AI member holds it for the
+    /// person it acts for, as when it is given a job
+    /// (`grants::job_assignee`).
+    CreateJob,
     UpdateItem,
     DeleteItem,
     ChangeStatus {
@@ -57,11 +62,22 @@ pub enum Action {
 }
 
 impl Action {
+    /// The action of creating an item of `item_type`: a job needs the
+    /// jobs capability, every other kind create (JOY-0300-09).
+    pub fn create(item_type: &crate::model::item::ItemType) -> Action {
+        if matches!(item_type, crate::model::item::ItemType::Job) {
+            Action::CreateJob
+        } else {
+            Action::CreateItem
+        }
+    }
+
     /// Map this action to the capability required to perform it.
     /// This is the authoritative source for the action-to-capability mapping.
     pub fn required_capability(&self) -> Capability {
         match self {
             Action::CreateItem => Capability::Create,
+            Action::CreateJob => Capability::Jobs,
             Action::UpdateItem => Capability::Create,
             Action::DeleteItem => Capability::Delete,
             Action::AssignItem => Capability::Assign,
@@ -515,8 +531,9 @@ impl Guard {
         // Check if the member has the required capability
         if member.has_capability(&required) {
             Verdict::Allow
-        } else if required.is_management() {
-            // Management actions are hard-denied (not just warned)
+        } else if required.is_management() || matches!(action, Action::CreateJob) {
+            // Management actions are hard-denied (not just warned), and so
+            // is creating a job (JOY-0300-09)
             Verdict::Deny(format!(
                 "{} does not have '{}' capability",
                 identity.member, required
@@ -687,6 +704,69 @@ mod tests {
     fn specific_caps(caps: &[Capability]) -> MemberCapabilities {
         let map: BTreeMap<Capability, _> = caps.iter().map(|c| (*c, Default::default())).collect();
         MemberCapabilities::Specific(map)
+    }
+
+    /// JOY-0300-09: creating a job needs the jobs capability, refused
+    /// outright; any other item needs create. Releasing and starting a
+    /// job without jobs stay a warning, as every work capability.
+    #[test]
+    fn creating_a_job_needs_the_jobs_capability() {
+        use crate::model::item::ItemType;
+        let project = project_with_members(vec![
+            ("lead@example.com", MemberCapabilities::All),
+            (
+                "dev@example.com",
+                specific_caps(&[Capability::Create, Capability::Implement]),
+            ),
+            (
+                "ops@example.com",
+                specific_caps(&[Capability::Create, Capability::Jobs]),
+            ),
+        ]);
+        let guard = Guard::new(&project);
+        assert!(matches!(
+            Action::create(&ItemType::Task),
+            Action::CreateItem
+        ));
+        assert!(matches!(Action::create(&ItemType::Job), Action::CreateJob));
+        assert_eq!(
+            guard.check(
+                &Action::create(&ItemType::Task),
+                &identity("dev@example.com")
+            ),
+            Verdict::Allow
+        );
+        match guard.check(&Action::CreateJob, &identity("dev@example.com")) {
+            Verdict::Deny(reason) => assert!(reason.contains("'jobs'"), "{reason}"),
+            other => panic!("a member without jobs creates no job: {other:?}"),
+        }
+        assert_eq!(
+            guard.check(&Action::CreateJob, &identity("ops@example.com")),
+            Verdict::Allow
+        );
+        assert_eq!(
+            guard.check(&Action::CreateJob, &identity("lead@example.com")),
+            Verdict::Allow
+        );
+        // with an assignee: releasing and starting without jobs are warned
+        let assignee: Option<crate::member_ref::MemberRef> = Some("dev@example.com".into());
+        for (from, to) in [
+            (Status::New, Status::Open),
+            (Status::Open, Status::InProgress),
+        ] {
+            let step = Action::ChangeJobStatus {
+                from,
+                to,
+                assignee: assignee.clone(),
+            };
+            assert!(
+                matches!(
+                    guard.check(&step, &identity("dev@example.com")),
+                    Verdict::Warn(_)
+                ),
+                "a job step without jobs is a warning today"
+            );
+        }
     }
 
     /// A job is under its assignee's control (JOY-027A-AB): only the

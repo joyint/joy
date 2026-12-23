@@ -371,6 +371,10 @@ pub fn run(args: EditArgs) -> Result<()> {
         Action::UpdateItem
     };
     crate::auth_gate::enforce(&mut ctx, &action, &item.id)?;
+    // Making an item a job is creating one (JOY-0300-09)
+    if before.item_type != item.item_type {
+        crate::auth_gate::enforce(&mut ctx, &Action::create(&item.item_type), &item.id)?;
+    }
     // A status the validity pulled along is a status change like any
     // other: the same check as `joy status` (CLI-02)
     if let Some((from, to)) = &status_followed {

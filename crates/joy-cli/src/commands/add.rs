@@ -317,7 +317,7 @@ pub fn run(args: AddArgs) -> Result<()> {
         }
     }
 
-    crate::auth_gate::enforce(&mut ctx, &Action::CreateItem, &id)?;
+    crate::auth_gate::enforce(&mut ctx, &Action::create(&item.item_type), &id)?;
     // An item born in another status than `new` is a status change like
     // any other: the same check as `joy status` (CLI-02)
     if status != born {
