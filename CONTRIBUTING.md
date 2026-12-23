@@ -127,23 +127,19 @@ Each test depth has its moment:
 
 ## CI/CD and Release
 
-Releases are cut locally from the branch `integration`: the state that passed every automated test and was validated. `main` may already be ahead of it.
+Releases are cut from the branch `integration`: the state that passed every automated test and was validated. `main` may be ahead of it.
 
-```sh
-git switch integration && git pull --ff-only
-just release --dry-run    # every step, nothing pushed or published
-just release minor        # or patch, major; a prerelease as a second word: just release minor rc1
-```
+1. `git switch integration && git pull --ff-only`
+2. `just release --dry-run`: every step except pushes, uploads and the forge release (`cargo publish --dry-run` instead); the checkout is put back as it was. Go on when it ends without an error.
+3. `just release minor` (or `patch`, `major`; a prerelease as a second word: `just release minor rc1`). It tests nothing and updates no third-party dependency. It commits joy's generated files (`.joy/`), writes the new version into the version files, refreshes the workspace's own entries in `Cargo.lock`, records the release and tags it, publishes the crates to crates.io, pushes `integration` and the tag. Without items closed since the last release it releases nothing.
+4. The tag starts `.github/workflows/release.yml`: binaries and installers (archives, Homebrew, AUR, winget, Linux packages) and the forge release with them.
+5. After the release: merge `integration` into `main` with a merge commit, then update the third-party dependencies on `main`, committed only when `just check` stays green.
 
-`just release` tests nothing, because that state passed every test before it was validated. It commits joy's generated files (`.joy/`), writes the new version into the version files and refreshes the workspace's own entries in `Cargo.lock`, records the release with its tag, publishes the crates to crates.io, and pushes `integration` and the tag; the release on the forge comes from the tag's build. Without items closed since the last release it releases nothing. It stops with one line when the checkout is not on `integration`, when `origin` has no `integration`, or when the local `integration` is behind `origin/integration`. The pushed tag starts `.github/workflows/release.yml`, which builds the binaries and installers (archives, Homebrew, AUR, winget, Linux packages) and creates the release on the forge with them. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment.
+**A step failed.** Put the cause right and run `just release` again: a tagged commit is only published again, crates already on crates.io are skipped. It stops with one line when the checkout is not on `integration`, when `origin` has no `integration`, or when the local `integration` is behind `origin/integration`.
 
-**Dry run.** `just release --dry-run` takes the same steps, checks the crates with `cargo publish --dry-run`, and leaves out what cannot be taken back: pushes, uploads and the forge release. It starts from a clean checkout and puts it back as it found it.
+**Fixes during validation** branch off `integration` and are merged into `main` with a merge commit, never squashed. Every release draws a new version, a hotfix too.
 
-**After a failure** put the cause right and run `just release` again: a tagged commit is only published again, and crates already on crates.io are skipped.
-
-**Fixes and the way back to `main`.** A fix for something found during validation branches off `integration` and is merged into `main` with a merge commit, never squashed. After a release, `integration` is merged into `main` with a merge commit, so `main` holds every released commit. Every release draws a new version, a hotfix too.
-
-**Tests.** `just test-end-to-end release` runs `just release` against a local `origin`, with joy and cargo stood in: the refusals, a release, the dry run, and a failed publish finished by running it again. What only a real release shows: crates.io, the forge, and the build the tag starts.
+**Tests.** `just test-end-to-end release` runs `just release` against a local `origin` with joy and cargo stood in. Only a real release shows crates.io, the forge and the tag build.
 
 Between releases, `.github/workflows/nightly.yml` builds the current `main` for the same targets every night when `main` moved (and on demand), and `.github/workflows/integration-build.yml` builds the commit the project's integration pins. Both keep the archives as artifacts of the run, one per platform (`joy-nightly-<target>`, `joy-integration-<target>`), for 90 days. Signed in to GitHub, download them from the Artifacts section of the run's page, or with `gh run download <run-id> -R joyint/joy -n <name>`. Nothing is published.
 
