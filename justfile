@@ -452,20 +452,86 @@ check-host-key-pins:
     done < <(jq -r '.hosts[] | "\(.host) \(.port)"' "$pins")
     # 3. the page each forge publishes still carries the recorded
     # fingerprints. GitHub publishes them as JSON, GitLab and Codeberg
-    # as prose, so the prose pages are searched for the strings.
-    github=$(curl -sS --max-time 30 https://api.github.com/meta | jq -r '.ssh_key_fingerprints[]')
-    pages=$(curl -sS --max-time 30 https://docs.gitlab.com/user/gitlab_com/ \
-            https://docs.codeberg.org/security/ssh-fingerprint/)
+    # as prose, so the prose pages are searched for the strings. An
+    # answer that is not a plain 200 with a body is "could not fetch",
+    # named with the status and what came back, never "fingerprint
+    # missing" and never a jq error. GH_TOKEN (the run's token in CI)
+    # is sent to api.github.com alone; without it the call is
+    # unauthenticated, as it is on a developer machine.
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    # fetch URL NAME [curl args]: leaves the status in $code, the body in
+    # $tmp/NAME and the headers in $tmp/NAME.h; 000 is "no answer at all"
+    fetch() {
+        local url=$1 name=$2
+        shift 2
+        code=$(curl -sS --max-time 30 -D "$tmp/$name.h" -o "$tmp/$name" -w '%{http_code}' "$@" "$url" 2>"$tmp/$name.err") || code=000
+        [ -f "$tmp/$name" ] || : >"$tmp/$name"
+        [ -f "$tmp/$name.h" ] || : >"$tmp/$name.h"
+    }
+    # fetch_failed URL NAME: the one line that names a bad answer
+    fetch_failed() {
+        local detail
+        if [ "$code" = "000" ]; then
+            detail="no answer: $(tr '\n' ' ' <"$tmp/$2.err")"
+        else
+            detail="body: $(head -c 300 "$tmp/$2" | tr '\n' ' ')"
+            detail="$detail; $({ grep -iE '^(x-ratelimit-(limit|remaining|used|resource|reset)|retry-after):' "$tmp/$2.h" || true; } | tr -d '\r' | tr '\n' ' ')"
+        fi
+        echo "could not fetch $1: HTTP $code, $detail"
+    }
+    auth=()
+    if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
+        auth=(-H "Authorization: Bearer ${GH_TOKEN:-$GITHUB_TOKEN}")
+    fi
+    github_url=${HOST_KEY_PINS_GITHUB_META:-https://api.github.com/meta}
+    github=""
+    github_ok=1
+    fetch "$github_url" github "${auth[@]}"
+    if [ "$code" = "200" ] && github=$(jq -er '.ssh_key_fingerprints | select(type == "object" or type == "array") | .[]' "$tmp/github" 2>/dev/null); then
+        :
+    else
+        github_ok=0
+        if [ "$code" = "200" ]; then
+            echo "could not fetch $github_url: HTTP 200 but no ssh_key_fingerprints in the answer; body: $(head -c 300 "$tmp/github" | tr '\n' ' ')"
+        else
+            fetch_failed "$github_url" github
+        fi
+        bad=1
+    fi
+    gitlab_ok=1
+    gitlab_url=https://docs.gitlab.com/user/gitlab_com/
+    fetch "$gitlab_url" gitlab
+    if [ "$code" != "200" ] || [ ! -s "$tmp/gitlab" ]; then
+        gitlab_ok=0
+        fetch_failed "$gitlab_url" gitlab
+        bad=1
+    fi
+    codeberg_ok=1
+    codeberg_url=https://docs.codeberg.org/security/ssh-fingerprint/
+    fetch "$codeberg_url" codeberg
+    if [ "$code" != "200" ] || [ ! -s "$tmp/codeberg" ]; then
+        codeberg_ok=0
+        fetch_failed "$codeberg_url" codeberg
+        bad=1
+    fi
     while read -r host fingerprint; do
         bare=${fingerprint#SHA256:}
+        # a page that could not be fetched was named above; its pins are
+        # not also reported as missing
         case "$host" in
             # a here string and not a pipe: `grep -q` leaves the
             # writer with SIGPIPE, and under `pipefail` that reads as a
             # failed search for a fingerprint that was found
             github.com|ssh.github.com)
+                [ "$github_ok" = 1 ] || continue
                 grep -qxF "$bare" <<<"$github" || { echo "pin $host: $fingerprint is not on GitHub's page"; bad=1; } ;;
+            *gitlab.com)
+                [ "$gitlab_ok" = 1 ] || continue
+                grep -qF "$bare" "$tmp/gitlab" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
             *)
-                grep -qF "$bare" <<<"$pages" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
+                [ "$codeberg_ok" = 1 ] || continue
+                grep -qF "$bare" "$tmp/codeberg" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
         esac
     done < <(jq -r '.hosts[] | .host as $h | .keys[] | "\($h) \(.fingerprint)"' "$pins")
     # 4. the page a refusal sends a person to still answers. A pinned
