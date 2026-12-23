@@ -959,21 +959,24 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
         // every token they will issue until they rotate.
         let ai_id = target_member;
         let _ = target; // target lookup was for existence check; not used further on AI path
-        let mut wraps: Vec<(String, String)> = Vec::new();
+        let mut delegations: Vec<(String, joy_core::auth::PublicKey)> = Vec::new();
         for (operator_email, member) in project.members() {
             let Some(entry) = member.delegation_to(ai_id) else {
                 continue;
             };
             let delegation_pk = joy_core::auth::PublicKey::from_hex(&entry.delegation_verifier)?;
-            let wrap_hex = joy_crypt::zone::wrap_for_member(
-                &unlocked.zone_key,
-                &unlocked.zone,
-                &unlocked.acting_seed,
-                &granter_verify_key,
-                &delegation_pk,
-            );
-            wraps.push((operator_email.clone(), wrap_hex));
+            delegations.push((operator_email.clone(), delegation_pk));
         }
+        // the one grant computation of every caller (CRYPT-001C-FF)
+        let grant = joy_crypt::zone::grant(
+            &unlocked.zone_key,
+            &unlocked.zone,
+            &unlocked.acting_seed,
+            &granter_verify_key,
+            None,
+            &delegations,
+        );
+        let wraps = grant.delegation_wraps;
         if wraps.is_empty() {
             anyhow::bail!(
                 "No operator has a delegation registered for {ai_id}. Each operator who wants to \
@@ -994,15 +997,10 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
 
         // Ensure the granter's own (human) wrap is also present so they
         // do not lose access by being the first in the zone.
-        let granter_wrap = joy_crypt::zone::wrap_for_self(
-            &unlocked.zone_key,
-            &unlocked.zone,
-            &unlocked.acting_seed,
-        );
         let g = project.member_by_key_mut(&unlocked.acting_member).unwrap();
         g.crypt_wraps
             .entry(unlocked.zone.clone())
-            .or_insert(granter_wrap);
+            .or_insert(grant.granter_wrap);
 
         store::save_project(&unlocked.root, &project)?;
         joy_core::git_ops::auto_git_post_command(
@@ -1030,16 +1028,21 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
     })?;
     let target_verify_key = joy_core::auth::PublicKey::from_hex(target_verify_hex)?;
 
-    // Wrap the zone key for the target. The granter's verify_key
-    // travels in the wrap header so the target can locate the right
-    // X25519 public for ECDH.
-    let wrap_hex = joy_crypt::zone::wrap_for_member(
+    // Wrap the zone key for the target, by the one grant computation of
+    // every caller (CRYPT-001C-FF). The granter's verify_key travels in
+    // the wrap header so the target can locate the right X25519 public
+    // for ECDH.
+    let grant = joy_crypt::zone::grant(
         &unlocked.zone_key,
         &unlocked.zone,
         &unlocked.acting_seed,
         &granter_verify_key,
-        &target_verify_key,
+        Some(&target_verify_key),
+        &[],
     );
+    let wrap_hex = grant
+        .target_wrap
+        .expect("a human grant wraps for its target");
 
     let m = project
         .member_by_email_mut(target_member)
@@ -1048,12 +1051,10 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
 
     // Ensure the granter's own wrap is also present (auto-create path
     // when this is the first add+grant in the same session).
-    let granter_wrap =
-        joy_crypt::zone::wrap_for_self(&unlocked.zone_key, &unlocked.zone, &unlocked.acting_seed);
     let g = project.member_by_key_mut(&unlocked.acting_member).unwrap();
     g.crypt_wraps
         .entry(unlocked.zone.clone())
-        .or_insert(granter_wrap);
+        .or_insert(grant.granter_wrap);
 
     store::save_project(&unlocked.root, &project)?;
     joy_core::git_ops::auto_git_post_command(
