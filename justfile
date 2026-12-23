@@ -640,15 +640,46 @@ auto-commit:
         echo "Committed pending changes."
     fi
 
-# Local-only release: bump version files, refresh Cargo.lock, record,
-# commit, tag. No push, no crates.io publish, no forge release.
-# Follow with `just publish` once this succeeds.
-# Release (bump: patch, minor, or major; prerelease: e.g. alpha, beta, rc1)
-release bump="patch" prerelease="":
+# Release the branch integration: versions, tag, push, publish (bump: patch, minor, or major; prerelease: e.g. alpha, beta, rc1)
+release *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
-    if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
-        echo "No changes since last tag, skipping."
+    stop() { echo "Not releasing: $1"; exit 1; }
+    bump=patch prerelease="" dry=""
+    for arg in {{ARGS}}; do
+        case "$arg" in
+            --dry-run) dry=--dry-run ;;
+            patch|minor|major) bump=$arg ;;
+            -*) stop "unknown flag $arg (--dry-run)." ;;
+            *) prerelease=$arg ;;
+        esac
+    done
+    # The release is cut from the validated state: the branch integration,
+    # as origin has it. It writes the versions, records and tags them,
+    # pushes and publishes, and tests nothing: that state passed every
+    # test before it was handed on for validation.
+    branch=$(git symbolic-ref -q --short HEAD || echo "a detached HEAD")
+    [ "$branch" = integration ] \
+        || stop "the checkout is on $branch, not on the branch integration (git switch integration)."
+    git fetch -q origin || stop "origin cannot be reached."
+    git rev-parse -q --verify refs/remotes/origin/integration >/dev/null \
+        || stop "origin has no branch integration: no state has been handed on for validation."
+    git merge-base --is-ancestor origin/integration HEAD \
+        || stop "the local integration is behind or apart from origin/integration (git merge --ff-only origin/integration)."
+    # A dry run takes every step and leaves out only what cannot be taken
+    # back (push, the tag on the forge, the uploads, the forge release);
+    # what it commits and tags here is taken back when it ends.
+    if [ -n "$dry" ]; then
+        [ -z "$(git status --porcelain)" ] || stop "a dry run starts from a clean checkout, so it can leave it as it found it."
+        start=$(git rev-parse HEAD)
+        tags_before=$(git tag -l)
+        trap 'git reset -q --hard "$start"; comm -13 <(sort <<< "$tags_before") <(git tag -l | sort) | xargs -r git tag -d >/dev/null; echo "Dry run: the checkout is back at ${start:0:8}."' EXIT
+    fi
+    # Run again after a failure: a tagged HEAD is released already and is
+    # only published (push, crates, forge release are idempotent).
+    if tag=$(git describe --tags --exact-match HEAD 2>/dev/null); then
+        echo "$tag is recorded already; publishing it."
+        just publish $dry
         exit 0
     fi
     just auto-commit
@@ -670,11 +701,8 @@ release bump="patch" prerelease="":
         git status --short | sed -n '1,20s/^/  /p'
         exit 1
     fi
-    # A release writes the versions and records them, and tests nothing:
-    # the commit it starts from passed every test before it reached
-    # integration, and the dependencies stay as they were validated.
     echo "Bumping version files..."
-    joy release bump "{{bump}}" "{{prerelease}}"
+    joy release bump "$bump" "$prerelease"
     echo "Refreshing Cargo.lock..."
     cargo update --workspace
     # The record commits only what joy wrote, the version files. The lock
@@ -685,9 +713,10 @@ release bump="patch" prerelease="":
         git add Cargo.lock
         git commit --quiet -m "chore: Cargo.lock for the release [no-item]"
     fi
-    joy release record "{{bump}}" "{{prerelease}}"
+    joy release record "$bump" "$prerelease"
     tag=$(git describe --tags --exact-match HEAD 2>/dev/null || echo "unknown")
-    echo "Tagged ${tag} locally. Run 'just publish' to ship."
+    echo "Tagged ${tag}; publishing it."
+    just publish $dry
 
 # Publish workspace crates to crates.io, then push and create the
 # forge release. Reads CARGO_REGISTRY_TOKEN from the environment
@@ -699,9 +728,16 @@ release bump="patch" prerelease="":
 # versions are skipped. The local-first path calls this via
 # `just publish`; publish.yml is manual-only for recovery runs.
 # The forge release is handled separately by `joy release publish`.
-publish-crates: sync-tutorial
+publish-crates *ARGS: sync-tutorial
     #!/usr/bin/env bash
     set -euo pipefail
+    # A dry run packages and verifies every crate of the workspace
+    # together and uploads nothing: one at a time, a crate whose new
+    # dependency is not on crates.io yet could not be verified.
+    if [ "{{ARGS}}" = --dry-run ]; then
+        cargo publish --workspace --dry-run
+        exit 0
+    fi
     if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
         echo "Error: CARGO_REGISTRY_TOKEN is not set."
         echo "  - Local: add it to the umbrella's .env (see .env.example)."
@@ -900,7 +936,21 @@ publish-crates: sync-tutorial
 # joy's notes from the annotated tag. Created here it was "Latest" for the
 # ten minutes the archives take to build, and every download of the
 # latest joy in that time got a 404.
-publish: publish-crates
+publish *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dry=""
+    for arg in {{ARGS}}; do
+        case "$arg" in
+            --dry-run) dry=--dry-run ;;
+            *) echo "unknown flag: $arg (--dry-run)" >&2; exit 1 ;;
+        esac
+    done
+    just publish-crates $dry
+    if [ -n "$dry" ]; then
+        echo "Dry run: would push $(git symbolic-ref -q --short HEAD) and $(git describe --tags --exact-match HEAD 2>/dev/null || echo 'no tag') to origin and create the forge release."
+        exit 0
+    fi
     joy release publish --forge none
 
 # Push the AUR package joyint-joy-bin for the published release <version>
