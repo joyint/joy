@@ -117,6 +117,52 @@ pub fn install_for(root: &Path) -> MemberResolver {
     resolver
 }
 
+/// One member as every host lists it (JOY-0302-D4): what joy resolves
+/// for the viewer, and nothing a host adds. The address is there where
+/// the viewer can read it (every member of an open project, an AI member,
+/// a person of an anonymous project once the members file is open), the
+/// name where the members file holds one. The ref is what is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberView {
+    pub member_ref: String,
+    pub address: Option<String>,
+    pub name: Option<String>,
+    pub ai: bool,
+    pub file_id: Option<String>,
+}
+
+/// The members of `project` as `resolver` lets the viewer see them, in
+/// the project's order. A platform member is listed with the platforms
+/// and not here.
+pub fn views(
+    project: &crate::model::project::Project,
+    resolver: &MemberResolver,
+) -> Vec<MemberView> {
+    use crate::model::project::MemberKind;
+    project
+        .members()
+        .filter(|(_, member)| member.kind != MemberKind::Platform)
+        .map(|(key, member)| {
+            let person = member.kind == MemberKind::Person;
+            let info = (person && resolver.anonymous)
+                .then(|| resolver.members().and_then(|m| m.members.get(key)))
+                .flatten();
+            let address = if person && resolver.anonymous {
+                info.map(|i| i.email.clone())
+            } else {
+                Some(key.clone())
+            };
+            MemberView {
+                member_ref: key.clone(),
+                address,
+                name: info.and_then(|i| i.name.clone()),
+                ai: member.kind == MemberKind::Ai,
+                file_id: member.file_id.clone(),
+            }
+        })
+        .collect()
+}
+
 /// `members.yaml` decrypted with the members-zone key cached in the
 /// acting member's live session; None when there is no live session, the
 /// session carries no key, or the file does not read.
@@ -147,6 +193,64 @@ mod tests {
             },
         );
         mf
+    }
+
+    fn project_with(anonymous: bool) -> crate::model::project::Project {
+        use crate::model::project::{Member, MemberCapabilities, MemberKind, Project};
+        let mut project = Project::new("P".into(), Some("P".into()));
+        let person_key = if anonymous {
+            "m-aaaaaaaaaa"
+        } else {
+            "geordi@example.com"
+        };
+        project
+            .register_member(person_key, Member::person(MemberCapabilities::All))
+            .unwrap();
+        project
+            .register_member("claude", Member::ai(MemberCapabilities::all_for_ai()))
+            .unwrap();
+        let mut platform = Member::person(MemberCapabilities::All);
+        platform.kind = MemberKind::Platform;
+        project
+            .register_member("app.example.com", platform)
+            .unwrap();
+        project
+    }
+
+    // Every host lists the same (JOY-0302-D4): an open project's person by
+    // the address, an AI member by its name, no platform.
+    #[test]
+    fn an_open_project_lists_its_members_by_address() {
+        let views = views(&project_with(false), &MemberResolver::open());
+        assert_eq!(views.len(), 2);
+        let person = views.iter().find(|v| !v.ai).unwrap();
+        assert_eq!(person.address.as_deref(), Some("geordi@example.com"));
+        assert_eq!(person.name, None);
+        let ai = views.iter().find(|v| v.ai).unwrap();
+        assert_eq!(ai.address.as_deref(), Some("claude"));
+    }
+
+    // An anonymous person shows nothing while locked, and address and
+    // name once the members file is open.
+    #[test]
+    fn an_anonymous_person_resolves_only_with_the_members_file() {
+        let project = project_with(true);
+        let locked = views(&project, &MemberResolver::anonymous(None));
+        let person = locked.iter().find(|v| !v.ai).unwrap();
+        assert_eq!(person.member_ref, "m-aaaaaaaaaa");
+        assert_eq!(person.address, None);
+        assert_eq!(person.name, None);
+        let open = views(
+            &project,
+            &MemberResolver::anonymous(Some(members_with(
+                "m-aaaaaaaaaa",
+                "geordi@example.com",
+                Some("Geordi"),
+            ))),
+        );
+        let person = open.iter().find(|v| !v.ai).unwrap();
+        assert_eq!(person.address.as_deref(), Some("geordi@example.com"));
+        assert_eq!(person.name.as_deref(), Some("Geordi"));
     }
 
     /// A directory that is no project protects no ids (JOY-02C3-85).
