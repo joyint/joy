@@ -99,16 +99,21 @@ test and a test is not a demo.
 | `just test-end-to-end` | the end-to-end tests |
 | `just check` | the static checks and `just test` |
 
-`just check` is the gate before every push. End-to-end tests run on demand and
-in the nightly CI.
+`just check` is the gate before every push. The end-to-end tests run on demand
+and in the nightly CI; the stages below say when they must be green.
 
 In this repository the unit tests are the `#[cfg(test)]` modules in each crate's `src/`. The component tests live in `crates/<crate>/tests/components/`, one test target named `components` per crate, and drive the crate's interface in process against mocks from `crates/joy-test-env` and `crates/joy-forge-fake`, test crates that nothing shipped depends on. The end-to-end tests live in `tests/end-to-end/` and run against the release build: `bats/` drives `joy` from a shell, `rust/joy/` starts `joy` and `joy-forge` from Rust, `rust/network/` takes joy's forge contact to servers the tests start on the loopback interface, and `install/` installs joy as a customer does: through winget on Windows, and on Linux it builds the .deb and .rpm the release builds (`just packages`, nfpm with `packaging/linux/nfpm.yaml`) and checks their contents and a joy run from the unpacked .deb. A fake forge on the loopback interface is harness: test code the product talks to as it talks to a real forge. Every run goes through cargo-nextest, which gives each case a process of its own, and `joy_test_env::isolate!` in the root of every test binary keeps the developer's session, forge CLI and keychain out of every case (`just guard-test-env` holds it).
 
 ## CI/CD and Release
 
-**Before every push, run `just check`** and make sure it is green. It runs the toolchain check, tutorial sync, format check, lint, the guards and `just test` - the same gate CI enforces. Do not push a red tree.
+**Stages.** Each test depth has its moment:
 
-Every push and pull request runs the same checks in CI (format check, lint, the unit and component tests on Linux and Windows). The end-to-end tests run in the nightly CI and on manual dispatch.
+- **Development.** `just check` is the gate before every push: it runs the toolchain check, tutorial sync, format check, lint, the guards and `just test`. Do not push a red tree.
+- **Pull request.** CI runs the same checks (format check, lint, the unit and component tests on Linux and Windows). The end-to-end tests never run on a pull request.
+- **Before validation.** Nothing is handed on for validation by people (integration) before every automated test is green: `just check` and the complete end-to-end chain (`just test-end-to-end`, groups `rust`, `bats` and `install`). Validation then never finds what an end-to-end test would have shown. The nightly CI runs the chain on `main` every night, so it answers whether a release would be possible right now.
+- **Release.** Only from a state that was validated. The tags and built applications follow from `just release` below.
+
+Joy ships as crates and binaries and is not deployed; the road through integration to production is in the umbrella's `CONTRIBUTING.md` (section "From change to production"). A hotfix, a precise fix into a validated, tested state, may be released after `just check` alone.
 
 Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
 
