@@ -11,7 +11,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-03T07:35:00.309801223Z
-updated: 2026-12-22T23:45:25.977652174Z
+updated: 2026-12-23T01:00:53.765799552Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Operator 2026-12-03. Someone adds me to a project and sends me the link. I open the project, set my passphrase, go to the chats, and the team chats are there. Today they are not: a new member gets a key slot in a team chat only when a member who is already in it saves that chat the next time (chat_store, test adding_a_message_appends_and_a_late_member_joins; sealed::recipients covers members that hold a verify key at the time of the save). Until somebody else writes, the newcomer sees nothing. Read from the code; no test covers the case and no path was found that lets the newcomer in without another member acting.
@@ -56,3 +56,13 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-22T23:45:25.936369873Z
   text: 'Done on fix/invited-member-reads-chats in joy, platform (JP-01AC-15) and app (JAPP-037E-68), local commits, not pushed. The invitation verifier lives in joy-chat (salt:hash:key); the next write by anyone retires the invitation key. End-to-end CLI, web and desktop: the inviter writes, invites and is gone; the member redeems and reads. Security notes: on the web the platform generates the OTP and receives it at redemption, so the server can read the team chats until redemption.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-23T01:00:53.765798640Z
+  text: |-
+    One-time password never reaches the platform (decision Horst). Protocol:
+    1. Inviting: the inviter's app makes the OTP and the verifier salt:hash:key (one Argon2id run; hash and invitation key pair come from it under two labels) and sends only the verifier, which the manager signs.
+    2. Redeeming: the invitee's app rebuilds the invitation key from the OTP and the verifier on file and signs 'joy-invitation-redeem' + verifier + verify_key + kdf_nonce + seed_wrap + seed_wrap_recovery.
+    3. The checker (platform, or joy-core locally) finds the pending invitation whose key verifies the signature and enrolls exactly that material, then clears the verifier.
+    4. A captured proof only enrolls the identity it was made for, and only once; a withdrawn or renewed invitation has no or another key, so the proof fails.
+    5. Guessing needs the verifier and costs one Argon2id run per guess offline (62-bit password); there is no online oracle left to rate-limit.
+    Old salt:hash invitations: redeemable with joy auth and the desktop app (checked locally), refused on the web with a message to ask for a new one.

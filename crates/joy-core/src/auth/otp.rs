@@ -14,18 +14,13 @@
 //! key and rebuilds its seed with the same code. This module is the
 //! joy-core face of it, in joy-core's error language.
 
-use rand::distributions::{Alphanumeric, DistString};
-
 use crate::auth::{generate_salt, PublicKey};
 use crate::error::JoyError;
 
 /// Generate a fresh OTP formatted as `XXXX-XXXX-XXXX` using uppercase
-/// alphanumeric characters (no ambiguous ones removed, kept simple).
+/// alphanumeric characters, by the rule the browser makes it with too.
 pub fn generate_otp() -> String {
-    let raw = Alphanumeric
-        .sample_string(&mut rand::thread_rng(), 12)
-        .to_uppercase();
-    format!("{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12])
+    joy_chat::invitation::new_password()
 }
 
 /// What is stored of an invitation for this one-time password: salt,

@@ -21,12 +21,20 @@
 //! names no key, so its member reads a team chat when the next member
 //! saves it, as before.
 //!
+//! The password stays with the two people who share it. Whoever invites
+//! makes it and stores only the verifier; whoever redeems proves it with
+//! a signature by the invitation's key over the identity they set up
+//! ([`prove`], [`proven`]). Whoever checks a redemption, a platform among
+//! them, sees the verifier and the signature, never the password.
+//!
 //! This lives here and not in joy-core because the browser has to do the
-//! same: it seals for the key and rebuilds the seed in WebAssembly, and
-//! one implementation is the only way the two cannot drift apart.
+//! same: it makes the password, seals for the key, rebuilds the seed and
+//! proves in WebAssembly, and one implementation is the only way the
+//! sides cannot drift apart.
 
 use joy_crypt::identity::{Keypair, PublicKey};
 use joy_crypt::kdf::{derive_argon2id, Salt};
+use rand::distributions::{Alphanumeric, DistString};
 use sha2::{Digest, Sha256};
 
 use crate::error::ChatError;
@@ -35,6 +43,65 @@ use crate::error::ChatError;
 const VERIFIER_LABEL: &[u8] = b"joy-invitation-verifier\0";
 /// The label under which the seed of the invitation's key pair does.
 const KEY_LABEL: &[u8] = b"joy-invitation-key\0";
+
+/// The label of what a redeemer signs.
+const REDEEM_LABEL: &[u8] = b"joy-invitation-redeem\0";
+
+/// A fresh one-time password, `XXXX-XXXX-XXXX` out of upper-case letters
+/// and digits: 62 bits, and every guess costs one Argon2id run.
+pub fn new_password() -> String {
+    let raw = Alphanumeric
+        .sample_string(&mut rand::thread_rng(), 12)
+        .to_uppercase();
+    format!("{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12])
+}
+
+/// The identity a redeemer sets up, as it goes into their member entry:
+/// what the proof of a redemption is bound to.
+#[derive(Debug, Clone, Copy)]
+pub struct Material<'a> {
+    pub verify_key: &'a str,
+    pub kdf_nonce: &'a str,
+    pub seed_wrap: &'a str,
+    pub seed_wrap_recovery: &'a str,
+}
+
+/// What a redeemer signs: this invitation and the identity they set up
+/// with it, so a proof enrolls exactly that identity and nothing else.
+fn redemption(stored: &str, material: &Material<'_>) -> Vec<u8> {
+    let mut out = REDEEM_LABEL.to_vec();
+    for part in [
+        stored,
+        material.verify_key,
+        material.kdf_nonce,
+        material.seed_wrap,
+        material.seed_wrap_recovery,
+    ] {
+        out.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        out.extend_from_slice(part.as_bytes());
+    }
+    out
+}
+
+/// Prove the password of this invitation for the identity a redeemer sets
+/// up, without handing the password over: the signature (hex) by the
+/// invitation's key. `None` when the password is not this invitation's,
+/// or the invitation names no key.
+pub fn prove(otp: &str, stored: &str, material: &Material<'_>) -> Option<String> {
+    let seed = seed(otp, stored)?;
+    Some(hex::encode(
+        Keypair::from_seed(&seed).sign(&redemption(stored, material)),
+    ))
+}
+
+/// Whether `proof` proves this invitation's password for this identity.
+pub fn proven(stored: &str, material: &Material<'_>, proof: &str) -> bool {
+    let (Some(key), Ok(signature)) = (key(stored), hex::decode(proof.trim())) else {
+        return false;
+    };
+    key.verify(&redemption(stored, material), &signature)
+        .is_ok()
+}
 
 /// What is stored of an invitation for this one-time password and salt:
 /// salt, hash and the invitation's public key.
@@ -214,6 +281,55 @@ mod tests {
         assert!(sealing_key(None, None).is_none());
         let old = format!("{}:{}", salt().to_hex(), "00".repeat(32));
         assert!(sealing_key(None, Some(&old)).is_none());
+    }
+
+    fn material(verify_key: &str) -> Material<'_> {
+        Material {
+            verify_key,
+            kdf_nonce: "aa",
+            seed_wrap: "bb",
+            seed_wrap_recovery: "cc",
+        }
+    }
+
+    /// The password is proven without being handed over, for exactly the
+    /// identity it was proven for, and for this invitation only.
+    #[test]
+    fn a_redemption_is_proven_without_the_password() {
+        let stored = stored(OTP, &salt()).unwrap();
+        let proof = prove(OTP, &stored, &material("11")).expect("the password proves");
+        assert!(!proof.contains(OTP));
+        assert!(proven(&stored, &material("11"), &proof));
+        // another identity under the same proof: refused
+        assert!(!proven(&stored, &material("22"), &proof));
+        // another invitation of the same person: refused
+        let renewed = super::stored(OTP, &Salt::from_bytes([8u8; 32])).unwrap();
+        assert!(!proven(&renewed, &material("11"), &proof));
+        // a wrong password proves nothing
+        assert!(prove("WRONG-CODE-1234", &stored, &material("11")).is_none());
+        assert!(!proven(&stored, &material("11"), "zz"));
+    }
+
+    /// An invitation from before the key cannot be proven this way.
+    #[test]
+    fn an_invitation_without_a_key_proves_nothing() {
+        let old = format!(
+            "{}:{}",
+            salt().to_hex(),
+            hex::encode(master(OTP, &salt()).unwrap())
+        );
+        assert!(prove(OTP, &old, &material("11")).is_none());
+        assert!(!proven(&old, &material("11"), "00"));
+    }
+
+    #[test]
+    fn a_new_password_has_its_shape() {
+        let otp = new_password();
+        assert_eq!(otp.len(), 14);
+        assert!(otp.split('-').all(|part| part.len() == 4
+            && part
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())));
     }
 
     #[test]

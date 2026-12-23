@@ -30,6 +30,18 @@ pub struct EnrollmentMaterial {
     pub seed_wrap_recovery: String,
 }
 
+impl EnrollmentMaterial {
+    /// The material as a proof of redemption is bound to it.
+    pub fn as_proven(&self) -> joy_chat::invitation::Material<'_> {
+        joy_chat::invitation::Material {
+            verify_key: &self.verify_key,
+            kdf_nonce: &self.kdf_nonce,
+            seed_wrap: &self.seed_wrap,
+            seed_wrap_recovery: &self.seed_wrap_recovery,
+        }
+    }
+}
+
 /// What a completed local redemption produced. The recovery key is shown
 /// once and never stored in plaintext.
 pub struct EnrollmentOutcome {
@@ -53,8 +65,15 @@ pub fn is_pending(project: &Project, member_key: &str) -> bool {
 
 /// What the enrolling member presents about their invitation.
 pub enum Proof<'a> {
-    /// An invitation is on file and is proven with this one-time password.
+    /// An invitation is on file and is proven with this one-time password,
+    /// typed in where the check runs. Only an invitation from before it
+    /// named a key needs this; every other one is proven with
+    /// [`Proof::Invitation`], wherever the check runs.
     Otp(&'a str),
+    /// An invitation is on file and its password is proven by the
+    /// invitation key's signature over the material (hex), so the one who
+    /// checks never sees the password (JOY-02F0-B6).
+    Invitation(&'a str),
     /// No invitation: the founder, or a member a manager added without one.
     /// Refused when an invitation IS on file, so an invited slot can never be
     /// claimed without its OTP.
@@ -75,6 +94,25 @@ pub fn member_for_redemption(project: &Project, email: &str, otp: &str) -> Optio
         .filter(|(_, m)| m.verify_key.is_none())
         .filter_map(|(key, m)| m.enrollment_verifier.as_deref().map(|v| (key, v)))
         .find(|(_, verifier)| crate::auth::otp::verify_otp(otp, verifier).unwrap_or(false))
+        .map(|(key, _)| key.clone());
+    proven.or_else(|| crate::privacy::member_key_for_email(project, email))
+}
+
+/// The member whose pending invitation `proof` proves for `material`
+/// (JOY-02F0-B6): the same search as [`member_for_redemption`], for a
+/// checker that never sees the password. When nothing matches, the
+/// address resolves as before, so the refusal texts stay the same.
+pub fn member_for_proof(
+    project: &Project,
+    email: &str,
+    material: &EnrollmentMaterial,
+    proof: &str,
+) -> Option<String> {
+    let proven = project
+        .members()
+        .filter(|(_, m)| m.verify_key.is_none())
+        .filter_map(|(key, m)| m.enrollment_verifier.as_deref().map(|v| (key, v)))
+        .find(|(_, verifier)| joy_chat::invitation::proven(verifier, &material.as_proven(), proof))
         .map(|(key, _)| key.clone());
     proven.or_else(|| crate::privacy::member_key_for_email(project, email))
 }
@@ -134,6 +172,19 @@ pub fn apply_enrollment(
             }
             true
         }
+        (Some(stored), Proof::Invitation(proof)) => {
+            if crate::auth::otp::invitation_key(&stored).is_none() {
+                return Err(JoyError::AuthFailed(
+                    "this invitation is from an older joy: redeem it with `joy auth` \
+                     or the desktop app, or ask for a new one-time password"
+                        .into(),
+                ));
+            }
+            if !joy_chat::invitation::proven(&stored, &material.as_proven(), proof) {
+                return Err(JoyError::AuthFailed("incorrect OTP".into()));
+            }
+            true
+        }
         (Some(_), Proof::FirstContact) => {
             return Err(JoyError::AuthFailed(format!(
                 "{} was invited: the one-time password is required. \
@@ -141,7 +192,7 @@ pub fn apply_enrollment(
                 crate::member_ref::resolve_str(member_key)
             )));
         }
-        (None, Proof::Otp(_)) => {
+        (None, Proof::Otp(_) | Proof::Invitation(_)) => {
             return Err(JoyError::AuthFailed(format!(
                 "no pending invitation for {}. Either setup is already done \
                  or the member was added without an OTP.",
@@ -257,17 +308,24 @@ pub fn redeem_with_passphrase(
     let seed_wrap_recovery = seed_mod::wrap_seed_with_recovery(&seed, &recovery_key, &salt)?;
     let keypair = IdentityKeypair::from_seed(seed.as_bytes());
 
-    apply_enrollment(
-        &mut project,
-        &member_key,
-        Proof::Otp(otp),
-        EnrollmentMaterial {
-            verify_key: keypair.public_key().to_hex(),
-            kdf_nonce: salt.to_hex(),
-            seed_wrap,
-            seed_wrap_recovery,
-        },
-    )?;
+    let material = EnrollmentMaterial {
+        verify_key: keypair.public_key().to_hex(),
+        kdf_nonce: salt.to_hex(),
+        seed_wrap,
+        seed_wrap_recovery,
+    };
+    // An invitation that names a key is proven the one way every checker
+    // proves it, the platform's included: by its key's signature. Only an
+    // invitation from before that is checked against the password here.
+    let proof = project
+        .member_by_key(&member_key)
+        .and_then(|m| m.enrollment_verifier.as_deref())
+        .and_then(|stored| joy_chat::invitation::prove(otp, stored, &material.as_proven()));
+    let proof = match proof.as_deref() {
+        Some(signature) => Proof::Invitation(signature),
+        None => Proof::Otp(otp),
+    };
+    apply_enrollment(&mut project, &member_key, proof, material)?;
     reverse_attest_founder(&mut project, &member_key, &keypair);
 
     store::save_project(root, &project)?;
@@ -331,6 +389,53 @@ mod tests {
         assert_eq!(m.verify_key.as_deref(), Some("aa"));
         assert!(m.enrollment_verifier.is_none());
         assert!(!is_pending(&project, &key));
+    }
+
+    /// The checker that never sees the password (JOY-02F0-B6): the proof
+    /// finds the member and enrolls exactly the material it was made for.
+    #[test]
+    fn a_proof_without_the_password_enrolls_and_finds_its_member() {
+        let otp = otp::generate_otp();
+        let (mut project, key) = project_with(Some(otp::hash_otp(&otp).unwrap()));
+        let stored = project
+            .member_by_key(&key)
+            .unwrap()
+            .enrollment_verifier
+            .clone()
+            .unwrap();
+        let proof = joy_chat::invitation::prove(&otp, &stored, &material().as_proven()).unwrap();
+        assert_eq!(
+            member_for_proof(&project, "someone@else.example", &material(), &proof).as_deref(),
+            Some(key.as_str())
+        );
+        // the same proof for other material: refused
+        let other = EnrollmentMaterial {
+            verify_key: "ee".into(),
+            ..material()
+        };
+        let err =
+            apply_enrollment(&mut project, &key, Proof::Invitation(&proof), other).unwrap_err();
+        assert!(err.to_string().contains("incorrect OTP"));
+        apply_enrollment(&mut project, &key, Proof::Invitation(&proof), material()).unwrap();
+        assert!(project
+            .member_by_key(&key)
+            .unwrap()
+            .enrollment_verifier
+            .is_none());
+        // a replay after the redemption finds nothing to redeem
+        let mut again = project.clone();
+        assert!(apply_enrollment(&mut again, &key, Proof::Invitation(&proof), material()).is_err());
+    }
+
+    /// An invitation from before it named a key is not redeemed by a
+    /// proof: the platform cannot check it without the password.
+    #[test]
+    fn an_old_invitation_is_not_redeemed_by_a_proof() {
+        let (mut project, key) =
+            project_with(Some(format!("{}:{}", "00".repeat(32), "11".repeat(32))));
+        let err =
+            apply_enrollment(&mut project, &key, Proof::Invitation("00"), material()).unwrap_err();
+        assert!(err.to_string().contains("older joy"));
     }
 
     #[test]
