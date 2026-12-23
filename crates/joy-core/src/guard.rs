@@ -531,9 +531,10 @@ impl Guard {
         // Check if the member has the required capability
         if member.has_capability(&required) {
             Verdict::Allow
-        } else if required.is_management() || matches!(action, Action::CreateJob) {
+        } else if required.is_management() || required == Capability::Jobs {
             // Management actions are hard-denied (not just warned), and so
-            // is creating a job (JOY-0300-09)
+            // is everything done with a job: without jobs nothing is done
+            // with jobs (operator 2026-12-23, JOY-0300-09)
             Verdict::Deny(format!(
                 "{} does not have '{}' capability",
                 identity.member, required
@@ -706,9 +707,10 @@ mod tests {
         MemberCapabilities::Specific(map)
     }
 
-    /// JOY-0300-09: creating a job needs the jobs capability, refused
-    /// outright; any other item needs create. Releasing and starting a
-    /// job without jobs stay a warning, as every work capability.
+    /// JOY-0300-09: without the jobs capability nothing is done with a
+    /// job, refused outright: creating one, releasing it, starting it,
+    /// sending it back from review, any other step; any other item needs
+    /// create.
     #[test]
     fn creating_a_job_needs_the_jobs_capability() {
         use crate::model::item::ItemType;
@@ -748,24 +750,34 @@ mod tests {
             guard.check(&Action::CreateJob, &identity("lead@example.com")),
             Verdict::Allow
         );
-        // with an assignee: releasing and starting without jobs are warned
-        let assignee: Option<crate::member_ref::MemberRef> = Some("dev@example.com".into());
+        // every step of a job, the member being its assignee or not
         for (from, to) in [
             (Status::New, Status::Open),
             (Status::Open, Status::InProgress),
+            (Status::InProgress, Status::Review),
+            (Status::Review, Status::InProgress),
+            (Status::Review, Status::Closed),
+            (Status::Open, Status::New),
+            (Status::Open, Status::Deferred),
         ] {
             let step = Action::ChangeJobStatus {
+                from: from.clone(),
+                to: to.clone(),
+                assignee: Some("dev@example.com".into()),
+            };
+            match guard.check(&step, &identity("dev@example.com")) {
+                Verdict::Deny(reason) => assert!(reason.contains("'jobs'"), "{reason}"),
+                other => panic!("{from:?} -> {to:?} without jobs: {other:?}"),
+            }
+            let ops = Action::ChangeJobStatus {
                 from,
                 to,
-                assignee: assignee.clone(),
+                assignee: Some("ops@example.com".into()),
             };
-            assert!(
-                matches!(
-                    guard.check(&step, &identity("dev@example.com")),
-                    Verdict::Warn(_)
-                ),
-                "a job step without jobs is a warning today"
-            );
+            assert!(!matches!(
+                guard.check(&ops, &identity("ops@example.com")),
+                Verdict::Deny(_)
+            ));
         }
     }
 
