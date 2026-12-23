@@ -17,7 +17,7 @@ Every change is tied to a Joy item; this is what makes the audit trail usable. T
 
 Never change code without an item; untracked changes are invisible to governance.
 
-At the start of a task, read the relevant decisions: `joy board show decisions` in this repository, and also the ecosystem-wide decisions in the Joyint umbrella project (Joydev-internal). They are binding policy.
+At the start of a task, read the relevant decisions: `joy board show decisions` in this repository, and the ecosystem-wide decisions the maintainers point you to. They are binding policy.
 
 ## Architecture Decisions
 
@@ -27,7 +27,7 @@ A decision is an **ADR** when it records an architecturally significant choice: 
 
 Keep ADRs few. Every decision is read at the start of every session (`joy board show decisions`), so each one costs every session that follows. A UI interpretation, a design call taken or re-taken while working a story, or a rule that only the one story needs belongs in that story or as a comment on its item, not in an ADR.
 
-An ADR lives in the project whose code or contract it governs; genuinely cross-subproject ADRs (naming, open-core licensing, terminology, the AI governance taxonomy, the documentation and source-of-truth conventions) live in the Joyint umbrella project and apply here too.
+An ADR lives in the project whose code or contract it governs; genuinely cross-subproject ADRs (naming, open-core licensing, terminology, the AI governance taxonomy, the documentation and source-of-truth conventions) are kept by the maintainers and apply here too.
 
 ## Documentation Rules
 
@@ -100,20 +100,32 @@ test and a test is not a demo.
 | `just check` | the static checks and `just test` |
 
 `just check` is the gate before every push. The end-to-end tests run on demand
-and in the nightly CI; the stages below say when they must be green.
+and in the nightly CI; the development workflow below says when they must be green.
 
 In this repository the unit tests are the `#[cfg(test)]` modules in each crate's `src/`. The component tests live in `crates/<crate>/tests/components/`, one test target named `components` per crate, and drive the crate's interface in process against mocks from `crates/joy-test-env` and `crates/joy-forge-fake`, test crates that nothing shipped depends on. The end-to-end tests live in `tests/end-to-end/` and run against the release build: `bats/` drives `joy` from a shell, `rust/joy/` starts `joy` and `joy-forge` from Rust, `rust/network/` takes joy's forge contact to servers the tests start on the loopback interface, and `install/` installs joy as a customer does: through winget on Windows, and on Linux it builds the .deb and .rpm the release builds (`just packages`, nfpm with `packaging/linux/nfpm.yaml`) and checks their contents and a joy run from the unpacked .deb. A fake forge on the loopback interface is harness: test code the product talks to as it talks to a real forge. Every run goes through cargo-nextest, which gives each case a process of its own, and `joy_test_env::isolate!` in the root of every test binary keeps the developer's session, forge CLI and keychain out of every case (`just guard-test-env` holds it).
 
-## CI/CD and Release
+## Development workflow
 
-**Stages.** Each test depth has its moment:
+### Branching model
 
-- **Development.** `just check` is the gate before every push: it runs the toolchain check, tutorial sync, format check, lint, the guards and `just test`. Do not push a red tree.
+`main` is always the newest state; every change arrives in it by pull request.
+
+A branch `integration` marks the commit that is currently being validated, together with the other Joyint products, before a release. The maintainers' tooling moves it; nobody commits on it, and it only moves forward.
+
+A fix for something found during validation branches off `integration` and goes by pull request into `main`, merged with a merge commit, never squashed, so the fix commit stays reachable from `integration`.
+
+### Release process
+
+Each test depth has its moment:
+
+- **While you work.** `just check` is the gate before every push: it runs the toolchain check, tutorial sync, format check, lint, the guards and `just test`. Do not push a red tree.
 - **Pull request.** CI runs the same checks (format check, lint, the unit and component tests on Linux and Windows). The end-to-end tests never run on a pull request.
-- **Before validation.** Nothing is handed on for validation by people (integration) before every automated test is green: `just check` and the complete end-to-end chain (`just test-end-to-end`, groups `rust`, `bats` and `install`). Validation then never finds what an end-to-end test would have shown. The nightly CI runs the chain on `main` every night, so it answers whether a release would be possible right now.
-- **Release.** Only from a state that was validated. The tags and built applications follow from `just release` below.
+- **Before validation.** Nothing is handed on for validation by people before every automated test is green: `just check` and the complete end-to-end chain (`just test-end-to-end`, groups `rust`, `bats` and `install`). Validation then never finds what an end-to-end test would have shown. Validation happens on the maintainers' integration environment, together with the other Joyint products.
+- **Nightly.** CI runs the end-to-end chain on `main` every night, so it answers whether a release would be possible right now.
+- **Release.** Only from a validated state. Joy ships as crates and binaries and is not deployed; how a release is cut is described under "CI/CD and Release" below.
+- **Hotfix (exception).** A precise fix into a validated, tested state may be released after `just check` alone.
 
-Joy ships as crates and binaries and is not deployed; the road through integration to production is in the umbrella's `CONTRIBUTING.md` (section "Development workflow"). A hotfix, a precise fix into a validated, tested state, may be released after `just check` alone.
+## CI/CD and Release
 
 Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
 
