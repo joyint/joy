@@ -113,7 +113,7 @@ In this repository the unit tests are the `#[cfg(test)]` modules in each crate's
 - **Before validation.** Nothing is handed on for validation by people (integration) before every automated test is green: `just check` and the complete end-to-end chain (`just test-end-to-end`, groups `rust`, `bats` and `install`). Validation then never finds what an end-to-end test would have shown. The nightly CI runs the chain on `main` every night, so it answers whether a release would be possible right now.
 - **Release.** Only from a state that was validated. The tags and built applications follow from `just release` below.
 
-Joy ships as crates and binaries and is not deployed; the road through integration to production is in the umbrella's `CONTRIBUTING.md` (section "From change to production"). A hotfix, a precise fix into a validated, tested state, may be released after `just check` alone.
+Joy ships as crates and binaries and is not deployed; the road through integration to production is in the umbrella's `CONTRIBUTING.md` (section "Development workflow"). A hotfix, a precise fix into a validated, tested state, may be released after `just check` alone.
 
 Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
 
