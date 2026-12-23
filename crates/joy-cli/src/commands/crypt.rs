@@ -673,12 +673,9 @@ fn run_edit(file: &str) -> Result<()> {
         std::process::id(),
         abs.file_name().and_then(|s| s.to_str()).unwrap_or("file")
     ));
-    std::fs::write(&tmp, &plaintext)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
+    // The plaintext of an encrypted file, in the shared temp directory:
+    // owner-only from its first byte (JOY-02FE-EF).
+    joy_core::util::private_file::write_private(&tmp, &plaintext)?;
 
     let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_string());
     // Run via `sh -c` so EDITOR can be a shell command with flags or

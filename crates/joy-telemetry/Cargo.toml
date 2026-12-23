@@ -33,3 +33,7 @@ uuid = { version = "1", features = ["v4"] }
 # What a test never inherits from the person's shell and session, said
 # once (JOY-02BB-C7). Path only, so a publish drops it.
 joy-test-env = { path = "../joy-test-env" }
+
+[target.'cfg(unix)'.dev-dependencies]
+# umask, for the test that the telemetry file is 0600 from its first byte.
+libc = "0.2"
