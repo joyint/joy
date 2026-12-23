@@ -55,16 +55,6 @@ pub const PROTOCOL: u32 = 2;
 /// wins wherever both are installed.
 pub const COMBINED_BINARY: &str = "joy-forge";
 
-/// The documented TEST HOOK, and nothing else: a list of
-/// directories (separated like PATH) searched before everything else.
-///
-/// It is read in DEVELOPMENT builds only. The rule calls it "a documented
-/// test hook, not a product switch", and a shipped joy must not let one
-/// environment variable redirect a connector call, and with it the
-/// forge token that call carries, to any executable a stray line in a
-/// person's shell profile names.
-pub const PLUGIN_DIR_ENV: &str = "JOY_PLUGIN_DIR";
-
 /// One row per known forge connector, adapter-registry style
 /// (JI-017A-85): data, not behavior. Adding a forge is one row here plus
 /// a forge inside the connector binary; nothing else in joy-core
@@ -136,8 +126,6 @@ pub fn by_id(id: &str) -> Option<&'static ForgePluginSpec> {
 /// a stale binary raises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FoundIn {
-    /// The documented test hook, `JOY_PLUGIN_DIR`.
-    TestHook,
     /// A directory the host registered with [`set_plugin_dirs`].
     Registered,
     /// The directory of the current executable.
@@ -150,7 +138,6 @@ impl FoundIn {
     /// The word logs and `joy forge plugins` print.
     pub fn as_str(self) -> &'static str {
         match self {
-            FoundIn::TestHook => PLUGIN_DIR_ENV,
             FoundIn::Registered => "registered directory",
             FoundIn::ExecutableDir => "executable directory",
             FoundIn::Path => "PATH",
@@ -229,9 +216,8 @@ pub fn set_plugin_dirs(dirs: Vec<PathBuf>) {
 }
 
 /// The search order, as directories: the directories the host
-/// registered, then the directory of the current executable, then PATH,
-/// with the test hook of [`PLUGIN_DIR_ENV`] in front of all three in a
-/// development build. Duplicates are dropped, so a directory that is
+/// registered, then the directory of the current executable, then PATH.
+/// Duplicates are dropped, so a directory that is
 /// both registered and on PATH is searched once and reported by the
 /// earlier of the two.
 pub fn search_dirs() -> Vec<(PathBuf, FoundIn)> {
@@ -241,12 +227,6 @@ pub fn search_dirs() -> Vec<(PathBuf, FoundIn)> {
             out.push((dir, found_in));
         }
     };
-    #[cfg(debug_assertions)]
-    if let Some(value) = std::env::var_os(PLUGIN_DIR_ENV) {
-        for dir in std::env::split_paths(&value) {
-            push(dir, FoundIn::TestHook);
-        }
-    }
     for dir in registered_dirs()
         .read()
         .unwrap_or_else(|e| e.into_inner())

@@ -18,6 +18,9 @@ dist = false
 [dependencies]
 joy-process = { workspace = true }
 joy-model = { workspace = true }
+# What is stored of an invitation and the key it names (JOY-02F0-B6):
+# joy-chat keeps that rule because the browser derives the same key.
+joy-chat = { version = "0.24.2", path = "../joy-chat" }
 joy-crypt = { workspace = true }
 joy-token = { workspace = true }
 joy-passphrase = { workspace = true }
@@ -32,11 +35,9 @@ glob = "0.3.3"
 serde = { workspace = true }
 serde_yaml_ng = { workspace = true }
 serde_json = { workspace = true }
-toml_edit = "0.25.5"
 thiserror = { workspace = true }
 chrono = { workspace = true }
 sha2 = "0.10.9"
-argon2 = "0.5"
 rand = "0.8"
 hex = "0.4"
 # vcs::maintenance asks whether it may set an object's mtime before it
@@ -47,9 +48,7 @@ hex = "0.4"
 # File::set_modified cannot (a loose object carries the read only
 # attribute there).
 filetime = "0.2"
-zeroize = { version = "1", features = ["derive"] }
 base64ct = { version = "1", features = ["alloc"] }
-uuid = { version = "1", features = ["v4", "v7", "serde"] }
 minijinja = { workspace = true }
 # The vcs::forge engine (JOY-0265-D7) is the ONE headless git layer for
 # every consumer; local plumbing needs no transport, so the lean default
@@ -143,7 +142,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [features]
-fast-kdf = ["joy-crypt/fast-kdf"]   # Use minimal Argon2id params (for testing only, NOT secure)
 # Shared tutorial / markdown rendering and interactive chapter browsing,
 # reused by joy-cli and jyn-cli. Off by default so library-only consumers
 # stay lean.
@@ -205,7 +203,7 @@ keychain-vendored = ["keychain", "keyring?/vendored"]
 joy-test-env = { path = "../joy-test-env" }
 insta = { version = "1.41", features = ["yaml"] }
 tempfile = "3"
-# An integration test sees only the dev-dependencies, so the two crates
+# A component test sees only the dev-dependencies, so the two crates
 # the connector runner's tests read answers and log lines with are named
 # again here. Same versions as above, so cargo unifies them and nothing
 # extra is compiled.

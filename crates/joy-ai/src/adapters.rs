@@ -271,10 +271,17 @@ pub fn by_adapter(id: &str) -> Option<&'static AdapterSpec> {
     ADAPTERS.iter().find(|spec| spec.adapter == id)
 }
 
-/// The row of the tool a member is named after. A member with a name
-/// of its own says which adapter runs it in its entry, not in its name.
-pub fn by_member(member: &str) -> Option<&'static AdapterSpec> {
-    by_adapter(member)
+/// The row that runs the AI member `member` of `project`: the adapter its
+/// member entry names, whatever the member is called ("helper" with
+/// `adapter: claude` runs on claude). None for a member the project does
+/// not carry, for one without an adapter, and for an adapter the
+/// registry does not know. Both hosts resolve a member's adapter here.
+pub fn for_member(
+    project: &joy_core::model::project::Project,
+    member: &str,
+) -> Option<&'static AdapterSpec> {
+    let adapter = project.member_by_key(member)?.adapter.as_deref()?;
+    by_adapter(adapter.trim())
 }
 
 /// The registered id for an adapter string: `Some` exactly for the
@@ -416,9 +423,24 @@ mod tests {
     }
 
     #[test]
-    fn the_member_lookup_matches_the_naming_rule() {
-        assert_eq!(by_member("vibe").unwrap().adapter, "vibe");
-        assert_eq!(by_member("codex"), None);
+    fn a_member_runs_on_the_adapter_its_entry_names() {
+        use joy_core::model::project::{Member, MemberCapabilities, Project};
+        let mut project = Project::new("Shop".into(), Some("SH".into()));
+        let mut helper = Member::ai(MemberCapabilities::all_for_ai());
+        helper.adapter = Some("claude".into());
+        project.register_member("helper", helper).unwrap();
+        project
+            .register_member("bare", Member::ai(MemberCapabilities::all_for_ai()))
+            .unwrap();
+        let mut odd = Member::ai(MemberCapabilities::all_for_ai());
+        odd.adapter = Some("codex".into());
+        project.register_member("odd", odd).unwrap();
+        // a name of its own: the entry says what runs it
+        assert_eq!(for_member(&project, "helper").unwrap().adapter, "claude");
+        // no adapter in the entry, an unknown one, no such member: nothing
+        assert_eq!(for_member(&project, "bare"), None);
+        assert_eq!(for_member(&project, "odd"), None);
+        assert_eq!(for_member(&project, "claude"), None);
     }
 
     #[test]

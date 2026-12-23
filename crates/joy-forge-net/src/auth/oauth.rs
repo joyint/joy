@@ -248,51 +248,6 @@ impl Clock for RealClock {
     }
 }
 
-/// A clock that records what it was asked to wait and waits nothing.
-/// Behind the `fake-api` feature, so a shipped connector never carries
-/// it (the same rule as the in process fake forge).
-///
-/// Its `now` moves by exactly what it was asked to sleep, so a fifteen
-/// minute device grant is proved in a millisecond and the countdown the
-/// events carry is the one a real clock would produce.
-#[cfg(feature = "fake-api")]
-pub struct NoWait {
-    waits: std::sync::Mutex<Vec<Duration>>,
-    started: Instant,
-}
-
-#[cfg(feature = "fake-api")]
-impl Default for NoWait {
-    fn default() -> Self {
-        NoWait {
-            waits: std::sync::Mutex::new(Vec::new()),
-            started: Instant::now(),
-        }
-    }
-}
-
-#[cfg(feature = "fake-api")]
-impl NoWait {
-    /// Every wait this clock was asked for, in order.
-    pub fn waits(&self) -> Vec<Duration> {
-        self.waits.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-}
-
-#[cfg(feature = "fake-api")]
-impl Clock for NoWait {
-    fn sleep(&self, how_long: Duration) {
-        self.waits
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(how_long);
-    }
-
-    fn now(&self) -> Instant {
-        self.started + self.waits().iter().sum::<Duration>()
-    }
-}
-
 /// Ask the forge to start a device grant.
 pub fn start_device(http: &Http, oauth: &OAuth) -> Result<DeviceStart, Poll> {
     let body = form(&[("client_id", &oauth.client_id), ("scope", &oauth.scopes)]);

@@ -181,7 +181,8 @@ pub fn seal(
     let mut new_events: Vec<(String, ChatEvent)> = Vec::new();
     let mut new_slots: Vec<[u8; SLOT_LEN]> = Vec::new();
 
-    // --- active epoch: mint on a new chat, rotate on a removal -----------
+    // --- active epoch: mint on a new chat, rotate on a removal and when
+    //     an invitation's key is retired ----------------------------------
     let mut active = active_epoch(&opened.events);
     if active.is_none() {
         let e0 = chat_wrap::new_epoch_id();
@@ -203,7 +204,17 @@ pub fn seal(
     let removed = cov
         .keys()
         .any(|(e, m)| e == &active && !recip_ids.contains(m.as_str()));
-    if removed {
+    // A recipient is on record in the active epoch only under a key that
+    // is no longer theirs: above all an invitation's key, after the
+    // invited member redeemed and holds a key of their own (JOY-02F0-B6).
+    // That key is retired here, whoever writes next: what is written
+    // from now on is sealed under a new epoch the one-time password never
+    // opens, and the member reads the older ones under their own key.
+    let retired = recipients.iter().any(|(member, vk)| {
+        cov.get(&(active.clone(), member.clone()))
+            .is_some_and(|vks| !vks.contains(&vk.to_hex()))
+    });
+    if removed || retired {
         let en = chat_wrap::new_epoch_id();
         let ckn = chat_wrap::new_content_key();
         epoch_keys.insert(en.clone(), ckn);
@@ -306,6 +317,31 @@ pub fn seal(
         write.blobs.push((chat_seal::rid(&blob), blob));
     }
     Ok(write)
+}
+
+/// Seal a chat for the members it is for RIGHT NOW, without changing a
+/// word in it (JOY-02F0-B6): what is written when a member is invited
+/// (the invitation's key gets a slot) and when the invited member
+/// redeems (with the invitation's seed, for the key they hold from then
+/// on). `None` when `seed` opens nothing of this chat or the chat is for
+/// nobody with a key; a chat whose recipients all hold their slot gives
+/// an empty [`Write`].
+pub fn reseal(
+    cid: &str,
+    sealed: &Sealed,
+    members: &[Member],
+    seed: &[u8; 32],
+) -> Result<Option<Write>, ChatError> {
+    let opened = open(cid, sealed, seed);
+    if opened.epoch_keys.is_empty() {
+        return Ok(None);
+    }
+    let recipients = recipients(&opened.chat, members);
+    if recipients.is_empty() {
+        return Ok(None);
+    }
+    let next = opened.chat.clone();
+    seal(cid, &opened, &next, &recipients, seed).map(Some)
 }
 
 /// The content key of one epoch as this seed resolves it. Used where a
@@ -722,5 +758,97 @@ mod tests {
         )
         .unwrap();
         assert!(again.is_empty(), "a re-save must produce no new bytes");
+    }
+
+    /// The invitation's key is retired by whoever writes next once the
+    /// invited member holds a key of their own (JOY-02F0-B6): not only by
+    /// the member's own take-over, which a closed tab or a failed write
+    /// can miss. The one-time password then opens nothing written after
+    /// the redemption, and the member reads all of it.
+    #[test]
+    fn an_invitations_key_is_retired_by_whoever_writes_next() {
+        let horst = [1u8; 32];
+        let invitation = [4u8; 32];
+        let own = [5u8; 32];
+        let mut chat = Chat::new(CID, vec![], Utc::now());
+        chat.kind = ChatKind::Team;
+        chat.messages
+            .push(line("m1", "horst@example.com", "before"));
+
+        // invited: the member is sealed for under the invitation's key
+        let invited = vec![member("horst@example.com", 1), member("new@example.com", 4)];
+        let mut stored = Sealed::default();
+        let opened = open(CID, &stored, &horst);
+        let write = seal(CID, &opened, &chat, &recipients(&chat, &invited), &horst).unwrap();
+        store(&mut stored, write);
+        assert_eq!(open(CID, &stored, &invitation).chat.messages.len(), 1);
+
+        // redeemed, and nobody took over: Horst writes the next line
+        let redeemed = vec![member("horst@example.com", 1), member("new@example.com", 5)];
+        let opened = open(CID, &stored, &horst);
+        let mut next = opened.chat.clone();
+        next.messages.push(line("m2", "horst@example.com", "after"));
+        let write = seal(CID, &opened, &next, &recipients(&next, &redeemed), &horst).unwrap();
+        store(&mut stored, write);
+
+        let texts = |seed: &[u8; 32]| -> Vec<String> {
+            open(CID, &stored, seed)
+                .chat
+                .messages
+                .iter()
+                .map(|m| m.text.clone())
+                .collect()
+        };
+        assert_eq!(
+            texts(&own),
+            ["before", "after"],
+            "the member reads all of it"
+        );
+        assert_eq!(
+            texts(&invitation),
+            ["before"],
+            "the password opens nothing new"
+        );
+
+        // and a further line does not rotate again
+        let opened = open(CID, &stored, &horst);
+        let mut third = opened.chat.clone();
+        third.messages.push(line("m3", "horst@example.com", "more"));
+        let write = seal(CID, &opened, &third, &recipients(&third, &redeemed), &horst).unwrap();
+        assert!(write.slots.is_empty(), "one rotation, not one per line");
+    }
+
+    /// A re-seal changes no word and reaches who the chat is for now;
+    /// a seed that opens nothing of the chat writes nothing.
+    #[test]
+    fn a_reseal_reaches_the_members_of_now_and_changes_no_word() {
+        let horst = [1u8; 32];
+        let mate = [3u8; 32];
+        let mut chat = Chat::new(CID, vec![], Utc::now());
+        chat.kind = ChatKind::Team;
+        chat.messages.push(line("m1", "horst@example.com", "hallo"));
+        let alone = vec![member("horst@example.com", 1)];
+        let mut stored = Sealed::default();
+        let opened = open(CID, &stored, &horst);
+        store(
+            &mut stored,
+            seal(CID, &opened, &chat, &recipients(&chat, &alone), &horst).unwrap(),
+        );
+
+        assert!(reseal(CID, &stored, &alone, &mate).unwrap().is_none());
+        let both = vec![
+            member("horst@example.com", 1),
+            member("mate@example.com", 3),
+        ];
+        let write = reseal(CID, &stored, &both, &horst).unwrap().unwrap();
+        assert!(!write.slots.is_empty());
+        store(&mut stored, write);
+        let read = open(CID, &stored, &mate).chat;
+        assert_eq!(read.messages.len(), 1);
+        assert_eq!(read.messages[0].text, "hallo");
+        assert!(reseal(CID, &stored, &both, &horst)
+            .unwrap()
+            .unwrap()
+            .is_empty());
     }
 }

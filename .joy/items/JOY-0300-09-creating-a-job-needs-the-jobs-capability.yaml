@@ -1,0 +1,14 @@
+id: JOY-0300-09
+title: Creating a job needs the jobs capability
+type: task
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-23T07:30:26.427653776Z
+updated: 2026-12-23T07:32:36.817078828Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Owner decision 2026-12-23 on the demo job diagnosis (see JP-019D-2D): creating an item of kind job, or changing an item to one, requires the jobs capability and is refused by joy''s guard (Action::CreateJob), so CLI, desktop and platform refuse through one rule. An AI member holds jobs for the person it acts for, as when given a job. Status changes of a job without jobs stay a warning as before.'

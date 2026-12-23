@@ -375,7 +375,7 @@ fn run_show(args: ShowArgs) -> Result<()> {
                 return Ok(());
             }
             // when and by whom, as `joy show` says it for an item
-            let date = color::label(&b.created.format("%Y-%m-%d %H:%M").to_string());
+            let date = color::label(&crate::output::local_minute(&b.created));
             match b.created_by.as_deref() {
                 Some(id) => println!(
                     "{} {} by {}",
@@ -721,11 +721,12 @@ impl<'a> Look<'a> {
     }
 
     fn empty_message(&self) -> String {
+        let joy = crate::JOY;
         match self.noun {
-            "job" => "No jobs. Run `joy add job \"Title\" <SCOPE>` to create one.".to_string(),
-            "decision" => "No decisions. Run `joy add decision \"...\"` to create one.".to_string(),
-            "idea" => "No ideas. Run `joy add idea \"...\"` to create one.".to_string(),
-            _ => "No items. Run `joy add` to create one.".to_string(),
+            "job" => format!("No jobs. Run `{joy} add job \"Title\" <SCOPE>` to create one."),
+            "decision" => format!("No decisions. Run `{joy} add decision \"...\"` to create one."),
+            "idea" => format!("No ideas. Run `{joy} add idea \"...\"` to create one."),
+            _ => format!("No items. Run `{joy} add` to create one."),
         }
     }
 
@@ -922,7 +923,7 @@ fn render_columns(
 
     // Header
     let created = project
-        .map(|p| p.created.format("%Y-%m-%d").to_string())
+        .map(|p| crate::output::local_day(&p.created))
         .unwrap_or_default();
 
     let last_change = event_log::read_events(root, None, None, 1)
@@ -930,7 +931,11 @@ fn render_columns(
         .and_then(|events| events.into_iter().next());
     let last_str = match &last_change {
         Some(e) => {
-            let date = e.timestamp.get(..10).unwrap_or(&e.timestamp);
+            let date = e
+                .timestamp
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .map(|t| crate::output::local_day(&t))
+                .unwrap_or_else(|_| e.timestamp.get(..10).unwrap_or(&e.timestamp).to_string());
             let user = e.user.split('@').next().unwrap_or(&e.user);
             format!("{} {}", date, user)
         }
@@ -1356,11 +1361,8 @@ fn print_node(node: &Node, prefix: &str, is_last: bool) {
 }
 
 fn terminal_width() -> usize {
-    #[cfg(feature = "tui")]
-    {
-        if let Ok((cols, _)) = crossterm::terminal::size() {
-            return cols as usize;
-        }
+    if let Ok((cols, _)) = crossterm::terminal::size() {
+        return cols as usize;
     }
     std::env::var("COLUMNS")
         .ok()
@@ -1369,11 +1371,8 @@ fn terminal_width() -> usize {
 }
 
 fn terminal_height() -> usize {
-    #[cfg(feature = "tui")]
-    {
-        if let Ok((_, rows)) = crossterm::terminal::size() {
-            return rows as usize;
-        }
+    if let Ok((_, rows)) = crossterm::terminal::size() {
+        return rows as usize;
     }
     std::env::var("LINES")
         .ok()
@@ -1421,17 +1420,16 @@ fn welcome_and_maybe_init(cwd: &std::path::Path) -> Result<()> {
     );
     println!();
     println!("No joy project here. Next steps:");
-    println!("  joy init             Initialize this directory as a project");
-    println!("  joy help             List all commands");
-    println!("  joy tutorial         Walkthrough");
+    for (command, what) in [
+        ("init", "Initialize this directory as a project"),
+        ("help", "List all commands"),
+        ("tutorial", "Walkthrough"),
+    ] {
+        println!("  {:<20} {what}", format!("{} {command}", crate::JOY));
+    }
     println!();
     println!("Docs: https://joyint.com/en/joy/docs");
     println!();
-
-    // Windows-only: offer to add the PowerShell `joy` alias so bare `joy`
-    // launches this tool instead of the Game Controllers panel (JOY-01C3-90).
-    // No-op off Windows / outside PowerShell / when already set.
-    crate::ps_alias::offer_alias_fix();
 
     if !prompt::is_interactive() {
         return Ok(());
@@ -1462,7 +1460,6 @@ fn welcome_and_maybe_init(cwd: &std::path::Path) -> Result<()> {
     // act as the person just named.
     std::env::set_var("JOY_USER", user.trim());
     init_cmd::run(InitArgs {
-        command: None,
         name: Some(name),
         acronym: Some(acronym),
         language: Some(language),

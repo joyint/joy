@@ -4,6 +4,8 @@ This is the CLI reference for AI assistants working in a Joy project. It tells y
 
 Re-run `joy ai tutorial` whenever a `joy` invocation prints `joy X.Y.Z: synced this repo (...)` mentioning this file, because operational details may have moved with the version.
 
+On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
+
 ## Session start
 
 At session start, pick up two things about this project.
@@ -82,7 +84,7 @@ After session start:
 
 ## Authentication
 
-A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy forge status`, `joy forge plugins`.
+A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy forge status`, `joy forge plugins`.
 
 ### Get a session
 
@@ -269,6 +271,8 @@ Joy ships exactly one intentionally minimal workflow, not a templated or selecta
 | `joy board show <ID\|TITLE>` | A board: the fixed `kanban`, `roadmap`, `jobs`, `decisions`, or a saved one; filter options apply to the call (`edit --pin` writes them into a saved board, `edit --unpin` takes them back). |
 | `joy board ls` | Boards you see, ID first; `joy board show <BOARD>` lists a board's groups with their counts. |
 | `joy board add\|edit\|rm\|share\|unshare` | Manage saved boards (`.joy/config/boards/`); only a board's members change it, `--everyone` needs manage. |
+| `joy log [ID]` | Events, newest first, in local time; the files under `.joy/logs/` hold UTC. Never edit them: `joy log verify` finds a changed line. |
+| `joy log flush` | Folds closed UTC days into one file per day. Run it only when your person asks. |
 
 Run `joy <command> --help` for the full surface.
 
@@ -289,7 +293,7 @@ A `job` is an assignment of work over a scope of items, executed by its assignee
 - `joy show <JOB-ID>` shows scope, budget, feedback, and the recorded activity (its `From` and `Until` are the item's); `joy show <ITEM-ID>` shows which jobs an item belongs to.
 - Edit: `joy edit <JOB-ID> --scope +ID,-ID`, `--max-cost`, `--max-tokens`, `--feedback awaited|received|none`; the job's start and end are the item's `--from` and `--until` (a day, a word like `tomorrow`, or a moment with a time; a day is kept as the day, a moment is read in local time and stored in UTC, `none` removes), the same on every item. For a job `until` is the hard limit; on any other item both are plain dates, and nothing sets or derives them for you. The `feedback` field is the job's dialog axis, orthogonal to status like `validity` on decisions: to ask the operator a question mid-job, post it as a normal comment and run `joy edit <JOB-ID> --feedback awaited`; the operator answers with a comment plus `--feedback received`; absent means no dialog is open.
 - You may propose jobs (`joy add job` leaves them in `new`), but approving a job (`new -> open`) and accepting its result (`review -> closed`) are always a human's steps: no status rule opens them to an AI member. Do not try to approve or close your own jobs.
-- Job gates require the `jobs` capability, deliberately separate from `review`: accepting delivered job work and accepting the product items can be different people.
+- Creating a job (or changing an item to one) and job gates require the `jobs` capability, deliberately separate from `review`: accepting delivered job work and accepting the product items can be different people.
 - Closing a job does not close its scope items; `joy close <JOB-ID>` asks per item (`--items` / `--no-items` in scripts). A job whose execution finally failed sits in `review` carrying the error.
 - Execution loops are recorded as the job's activity (outcome, tokens, cost, branch); retries stay `in-progress`, there is no extra status axis.
 - A job of an AI member runs on a platform, with a token the person who opened it issued for that job (`runs_on` and the sealed token at the job). In a job round your session is bound to that job: you can write the job itself and the items in its scope (and what lies under them), nothing else, and you create no new items. A write outside is refused with "this session is for job <ID>"; say so in the job's comments instead of working around it.
@@ -323,9 +327,9 @@ Never read or write files under `.joy/` directly. The `joy` CLI is the only corr
 
 The CLI may auto-stage files it creates or modifies (controlled by `joy config get workflow.auto-git`). When you run `git commit`, those staged changes are picked up automatically; review `git status` before committing so you know what is going in.
 
-That rule holds during a merge too. Items, comments and logs are files, so two branches that touched the same item meet here. Merge in the checkout (`git merge`, `git pull`, `git rebase`): joy resolves its own files, taking a status from one side and a comment from the other, and unions the day log. If you ever see conflict markers inside a file under `.joy/`, do NOT edit them out: the merge ran without joy's rules (a forge merged it, or the clone was never `joy init`ed). Abort the merge, say so, and let the person decide; a hand-repaired item file is a corrupted one.
+That rule holds during a merge too. Items, comments and logs are files, so two branches that touched the same item meet here. Merge in the checkout (`git merge`, `git pull`, `git rebase`): joy resolves its own files, taking a status from one side and a comment from the other; the log needs no resolving, since every clone writes its own file per branch and UTC day under `.joy/logs/<day>/`. If you ever see conflict markers inside a file under `.joy/`, do NOT edit them out: the merge ran without joy's rules (a forge merged it, or the clone was never `joy init`ed). Abort the merge, say so, and let the person decide; a hand-repaired item file is a corrupted one.
 
-A forge merges with plain git and cannot run those rules. When Joy files are in the way, the CI job `joy-merge` says so: as a comment on GitHub and Gitea, in its job log on GitLab. Then run in your checkout: `git switch <branch>`, `git pull origin <target>`, `git push`.
+A forge merges with plain git and cannot run those rules. When its merge button shows a conflict in Joy files, run in your checkout: `git switch <branch>`, `git pull origin <target>`, `git push`.
 
 ---
 

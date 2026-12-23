@@ -37,24 +37,28 @@ Joy is a small Rust CLI that keeps your backlog next to your code: epics, storie
 ## Why Joy
 
 - **Your backlog is in the repo.** An item is a small YAML file. It branches, merges and reviews like code, and `git log` is its history. Clone the repo and you have the whole project, offline.
-- **It merges.** Two branches that touch the same item combine field by field instead of leaving conflict markers. `joy init` sets this up locally and writes a CI job so the merge button on GitHub, GitLab and Gitea works too.
+- **It merges.** Two branches that touch the same item combine field by field instead of leaving conflict markers. `joy init` sets this up in your clone; a pull request the forge cannot merge is merged in the clone and pushed.
 - **AI tools are members, not ghosts.** `joy ai init` sets up Claude Code, GitHub Copilot, Qwen Code, Mistral Vibe and Google Antigravity. Each one acts under its own name (`claude`) with a delegation token you issue, and every change records who delegated it.
 - **Fast and scriptable.** Ten core commands cover daily use, every command takes `--json`, and a commit-msg hook ties commits to items.
 - **Private where it has to be.** `joy crypt add` encrypts single items or paths end to end. They stay ciphertext in the working directory, in every commit and on the forge.
 
 ## Install
 
-macOS / Linux:
+macOS and Linux (Homebrew):
 
 ```sh
-curl -fsSL get.joyint.com/joy | sh
+brew install joyint/tap/joy
 ```
 
-Windows:
+Windows (winget):
 
 ```powershell
 winget install -s winget joyint.joy
 ```
+
+On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
+
+Debian, Ubuntu (.deb) and Fedora, openSUSE (.rpm): the package `joyint-joy` from the [release page](https://github.com/joyint/joy/releases/latest).
 
 Arch Linux (AUR):
 
@@ -62,20 +66,14 @@ Arch Linux (AUR):
 yay -S joyint-joy-bin
 ```
 
-From source:
-
-```sh
-cargo install joy-cli
-```
+Everywhere else: the archive for your system from the [release page](https://github.com/joyint/joy/releases/latest), with `joy` and its forge connector `joy-forge` side by side.
 
 <details>
-<summary>Windows without winget, PATH and updates</summary>
+<summary>Updates</summary>
 
-```powershell
-irm get.joyint.com/joy.ps1 | iex
-```
+joy is upgraded by what installed it: `brew upgrade joyint/tap/joy`, `winget upgrade -s winget joyint.joy`, the newer .deb or .rpm, your AUR helper (`yay -Syu`), or the newer archive. `joy update` names the command and refreshes the joy-managed files of the clone you run it in.
 
-The script installers drop `joy` and its forge connector `joy-forge` into `~/.local/bin`. The Windows script also adds that directory to your user PATH (no administrator rights required); on macOS / Linux add it yourself if it isn't already (`export PATH="$HOME/.local/bin:$PATH"` in your shell rc). A winget install is managed by winget and updates with `winget upgrade`, an AUR install by your AUR helper (`yay -Syu`); a script install updates with `joy update`.
+From source: `cargo install joy-cli`.
 
 </details>
 
@@ -138,7 +136,7 @@ AI members can do what you allow them to (plan, implement, review, ...), but nev
 |---|---|
 | **Boards and views** | `joy` for the kanban board, `joy ls --tree`, `joy roadmap`, `joy board show decisions`, `joy find` |
 | **Milestones and releases** | `joy milestone`, and `joy release` to bump versions, write the release record and publish to your forge |
-| **Audit log** | `joy log` - an append-only event log, versioned with the project |
+| **Audit log** | `joy log` - an event log versioned with the project, checksummed per file and checked by `joy log verify` |
 | **Members and gates** | `joy project` - capabilities per member, status rules that require a human sign-off |
 | **Encryption** | `joy crypt` - selective end-to-end encryption of items and paths |
 | **Team chats** | `joy chat` - sealed chats that live in the repository |

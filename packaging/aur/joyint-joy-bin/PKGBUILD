@@ -4,9 +4,8 @@
 # @...@ fields from the published release, test-builds it and pushes the
 # result with its .SRCINFO.
 #
-# Repacks the release archive joy-cli-<target>.tar.xz: joy, the forge
-# connector joy-forge beside it, and the pinned ssh host keys, which joy
-# reads from <prefix>/share/joy/host-keys.json. The -bin suffix is the AUR
+# Repacks the release archive joy-cli-<target>.tar.xz: joy and the forge
+# connector joy-forge beside it. The -bin suffix is the AUR
 # rule for prebuilt binaries. The AUR package `joy`, a programming language,
 # installs a /usr/bin/joy of its own: the two conflict, and this package
 # does not claim to provide `joy`.
@@ -30,7 +29,5 @@ package() {
   cd "joy-cli-${CARCH}-unknown-linux-gnu"
   install -Dm755 joy "$pkgdir/usr/bin/joy"
   install -Dm755 joy-forge "$pkgdir/usr/bin/joy-forge"
-  install -Dm644 host-keys.json "$pkgdir/usr/share/joy/host-keys.json"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

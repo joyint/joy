@@ -8,13 +8,18 @@ repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 readme = "README.md"
 
+# The Homebrew formula is named after the command, not the package:
+# `brew install joyint/tap/joy`.
+[package.metadata.dist]
+formula = "joy"
+
 [[bin]]
 name = "joy"
 path = "src/main.rs"
 
 # The one forge connector: a bin of the package that
-# already produces `joy`, so one archive, one installer change, one
-# receipt and one sidecar per platform cover the connector too. The
+# already produces `joy`, so one archive, one package and one sidecar
+# per platform cover the connector too. The
 # legacy `joy-<forge>` names stay as bins of their own crates for the
 # deprecation window.
 [[bin]]
@@ -52,7 +57,6 @@ joy-ai = { version = "0.24.2", path = "../joy-ai" }
 joy-telemetry = { version = "0.24.2", path = "../joy-telemetry" }
 joy-crypt = { workspace = true }
 joy-passphrase = { workspace = true }
-minijinja = { workspace = true }
 clap = { workspace = true }
 clap_complete = { version = "4.5", features = ["unstable-dynamic"] }
 anyhow = { workspace = true }
@@ -60,61 +64,22 @@ chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
-tokio = { workspace = true }
 
-# TUI (optional)
-ratatui = { version = "0.29", optional = true }
-# The passphrase meter reads keys in raw mode (JOY-02CC-46); the tui
-# feature is ratatui alone.
+# The passphrase meter reads keys in raw mode (JOY-02CC-46), and the
+# terminal size comes from it.
 crossterm = "0.28"
 zeroize = "1"
 
-# Server (optional)
-axum = { version = "0.8", optional = true }
-tower-http = { version = "0.6", optional = true, features = ["cors"] }
 rpassword = "7"
 sigpipe = "0.1"
 unicode-width = "0.2.0"
-toml_edit = "0.25.5"
-glob = "0.3.3"
 hex = "0.4"
-# Self-update for cargo-dist-distributed binaries. Receipt-gated, so
-# brew / cargo-install / distro-package builds opt out gracefully.
-# See JOY-0164-B5.
-axoupdater = { version = "0.10", features = ["blocking"] }
-# Loose match of an existing `Set-Alias joy ...` line in the PowerShell
-# $PROFILE for the Windows alias hint (JOY-01C3-90).
-regex = "1"
-
-# Parent-process detection for the Windows PowerShell alias hint
-# (JOY-01C3-90). Windows-only, so non-Windows builds pull nothing extra.
-[target.'cfg(windows)'.dependencies]
-sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 # What a test never inherits from the person's shell, said once
 # (JOY-02BB-C7). Path only, so a publish drops it.
 joy-test-env = { path = "../joy-test-env" }
-assert_cmd = "2"
-# The in process fake forge API the connector tests speak to. A dev
-# dependency, so a shipped connector never carries it.
-joy-forge-net = { workspace = true, features = ["fake-api"] }
 # Reading back what joy committed (the signature fields). joy-core
 # already builds this exact git2; the tests just look at the result.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
-predicates = "3"
 tempfile = "3"
-trycmd = "0.15"
-
-[features]
-default = ["tui"]
-tui = ["dep:ratatui"]
-server = ["dep:axum", "dep:tower-http"]
-full = ["tui", "server"]
-fast-kdf = ["joy-core/fast-kdf"]
-
-# A terminal for the founding question: the only way to prove what
-# `joy init` does for a person at a terminal is to give it one, and
-# `openpty` is the whole of what that takes. Tests only, unix only.
-[target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"

@@ -15,6 +15,9 @@ mod m_2026_07_mode_to_interaction;
 mod m_2026_07_remove_ai_agents;
 mod m_2026_07_remove_ai_jobs;
 mod m_2026_07_three_levels;
+mod m_2026_12_item_updated_from_log;
+mod m_2026_12_remove_merge_ci;
+mod m_2026_12_remove_pre_adr024_ai_files;
 
 use std::path::Path;
 
@@ -36,6 +39,9 @@ pub fn pending(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
     out.extend(m_2026_07_remove_ai_agents::pending(root)?);
     out.extend(m_2026_07_mode_to_interaction::pending(root)?);
     out.extend(m_2026_07_three_levels::pending(root)?);
+    out.extend(m_2026_12_remove_merge_ci::pending(root)?);
+    out.extend(m_2026_12_remove_pre_adr024_ai_files::pending(root)?);
+    out.extend(m_2026_12_item_updated_from_log::pending(root)?);
     Ok(out)
 }
 
@@ -46,5 +52,8 @@ pub fn apply(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
     out.extend(m_2026_07_remove_ai_agents::migrate(root)?);
     out.extend(m_2026_07_mode_to_interaction::migrate(root)?);
     out.extend(m_2026_07_three_levels::migrate(root)?);
+    out.extend(m_2026_12_remove_merge_ci::migrate(root)?);
+    out.extend(m_2026_12_remove_pre_adr024_ai_files::migrate(root)?);
+    out.extend(m_2026_12_item_updated_from_log::migrate(root)?);
     Ok(out)
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Args;
 
 use joy_core::error::JoyError;
@@ -21,9 +21,6 @@ If no git repository exists, one is initialized.
 If the project is already initialized, sets up your local environment
 (git hooks, etc.) without modifying project data.")]
 pub struct InitArgs {
-    #[command(subcommand)]
-    pub command: Option<InitCommand>,
-
     /// Project name (defaults to directory name)
     #[arg(long)]
     pub name: Option<String>,
@@ -44,47 +41,7 @@ pub struct InitArgs {
     pub anonymous: bool,
 }
 
-#[derive(clap::Subcommand)]
-pub enum InitCommand {
-    /// Add the CI file that keeps this project mergeable in the forge
-    Ci(InitCiArgs),
-}
-
-/// `joy init ci` (JOY-02AC-53): the same file `joy init` writes, for a
-/// repository that had no forge yet or was set up before this existed.
-#[derive(clap::Args)]
-pub struct InitCiArgs {
-    /// Which forge: github, gitlab, gitea. Read from the remote if omitted.
-    #[arg(long)]
-    pub forge: Option<String>,
-}
-
-fn run_init_ci(args: InitCiArgs) -> Result<()> {
-    let root = joy_core::store::find_project_root(&std::env::current_dir()?)
-        .context("no Joy project here")?;
-    let template = match &args.forge {
-        Some(name) => joy_core::init::ci_template_for(name)
-            .with_context(|| format!("unknown forge {name}: github, gitlab or gitea"))?,
-        None => joy_core::init::ci_template_for_remote(&root)
-            .context("no forge in the remote: name one with --forge github|gitlab|gitea")?,
-    };
-    match joy_core::init::write_ci_template(&root, &template)? {
-        joy_core::init::CiWrite::Written(path) => println!("wrote {path}"),
-        joy_core::init::CiWrite::UpToDate(path) => println!("{path} is up to date"),
-        joy_core::init::CiWrite::Foreign(path) => {
-            println!("{path} exists and is not joy's, left untouched")
-        }
-    }
-    if let Some(note) = template.note {
-        println!("{note}");
-    }
-    Ok(())
-}
-
 pub fn run(args: InitArgs) -> Result<()> {
-    if let Some(InitCommand::Ci(ci)) = args.command {
-        return run_init_ci(ci);
-    }
     let root = std::env::current_dir()?;
     // The host kind was decided once, at the entry point; this
     // command only reads it. A person at a terminal may be asked for the
@@ -170,12 +127,19 @@ pub fn run(args: InitArgs) -> Result<()> {
 
             println!();
             println!("Get started:");
-            println!("  joy add <TYPE> <TITLE>   Create an item");
-            println!("  joy ls                   List items");
-            println!("  joy status <ID> <STATUS> Change item status");
-            println!("  joy                      Board overview");
+            for (command, what) in [
+                (" add <TYPE> <TITLE>", "Create an item"),
+                (" ls", "List items"),
+                (" status <ID> <STATUS>", "Change item status"),
+                ("", "Board overview"),
+            ] {
+                println!("  {:<24} {what}", format!("{}{command}", crate::JOY));
+            }
             println!();
-            println!("Using AI tools? Run 'joy ai init' to configure integration.");
+            println!(
+                "Using AI tools? Run '{} ai init' to configure integration.",
+                crate::JOY
+            );
             let log_user = joy_core::identity::resolve_identity(&root)
                 .map(|id| id.log_user())
                 .unwrap_or_default();
@@ -209,7 +173,7 @@ pub fn run(args: InitArgs) -> Result<()> {
                     println!();
                     println!("This project has no founding member and nobody to ask for one.");
                     println!("  Name the founding member and re-run:");
-                    println!("    joy init --user you@example.com");
+                    println!("    {} init --user you@example.com", crate::JOY);
                 }
                 init::FounderHeal::AlreadyPresent => {}
             }

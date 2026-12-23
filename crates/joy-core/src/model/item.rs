@@ -66,10 +66,14 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<MemberRef>,
     pub created: DateTime<Utc>,
+    /// When the item last changed: DERIVED from the event log when the
+    /// item is loaded, never written to the item file (JOY-02FF-73). It
+    /// stays in the model and in every output. An item file of joy before
+    /// may still hold it; the newer of the two counts until the 2026-12
+    /// migration takes it out of the file.
+    #[serde(default)]
     pub updated: DateTime<Utc>,
-    /// Identity of the last writer of any kind. Stays in sync with `updated`
-    /// and serves as a recency hint for sort/UI. `history` carries the
-    /// full attribute-change list; this field is the legacy summary.
+    /// Who changed it last, derived with `updated`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_by: Option<MemberRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,10 +239,10 @@ pub struct JobSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<JobFeedback>,
     /// Append-only list of execution records, the job's activity
-    /// (JOY-027B-09; `attempts` in files written before). Retries and
+    /// (JOY-027B-09). Retries and
     /// rework are entries here, not separate objects and not a second
     /// status axis: a job being retried simply stays `in-progress`.
-    #[serde(default, alias = "attempts", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activity: Vec<JobActivity>,
     /// The branch the job forks from and its result merges into
     /// (JOY-0279-BD): the branch the person who started it was on.

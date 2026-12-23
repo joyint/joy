@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use chrono::{DateTime, Local, Utc};
-use clap::Args;
+use clap::{Args, Subcommand};
 
 use joy_core::event_log;
 use joy_core::store;
@@ -11,17 +11,24 @@ use joy_core::store;
 use crate::color;
 
 #[derive(Args)]
-#[command(after_help = "\
-Shows the event log from .joy/log/ (one file per day, append-only).
-Events are recorded automatically by all joy commands.
-Timestamps are displayed in your local timezone.
+#[command(
+    args_conflicts_with_subcommands = true,
+    after_help = "\
+Shows the event log from .joy/logs/. Every checkout writes a file of its
+own per branch and UTC day; joy log flush folds the closed days into one
+file per day. Events are recorded automatically by all joy commands.
+The files hold UTC; timestamps are displayed in your local timezone.
 
 Examples:
   joy log                     Show last 20 events
   joy log JOY-0001            Events of one item (short or full ID)
   joy log --limit 50          Show last 50 events
-  joy log --since 7d          Show events from last 7 days")]
+  joy log --since 7d          Show events from last 7 days"
+)]
 pub struct LogArgs {
+    #[command(subcommand)]
+    command: Option<LogCommand>,
+
     /// Item ID to filter by (short or full form), like joy show
     item: Option<String>,
 
@@ -36,6 +43,14 @@ pub struct LogArgs {
     /// Show all entries (no limit)
     #[arg(short, long)]
     all: bool,
+}
+
+#[derive(Subcommand)]
+enum LogCommand {
+    /// Fold the closed UTC days into one file per day
+    Flush,
+    /// Check the checksums and links of the log files
+    Verify,
 }
 
 /// Parse a duration shorthand like "7d", "2w" into a YYYY-MM-DD date string.
@@ -62,6 +77,11 @@ fn format_local_time(utc_str: &str) -> String {
 pub fn run(args: LogArgs) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
+    match args.command {
+        Some(LogCommand::Flush) => return flush(&root),
+        Some(LogCommand::Verify) => return verify(&root),
+        None => {}
+    }
 
     let since = args.since.as_deref().map(parse_since).transpose()?;
 
@@ -128,6 +148,87 @@ pub fn run(args: LogArgs) -> Result<()> {
         );
     }
 
+    if let Some(tip) = flush_tip(&root) {
+        println!("{}", color::inactive(&tip));
+    }
+
+    Ok(())
+}
+
+/// One line when open log files of days more than a month back lie
+/// around. Flushing on the main branch gives the fewest files: a flush
+/// on a branch sees only that branch's files, and the rest of the day
+/// arrives later as one more file (nothing is lost or doubled, the files
+/// are only more).
+fn flush_tip(root: &std::path::Path) -> Option<String> {
+    let cutoff = (Utc::now() - chrono::Duration::days(30))
+        .format("%Y-%m-%d")
+        .to_string();
+    let days = event_log::files::open_days_before(root, &cutoff).ok()?;
+    (days > 0).then(|| {
+        format!(
+            "Tip: {days} old days are not flushed; run `joy log flush`, best on the main branch."
+        )
+    })
+}
+
+/// `joy log flush`: the closed UTC days, each into one file.
+fn flush(root: &std::path::Path) -> Result<()> {
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let report = event_log::files::flush(root, &today)?;
+    if crate::output::is_json() {
+        #[derive(serde::Serialize)]
+        struct Flushed {
+            file: String,
+            events: usize,
+            replaced: usize,
+        }
+        let flushed: Vec<Flushed> = report
+            .flushed
+            .into_iter()
+            .map(|(file, events, replaced)| Flushed {
+                file,
+                events,
+                replaced,
+            })
+            .collect();
+        return crate::output::emit(serde_json::json!({ "flushed": flushed }));
+    }
+    if report.flushed.is_empty() {
+        println!("Nothing to flush: no closed day has open files.");
+        return Ok(());
+    }
+    for (file, events, replaced) in &report.flushed {
+        println!(
+            "{}{} {} events from {} files",
+            color::check_mark(),
+            color::id(file),
+            events,
+            replaced
+        );
+    }
+    Ok(())
+}
+
+/// `joy log verify`: what the files themselves can prove.
+fn verify(root: &std::path::Path) -> Result<()> {
+    let problems = event_log::files::verify(root)?;
+    if crate::output::is_json() {
+        let list: Vec<serde_json::Value> = problems
+            .iter()
+            .map(|p| serde_json::json!({ "file": p.file, "problem": p.what }))
+            .collect();
+        crate::output::emit(serde_json::json!({ "ok": problems.is_empty(), "problems": list }))?;
+    } else if problems.is_empty() {
+        println!("{}The log files are consistent.", color::check_mark());
+    } else {
+        for p in &problems {
+            println!("{}{}: {}", color::cross_mark(), color::id(&p.file), p.what);
+        }
+    }
+    if !problems.is_empty() {
+        anyhow::bail!("{} problems in the log files", problems.len());
+    }
     Ok(())
 }
 

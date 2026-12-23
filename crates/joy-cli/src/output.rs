@@ -86,6 +86,30 @@ pub fn emit<T: Serialize>(data: T) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A UTC time as a person reads it: local time to the minute. joy keeps
+/// every time in UTC (JOY-02FF-73) and converts only here, when it prints.
+pub fn local_minute(t: &chrono::DateTime<chrono::Utc>) -> String {
+    t.with_timezone(&chrono::Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+/// The local day of a UTC time.
+pub fn local_day(t: &chrono::DateTime<chrono::Utc>) -> String {
+    t.with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+/// [`local_minute`] for a stamp as the log holds it; a stamp that does
+/// not parse is shown as it is.
+pub fn local_minute_of(stamp: &str) -> String {
+    stamp
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .map(|t| local_minute(&t))
+        .unwrap_or_else(|_| stamp.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

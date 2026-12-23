@@ -1,5 +1,5 @@
 # Joy -- Task Runner
-# See docs/dev/CONTRIBUTING.md for full documentation
+# See CONTRIBUTING.md for how joy is developed and tested
 
 # Load `.env` so release recipes can read credentials like
 # CARGO_REGISTRY_TOKEN from the environment. just searches from the
@@ -13,64 +13,65 @@ set dotenv-load
 default:
     @just --list
 
-# Run all tests (unit + snapshot + integration)
-test: test-unit test-cmd _test-int
-
-# Rust tests: lib AND integration tests (crates/*/tests/*.rs) — matches
-# what CI runs (cargo nextest run --workspace). Do NOT re-add --lib: it
-# silently skips the integration tests (e.g. job_session_mint) and lets a
-# red CI slip past a green local check. fast-kdf keeps Argon2id minimal
-# for speed. joy-ai/acp: the ACP lane and its tests exist only with that
+# The three kinds of tests are described in CONTRIBUTING.md (Testing).
+# Every run goes through cargo-nextest, which gives each case a process
+# of its own. joy-ai/acp: the ACP lane and its tests exist only with that
 # feature, and no member of this workspace turns it on (the platform and
 # the desktop do), so without it here the lane tests ran nowhere.
-# nextest runs each test in its own process, in parallel across all test
-# binaries (JI-01AC-24); it does not run doctests, so `cargo test --doc`
-# runs them beside it.
-test-unit:
-    cargo nextest run --workspace --features fast-kdf,joy-ai/acp
-    cargo test --doc --workspace --features fast-kdf,joy-ai/acp
 
-# Snapshot tests (trycmd)
-test-cmd:
-    cargo nextest run -p joy-cli --test cmd --features fast-kdf
+# The unit tests: the #[cfg(test)] modules in src/ (a filter narrows the run)
+test-units *ARGS:
+    cargo nextest run --workspace --lib --bins --features joy-ai/acp {{ARGS}}
 
-# Integration tests (bats), unless exactly these inputs passed before (--force)
-test-int *ARGS: (_once "_test-int" "./ crypt" "rustc -V; cargo -V; bats --version" "" ARGS)
+# The component tests: crates/*/tests/components (a filter narrows the run)
+test-components *ARGS:
+    cargo nextest run --workspace --test components --features joy-ai/acp {{ARGS}}
 
-# The steps of `just test-int`; `just test` runs them every time
-[private]
-_test-int:
-    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea --features joy-cli/fast-kdf
-    bats tests/integration/*.bats
+# The unit and component tests, with the coverage statistics over both
+test:
+    cargo llvm-cov clean --workspace
+    cargo llvm-cov nextest --no-report --workspace --lib --bins --features joy-ai/acp
+    cargo llvm-cov nextest --no-report --workspace --test components --features joy-ai/acp
+    cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|forge-fake)/'
 
-# The functional core, in seconds: the handful of bats cases tagged
-# `smoke` (item lifecycle, authentication, a guard refusal, the chat
-# lifecycle, forge identity resolution). `just check` runs these so a
-# commit is gated on the product still WORKING, not only on it
-# compiling; the full suite rides in `just check-all`.
-test-smoke:
-    cargo build -p joy-cli -p joy-github -p joy-gitlab -p joy-gitea --features joy-cli/fast-kdf
-    bats --filter-tags smoke tests/integration/*.bats
+# The end-to-end tests against the release build: all groups, or one
+# group (rust, bats, install) with what narrows it (a nextest filter, a
+# bats --filter)
+[positional-arguments]
+test-end-to-end group="all" *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    group="$1"
+    shift
+    case "$group" in all|rust|bats|install) ;;
+        *) echo "unknown group: $group (all, rust, bats, install)" >&2; exit 1 ;;
+    esac
+    if [ "$group" != install ]; then
+        cargo build --release -p joy-cli
+    fi
+    if [ "$group" = all ] || [ "$group" = rust ]; then
+        cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
+    fi
+    if [ "$group" = all ] || [ "$group" = bats ]; then
+        bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
+    fi
+    if [ "$group" = all ] || [ "$group" = install ]; then
+        # The install a customer on this system makes: winget on Windows,
+        # the .deb and .rpm the release builds on Linux.
+        if [ "${OS:-}" = Windows_NT ]; then
+            tests/end-to-end/install/winget.sh
+        elif [ "$(uname -s)" = Linux ]; then
+            tests/end-to-end/install/packages.sh
+        else
+            echo "install: no case for $(uname -s)"
+        fi
+    fi
 
-# Snapshot tests (insta)
-test-snap:
-    cargo insta test --workspace --test-runner nextest
-
-# Update snapshots
-test-snap-update:
-    cargo insta test --workspace --test-runner nextest --review
-
-# Coverage report (terminal summary)
-test-coverage:
-    cargo llvm-cov nextest --workspace
-
-# Coverage report (HTML, opens in browser)
-test-coverage-html:
-    cargo llvm-cov nextest --workspace --html --open
-
-# Re-run tests on change
-test-watch:
-    cargo watch -x 'nextest run --workspace'
+# Build the .deb and .rpm from the release build into target/packages,
+# as the release job builds them from the release archive
+packages:
+    packaging/linux/package.sh target/packages
 
 # Format all code
 fmt:
@@ -114,14 +115,13 @@ sync-tutorial:
     cp docs/user/Tutorial.md crates/joy-cli/docs/user/Tutorial.md
     cp docs/ai/Tutorial.md crates/joy-cli/docs/ai/Tutorial.md
 
-# The fast gate, for every commit: static checks plus the functional
-# core. Seconds, not minutes, so nobody is tempted to skip it.
-# Run fmt-check, lint, test, unless exactly these inputs passed before (--force)
-check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; bats --version" "" ARGS)
+# The gate before every push: the static checks and `just test`.
+# Run them, unless exactly these inputs passed before (--force)
+check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
 
 # The steps of `just check`
 [private]
-_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env test-unit test-cmd test-smoke
+_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env test
 
 # Run a recipe unless exactly its inputs passed it before (--force)
 [private]
@@ -258,53 +258,44 @@ guard-vcs:
 # (JOY-02BB-C7 - One list of the variables a test never inherits from the
 # person's shell). A developer's shell carries JOY_SESSION, sometimes
 # JOY_USER or JOY_PASSPHRASE, git's identity variables, a forge CLI that
-# is signed in, and their keychain. Every
-# test binary used to keep its own list of what to remove, the lists
-# drifted, and under a shell that had the three variables set 47 cases
-# failed while others asked the developer's keychain and their gh.
-# crates/joy-test-env says the rule once, and this guard holds its two
-# halves:
+# is signed in, and their keychain. crates/joy-test-env says the rule
+# once, and this guard holds its two halves:
 #
 #   1. Every test binary sweeps its process when it loads:
-#      `joy_test_env::isolate!();` stands in each file directly under a
-#      tests directory and, under #[cfg(test)], in the root of every
-#      crate. Which case reaches the outside cannot be read off its
-#      source, so the only crates left out are the two below the rule:
-#      joy-test-env itself, whose own cases are about the sweep, and
-#      joy-process, which joy-test-env is built on. A crate does not
-#      depend on what depends on it, and the cases of joy-process start
-#      nothing but their own test binary, which they hand a JOY_
-#      variable of their own that the sweep would take away.
+#      `joy_test_env::isolate!();` stands in the root of every test
+#      target (crates/*/tests/components/main.rs and
+#      tests/end-to-end/rust/main.rs) and, under #[cfg(test)], in the
+#      root of every crate. The sweep also puts a credential store in
+#      front of keyring that answers nothing, so no case reaches the
+#      person's keychain. Left out are joy-test-env itself, whose own
+#      cases are about the sweep, joy-process, which joy-test-env is built
+#      on, and joy-forge-fake, which is test code with no cases of its own.
 #   2. A test starts a process with joy_test_env::command and no other
-#      way. A mention in a comment is prose, not a spawn.
-#
-# Measured, not assumed: with stray variables in the shell, a canary gh,
-# glab and tea first on PATH and dbus-monitor on the session bus, a run
-# of the unit and bats suites is green, reaches no canary and makes no
-# call to org.freedesktop.Secret.Service. Since the store has one door
-# that JOY_TEST_NO_KEYCHAIN closes (JOY-02DB-25), the session bus is no
-# longer taken away: on 2026-10-18 `just test` under a private bus with
-# an unlocked gnome-keyring on it made no call to
-# org.freedesktop.secrets, and the connector case
-# forge_keeps_off_the_keychain with the door open made 29.
+#      way, which gives it the same rule and a session bus that answers
+#      nothing. A mention in a comment is prose, not a spawn.
 guard-test-env:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{justfile_directory()}}"
     bad=0
-    for f in crates/*/tests/*.rs crates/*/src/lib.rs crates/*/src/main.rs crates/*/src/bin/*.rs; do
+    for f in crates/*/tests/components/main.rs tests/end-to-end/rust/main.rs crates/*/src/lib.rs crates/*/src/main.rs crates/*/src/bin/*.rs; do
         [ -f "$f" ] || continue
-        case "$f" in crates/joy-test-env/*|crates/joy-process/*) continue ;; esac
+        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*) continue ;; esac
         if ! grep -qE '^joy_test_env::isolate!\(\);$' "$f"; then
             echo "guard-test-env: $f is the root of a test binary and does not say joy_test_env::isolate!();"
             bad=1
         fi
     done
+    for f in crates/*/tests/*.rs; do
+        [ -f "$f" ] || continue
+        echo "guard-test-env: $f is a test outside the three kinds; a component test lives in tests/components, an end-to-end test in tests/end-to-end"
+        bad=1
+    done
     spawn='(joy_process::command|Command::new)\('
     while IFS=: read -r file line _; do
         echo "guard-test-env: $file:$line starts a process past joy_test_env::command"
         bad=1
-    done < <(grep -rnE "$spawn" crates/*/tests --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
+    done < <(grep -rnE "$spawn" crates/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
     exit $bad
 
 # The ONE `certificate_check` closure. git2 0.21 holds
@@ -320,8 +311,8 @@ guard-certificate-check:
     owner='crates/joy-core/src/vcs/certificates'
     installer='crates/joy-core/src/vcs/forge.rs'
     # EVERY Rust file of the workspace, not only crates/*/src: a
-    # builder in an integration test or in a build script takes the
-    # decision away from joy just as quietly as one beside the engine.
+    # builder in a test or in a build script takes the decision away
+    # from joy just as quietly as one beside the engine.
     # Both spellings of the builder count, `new()` and `default()`.
     builder='RemoteCallbacks::(new|default)\('
     bad=0
@@ -332,7 +323,7 @@ guard-certificate-check:
         esac
         echo "guard-certificate-check: $file:$line installs a second certificate_check; the one closure lives in $owner.rs"
         bad=1
-    done < <(grep -rn --include='*.rs' 'certificate_check(' crates || true)
+    done < <(grep -rn --include='*.rs' 'certificate_check(' crates tests || true)
     # occurrences, not lines: two installs written on one line are two
     installs=$(grep -o 'certificate_check(' "$installer" | wc -l | tr -d '[:space:]')
     if [ "$installs" != "1" ]; then
@@ -349,7 +340,7 @@ guard-certificate-check:
         esac
         echo "guard-certificate-check: $file:$line builds a RemoteCallbacks outside $installer, so it carries no certificate_check"
         bad=1
-    done < <(grep -rnE --include='*.rs' "$builder" crates || true)
+    done < <(grep -rnE --include='*.rs' "$builder" crates tests || true)
     builds=$(grep -oE "$builder" "$installer" | wc -l | tr -d '[:space:]')
     if [ "$builds" != "1" ]; then
         echo "guard-certificate-check: $installer builds RemoteCallbacks $builds times, expected exactly 1"
@@ -418,8 +409,8 @@ guard-interactive manifest="../platform/Cargo.toml":
     exit $bad
 
 # Take the pinned host keys off the three public forges again and check
-# them against crates/joy-core/data/host-keys.json, the pin file a
-# release ships (the Codeberg pin is a blob taken once
+# them against crates/joy-core/data/pinned_keys.json, the pins compiled
+# into joy (the Codeberg pin is a blob taken once
 # and checked against a page that publishes fingerprints only). This is
 # the build step, and CI runs it every night
 # (.github/workflows/ci.yaml, job host-key-pins), so a rotation or a
@@ -430,7 +421,7 @@ check-host-key-pins:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{justfile_directory()}}"
-    pins=crates/joy-core/data/host-keys.json
+    pins=crates/joy-core/data/pinned_keys.json
     bad=0
     # 1. every recorded blob is the key its recorded fingerprint names
     while read -r host type key fingerprint; do
@@ -461,20 +452,86 @@ check-host-key-pins:
     done < <(jq -r '.hosts[] | "\(.host) \(.port)"' "$pins")
     # 3. the page each forge publishes still carries the recorded
     # fingerprints. GitHub publishes them as JSON, GitLab and Codeberg
-    # as prose, so the prose pages are searched for the strings.
-    github=$(curl -sS --max-time 30 https://api.github.com/meta | jq -r '.ssh_key_fingerprints[]')
-    pages=$(curl -sS --max-time 30 https://docs.gitlab.com/user/gitlab_com/ \
-            https://docs.codeberg.org/security/ssh-fingerprint/)
+    # as prose, so the prose pages are searched for the strings. An
+    # answer that is not a plain 200 with a body is "could not fetch",
+    # named with the status and what came back, never "fingerprint
+    # missing" and never a jq error. GH_TOKEN (the run's token in CI)
+    # is sent to api.github.com alone; without it the call is
+    # unauthenticated, as it is on a developer machine.
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    # fetch URL NAME [curl args]: leaves the status in $code, the body in
+    # $tmp/NAME and the headers in $tmp/NAME.h; 000 is "no answer at all"
+    fetch() {
+        local url=$1 name=$2
+        shift 2
+        code=$(curl -sS --max-time 30 -D "$tmp/$name.h" -o "$tmp/$name" -w '%{http_code}' "$@" "$url" 2>"$tmp/$name.err") || code=000
+        [ -f "$tmp/$name" ] || : >"$tmp/$name"
+        [ -f "$tmp/$name.h" ] || : >"$tmp/$name.h"
+    }
+    # fetch_failed URL NAME: the one line that names a bad answer
+    fetch_failed() {
+        local detail
+        if [ "$code" = "000" ]; then
+            detail="no answer: $(tr '\n' ' ' <"$tmp/$2.err")"
+        else
+            detail="body: $(head -c 300 "$tmp/$2" | tr '\n' ' ')"
+            detail="$detail; $({ grep -iE '^(x-ratelimit-(limit|remaining|used|resource|reset)|retry-after):' "$tmp/$2.h" || true; } | tr -d '\r' | tr '\n' ' ')"
+        fi
+        echo "could not fetch $1: HTTP $code, $detail"
+    }
+    auth=()
+    if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
+        auth=(-H "Authorization: Bearer ${GH_TOKEN:-$GITHUB_TOKEN}")
+    fi
+    github_url=${HOST_KEY_PINS_GITHUB_META:-https://api.github.com/meta}
+    github=""
+    github_ok=1
+    fetch "$github_url" github "${auth[@]}"
+    if [ "$code" = "200" ] && github=$(jq -er '.ssh_key_fingerprints | select(type == "object" or type == "array") | .[]' "$tmp/github" 2>/dev/null); then
+        :
+    else
+        github_ok=0
+        if [ "$code" = "200" ]; then
+            echo "could not fetch $github_url: HTTP 200 but no ssh_key_fingerprints in the answer; body: $(head -c 300 "$tmp/github" | tr '\n' ' ')"
+        else
+            fetch_failed "$github_url" github
+        fi
+        bad=1
+    fi
+    gitlab_ok=1
+    gitlab_url=https://docs.gitlab.com/user/gitlab_com/
+    fetch "$gitlab_url" gitlab
+    if [ "$code" != "200" ] || [ ! -s "$tmp/gitlab" ]; then
+        gitlab_ok=0
+        fetch_failed "$gitlab_url" gitlab
+        bad=1
+    fi
+    codeberg_ok=1
+    codeberg_url=https://docs.codeberg.org/security/ssh-fingerprint/
+    fetch "$codeberg_url" codeberg
+    if [ "$code" != "200" ] || [ ! -s "$tmp/codeberg" ]; then
+        codeberg_ok=0
+        fetch_failed "$codeberg_url" codeberg
+        bad=1
+    fi
     while read -r host fingerprint; do
         bare=${fingerprint#SHA256:}
+        # a page that could not be fetched was named above; its pins are
+        # not also reported as missing
         case "$host" in
             # a here string and not a pipe: `grep -q` leaves the
             # writer with SIGPIPE, and under `pipefail` that reads as a
             # failed search for a fingerprint that was found
             github.com|ssh.github.com)
+                [ "$github_ok" = 1 ] || continue
                 grep -qxF "$bare" <<<"$github" || { echo "pin $host: $fingerprint is not on GitHub's page"; bad=1; } ;;
+            *gitlab.com)
+                [ "$gitlab_ok" = 1 ] || continue
+                grep -qF "$bare" "$tmp/gitlab" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
             *)
-                grep -qF "$bare" <<<"$pages" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
+                [ "$codeberg_ok" = 1 ] || continue
+                grep -qF "$bare" "$tmp/codeberg" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
         esac
     done < <(jq -r '.hosts[] | .host as $h | .keys[] | "\($h) \(.fingerprint)"' "$pins")
     # 4. the page a refusal sends a person to still answers. A pinned
@@ -489,9 +546,6 @@ check-host-key-pins:
     done
     if [ "$bad" = "0" ]; then echo "host key pins: all blobs, hosts, published fingerprints and pages agree"; fi
     exit $bad
-
-# Everything, for the nightly run and before a release.
-check-all: _toolchain-check sync-tutorial fmt-check lint test
 
 # Lint commit messages for Joy item references (default: main..HEAD)
 lint-commits base="main":
@@ -540,7 +594,7 @@ lint-commits base="main":
 doctor:
     #!/usr/bin/env bash
     red=$'\033[31m' orange=$'\033[38;5;208m' reset=$'\033[0m'
-    ok()   { local v; v=$("$1" --version 2>/dev/null) && echo "  $2: $v" || echo "  $2: ok"; }
+    ok()   { local v; v=$("$1" --version 2>/dev/null | head -n1) && [ -n "$v" ] && echo "  $2: $v" || echo "  $2: ok"; }
     miss() { printf "  %s%s: MISSING%s\n" "$red" "$1" "$reset"; }
     opt()  { printf "  %s%s: MISSING (optional, %s)%s\n" "$orange" "$1" "$2" "$reset"; }
     command -v cargo         >/dev/null && ok cargo cargo           || miss cargo
@@ -549,32 +603,25 @@ doctor:
     command -v git           >/dev/null && ok git git               || miss git
     cargo --list 2>/dev/null | grep -q insta    && echo "  cargo-insta: ok"    || miss "cargo-insta"
     cargo --list 2>/dev/null | grep -q nextest  && echo "  cargo-nextest: ok"  || miss "cargo-nextest (cargo install cargo-nextest --locked)"
-    cargo --list 2>/dev/null | grep -q 'llvm-cov' && echo "  cargo-llvm-cov: ok" || opt "cargo-llvm-cov" "cargo install cargo-llvm-cov"
-    cargo --list 2>/dev/null | grep -q watch    && echo "  cargo-watch: ok"    || opt "cargo-watch" "cargo install cargo-watch"
-    command -v bats          >/dev/null && ok bats bats             || miss "bats (pacman -S bats)"
+    cargo --list 2>/dev/null | grep -q 'llvm-cov' && echo "  cargo-llvm-cov: ok" || miss "cargo-llvm-cov (cargo install cargo-llvm-cov --locked)"
+    command -v bats          >/dev/null && ok bats bats             || opt "bats" "pacman -S bats, for just test-end-to-end"
     command -v jq            >/dev/null && ok jq jq                 || miss "jq (pacman -S jq)"
+    command -v nfpm          >/dev/null && echo "  nfpm: $(nfpm --version 2>/dev/null | awk '/^GitVersion:/ {print $2}')" || opt "nfpm" "https://nfpm.goreleaser.com/docs/install/, for just packages and just test-end-to-end install"
+    command -v dpkg-deb      >/dev/null && ok dpkg-deb dpkg-deb     || opt "dpkg-deb" "apt install dpkg, for just test-end-to-end install"
+    command -v rpm           >/dev/null && ok rpm rpm               || opt "rpm" "apt install rpm, for just test-end-to-end install"
     command -v gh            >/dev/null && ok gh "gh (GitHub CLI)" || opt "gh" "https://cli.github.com"
 
 # Install cargo tools for development
 setup:
     cargo install cargo-insta
     cargo install cargo-nextest --locked
+    rustup component add llvm-tools-preview
+    cargo install cargo-llvm-cov --locked
 
-# Install to ~/.local/bin/ (joy plus the plugins: joy-bi, the connector
-# joy-forge, and the legacy forge plugins joy-core's identity fallback
-# queries, JOY-0251-AA)
-#
-# The layout an install has (JOY-029E-9D): joy and joy-forge in the bin
-# directory, so joy resolves the connector by the name order,
-# and the host key pin file under the prefix's share
-# directory, which is the second candidate of pins::candidates and the
-# path the installers write. Not into ~/.local/bin: a pin file
-# there is the first candidate and would shadow the share copy for
-# good. The `rm` line clears exactly that, because an earlier revision
-# of this recipe wrote one. The three legacy names stay in the recipe
-# on purpose: a machine that carries them is the shadowing case.
+# Install to ~/.local/bin/ (joy plus the plugins: joy-bi and the
+# connector joy-forge, side by side as an install has them, JOY-029E-9D)
 install:
-    cargo build --release -p joy-cli -p joy-bi -p joy-github -p joy-gitlab -p joy-gitea && mkdir -p ~/.local/bin ~/.local/share/joy && cp target/release/joy target/release/joy-forge target/release/joy-bi target/release/joy-github target/release/joy-gitlab target/release/joy-gitea ~/.local/bin/ && rm -f ~/.local/bin/host-keys.json && cp crates/joy-core/data/host-keys.json ~/.local/share/joy/
+    cargo build --release -p joy-cli -p joy-bi && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi ~/.local/bin/
 
 # Auto-commit known generated files (.joy/, lockfiles)
 [private]
@@ -871,11 +918,10 @@ publish-crates: sync-tutorial
 # session with "User interaction is not allowed".
 # Publish workspace crates, then push commits and tag. The forge release is
 # NOT created here (JOY-02E4-79): the Release workflow creates it together with
-# its installers (release.yml, "Create or update GitHub Release"), with
+# its archives (release.yml, "Create or update GitHub Release"), with
 # joy's notes from the annotated tag. Created here it was "Latest" for the
-# ten minutes the installers take to build, and every install of the
-# latest joy in that time (the joy-merge checks, the website's installer
-# check) got a 404.
+# ten minutes the archives take to build, and every download of the
+# latest joy in that time got a 404.
 publish: publish-crates
     joy release publish --forge none
 

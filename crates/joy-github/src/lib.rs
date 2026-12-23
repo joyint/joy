@@ -6,8 +6,6 @@
 //!
 //! One binary carries every forge, so the GitHub knowledge is
 //! linked into `joy-forge` instead of shipping as a process of its own.
-//! The `joy-github` binary stays beside it as a PATH fallback for
-//! `cargo install` users, for one deprecation window.
 //!
 //! Facts, in order of authority:
 //! - handed-in caller facts (`--login/--user-id`, a multi-account

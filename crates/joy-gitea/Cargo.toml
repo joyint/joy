@@ -3,27 +3,13 @@ name = "joy-gitea"
 version = "0.24.2"
 edition = "2021"
 license = "MIT"
-description = "Joy forge connector for Gitea and Forgejo: claims, identity, store, files over the REST API"
+description = "The joy-forge connector's forge for Gitea and Forgejo: claims, identity, store, files over the REST API"
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 
 [lib]
 name = "joy_gitea"
 path = "src/lib.rs"
-
-# The legacy name: a PATH fallback for `cargo install` users
-# until the deprecation window closes.
-[[bin]]
-name = "joy-gitea"
-path = "src/main.rs"
-
-# The connector ships as ONE binary in the joy archive.
-# This legacy name exists for `cargo install joy-gitea` users during the
-# deprecation window and must not become a cargo-dist App of
-# its own: four extra Apps per tag also make the winget
-# `installers-regex` ambiguous (.github/workflows/release.yml).
-[package.metadata.dist]
-dist = false
 
 [dependencies]
 joy-forge-net = { workspace = true }
@@ -35,4 +21,3 @@ anyhow = { workspace = true }
 # What a test never inherits from the person's shell and session, said
 # once (JOY-02BB-C7). Path only, so a publish drops it.
 joy-test-env = { path = "../joy-test-env" }
-joy-forge-net = { workspace = true, features = ["fake-api"] }

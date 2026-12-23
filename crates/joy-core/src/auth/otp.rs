@@ -8,76 +8,49 @@
 //! `joy auth --otp <code>` to redeem it, which unlocks setting their own
 //! passphrase.
 //!
-//! Storage format in `project.yaml` member.otp_hash field:
-//! `"<salt_hex>:<hash_hex>"` where both halves are 32 hex-encoded bytes.
-//! Argon2id with the derive-module's parameters is reused so debug and
-//! `fast-kdf` builds stay cheap.
+//! What is stored of an invitation (the member's `enrollment_verifier`,
+//! which the inviting manager signs) and the key it names is
+//! `joy_chat::invitation`'s rule (JOY-02F0-B6): the browser seals for that
+//! key and rebuilds its seed with the same code. This module is the
+//! joy-core face of it, in joy-core's error language.
 
-use argon2::{Algorithm, Argon2, Params, Version};
-use rand::distributions::{Alphanumeric, DistString};
-use rand::RngCore;
-
+use crate::auth::{generate_salt, PublicKey};
 use crate::error::JoyError;
 
 /// Generate a fresh OTP formatted as `XXXX-XXXX-XXXX` using uppercase
-/// alphanumeric characters (no ambiguous ones removed, kept simple).
+/// alphanumeric characters, by the rule the browser makes it with too.
 pub fn generate_otp() -> String {
-    let raw = Alphanumeric
-        .sample_string(&mut rand::thread_rng(), 12)
-        .to_uppercase();
-    format!("{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12])
+    joy_chat::invitation::new_password()
 }
 
-/// Hash an OTP for storage in `project.yaml member.otp_hash`.
-/// Returns `"<salt_hex>:<hash_hex>"`.
+/// What is stored of an invitation for this one-time password: salt,
+/// hash and the invitation's public key.
 pub fn hash_otp(otp: &str) -> Result<String, JoyError> {
-    let mut salt = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut salt);
-    let hash = argon2id_raw(otp.as_bytes(), &salt)?;
-    Ok(format!("{}:{}", hex::encode(salt), hex::encode(hash)))
+    joy_chat::invitation::stored(otp, &generate_salt()).map_err(auth_failed)
 }
 
-/// Verify a plaintext OTP against a stored `<salt_hex>:<hash_hex>` string.
+/// Verify a plaintext OTP against what is stored of its invitation.
 pub fn verify_otp(otp: &str, stored: &str) -> Result<bool, JoyError> {
-    let (salt_hex, hash_hex) = stored.split_once(':').ok_or_else(|| {
-        JoyError::AuthFailed("otp_hash has wrong format (expected salt:hash)".into())
-    })?;
-    let salt = hex::decode(salt_hex)
-        .map_err(|e| JoyError::AuthFailed(format!("invalid otp salt: {e}")))?;
-    let expected = hex::decode(hash_hex)
-        .map_err(|e| JoyError::AuthFailed(format!("invalid otp hash: {e}")))?;
-    let actual = argon2id_raw(otp.as_bytes(), &salt)?;
-    // constant-time comparison
-    Ok(constant_time_eq(&actual, &expected))
+    joy_chat::invitation::verify(otp, stored).map_err(auth_failed)
 }
 
-fn argon2id_raw(material: &[u8], salt: &[u8]) -> Result<[u8; 32], JoyError> {
-    // Mirror joy_crypt::kdf::derive_argon2id params so debug/fast-kdf
-    // builds stay cheap. Kept inline here to avoid dragging the OTP path
-    // into joy-crypt's surface area.
-    #[cfg(any(feature = "fast-kdf", debug_assertions))]
-    let params = Params::new(256, 1, 1, Some(32))
-        .map_err(|e| JoyError::AuthFailed(format!("argon2 params: {e}")))?;
-    #[cfg(not(any(feature = "fast-kdf", debug_assertions)))]
-    let params: Params = Params::new(65536, 3, 4, Some(32))
-        .map_err(|e| JoyError::AuthFailed(format!("argon2 params: {e}")))?;
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut out = [0u8; 32];
-    argon2
-        .hash_password_into(material, salt, &mut out)
-        .map_err(|e| JoyError::AuthFailed(format!("otp hashing failed: {e}")))?;
-    Ok(out)
+/// The public key of an invitation: what a team chat is sealed for
+/// while the invited member has no key of their own. `None` for an
+/// invitation from before the key, or for a text that is none.
+pub fn invitation_key(stored: &str) -> Option<PublicKey> {
+    joy_chat::invitation::key(stored)
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut d = 0u8;
-    for i in 0..a.len() {
-        d |= a[i] ^ b[i];
-    }
-    d == 0
+/// The seed of the invitation's key pair, rebuilt from the one-time
+/// password: what opens the key slots the team chats hold for the
+/// invitation. `None` when the password is not this invitation's, or
+/// the invitation names no key.
+pub fn invitation_seed(otp: &str, stored: &str) -> Option<[u8; 32]> {
+    joy_chat::invitation::seed(otp, stored)
+}
+
+fn auth_failed(e: joy_chat::ChatError) -> JoyError {
+    JoyError::AuthFailed(e.to_string())
 }
 
 #[cfg(test)]
@@ -98,6 +71,8 @@ mod tests {
         let stored = hash_otp(&otp).unwrap();
         assert!(verify_otp(&otp, &stored).unwrap());
         assert!(!verify_otp("WRONG-CODE-1234", &stored).unwrap());
+        assert!(invitation_seed(&otp, &stored).is_some());
+        assert!(invitation_key(&stored).is_some());
     }
 
     #[test]

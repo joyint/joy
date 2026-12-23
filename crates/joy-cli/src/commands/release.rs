@@ -329,11 +329,11 @@ fn record(args: RecordArgs) -> Result<()> {
     // bypass the rule names, so it cannot fire as the message stands:
     // the guard is here so a later change to that constant cannot
     // write an unreferenced commit, and
-    // `joy-core/tests/commit_msg_rule.rs` pins that it would. And no
+    // `crates/joy-core/tests/components/commit_msg_rule.rs` pins that it would. And no
     // joy command takes a commit message from a person, so on a machine
     // without git this half has nothing else to refuse; a
     // person's own `git commit` is refused by the installed hook, which
-    // `tests/hooks_chain.rs` drives end to end.
+    // `tests/end-to-end/rust/joy/hooks_chain.rs` drives end to end.
     joy_core::commit_msg::validate(&message, acronym).map_err(|e| anyhow::anyhow!("{e}"))?;
     let paths = joy_owned_paths(&ctx.root);
     let specs: Vec<&str> = paths.iter().map(String::as_str).collect();
@@ -358,7 +358,10 @@ fn record(args: RecordArgs) -> Result<()> {
     }
     let markdown_notes = releases::render_release_markdown(&release);
     git.tag_annotated(&ctx.root, &version, &markdown_notes)?;
-    println!("Tag {version} created locally. Next: `joy release publish`.");
+    println!(
+        "Tag {version} created locally. Next: `{joy} release publish`.",
+        joy = crate::JOY
+    );
     Ok(())
 }
 
@@ -541,7 +544,10 @@ fn ls() -> Result<()> {
     }
 
     if all_releases.is_empty() {
-        println!("No releases yet. Create one with: joy release bump patch");
+        println!(
+            "No releases yet. Create one with: {joy} release bump patch",
+            joy = crate::JOY
+        );
         return Ok(());
     }
 

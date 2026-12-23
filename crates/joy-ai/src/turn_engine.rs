@@ -224,6 +224,8 @@ pub enum Usability {
     },
     /// Desktop: the tool is not activated in this project.
     NotActivated,
+    /// Both hosts: the member names no adapter, or one no host knows.
+    AdapterNotSetUp,
 }
 
 /// The words a notice of a turn that did not run carries as its reason
@@ -239,6 +241,8 @@ pub mod reason {
     pub const NOT_INSTALLED: &str = "not-installed";
     /// The tool is not activated in this project.
     pub const NOT_ACTIVATED: &str = "not-activated";
+    /// The member names no adapter, or one no host knows.
+    pub const ADAPTER_NOT_SET_UP: &str = "adapter-not-set-up";
     /// The member's monthly budget is spent.
     pub const BUDGET_USED_UP: &str = "budget-used-up";
     /// The member's grants do not allow the turn.
@@ -257,6 +261,7 @@ impl Usability {
             Usability::NotDelegated => Some(reason::NOT_DELEGATED),
             Usability::NotInstalled { .. } => Some(reason::NOT_INSTALLED),
             Usability::NotActivated => Some(reason::NOT_ACTIVATED),
+            Usability::AdapterNotSetUp => Some(reason::ADAPTER_NOT_SET_UP),
         }
     }
 }
@@ -462,6 +467,9 @@ pub fn usability_notice(alias: &str, usability: &Usability, sender: &MemberRef) 
         Usability::NotActivated => Some(format!(
             "@{alias} is not activated here. Settings → Local AI."
         )),
+        Usability::AdapterNotSetUp => Some(format!(
+            "@{alias} has no adapter set up. Settings → AI members."
+        )),
     }
 }
 
@@ -580,6 +588,20 @@ fn humanized(alias: &str, raw: &str) -> (String, Option<&'static str>) {
 mod tests {
     use super::*;
 
+    /// A member without an adapter is told so, with where to set one up:
+    /// the same sentence on the desktop and the platform.
+    #[test]
+    fn a_member_without_an_adapter_is_sent_to_the_ai_member_settings() {
+        let sender = MemberRef::new("dev@example.com");
+        let refusal =
+            usability_refusal("claude", &Usability::AdapterNotSetUp, &sender).expect("refused");
+        assert_eq!(refusal.reason, reason::ADAPTER_NOT_SET_UP);
+        assert_eq!(
+            refusal.notice,
+            "@claude has no adapter set up. Settings → AI members."
+        );
+    }
+
     /// Every condition that refuses a turn carries its word, and a usable
     /// member none: the client's head is chosen by it (JOY-02EE-B7).
     #[test]
@@ -595,6 +617,7 @@ mod tests {
                 "not-installed",
             ),
             (Usability::NotActivated, "not-activated"),
+            (Usability::AdapterNotSetUp, "adapter-not-set-up"),
         ];
         for (usability, word) in cases {
             assert_eq!(usability.reason(), Some(word));

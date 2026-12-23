@@ -307,7 +307,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Integration tests: verify all generated files for all tools
+    // Every generated file, for every tool
     // -----------------------------------------------------------------------
 
     const ALL_TOOLS: &[&str] = &["claude", "qwen", "vibe", "copilot", "agy"];

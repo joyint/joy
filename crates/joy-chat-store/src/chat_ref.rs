@@ -124,6 +124,19 @@ fn message_key(m: &ChatMessage) -> String {
     }
 }
 
+/// A chat from before the interaction levels keeps them under `modes`;
+/// the legacy reader reads them under their name.
+fn levels_under_their_name(mut meta: serde_yaml_ng::Value) -> serde_yaml_ng::Value {
+    if let Some(map) = meta.as_mapping_mut() {
+        if let Some(levels) = map.remove("modes") {
+            if !map.contains_key("interaction-levels") {
+                map.insert("interaction-levels".into(), levels);
+            }
+        }
+    }
+    meta
+}
+
 /// LEGACY READER — the sealing migration's eyes only. Reads the retired
 /// plaintext `meta.yaml` + `messages/` layout so
 /// `migrations::m_2026_07_sealed_chat_layout` can convert it; no product
@@ -137,7 +150,8 @@ fn read_chat_tree(repo: &Repository, chat_tree: &Tree) -> Result<Option<Chat>, J
         .map_err(git)?
         .peel_to_blob()
         .map_err(git)?;
-    let mut chat: Chat = serde_yaml_ng::from_slice(meta_blob.content())?;
+    let meta = levels_under_their_name(serde_yaml_ng::from_slice(meta_blob.content())?);
+    let mut chat: Chat = serde_yaml_ng::from_value(meta)?;
     chat.messages.clear();
     if let Some(msgs_entry) = chat_tree.get_name(MESSAGES_DIR) {
         if let Ok(msgs_tree) = msgs_entry.to_object(repo).map_err(git)?.peel_to_tree() {
@@ -916,6 +930,21 @@ mod tests {
     /// each other. The second commit is refused, its caller retries, and
     /// nothing that was already on the ref disappears.
     #[test]
+    fn a_retired_meta_reads_its_modes_as_interaction_levels() {
+        let meta: serde_yaml_ng::Value = serde_yaml_ng::from_str(
+            "id: c\ncreated: 2026-07-11T00:00:00Z\nupdated: 2026-07-11T00:00:00Z\n\
+             participants:\n  - horst@example.com\nmodes:\n  claude:\n    \
+             horst@example.com: accept-edits\n",
+        )
+        .unwrap();
+        let chat: Chat = serde_yaml_ng::from_value(levels_under_their_name(meta)).unwrap();
+        assert_eq!(
+            chat.interaction_level_override("claude", "horst@example.com"),
+            Some(joy_core::model::config::InteractionLevel::Confirmed)
+        );
+    }
+
+    #[test]
     fn a_second_writer_on_the_same_tip_is_refused_instead_of_winning() {
         let dir = repo();
         let repo = open_repo(dir.path()).unwrap();
@@ -1028,7 +1057,7 @@ mod tests {
 
         // A fresh reader finds the commit the ref names. Before the fix
         // this was NotFound, class Odb: the error `joy chat show general`
-        // failed on in tests/integration/chat_concurrent_writes.bats.
+        // failed on in tests/end-to-end/bats/chat_concurrent_writes.bats.
         let reader = Repository::open(dir.path()).unwrap();
         assert_eq!(reader.refname_to_id(CHATS_REF).unwrap(), x);
         assert!(reader.find_commit(x).is_ok());
@@ -1471,7 +1500,7 @@ mod tests {
     /// The chats here are `save_sealed_stub` fixtures, so "all chats
     /// intact" is asserted against this crate's own writer shape and not
     /// against a message written through the CLI. The CLI path is
-    /// asserted where it lives, in tests/integration/chat_store_maintenance.bats.
+    /// asserted where it lives, in tests/end-to-end/bats/chat_store_maintenance.bats.
     #[test]
     fn the_sweep_reclaims_lost_writes_and_every_chat_survives() {
         let dir = repo();
@@ -2009,52 +2038,6 @@ mod forge_sync_tests {
         assert_eq!(error.failure(), state);
         assert_eq!(error.to_string(), sentence, "one sentence for the person");
         assert!(!error.to_string().contains("libgit2"), "{error}");
-        let detail = contact.detail.clone().expect("a detail line for the log");
-        assert!(
-            detail.starts_with("chats fetch"),
-            "the operation names itself on the detail line: {detail}"
-        );
-    }
-
-    /// The state that arrives is a DISTINGUISHING one and not the
-    /// `error` every JoyError carries anyway (JOY-02A3-E4): nobody
-    /// answers on this port, so the verdict is `offline`, and a banner
-    /// can say "no connection" and offer the one action the rule names
-    /// instead of showing a sentence and guessing at the rest.
-    ///
-    /// The forge is a port on THIS machine that nothing listens on: a
-    /// contact that really fails on the wire, with no network and no
-    /// forge anywhere near the test.
-    #[test]
-    fn a_chat_sync_nobody_answers_reaches_the_caller_as_offline() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("checkout");
-        let repo = git2::Repository::init(&root).unwrap();
-        let sig = git2::Signature::now("Seed", "seed@example.com").unwrap();
-        let oid = repo.index().unwrap().write_tree().unwrap();
-        {
-            let tree = repo.find_tree(oid).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "seed", &tree, &[])
-                .unwrap();
-        }
-        // A port with no listener, which nobody else is given while the
-        // case runs (JOY-02EB-84).
-        let closed = joy_test_env::ClosedPort::new();
-        let port = closed.port();
-        repo.remote("origin", &format!("http://127.0.0.1:{port}/joyint/app.git"))
-            .unwrap();
-        drop(repo);
-
-        let auth = joy_core::vcs::forge::Auth::token("x");
-        let error =
-            sync_with_forge(&root, &auth).expect_err("a forge nobody serves cannot answer a fetch");
-        assert_eq!(
-            error.failure(),
-            joy_core::vcs::contact::Failure::Offline,
-            "{error}"
-        );
-        let contact = error.contact().expect("the verdict travels with the error");
-        assert_eq!(contact.failure, joy_core::vcs::contact::Failure::Offline);
         let detail = contact.detail.clone().expect("a detail line for the log");
         assert!(
             detail.starts_with("chats fetch"),

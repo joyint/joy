@@ -23,7 +23,6 @@ joy-core = { version = "0.24.2", path = "../joy-core" }
 tracing = "0.1"
 joy-chat = { version = "0.24.2", path = "../joy-chat" }
 joy-chat-store = { version = "0.24.2", path = "../joy-chat-store" }
-joy-crypt = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
@@ -31,9 +30,6 @@ thiserror = { workspace = true }
 chrono = { workspace = true }
 minijinja = { workspace = true }
 toml_edit = "0.25.5"
-sha2 = "0.10.9"
-rand = "0.8"
-hex = "0.4"
 ts-rs = { version = "12", features = ["serde-compat"], optional = true }
 # The lane-and-session machine (JI-017A-85): the ACP runtime stays out of
 # joy-cli — only the hosts (platform, desktop) turn the feature on.

@@ -20,3 +20,6 @@ dist = false
 joy-process = { workspace = true }
 # ClosedPort: a port bound and never listening, which std cannot make.
 socket2 = "0.6"
+# NoStore: the credential store a test binary meets, installed as the
+# default builder of the same keyring joy-core's door uses.
+keyring = { version = "3.6", default-features = false }

@@ -4,6 +4,8 @@ A reference walk-through for terminal-native product management with Joy.
 
 This tutorial covers a complete project setup, from `joy init` through encryption, AI delegation, and updates. Each chapter focuses on one verb (or small group of verbs) and shows the commands, expected output, and the decisions you typically make at that stage.
 
+On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
+
 ## Contents
 
 - [TL;DR](#tldr)
@@ -155,7 +157,7 @@ Jobs take the scope as a third positional argument (required, comma-separated it
 joy add job "Implement recipe basics" CB-0002,CB-0003
 ```
 
-Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy board show jobs` shows them (`-a` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given (`--from` and `--until`, like on any item). Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Moving jobs through their gates is governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
+Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy board show jobs` shows them (`-a` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given (`--from` and `--until`, like on any item). Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Writing a job, or making an item one, and moving jobs through their gates are governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
 
 The job of an AI member runs on a platform, and the platform is a member of the project: a platform member, named by its domain. A manager adds it once, with `joy project member add --platform https://app.joyint.com`; joy fetches the platform's public key from that address and you sign for it. Signing in a project on a Joyint platform does the same for you. `joy project member` lists persons, AI members and platforms in their own blocks.
 
@@ -344,14 +346,33 @@ joy log CB-0005                  # Events for a specific item
 joy log --limit 50               # Show more entries
 ```
 
-Every joy command leaves a trace in `.joy/logs/` - one file per day, append-only, timestamped to the millisecond:
+Every joy command leaves a trace in `.joy/logs/`, timestamped to the millisecond in UTC (`joy log` shows your local time). Each clone writes a file of its own per branch and UTC day, so two people, two branches or two machines never append to the same file and merge without a conflict:
 
 ```
-2026-03-11T16:14:32.320Z CB-0005 item.created [mac@example.com]
-2026-03-11T16:15:01.440Z CB-0005 item.status_changed "new -> in-progress" [mac@example.com]
-2026-03-11T16:42:18.100Z CB-0005 comment.added [pete@example.com]
-2026-03-11T17:00:00.000Z CB-0005 comment.added [claude delegated-by:mac@example.com]
+.joy/logs/2026-03-11/1c9e04a2-7b30d5f1.yaml
 ```
+
+```yaml
+branch: "main"
+day: 2026-03-11
+checksum: { value: "sha256:6f1d...", by: "claude delegated-by:mac@example.com", at: "2026-03-11T17:00:00.000Z", events: 4 }
+events:
+- { at: "2026-03-11T16:14:32.320Z", target: "CB-0005", event: item.created, by: "mac@example.com" }
+- { at: "2026-03-11T16:15:01.440Z", target: "CB-0005", event: item.status_changed, by: "mac@example.com", details: "new -> in-progress" }
+- { at: "2026-03-11T16:42:18.100Z", target: "CB-0005", event: comment.added, by: "pete@example.com" }
+- { at: "2026-03-11T17:00:00.000Z", target: "CB-0005", event: comment.added, by: "claude delegated-by:mac@example.com" }
+```
+
+The name is computed, nothing is remembered: the first part comes from the branch, the second from the machine and the folder of the clone. Once a day is over, `joy log flush` folds its files into one file per day, `.joy/logs/2026-03-11-<hash>.yaml`, named by its content and never changed again; each flush file names the one before it with its checksum. Flushing where all work comes together, usually the main branch, gives the fewest files; a file that arrives later gets a flush file of its own, and every event is still shown once. `joy log flush` also converts the day files of earlier joy versions (`.joy/logs/2026-03-11.log`), which joy keeps reading until then. `joy log` mentions the flush when days more than a month back are still open.
+
+```sh
+joy log flush                    # Fold the closed UTC days into one file per day
+joy log verify                   # Check the checksums and links of the log files
+```
+
+`joy log verify` recomputes every checksum and follows the links between the flush files; it shows the file and the problem where a line was changed by hand.
+
+When an item last changed, and who changed it, is read from the log too: `joy show`, `joy ls --updated 7d` and the boards show it, and the item file does not hold it.
 
 The log records only structural facts: who did what, when, on which item. Titles, descriptions, and comment text are not written to the log - they live in the item file itself, behind whatever Crypt zone protects it. The log stays as a faithful audit trail even when item content is later encrypted. State transitions (`new -> in-progress`), member IDs, and item / milestone IDs do appear, because they are needed to interpret the event.
 
@@ -543,8 +564,8 @@ joy update --check               # Read-only: every joy-managed artefact
 joy update                       # Refresh anything that is stale
 ```
 
-`joy update` also handles the binary self-update when joy was
-installed via the cargo-dist installer. See "Updating joy" below.
+`joy update` also names the command that upgrades joy itself. See
+"Updating joy" below.
 
 ---
 
@@ -925,20 +946,29 @@ Key settings:
 | `output.fortune` | `true` | Show occasional quotes in output |
 | `auto-sync` | `true` | Refresh joy-managed state when the binary version moves ahead of this clone's marker |
 
+Environment variables that override these for one shell:
+
+| Variable | What it does |
+|----------|-------------|
+| `NO_COLOR` | Any value: no color while `output.color` is `auto` |
+| `JOY_NO_EMOJI` | Any value: no emoji, whatever `output.emoji` says |
+| `JOY_SHORT` | Any value: compact list output, whatever `output.short` says |
+| `JOY_LOG` | `error`, `warn`, `info`, `debug` or `trace`: the level of the records joy keeps in `telemetry.jsonl` under your state directory; else `telemetry.level` in `~/.config/joy/config.yaml`, else `info` |
+
 ---
 
 ## 10. Updating joy
 
-Joy keeps two things current side by side: the `joy` binary on your
-machine, and the joy-managed artefacts in each clone (`.gitattributes`,
-the YAML merge driver registration, the commit-msg hook,
-`SECURITY.md`, AI tool instruction files, ...). Both are handled by a
-single command:
+The `joy` binary is upgraded by the package manager that installed it
+(winget, Homebrew, the .deb or .rpm, the AUR, cargo); an archive from
+the release page is replaced by the newer archive. `joy update` names
+that command, and keeps the joy-managed artefacts in each clone current
+(`.gitattributes`, the YAML merge driver registration, the commit-msg
+hook, `SECURITY.md`, AI tool instruction files, ...):
 
 ```sh
-joy update                       # Swap binary + refresh in-repo state
+joy update                       # Refresh in-repo state, name the upgrade
 joy update --check               # Read-only audit of every joy-managed artefact
-joy update --no-binary           # In-repo refresh only
 joy update --force               # Commit what the refresh changed without asking
 joy update --json                # Same, machine-readable envelope
 ```
@@ -950,13 +980,8 @@ commits right away. A file outside `.joy/` that you had already changed
 is left to you and named. With `workflow.auto-git: off` joy commits
 nothing.
 
-`joy update` is receipt-gated for the binary swap: only builds installed
-through the cargo-dist installer carry the receipt that lets joy update
-itself in place. Builds installed via `cargo install`, Homebrew, or a
-distro package skip the swap with a clear message and ask you to use the
-installer that placed the binary. The in-repo refresh runs in either
-case (when the binary on disk is at least as new as the repo's marker;
-see "Downgrade guard" below).
+The in-repo refresh runs when the binary is at least as new as the
+repo's marker; see "Downgrade guard" below.
 
 ### Auto-sync: the in-repo half is implicit
 
@@ -982,10 +1007,9 @@ the only path that touches in-repo state.
 If the repo was last synced by a newer joy binary than the one you are
 running, joy refuses to roll repo state back. The first joy invocation
 prints a one-line warning, `joy update --check` reports the version
-marker as stale, and `joy update` runs the binary swap (so you can
-catch up) but skips the in-repo refresh from this still-running OLD
-process. Open a new shell once the new binary is in `$PATH` and the
-auto-sync (or another `joy update`) does the rest.
+marker as stale, and `joy update` names the upgrade and skips the
+in-repo refresh. Once the new binary is in `$PATH`, the auto-sync (or
+another `joy update`) does the rest.
 
 ### A project from a newer joy
 
@@ -998,8 +1022,7 @@ needs a newer joy, install the update. A project without the line is format
 ### Two real flows
 
 - **You have an older binary in a freshly synced repo.** `joy update`
-  swaps the binary and tells you to re-run from a new shell; the next
-  joy invocation in the new shell auto-syncs.
+  names the upgrade; after it the next joy invocation auto-syncs.
 - **You have a current binary in an older repo.** Nothing to do
   explicitly: the very next joy command (any of them) auto-syncs.
 
@@ -1205,7 +1228,7 @@ An AI can send from the CLI itself: with its session (`--session`, or `JOY_SESSI
 
 ## 13. Merging branches
 
-Your items, comments and logs are files in your repository, so they take part in every merge. Two branches that touch the same item are a merge like any other, and joy resolves it: a status from one side and a comment from the other end up in one item, and the day log keeps both sides' lines.
+Your items, comments and logs are files in your repository, so they take part in every merge. Two branches that touch the same item are a merge like any other, and joy resolves it: a status from one side and a comment from the other end up in one item, and where both sides changed the same field, the side whose last change in the log is newer wins. The log merges without joy at all: every clone writes its own file per branch and day.
 
 Locally this happens by itself. `joy init` teaches your clone the rules (`.gitattributes` plus a merge driver in your git config), and every `git merge`, `git pull` and `git rebase` uses them.
 
@@ -1213,17 +1236,9 @@ Locally this happens by itself. `joy init` teaches your clone the rules (`.gitat
 
 GitHub, GitLab and Gitea merge on their servers with plain git, and they do not run your merge driver: GitHub ignores the repository's `.gitattributes` altogether, GitLab reads only the built in rules, and Gitea would need joy installed on the server. So a pull request whose branch touched the same item as the target branch shows a conflict, and the merge button stays locked. What you would see there are conflict markers inside an item file, which is no place to decide anything.
 
-### What joy does about it
+### What to do then
 
-`joy init` writes a small CI file for your forge:
-
-| Forge | File |
-|---|---|
-| GitHub | `.github/workflows/joy-merge.yml` |
-| Gitea, Forgejo | `.gitea/workflows/joy-merge.yml` |
-| GitLab | `.joy/ci/gitlab.yml`, included from your `.gitlab-ci.yml` |
-
-You do not call anything. On a pull request the job checks whether the forge can merge it. If Joy files are in the way, it tells you what to run in your clone:
+Merge the target into your branch in your clone, where joy resolves the Joy files, and push:
 
 ```sh
 git switch <your branch>
@@ -1231,27 +1246,7 @@ git pull origin <target>
 git push
 ```
 
-The pull merges the Joy files, and the merge button turns green. GitHub and Gitea get this as a comment, GitLab in the log of the `joy-merge` job, which then shows a warning.
-
-Adding it later, or in a repository that has no forge yet:
-
-```sh
-joy init ci                      # for the forge your remote points at
-joy init ci --forge github       # or name it: github, gitlab, gitea
-```
-
-A clone that was set up before this existed gets the file from `joy update`, which also refreshes it when a newer joy ships a better one:
-
-```sh
-joy update --check               # says "CI merge file ... missing" when it is
-joy update                       # writes it
-```
-
-Joy never touches a file it did not write: a workflow of your own with the same name is left alone, and joy says so.
-
-### Without CI
-
-Nothing breaks. Merge the pull request in your clone, the way the forge's own instructions describe. Your local joy resolves the item files while doing so.
+The merge button turns green.
 
 ## Bonus: Cross-Directory Queries (`-w`)
 
@@ -1337,6 +1332,8 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy kanban` | The kanban board (items by status) |
 | `joy roadmap` | The roadmap board (items by milestone, nested by parent) |
 | `joy log` | Event log (audit trail) |
+| `joy log flush` | Fold the closed UTC days into one file per day |
+| `joy log verify` | Check the checksums and links of the log files |
 | `joy release bump <BUMP>` | Step 1: patch version strings in configured files |
 | `joy release record <BUMP>` | Step 2: record, commit, tag (local only) |
 | `joy release publish [--forge VALUE]` | Step 3: push + create the forge release (auto-detects forge from git remotes; `--forge` overrides per run) |

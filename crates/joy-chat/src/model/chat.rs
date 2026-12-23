@@ -254,13 +254,11 @@ pub struct Chat {
     /// is presentation-aware (see [`ai_sessions`](Self::ai_sessions)).
     /// Resolve a turn's actual level with
     /// [`crate::model::interaction::effective_level`]; the ACP agent mode
-    /// is derived from it one-way and never stored. The `modes` alias and
-    /// the compat deserializer read pre-2.0 blobs that still carry agent
-    /// modes.
+    /// is derived from it one-way and never stored. The compat
+    /// deserializer reads pre-2.0 values that still name agent modes.
     #[serde(
         default,
         rename = "interaction-levels",
-        alias = "modes",
         deserialize_with = "crate::model::interaction::de_level_nested_map",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
@@ -400,11 +398,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_modes_map_reads_as_levels() {
-        // A pre-2.0 sealed blob carries `modes:` with agent-mode names;
-        // deserialization maps it and the next persist writes level names.
+    fn legacy_mode_names_read_as_levels() {
+        // A pre-2.0 chat names agent modes; deserialization maps them and
+        // the next persist writes level names.
         let yaml = "id: c\ncreated: 2026-07-11T00:00:00Z\nupdated: 2026-07-11T00:00:00Z\n\
-                    participants:\n  - horst@example.com\nmodes:\n  claude:\n    \
+                    participants:\n  - horst@example.com\ninteraction-levels:\n  claude:\n    \
                     horst@example.com: accept-edits\n    geordi@example.org: plan\n";
         let chat: Chat = serde_yaml_ng::from_str(yaml).unwrap();
         assert_eq!(

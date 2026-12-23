@@ -1,0 +1,13 @@
+id: JOY-0301-EF
+title: joy crypt grant uses the shared grant computation
+type: rework
+status: in-progress
+priority: medium
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-23T09:33:56.402670737Z
+updated: 2026-12-23T09:33:56.402670737Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: run_grant computed the zone-key wraps in its own copy; it now calls joy-crypt's zone::grant (CRYPT-001C-FF), the one computation the browser and the desktop use too. No change in what is written.

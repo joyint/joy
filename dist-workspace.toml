@@ -23,40 +23,16 @@ ci = "github"
 # instead of the auto-generated 'gh release create' that conflicts with
 # joy's own forge-release step. See release.yml comment block.
 allow-dirty = ["ci"]
-# Installers we still want cargo-dist to produce as build artifacts (the
-# hand-written workflow uploads them).
-installers = ["shell", "powershell"]
-# Where the installer script drops the binary (Linux/macOS). Inside PATH
-# on most distributions; the script warns the user and offers to add it
-# if missing.
-install-path = "~/.local/bin"
-# Drop an install receipt next to the binary so axoupdater can find the
-# release manifest at update time. The receipt is what gates `joy update`
-# from clobbering brew / cargo-install / distro-package binaries (those
-# never get a receipt). See JOY-0164-B5.
-install-updater = true
+# `homebrew` is the formula the release's homebrew job commits into the
+# tap below; the formula is named `joy` in crates/joy-cli/Cargo.toml, so
+# a customer types `brew install joyint/tap/joy`.
+installers = ["homebrew"]
+# The tap the formula goes to (github.com/joyint/homebrew-tap). dist's own
+# publish job is not used: release.yml is hand-maintained and its homebrew
+# job pushes the formula.
+tap = "joyint/homebrew-tap"
 # Target platforms to build for (Rust target-triple syntax).
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
-# The pinned host keys travel with the binaries as data,
-# not as code inside them, so that a key rotation at a pinned forge is a
-# file that is replaced and not a joy that is rebuilt. The file lands in
-# the archive root, where the binaries land, and that is the first place
-# the loader looks: joy_core::vcs::known_hosts::pins::candidates reads
-# `<dir of the running binary>/host-keys.json` and then
-# `<prefix>/share/joy/host-keys.json`. An archive that lost the file
-# still runs; the loader then falls back to the copy compiled into the
-# binary, which carries the same pins the archive would have carried.
-# That copy is the one thing a rotation cannot reach, which is why the
-# file in the archive wins wherever it is there.
-#
-# This key fills the archive and nothing else. An install has a prefix,
-# and writing the file to `<prefix>/share/joy/host-keys.json` belongs to
-# the hand written installers, whose acceptance now names
-# it. The installers dist generates from this file copy binaries only
-# and have no setting for a data file, so an install through them, and
-# every `joy update`, which runs them, carries no pin file; the rule names
-# that gap and the three ways out of it.
-include = ["crates/joy-core/data/host-keys.json"]
 
 # Runners that replace dist's defaults. dist 0.31.0 puts
 # aarch64-apple-darwin on macos-14, a hosted image GitHub is retiring;

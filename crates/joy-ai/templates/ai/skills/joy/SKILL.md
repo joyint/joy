@@ -9,7 +9,7 @@ Slash-command entry point for Joy. The user phrases what they want in natural la
 
 ## Before doing anything
 
-Run `joy ai tutorial` once per session if you have not already. It is the canonical reference for the command surface, authentication, item types, effort scale, commit-message rules, and minimum AI hygiene. Everything below assumes you have read it.
+On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`). Run `joy ai tutorial` once per session if you have not already. It is the canonical reference for the command surface, authentication, item types, effort scale, commit-message rules, and minimum AI hygiene. Everything below assumes you have read it.
 
 ## Mapping user phrasings to commands
 
