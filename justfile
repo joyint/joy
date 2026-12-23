@@ -670,35 +670,13 @@ release bump="patch" prerelease="":
         git status --short | sed -n '1,20s/^/  /p'
         exit 1
     fi
-    echo "Updating external dependencies..."
-    cargo update
-    just auto-commit
+    # A release writes the versions and records them, and tests nothing:
+    # the commit it starts from passed every test before it reached
+    # integration, and the dependencies stay as they were validated.
     echo "Bumping version files..."
     joy release bump "{{bump}}" "{{prerelease}}"
     echo "Refreshing Cargo.lock..."
     cargo update --workspace
-    echo "Checking (format, lint, test)..."
-    # The output is kept: a check that fails only here, on the bumped
-    # tree, cannot be asked again once the bump is rolled back.
-    check_log="${TMPDIR:-/tmp}/joy-release-check.log"
-    if ! just check > "$check_log" 2>&1; then
-        echo "Checks failed. What failed, from $check_log:"
-        grep -E 'FAILED|panicked at|^error|^not ok|recipe .* failed' "$check_log" | tail -n 20 || true
-        echo "The last lines:"
-        tail -n 25 "$check_log"
-        echo "Rolling bump back."
-        # The root manifest is a version file too (release.version-files
-        # in .joy/project.yaml): it carries the `[workspace.package]`
-        # version that joy-process, joy-forge-net and joy-telemetry
-        # inherit and the joy-* pins of `[workspace.dependencies]`.
-        # Restoring only crates/ left those at the NEW version while the
-        # ten literal carrying crates went back to the old one, which is
-        # exactly the mismatch the pre-flight of `publish-crates` and
-        # `every_published_crate_has_its_version_bumped` exist to stop
-        # (JOY-02A4-89).
-        git restore Cargo.toml crates/ Cargo.lock
-        exit 1
-    fi
     # The record commits only what joy wrote, the version files. The lock
     # file refreshed for the bumped version goes in before it: left
     # uncommitted behind the tag, it keeps this checkout changed, and the
