@@ -203,6 +203,11 @@ jobs:
       # no cargo runs here, so the crypt sibling is not needed either.
       - run: just check-host-key-pins
         working-directory: joy
+        env:
+          # the run's own token, so the call to api.github.com/meta is not
+          # counted against the shared address's limit for anonymous
+          # calls; the workflow-wide contents: read is all it carries
+          GH_TOKEN: ${{ github.token }}
 
   integration:
     name: Integration (bats)
