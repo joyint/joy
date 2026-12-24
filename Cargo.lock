@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "joy-crypt"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2169,7 +2169,7 @@ dependencies = [
 
 [[package]]
 name = "joy-passphrase"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "thiserror",
  "zxcvbn",
@@ -2209,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "joy-token"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "base64ct",
  "chrono",
