@@ -116,6 +116,30 @@ pub fn process_host() -> HostKind {
     PROCESS_HOST.get().copied().unwrap_or_default()
 }
 
+/// The thread a window host draws on, named once by that host.
+static WINDOW_THREAD: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+
+/// A window host names the thread its window lives on, once, from that
+/// thread (the desktop does it at setup). Work that is slow by nature
+/// (a forge connector call, a launcher check) then says so whenever it
+/// runs on it: on that thread it holds the window still for as long as
+/// it takes, and the line makes a command that forgot to leave it
+/// visible in the telemetry of the machine it happened on.
+pub fn mark_window_thread() {
+    let _ = WINDOW_THREAD.set(std::thread::current().id());
+}
+
+/// Warn when slow work runs on the window's thread ([`mark_window_thread`]).
+/// `work` names the kind of work, never anything it is about.
+pub fn warn_if_window_thread(work: &str) {
+    if WINDOW_THREAD.get() == Some(&std::thread::current().id()) {
+        tracing::warn!(
+            work,
+            "slow work ran on the window's thread and held the window"
+        );
+    }
+}
+
 /// Whether `JOY_SESSION` names a delegation session that is still alive.
 /// A leftover or malformed value is not a delegation: it makes the process
 /// no less interactive than it already was.

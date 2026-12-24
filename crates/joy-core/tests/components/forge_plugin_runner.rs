@@ -1186,3 +1186,32 @@ fn claims_and_identity_asked_again_within_moments_run_the_connector_once() {
         "after a sign in the connector is asked again"
     );
 }
+
+/// A connector call on the thread a window host named as its window's
+/// is said, with the kind of work: a command that forgot to leave the
+/// window's thread shows up in the telemetry of the machine it held.
+#[test]
+fn a_connector_call_on_the_window_thread_is_warned() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    joy_core::host::mark_window_thread();
+    let log = WarnLog::default();
+    tracing::subscriber::with_default(log.clone(), || {
+        let _ = forge_plugins::query::<serde_json::Value>(
+            github(),
+            "identity",
+            None,
+            &[],
+            &CallContext::rootless(),
+        );
+    });
+    let lines = log.lines();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("window's thread") && line.contains("forge connector")),
+        "no line about the window's thread in {lines:?}"
+    );
+}

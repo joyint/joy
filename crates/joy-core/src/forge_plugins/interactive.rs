@@ -302,6 +302,7 @@ fn run_with_stdin(
         outcome = tracing::field::Empty
     );
     let _s = span.enter();
+    crate::host::warn_if_window_thread("forge connector");
     let answer = run_with_stdin_inner(spec, args, stdin_text, root, env, timeout);
     span.record(
         "outcome",

@@ -36,7 +36,14 @@ pub mod vouch;
 // joy-core/auth and joy-cli use these names; the underlying
 // implementation lives in joy-crypt (ADR-039).
 pub use joy_crypt::identity::{Keypair as IdentityKeypair, PublicKey};
-pub use joy_crypt::kdf::{derive_argon2id as derive_key, generate_salt, DerivedKey, Salt};
+pub use joy_crypt::kdf::{generate_salt, DerivedKey, Salt};
+
+/// The passphrase's key, Argon2id: slow by design, so it says so when it
+/// runs on a window's thread ([`crate::host::warn_if_window_thread`]).
+pub fn derive_key(passphrase: &str, salt: &Salt) -> Result<DerivedKey, joy_crypt::Error> {
+    crate::host::warn_if_window_thread("key derivation");
+    joy_crypt::kdf::derive_argon2id(passphrase, salt)
+}
 
 use crate::error::JoyError;
 

@@ -942,6 +942,7 @@ fn run_path(
         outcome = tracing::field::Empty
     );
     let _s = span.enter();
+    crate::host::warn_if_window_thread("forge connector");
     let outcome = run_path_inner(path, plugin, verb, args, env, root, timeout);
     span.record("outcome", outcome.word());
     outcome
@@ -1099,6 +1100,7 @@ pub fn run_stream(
         outcome = tracing::field::Empty
     );
     let _s = span.enter();
+    crate::host::warn_if_window_thread("forge connector");
     let outcome = run_stream_inner(spec, args, env, sink, cancel, bounds, root);
     span.record("outcome", outcome.word());
     outcome

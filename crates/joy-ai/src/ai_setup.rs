@@ -886,24 +886,33 @@ const UNATTENDED_ENV: &[&str] = &["CI", "BUILD_NUMBER", "RUN_ID"];
 /// on every settings and roster load, and `gh copilot -- --version`
 /// starts a second program behind the first.
 pub fn command_succeeds(argv: &str) -> bool {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-    static CACHE: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
-    if let Some(hit) = CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .get(argv)
-    {
-        return *hit;
+    if let Some(known) = command_known(argv) {
+        return known;
     }
     let answer = run_probe(argv);
-    CACHE
+    probe_answers()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(HashMap::new)
         .insert(argv.to_string(), answer);
     answer
+}
+
+/// What [`command_succeeds`] already found out for this argv, without
+/// running anything: `None` when it was never asked in this process. A
+/// listing that must answer at once reads this and has the check run
+/// elsewhere.
+pub fn command_known(argv: &str) -> Option<bool> {
+    probe_answers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(argv)
+        .copied()
+}
+
+fn probe_answers() -> &'static std::sync::Mutex<std::collections::HashMap<String, bool>> {
+    static ANSWERS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> =
+        std::sync::OnceLock::new();
+    ANSWERS.get_or_init(Default::default)
 }
 
 /// How long a launcher check may run. A launcher that answers
@@ -927,6 +936,7 @@ fn run_probe(argv: &str) -> bool {
         outcome = tracing::field::Empty
     );
     let _s = span.enter();
+    joy_core::host::warn_if_window_thread("launcher check");
     let outcome = probe_outcome(name, parts);
     span.record("outcome", outcome);
     outcome == "ok"
