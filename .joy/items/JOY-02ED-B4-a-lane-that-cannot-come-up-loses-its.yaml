@@ -1,7 +1,7 @@
 id: JOY-02ED-B4
 title: A lane that cannot come up loses its reason when the waiting turn sees it closed first
 type: bug
-status: review
+status: closed
 priority: medium
 assignees:
 - member: claude
@@ -10,8 +10,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T16:32:28.869288456Z
-updated: 2026-12-01T17:43:46.156518809Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:46.093084163Z
+updated_by: horst.schwarz@joydev.com
 description: 'In the CI gate (nextest) acp_lane::lane_error_tests::a_lane_that_cannot_spawn_names_the_reason failed once with ''acp chat lane could not be established'' and no reason, while the lane printed its reason to stderr. Cause: the turn channel receiver and the running turn''s responder were owned by the connection''s main closure. connect_with drops that closure (with the queued turns and the responder) before it hands back its error, and the lane thread stored the reason only after that. LaneSet::turn wakes on the closed channel and can read last_error before the write. Reproduced 5 of 40000 runs under load. Fix: the lane body owns the receiver and the responder slot, so both close only after the reason is stored. Follow-up to JAPP-01A0-1C.'
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com

@@ -1,7 +1,7 @@
 id: JOY-02EB-84
 title: just check remembers a green run, tests under nextest
 type: task
-status: review
+status: closed
 priority: high
 assignees:
 - member: claude
@@ -11,8 +11,8 @@ capabilities:
 - implement
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T08:18:33.305957798Z
-updated: 2026-12-01T10:07:25.895204760Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:45.987542360Z
+updated_by: horst.schwarz@joydev.com
 description: Part of JI-01AC-24 (owner decision 2026-12-01). just check remembers a green run under a key of the committed tree without .joy/, the sibling checkouts it builds against, the toolchain and the recipe, and skips with a one-line notice when that key passed before; uncommitted changes always run; just check force or JOYINT_CHECK_FORCE=1 runs it anyway. The Rust tests run under cargo nextest (cargo test --doc beside it where a library has doctests). Also the CI Test jobs (ubuntu, windows) use nextest.
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com

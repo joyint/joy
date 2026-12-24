@@ -1,7 +1,7 @@
 id: JOY-02E8-F7
 title: A model list that cannot be loaded says it in a sentence a person can read
 type: bug
-status: review
+status: closed
 priority: medium
 assignees:
 - member: claude
@@ -10,8 +10,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-11-29T21:53:50.059593380Z
-updated: 2026-11-29T21:53:50.141728368Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:45.457368728Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   Horst 2026-11-29: after JOY-02E7-0D the notice bar read 'acp list models: Internal error: Broken pipe (os error 32)'. That is no sentence for a person. The model list says where its short session ended, told apart by how far it came and never by the words of the cause (they differ by system and by race), with the agent's own words behind it in brackets:
   - 'The agent did not start (<cause>).' when it ended before it answered the first request (program not there: exit 127, broken pipe, transport closed);

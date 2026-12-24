@@ -1,7 +1,7 @@
 id: JOY-02E8-AC
 title: 'Saved boards in .joy/config/boards: add, ls, show, edit, rm, share, pin'
 type: story
-status: review
+status: closed
 priority: high
 assignees:
 - member: claude
@@ -12,8 +12,8 @@ capabilities:
 effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-11-29T16:07:18.099011351Z
-updated: 2026-11-29T16:36:16.355868625Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:45.351777672Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   Step 2 of the boards epic (after step 1).
 
