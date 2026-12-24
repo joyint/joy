@@ -1148,3 +1148,41 @@ impl tracing::Subscriber for WarnLog {
     fn enter(&self, _span: &tracing::span::Id) {}
     fn exit(&self, _span: &tracing::span::Id) {}
 }
+
+/// The same question within moments gets the same answer, without a
+/// second process: a project that opens asks who is acting from several
+/// corners at once, and each ask used to run the claims round and the
+/// identity call again. A sign in or out through joy ends every reused
+/// answer, so the next ask goes to the connector.
+#[test]
+fn claims_and_identity_asked_again_within_moments_run_the_connector_once() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    let log = argv_log(dir.path());
+    let ctx = CallContext::rootless().with_host_kind(HostKind::Interactive);
+    let target = Target::host("github.com");
+    for _ in 0..3 {
+        assert!(forge_plugins::claims(github(), &target, &ctx));
+        let acting = forge_plugins::identity(github(), None, &ctx).expect("alice");
+        assert_eq!(acting.login.as_deref(), Some("alice"));
+    }
+    let asked = |verb: &str| {
+        argv_lines(&log)
+            .iter()
+            .filter(|line| line.split_whitespace().nth(1) == Some(verb))
+            .count()
+    };
+    assert_eq!(asked("claims"), 1, "one claims process for three asks");
+    assert_eq!(asked("identity"), 1, "one identity process for three asks");
+
+    forge_plugins::forget_reused_answers();
+    assert!(forge_plugins::identity(github(), None, &ctx).is_some());
+    let identity_calls = asked("identity");
+    std::env::remove_var("JOY_STUB_ARGV");
+    assert_eq!(
+        identity_calls, 2,
+        "after a sign in the connector is asked again"
+    );
+}

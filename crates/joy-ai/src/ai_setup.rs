@@ -906,20 +906,42 @@ pub fn command_succeeds(argv: &str) -> bool {
     answer
 }
 
+/// How long a launcher check may run. A launcher that answers
+/// `--version` does so at once; one that is still there after this
+/// (`gh copilot` downloading the Copilot CLI, a tool waiting on the
+/// network or on a prompt nobody sees) counts as not working here, and
+/// the process is stopped rather than waited for.
+pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn run_probe(argv: &str) -> bool {
     let mut parts = argv.split_whitespace();
-    let Some(program) = parts.next() else {
+    let Some(name) = parts.next() else {
         return false;
     };
+    // One span per check, the shape of the forge spans: its duration is
+    // what the check cost, so a customer's telemetry shows a launcher
+    // that took seconds to say its version. The program's name only.
+    let span = tracing::info_span!(
+        "agent.probe",
+        program = name,
+        outcome = tracing::field::Empty
+    );
+    let _s = span.enter();
+    let outcome = probe_outcome(name, parts);
+    span.record("outcome", outcome);
+    outcome == "ok"
+}
+
+fn probe_outcome<'a>(name: &str, args: impl Iterator<Item = &'a str>) -> &'static str {
     // The resolved path, not the bare name: on Windows a bare name only
     // ever finds an `.exe`, so a launcher installed as a `.cmd` shim
     // would look absent while it works in the person's own terminal.
-    let Some(program) = joy_process::resolve(program) else {
-        return false;
+    let Some(program) = joy_process::resolve(name) else {
+        return "missing";
     };
     let mut command = joy_process::command(program);
     command
-        .args(parts)
+        .args(args)
         // No terminal to prompt on: a launcher that wants to ask
         // something must fail instead of blocking a settings load.
         .stdin(std::process::Stdio::null())
@@ -928,7 +950,26 @@ fn run_probe(argv: &str) -> bool {
     for key in UNATTENDED_ENV {
         command.env_remove(key);
     }
-    command.status().map(|s| s.success()).unwrap_or(false)
+    let Ok(mut child) = command.spawn() else {
+        return "not_started";
+    };
+    let deadline = std::time::Instant::now() + PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return if status.success() { "ok" } else { "failed" },
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return "timed_out";
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return "lost";
+            }
+        }
+    }
 }
 
 pub fn is_tool_configured(root: &Path, tool: &str) -> bool {

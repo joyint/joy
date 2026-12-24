@@ -158,6 +158,9 @@ pub fn login(
         StreamBounds::for_verb("login"),
         ctx.root(),
     );
+    // whatever the sign in did, an answer from before it may name the
+    // wrong account now
+    super::forget_reused_answers();
     if let Some(error) = outcome.spawn_error {
         return Err(PluginError::Spawn {
             display: spec.display,
@@ -233,7 +236,9 @@ pub fn logout(
     target: &Target,
     ctx: &CallContext,
 ) -> Result<LogoutOutcome, PluginError> {
-    super::query(spec, "logout", Some(target), &[], ctx)
+    let answer = super::query(spec, "logout", Some(target), &[], ctx);
+    super::forget_reused_answers();
+    answer
 }
 
 /// Store ONE token the person pasted (`--token-stdin`).
@@ -249,14 +254,16 @@ pub fn token_store(
 ) -> Result<Noted<ForgeToken>, PluginError> {
     super::refuse_outdated(spec, "token-store", Some(target))?;
     let args = super::call_args(spec, "token-store", Some(target), &[], ctx);
-    let (value, stderr) = run_with_stdin(
+    let ran = run_with_stdin(
         spec,
         &args,
         token,
         ctx.root(),
         &ctx.env(),
         timeout_for("token-store"),
-    )?;
+    );
+    super::forget_reused_answers();
+    let (value, stderr) = ran?;
     let answer = serde_json::from_value(value).map_err(|e| PluginError::Unparsable {
         display: spec.display,
         path: spec.resolved_path.clone(),
@@ -279,6 +286,36 @@ pub fn token_store(
 /// needs: a keychain that refused and fell back to the 0600 file says
 /// so here and nowhere else (JOY-02A8-F4).
 fn run_with_stdin(
+    spec: &ResolvedPlugin,
+    args: &[String],
+    stdin_text: &str,
+    root: Option<&Path>,
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Result<(serde_json::Value, String), PluginError> {
+    // the span every connector call carries (run_path); the token on
+    // stdin never reaches it
+    let span = tracing::info_span!(
+        "forge.plugin",
+        plugin = spec.id,
+        verb = "token-store",
+        outcome = tracing::field::Empty
+    );
+    let _s = span.enter();
+    let answer = run_with_stdin_inner(spec, args, stdin_text, root, env, timeout);
+    span.record(
+        "outcome",
+        match &answer {
+            Ok(_) => "ok",
+            Err(PluginError::TimedOut { .. }) => "timed_out",
+            Err(PluginError::Spawn { .. }) => "not_started",
+            Err(_) => "refused",
+        },
+    );
+    answer
+}
+
+fn run_with_stdin_inner(
     spec: &ResolvedPlugin,
     args: &[String],
     stdin_text: &str,
