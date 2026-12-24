@@ -1,0 +1,11 @@
+version: v0.25.3
+date: 2026-12-24
+previous: v0.25.2
+contributors:
+- id: horst.schwarz@joydev.com
+  events: 2
+  items: 1
+items:
+  bugs:
+  - id: JOY-0306-23
+    title: Forge connector answers are asked once and every connector call is measured
