@@ -129,7 +129,7 @@ Each test depth has its moment:
 
 Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
 
-Between releases, `.github/workflows/nightly.yml` builds the current `main` for the same targets every night (and on demand) and replaces the archives of one rolling prerelease with the tag `nightly`. It is for a machine that needs the current state and cannot build it. No package manager offers a nightly: it is a prerelease and its tag carries no version; the workflow checks both after every run.
+Between releases, `.github/workflows/nightly.yml` builds the current `main` for the same targets every night when `main` moved (and on demand), and `.github/workflows/integration-build.yml` builds the commit the project's integration pins. Both keep the archives as artifacts of the run, one per platform (`joy-nightly-<target>`, `joy-integration-<target>`), for 90 days. Signed in to GitHub, download them from the Artifacts section of the run's page, or with `gh run download <run-id> -R joyint/joy -n <name>`. Nothing is published.
 
 ## Commit Messages
 
