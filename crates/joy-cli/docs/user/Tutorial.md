@@ -427,7 +427,7 @@ joy release publish                  # Step 3: push + forge release
 
 Both `bump` and `record` take an optional prerelease label (e.g. `alpha`, `beta`, `rc1`) as a second argument or via `--prerelease`/`--pre`: `joy release bump minor alpha` turns `v0.4.0` into `v0.5.0-alpha`, and bumping the same label again turns it into `v0.5.0-alpha.1`. A keyword bump (`patch`/`minor`/`major`) from a prerelease base with no label graduates it to the matching stable version instead of skipping or going backwards (`v0.30.0-beta` + `patch` -> `v0.30.0`). Releases sort by SemVer 2.0 precedence, so a stable version always sorts above its own prereleases, and recording the final stable release rolls up every item closed since the *first* prerelease of that cycle, not just since the last one.
 
-`joy release record` collects all items closed since the last release, groups them by type, lists contributors, and writes a snapshot to `.joy/releases/`. It commits the bumped files and creates the tag locally. At this point nothing has been pushed, so a failed check or typo can be rolled back with `git reset --hard HEAD~1 && git tag -d vX.Y.Z`.
+`joy release record` collects all items closed since the last release, groups them by type, lists contributors, and writes a snapshot to `.joy/releases/`. It shows the release and asks before it records; `--force` records without asking. It commits the bumped files and creates the tag locally. At this point nothing has been pushed, so a failed check or typo can be rolled back with `git reset --hard HEAD~1 && git tag -d vX.Y.Z`.
 
 `joy release publish` pushes the commit and tag to the configured remote and creates the forge release. The forge is auto-detected from your git remotes - a single supported remote is used silently, multiple supported remotes prompt on a TTY (or require `--forge` in CI). Today only GitHub (via the `gh` CLI) has a publish backend; GitLab and Gitea are detection-aware but route to no-op until their backends land.
 
@@ -1335,7 +1335,7 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy log flush` | Fold the closed UTC days into one file per day |
 | `joy log verify` | Check the checksums and links of the log files |
 | `joy release bump <BUMP>` | Step 1: patch version strings in configured files |
-| `joy release record <BUMP>` | Step 2: record, commit, tag (local only) |
+| `joy release record <BUMP> [--force]` | Step 2: record, commit, tag (local only); `--force` without asking |
 | `joy release publish [--forge VALUE]` | Step 3: push + create the forge release (auto-detects forge from git remotes; `--forge` overrides per run) |
 | `joy release show [VERSION]` | Show a release or preview the next |
 | `joy release ls` | List all releases |
