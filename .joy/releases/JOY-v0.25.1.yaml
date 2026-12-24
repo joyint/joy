@@ -1,0 +1,11 @@
+version: v0.25.1
+date: 2026-12-24
+previous: v0.25.0
+contributors:
+- id: horst.schwarz@joydev.com
+  events: 2
+  items: 1
+items:
+  bugs:
+  - id: JOY-0304-1F
+    title: 'macOS: the release archives ship without the Developer ID signature and without notarization'
