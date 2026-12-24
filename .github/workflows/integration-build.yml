@@ -2,18 +2,16 @@
 # SPDX-License-Identifier: MIT
 #
 # Integration builds: the commit of joy that the project's integration
-# pins, built for every target a release is built for, published as ONE
-# rolling GitHub prerelease with the fixed tag `integration-build`, so the
-# state people validate can be installed on their machines.
+# pins, built for every target a release is built for, so the state people
+# validate can be installed on their machines. The archives stay with the
+# run as workflow artifacts, one per platform (joy-integration-<target>),
+# to download from the run's page or with `gh run download`, both behind a
+# GitHub sign-in. Nothing is published.
 #
-# A copy of nightly.yml with three differences: it builds the commit it is
+# A copy of nightly.yml with two differences: it builds the commit it is
 # given (inputs; `just integration` in the project starts it for exactly
-# the commits it pins), its siblings at the commits given with it, and it
-# publishes to `integration-build` instead of `nightly`. What the nightly
-# is not, this is not either: no release. It is a prerelease, never
-# `releases/latest`, and its tag carries no version, so no package manager,
-# no `joy update` and release.yml ever see it; the guard at the end
-# checks that after every run.
+# the commits it pins) and its siblings at the commits given with it, and
+# its artifacts are named joy-integration-<target>.
 
 name: Integration build
 
@@ -26,19 +24,16 @@ on:
       crypt_ref:
         description: The commit of crypt to build against
         required: true
-  # A pull request that touches this workflow builds everything and
-  # publishes nothing, so a change here is tried before it is on main.
+  # A pull request that touches this workflow builds everything, unsigned,
+  # so a change here is tried before it is on main.
   pull_request:
     paths:
       - ".github/workflows/integration-build.yml"
 
 permissions:
   contents: read
-
-# One run at a time touches the rolling release; a second one waits.
-concurrency:
-  group: integration-build
-  cancel-in-progress: false
+  # the summary reads the artifacts of its own run
+  actions: read
 
 jobs:
   plan:
@@ -50,7 +45,8 @@ jobs:
       val: ${{ steps.plan.outputs.manifest || '{"ci":{"github":{"artifacts_matrix":{"include":null}}}}' }}
       build: ${{ steps.decide.outputs.build }}
       sha: ${{ steps.commit.outputs.sha }}
-      publishing: ${{ github.event_name != 'pull_request' }}
+      # a pull request run signs nothing
+      signing: ${{ github.event_name != 'pull_request' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -59,8 +55,6 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
           submodules: recursive
-      # The scheduled run builds only when main moved since the last
-      # nightly. A run started by hand, or by a pull request, always builds.
       - id: decide
         name: Always build
         run: echo "build=true" >> "$GITHUB_OUTPUT"
@@ -89,6 +83,7 @@ jobs:
         with:
           name: cargo-dist-cache
           path: ~/.cargo/bin/dist
+          retention-days: 1
       - id: plan
         if: ${{ steps.decide.outputs.build == 'true' }}
         run: |
@@ -119,6 +114,7 @@ jobs:
         with:
           name: artifacts-plan-dist-manifest
           path: plan-dist-manifest.json
+          retention-days: 1
 
   # The build steps of release.yml's build-local-artifacts, without a tag
   # and without the macOS Developer ID signing.
@@ -135,7 +131,7 @@ jobs:
     # (repo:joyint/joy:environment:release) has to name for the Entra
     # federated credential of the Windows signing step (JOY-0190). A pull
     # request run signs nothing and stays out of that environment.
-    environment: ${{ needs.plan.outputs.publishing == 'true' && 'release' || '' }}
+    environment: ${{ needs.plan.outputs.signing == 'true' && 'release' || '' }}
     permissions:
       contents: read
       # OIDC token for the Azure login of the Windows signing step.
@@ -197,7 +193,7 @@ jobs:
       # machine a nightly is for. Sign in place, check, then let dist
       # re-archive the signed binaries (see release.yml for why twice).
       - name: Sign Windows binaries (Artifact Signing)
-        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        if: ${{ needs.plan.outputs.signing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         uses: ./.github/actions/sign-windows-exe
         with:
           files-folder: target/${{ join(matrix.targets, '_') }}/dist
@@ -206,7 +202,7 @@ jobs:
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       # Only Valid passes; see release.yml for what the other states mean.
       - name: Check the signed Windows binaries
-        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        if: ${{ needs.plan.outputs.signing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         shell: pwsh
         run: |
           $dir = "target/${{ join(matrix.targets, '_') }}/dist"
@@ -228,7 +224,7 @@ jobs:
           }
           if ($failed) { exit 1 }
       - name: Re-archive signed Windows binaries
-        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        if: ${{ needs.plan.outputs.signing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         run: |
           dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
       # The macOS binaries are NOT Developer ID signed here. They are ad
@@ -251,96 +247,83 @@ jobs:
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
+          retention-days: 1
+      # What a person downloads: this platform's archive and its checksum,
+      # as one artifact named for the platform. Taken from this job's own
+      # manifest, not from target/distrib, where the fetch above can have
+      # put the builds of platforms that finished earlier.
+      - name: Select the archive a person downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p for-people
+          while IFS= read -r path; do
+            path="${path#"${path%%[![:space:]]*}"}"
+            case "$path" in
+              *joy-cli-*.tar.xz|*joy-cli-*.zip|*joy-cli-*.tar.xz.sha256|*joy-cli-*.zip.sha256)
+                cp "$path" for-people/ ;;
+            esac
+          done <<'EOF'
+          ${{ steps.cargo-dist.outputs.paths }}
+          EOF
+          ls -l for-people
+          archives=$(find for-people -type f \( -name '*.tar.xz' -o -name '*.zip' \) | wc -l)
+          if [ "$archives" -lt 1 ]; then
+            echo "::error::this platform built no archive"
+            exit 1
+          fi
+      - name: Upload the archive for people
+        uses: actions/upload-artifact@v6
+        with:
+          name: joy-integration-${{ join(matrix.targets, '_') }}
+          path: for-people/
+          if-no-files-found: error
+          retention-days: 90
 
-  # Everything is built before anything is published: replacing an asset
-  # deletes it first, so a build that fails halfway must not have touched
-  # the release yet.
-  publish:
+  # Where the builds are, said on the run's page, and which platform is
+  # missing: a run that lacks a platform fails here and names it, and the
+  # artifacts of the platforms that built stay with the run.
+  summary:
     needs:
       - plan
       - build
-    if: ${{ needs.plan.outputs.publishing == 'true' && needs.build.result == 'success' }}
+    if: ${{ always() && needs.plan.outputs.build == 'true' }}
     runs-on: "ubuntu-22.04"
     permissions:
-      contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
+      MANIFEST: ${{ needs.plan.outputs.val }}
+      PREFIX: joy-integration-
     steps:
-      - name: Fetch the built archives
-        uses: actions/download-artifact@v7
-        with:
-          pattern: artifacts-build-local-*
-          path: built/
-          merge-multiple: true
-      # Archives and their checksums, and nothing else.
-      - name: Select what a nightly carries
+      - name: Say where the builds are and which platform is missing
         shell: bash
         run: |
           set -euo pipefail
-          mkdir nightly
-          find built -type f \( -name 'joy-cli-*.tar.xz' -o -name 'joy-cli-*.zip' \
-            -o -name 'joy-cli-*.tar.xz.sha256' -o -name 'joy-cli-*.zip.sha256' \) \
-            -exec cp {} nightly/ \;
-          ls -l nightly
-          archives=$(find nightly -type f \( -name '*.tar.xz' -o -name '*.zip' \) | wc -l)
-          if [ "$archives" -lt 1 ]; then
-            echo "::error::no archive was built, there is nothing to publish"
+          run="${{ github.run_id }}"
+          url="${{ github.server_url }}/$GH_REPO/actions/runs/$run"
+          expected=$(jq -r '(.ci.github.artifacts_matrix.include // [])[] | env.PREFIX + (.targets | join("_"))' <<< "$MANIFEST" | sort)
+          present=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --paginate -q '.artifacts[].name' | grep "^$PREFIX" | sort || true)
+          missing=$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$present") | sed '/^$/d')
+          {
+            echo "## The builds of this run"
+            echo
+            echo "Signed in to GitHub: the **Artifacts** section at the bottom of $url, or"
+            echo
+            echo '```'
+            echo "gh run download $run -R $GH_REPO -n <name>"
+            echo '```'
+            echo
+            for name in $present; do echo "- \`$name\`"; done
+            if [ -n "$missing" ]; then echo; echo "**Not built:** $(tr '\n' ' ' <<< "$missing")"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$expected" ]; then
+            echo "::error::the plan named no platform"
             exit 1
           fi
-      # The tag is moved to the built commit BEFORE the release is
-      # touched, so the release page never names another commit than the
-      # one its archives were built from.
-      - name: Move the integration-build tag to the built commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          if gh api "repos/$GH_REPO/git/ref/tags/integration-build" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/integration-build" \
-              -f sha="${{ needs.plan.outputs.sha }}" -F force=true >/dev/null
-          else
-            gh api -X POST "repos/$GH_REPO/git/refs" \
-              -f ref="refs/tags/integration-build" -f sha="${{ needs.plan.outputs.sha }}" >/dev/null
+          if [ -n "$missing" ]; then
+            for name in $missing; do echo "::error::no build for ${name#"$PREFIX"}"; done
+            exit 1
           fi
-      - name: Create or update the integration-build prerelease
-        shell: bash
-        run: |
-          set -euo pipefail
-          short=$(printf '%s' "${{ needs.plan.outputs.sha }}" | cut -c1-8)
-          today=$(date -u +%Y-%m-%d)
-          cat > notes.md <<EOF
-          The commit of joy that the project's integration pins, built on $today from commit $short.
-
-          It is the state under validation, not a release. Package managers and \`joy update\` never offer it; it is here for a machine that needs the current state and cannot build it. Download the archive for your platform, unpack it, and put \`joy\` and \`joy-forge\` on your PATH.
-
-          The Windows binaries are signed. The macOS binaries are not Developer ID signed.
-          EOF
-          if gh release view integration-build >/dev/null 2>&1; then
-            gh release edit integration-build --prerelease --latest=false \
-              --title "Integration build ($today, $short)" --notes-file notes.md
-          else
-            gh release create integration-build --prerelease --latest=false --verify-tag \
-              --title "Integration build ($today, $short)" --notes-file notes.md
-          fi
-          gh release upload integration-build nightly/* --clobber
-      # What the header names, checked on the release as it
-      # now stands. A run that fails here has published something that
-      # could pass for a release, and says so loudly instead of quietly.
-      - id: guard
-        name: Guard, the integration build is no release
-        shell: bash
-        run: |
-          set -euo pipefail
-          failed=0
-          prerelease=$(gh api "repos/$GH_REPO/releases/tags/integration-build" -q .prerelease)
-          if [ "$prerelease" != "true" ]; then
-            echo "::error::the integration build is not marked as a prerelease"
-            failed=1
-          fi
-          latest=$(gh api "repos/$GH_REPO/releases/latest" -q .tag_name)
-          if ! printf '%s' "$latest" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+'; then
-            echo "::error::the latest release is '$latest', which is not a version tag"
-            failed=1
-          fi
-          if [ "$failed" != 0 ]; then exit 1; fi
-          echo "integration-build is a prerelease; the latest release is $latest"
+          echo "every platform built; the archives: $url"
