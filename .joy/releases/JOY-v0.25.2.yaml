@@ -1,0 +1,11 @@
+version: v0.25.2
+date: 2026-12-24
+previous: v0.25.1
+contributors:
+- id: horst.schwarz@joydev.com
+  events: 2
+  items: 1
+items:
+  bugs:
+  - id: JOY-0305-9A
+    title: 'macOS: the release sign step finds no linked binary with cargo 1.100'
