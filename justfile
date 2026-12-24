@@ -680,7 +680,7 @@ release *ARGS:
         [ -z "$(git status --porcelain)" ] || stop "a dry run starts from a clean checkout, so it can leave it as it found it."
         start=$(git rev-parse HEAD)
         tags_before=$(git tag -l)
-        trap 'git reset -q --hard "$start"; comm -13 <(sort <<< "$tags_before") <(git tag -l | sort) | xargs -r git tag -d >/dev/null; echo "Dry run: the checkout is back at ${start:0:8}."' EXIT
+        trap 'git reset -q --hard "$start"; LC_ALL=C comm -13 <(LC_ALL=C sort <<< "$tags_before") <(git tag -l | LC_ALL=C sort) | xargs -r git tag -d >/dev/null; echo "Dry run: the checkout is back at ${start:0:8}."' EXIT
     fi
     # Run again after a failure: a tagged HEAD is released already and is
     # only published (push, crates, forge release are idempotent).
