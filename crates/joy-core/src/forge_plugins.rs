@@ -111,6 +111,32 @@ pub fn supported_ids() -> Vec<&'static str> {
     FORGE_PLUGINS.iter().map(|spec| spec.id).collect()
 }
 
+/// The forge a public host IS: github.com is GitHub, gitlab.com GitLab,
+/// codeberg.org a Gitea, whoever asks and from where. Outside a project
+/// (no `forge:` override) the claims round would only find out the same
+/// by asking one connector after the other, a process per question.
+pub fn public_forge(host: &str) -> Option<&'static ForgePluginSpec> {
+    match host.trim().to_ascii_lowercase().as_str() {
+        "github.com" => by_id("github"),
+        "gitlab.com" => by_id("gitlab"),
+        "codeberg.org" => by_id("gitea"),
+        _ => None,
+    }
+}
+
+/// The installed connector that answers for `host`: outside a project a
+/// public host is its own forge ([`public_forge`]); otherwise the first
+/// connector that claims it, in registry order.
+pub fn claimant(host: &str, ctx: &CallContext) -> Option<&'static ForgePluginSpec> {
+    if ctx.root().is_none() {
+        if let Some(spec) = public_forge(host) {
+            return resolve_plugin(spec).is_ok().then_some(spec);
+        }
+    }
+    let target = Target::host(host.to_string());
+    FORGE_PLUGINS.iter().find(|spec| claims(spec, &target, ctx))
+}
+
 /// The registry row for a `forge:` override value, if any.
 pub fn by_id(id: &str) -> Option<&'static ForgePluginSpec> {
     let id = id.trim().to_ascii_lowercase();

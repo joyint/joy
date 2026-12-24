@@ -1230,6 +1230,43 @@ fn claims_about_one_host_asked_at_once_from_everywhere_run_the_connector_once() 
     assert_eq!(claims, 1, "one claims process for four asks at once");
 }
 
+/// Outside a project a public host is its own forge: finding the
+/// connector for github.com, gitlab.com or codeberg.org asks no claims
+/// round, where it used to start a claims process per host and
+/// connector at every start. A host that is not public still asks.
+#[test]
+fn the_connector_for_a_public_host_outside_a_project_is_found_without_a_claims_round() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    forge_plugins::forget_reused_answers();
+    let log = argv_log(dir.path());
+    let ctx = CallContext::rootless().with_host_kind(HostKind::Interactive);
+    for (host, id) in [
+        ("github.com", "github"),
+        ("gitlab.com", "gitlab"),
+        ("codeberg.org", "gitea"),
+    ] {
+        assert_eq!(
+            forge_plugins::claimant(host, &ctx).map(|spec| spec.id),
+            Some(id)
+        );
+    }
+    let claims = |log: &std::path::Path| {
+        argv_lines(log)
+            .iter()
+            .filter(|line| line.split_whitespace().nth(1) == Some("claims"))
+            .count()
+    };
+    let before = claims(&log);
+    let _ = forge_plugins::claimant("git.example.com", &ctx);
+    let after = claims(&log);
+    std::env::remove_var("JOY_STUB_ARGV");
+    assert_eq!(before, 0, "no claims process for the public hosts");
+    assert!(after > 0, "a host that is not public is still asked");
+}
+
 /// A connector call on the thread a window host named as its window's
 /// is said, with the kind of work: a command that forgot to leave the
 /// window's thread shows up in the telemetry of the machine it held.
