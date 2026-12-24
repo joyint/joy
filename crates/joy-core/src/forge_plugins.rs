@@ -1970,8 +1970,14 @@ struct AnswerKey {
 
 type ReusedAnswer = (Instant, Box<dyn std::any::Any + Send>);
 
-fn reused_answers() -> &'static Mutex<HashMap<AnswerKey, ReusedAnswer>> {
-    static ANSWERS: OnceLock<Mutex<HashMap<AnswerKey, ReusedAnswer>>> = OnceLock::new();
+/// One question's slot. Whoever asks it first holds the slot's lock
+/// while the connector answers; whoever asks the same meanwhile waits on
+/// that lock and takes the answer, instead of starting the same process
+/// beside it (a start asks from several tasks at once).
+type AnswerSlot = std::sync::Arc<Mutex<Option<ReusedAnswer>>>;
+
+fn reused_answers() -> &'static Mutex<HashMap<AnswerKey, AnswerSlot>> {
+    static ANSWERS: OnceLock<Mutex<HashMap<AnswerKey, AnswerSlot>>> = OnceLock::new();
     ANSWERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -2008,34 +2014,63 @@ where
             return Err(error);
         }
     };
+    // `claims` is a question about a host alone (the connector reads the
+    // host out of a remote, then its instances and the project's forge
+    // override): who asks, as whom and from which host kind does not
+    // change it, and a remote and its bare host are the same question.
+    // Only for a connector of the current protocol: protocol 1 knows no
+    // host target, and answers a remote where it refuses its host.
+    let about_host = verb == "claims" && resolved.protocol >= PROTOCOL;
     let key = AnswerKey {
         verb,
         connector: (
             canonical(&resolved.resolved_path),
             mtime_of(&resolved.resolved_path),
         ),
-        target: target.map(|t| format!("{t:?}")),
+        target: target.map(|t| match t {
+            Target::Remote(url) if about_host => {
+                format!("{:?}", Target::Host(crate::vcs::contact::host_of(url)))
+            }
+            Target::Host(host) if about_host => {
+                format!("{:?}", Target::Host(host.trim().to_ascii_lowercase()))
+            }
+            other => format!("{other:?}"),
+        }),
         extra: extra.iter().map(|e| e.to_string()).collect(),
         root: ctx.root().map(Path::to_path_buf),
-        host_kind: ctx.host_kind,
-        login: ctx.facts.login.clone(),
-        user_id: ctx.facts.user_id.clone(),
-        token_env: ctx.facts.token_env.clone(),
+        host_kind: if about_host {
+            HostKind::default()
+        } else {
+            ctx.host_kind
+        },
+        login: ctx.facts.login.clone().filter(|_| !about_host),
+        user_id: ctx.facts.user_id.clone().filter(|_| !about_host),
+        token_env: ctx.facts.token_env.clone().filter(|_| !about_host),
     };
-    {
+    let slot = {
         let mut answers = reused_answers().lock().unwrap_or_else(|e| e.into_inner());
-        answers.retain(|_, (at, _)| at.elapsed() < ANSWER_REUSE);
-        if let Some((_, answer)) = answers.get(&key) {
+        answers.retain(|_, slot| {
+            // a slot someone is filling right now stays; a filled one
+            // stays while it is fresh
+            slot.try_lock()
+                .map(|held| {
+                    held.as_ref()
+                        .is_none_or(|(at, _)| at.elapsed() < ANSWER_REUSE)
+                })
+                .unwrap_or(true)
+        });
+        answers.entry(key).or_default().clone()
+    };
+    let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, answer)) = held.as_ref() {
+        if at.elapsed() < ANSWER_REUSE {
             if let Some(answer) = answer.downcast_ref::<Result<T, PluginError>>() {
                 return answer.clone();
             }
         }
     }
     let answer = query_resolved::<T>(&resolved, verb, target, extra, ctx);
-    reused_answers()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, (Instant::now(), Box::new(answer.clone())));
+    *held = Some((Instant::now(), Box::new(answer.clone())));
     answer
 }
 

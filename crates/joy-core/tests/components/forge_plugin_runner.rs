@@ -1187,6 +1187,49 @@ fn claims_and_identity_asked_again_within_moments_run_the_connector_once() {
     );
 }
 
+/// `claims` is a question about a host: asked at once from several
+/// tasks, about a remote and about its bare host, from a window and from
+/// the background, as one login or none, it is one connector process.
+/// A start asked it five times (Windows, 2026-12-24).
+#[test]
+fn claims_about_one_host_asked_at_once_from_everywhere_run_the_connector_once() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    forge_plugins::forget_reused_answers();
+    let log = argv_log(dir.path());
+    let asks: Vec<(Target, CallContext)> = vec![
+        (
+            Target::host("github.com"),
+            CallContext::rootless().with_host_kind(HostKind::Interactive),
+        ),
+        (Target::host("GitHub.com"), CallContext::rootless()),
+        (
+            Target::remote("https://github.com/o/r.git"),
+            CallContext::rootless().with_host_kind(HostKind::Interactive),
+        ),
+        (
+            Target::remote("git@github.com:o/r.git"),
+            CallContext::rootless().with_facts(joy_core::forge_plugins::CallerFacts {
+                login: Some("alice".into()),
+                ..Default::default()
+            }),
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (target, ctx) in &asks {
+            scope.spawn(move || assert!(forge_plugins::claims(github(), target, ctx)));
+        }
+    });
+    let claims = argv_lines(&log)
+        .iter()
+        .filter(|line| line.split_whitespace().nth(1) == Some("claims"))
+        .count();
+    std::env::remove_var("JOY_STUB_ARGV");
+    assert_eq!(claims, 1, "one claims process for four asks at once");
+}
+
 /// A connector call on the thread a window host named as its window's
 /// is said, with the kind of work: a command that forgot to leave the
 /// window's thread shows up in the telemetry of the machine it held.
