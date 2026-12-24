@@ -111,6 +111,32 @@ pub fn supported_ids() -> Vec<&'static str> {
     FORGE_PLUGINS.iter().map(|spec| spec.id).collect()
 }
 
+/// The forge a public host IS: github.com is GitHub, gitlab.com GitLab,
+/// codeberg.org a Gitea, whoever asks and from where. Outside a project
+/// (no `forge:` override) the claims round would only find out the same
+/// by asking one connector after the other, a process per question.
+pub fn public_forge(host: &str) -> Option<&'static ForgePluginSpec> {
+    match host.trim().to_ascii_lowercase().as_str() {
+        "github.com" => by_id("github"),
+        "gitlab.com" => by_id("gitlab"),
+        "codeberg.org" => by_id("gitea"),
+        _ => None,
+    }
+}
+
+/// The installed connector that answers for `host`: outside a project a
+/// public host is its own forge ([`public_forge`]); otherwise the first
+/// connector that claims it, in registry order.
+pub fn claimant(host: &str, ctx: &CallContext) -> Option<&'static ForgePluginSpec> {
+    if ctx.root().is_none() {
+        if let Some(spec) = public_forge(host) {
+            return resolve_plugin(spec).is_ok().then_some(spec);
+        }
+    }
+    let target = Target::host(host.to_string());
+    FORGE_PLUGINS.iter().find(|spec| claims(spec, &target, ctx))
+}
+
 /// The registry row for a `forge:` override value, if any.
 pub fn by_id(id: &str) -> Option<&'static ForgePluginSpec> {
     let id = id.trim().to_ascii_lowercase();
@@ -776,6 +802,23 @@ pub struct PluginOutcome {
     pub wait_error: Option<String>,
 }
 
+impl PluginOutcome {
+    /// The call's end in one word, for the `forge.plugin` span.
+    pub fn word(&self) -> &'static str {
+        if self.spawn_error.is_some() {
+            "not_started"
+        } else if self.timed_out {
+            "timed_out"
+        } else if self.wait_error.is_some() {
+            "lost"
+        } else if self.exit_code == Some(0) {
+            "ok"
+        } else {
+            "refused"
+        }
+    }
+}
+
 /// A stop signal shared between a caller and a running connector.
 /// Cancelling kills the child's whole process group.
 #[derive(Debug, Clone, Default)]
@@ -913,6 +956,33 @@ fn run_path(
     root: Option<&Path>,
     timeout: Duration,
 ) -> PluginOutcome {
+    // One span per connector call, the shape of `forge.contact`: its
+    // duration is what the call cost, on success too, so a customer's
+    // telemetry shows a slow identity call that never failed. Connector
+    // and verb only: the target, the facts and the answer can name a
+    // person and stay out.
+    let span = tracing::info_span!(
+        "forge.plugin",
+        plugin,
+        verb,
+        outcome = tracing::field::Empty
+    );
+    let _s = span.enter();
+    crate::host::warn_if_window_thread("forge connector");
+    let outcome = run_path_inner(path, plugin, verb, args, env, root, timeout);
+    span.record("outcome", outcome.word());
+    outcome
+}
+
+fn run_path_inner(
+    path: &Path,
+    plugin: &str,
+    verb: &str,
+    args: &[String],
+    env: &[(String, String)],
+    root: Option<&Path>,
+    timeout: Duration,
+) -> PluginOutcome {
     let mut outcome = PluginOutcome::default();
     let mut child = match spawn(path, args, env, root) {
         Ok(child) => child,
@@ -1039,6 +1109,30 @@ const POLL_GAP: Duration = Duration::from_millis(20);
 /// `cancel` and the bounds both end the call by killing the child's
 /// whole process group.
 pub fn run_stream(
+    spec: &ResolvedPlugin,
+    args: &[String],
+    env: &[(String, String)],
+    sink: &mut dyn EventSink,
+    cancel: &CancelToken,
+    bounds: StreamBounds,
+    root: Option<&Path>,
+) -> PluginOutcome {
+    // the same span as a one shot call (run_path): a sign in's whole
+    // length, the person's wait included
+    let span = tracing::info_span!(
+        "forge.plugin",
+        plugin = spec.id,
+        verb = verb_of(spec, args),
+        outcome = tracing::field::Empty
+    );
+    let _s = span.enter();
+    crate::host::warn_if_window_thread("forge connector");
+    let outcome = run_stream_inner(spec, args, env, sink, cancel, bounds, root);
+    span.record("outcome", outcome.word());
+    outcome
+}
+
+fn run_stream_inner(
     spec: &ResolvedPlugin,
     args: &[String],
     env: &[(String, String)],
@@ -1814,7 +1908,7 @@ pub struct ForgeIdentity {
     pub cli: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct ClaimsAnswer {
     claims: bool,
 }
@@ -1833,7 +1927,7 @@ pub fn claims_full(
     target: &Target,
     ctx: &CallContext,
 ) -> Result<bool, PluginError> {
-    query::<ClaimsAnswer>(spec, "claims", Some(target), &[], ctx).map(|a| a.claims)
+    query_reused::<ClaimsAnswer>(spec, "claims", Some(target), &[], ctx).map(|a| a.claims)
 }
 
 /// Who is ACTING on the forge; `None` on every failure or
@@ -1858,7 +1952,152 @@ pub fn identity_full(
     if let Some(id) = ctx.facts.user_id.as_deref() {
         extra.extend(["--user-id", id]);
     }
-    query(spec, "identity", target, &extra, ctx)
+    query_reused(spec, "identity", target, &extra, ctx)
+}
+
+// ---------------------------------------------------------------------
+// Answers asked again within moments
+// ---------------------------------------------------------------------
+
+/// How long a `claims` or `identity` answer is reused for the same
+/// question.
+///
+/// A project that opens asks who is acting from several corners at the
+/// same moment, and every ask that reached the forge account ran the
+/// connector again: a claims round and an identity call, each a process
+/// and the identity one with its forge API calls behind it. On a
+/// customer's machine that was three to four seconds per ask, in a row.
+/// Within this window the same question gets the same answer, a failed
+/// one included (a connector that timed out must not cost its five
+/// seconds again on the next ask). It is short because the answer
+/// follows ambient state joy does not see change: a person who signs in
+/// to `gh` is seen within this window; a sign in or out through joy's
+/// own connector ends every reused answer at once
+/// ([`forget_reused_answers`]).
+pub const ANSWER_REUSE: Duration = Duration::from_secs(30);
+
+/// Everything an answer can depend on: the verb, the connector file
+/// (canonical, with its mtime, as the handshake cache keys it, so a
+/// replaced connector is asked afresh), the target, the checkout, the
+/// host kind and the caller's facts. A call that carries a token VALUE
+/// is never reused at all (see [`query_reused`]).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct AnswerKey {
+    verb: &'static str,
+    connector: CacheKey,
+    target: Option<String>,
+    extra: Vec<String>,
+    root: Option<PathBuf>,
+    host_kind: HostKind,
+    login: Option<String>,
+    user_id: Option<String>,
+    token_env: Option<String>,
+}
+
+type ReusedAnswer = (Instant, Box<dyn std::any::Any + Send>);
+
+/// One question's slot. Whoever asks it first holds the slot's lock
+/// while the connector answers; whoever asks the same meanwhile waits on
+/// that lock and takes the answer, instead of starting the same process
+/// beside it (a start asks from several tasks at once).
+type AnswerSlot = std::sync::Arc<Mutex<Option<ReusedAnswer>>>;
+
+fn reused_answers() -> &'static Mutex<HashMap<AnswerKey, AnswerSlot>> {
+    static ANSWERS: OnceLock<Mutex<HashMap<AnswerKey, AnswerSlot>>> = OnceLock::new();
+    ANSWERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// End every reused answer: the credential behind them may just have
+/// changed. Called by joy's own sign in, sign out and token store.
+pub fn forget_reused_answers() {
+    reused_answers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+/// [`query`] for the read verbs whose answer is reused within
+/// [`ANSWER_REUSE`]. A call with a token value in its facts (a host that
+/// acts for many accounts) is asked every time: its answer belongs to
+/// that one call, and a token is never kept beside a key.
+fn query_reused<T>(
+    spec: &ForgePluginSpec,
+    verb: &'static str,
+    target: Option<&Target>,
+    extra: &[&str],
+    ctx: &CallContext,
+) -> Result<T, PluginError>
+where
+    T: serde::de::DeserializeOwned + Clone + Send + 'static,
+{
+    if ctx.facts.token_value.is_some() {
+        return query(spec, verb, target, extra, ctx);
+    }
+    let resolved = match resolve_plugin(spec) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            warn_before_the_spawn(spec.id, verb, &error);
+            return Err(error);
+        }
+    };
+    // `claims` is a question about a host alone (the connector reads the
+    // host out of a remote, then its instances and the project's forge
+    // override): who asks, as whom and from which host kind does not
+    // change it, and a remote and its bare host are the same question.
+    // Only for a connector of the current protocol: protocol 1 knows no
+    // host target, and answers a remote where it refuses its host.
+    let about_host = verb == "claims" && resolved.protocol >= PROTOCOL;
+    let key = AnswerKey {
+        verb,
+        connector: (
+            canonical(&resolved.resolved_path),
+            mtime_of(&resolved.resolved_path),
+        ),
+        target: target.map(|t| match t {
+            Target::Remote(url) if about_host => {
+                format!("{:?}", Target::Host(crate::vcs::contact::host_of(url)))
+            }
+            Target::Host(host) if about_host => {
+                format!("{:?}", Target::Host(host.trim().to_ascii_lowercase()))
+            }
+            other => format!("{other:?}"),
+        }),
+        extra: extra.iter().map(|e| e.to_string()).collect(),
+        root: ctx.root().map(Path::to_path_buf),
+        host_kind: if about_host {
+            HostKind::default()
+        } else {
+            ctx.host_kind
+        },
+        login: ctx.facts.login.clone().filter(|_| !about_host),
+        user_id: ctx.facts.user_id.clone().filter(|_| !about_host),
+        token_env: ctx.facts.token_env.clone().filter(|_| !about_host),
+    };
+    let slot = {
+        let mut answers = reused_answers().lock().unwrap_or_else(|e| e.into_inner());
+        answers.retain(|_, slot| {
+            // a slot someone is filling right now stays; a filled one
+            // stays while it is fresh
+            slot.try_lock()
+                .map(|held| {
+                    held.as_ref()
+                        .is_none_or(|(at, _)| at.elapsed() < ANSWER_REUSE)
+                })
+                .unwrap_or(true)
+        });
+        answers.entry(key).or_default().clone()
+    };
+    let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, answer)) = held.as_ref() {
+        if at.elapsed() < ANSWER_REUSE {
+            if let Some(answer) = answer.downcast_ref::<Result<T, PluginError>>() {
+                return answer.clone();
+            }
+        }
+    }
+    let answer = query_resolved::<T>(&resolved, verb, target, extra, ctx);
+    *held = Some((Instant::now(), Box::new(answer.clone())));
+    answer
 }
 
 /// Whose address is this? PURE by contract: the connector answers from
@@ -1878,7 +2117,10 @@ pub fn resolve_full(
     email: &str,
     ctx: &CallContext,
 ) -> Result<ForgeIdentity, PluginError> {
-    query::<ForgeIdentity>(spec, "resolve", None, &["--email", email], ctx)
+    // pure by contract, so reusing its answer is exact; a project with
+    // many members asked it once per member on every ask that reached
+    // the forge account
+    query_reused::<ForgeIdentity>(spec, "resolve", None, &["--email", email], ctx)
 }
 
 /// What a forge says about a repository's joy store (JP-013C-11), the

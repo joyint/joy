@@ -1148,3 +1148,150 @@ impl tracing::Subscriber for WarnLog {
     fn enter(&self, _span: &tracing::span::Id) {}
     fn exit(&self, _span: &tracing::span::Id) {}
 }
+
+/// The same question within moments gets the same answer, without a
+/// second process: a project that opens asks who is acting from several
+/// corners at once, and each ask used to run the claims round and the
+/// identity call again. A sign in or out through joy ends every reused
+/// answer, so the next ask goes to the connector.
+#[test]
+fn claims_and_identity_asked_again_within_moments_run_the_connector_once() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    let log = argv_log(dir.path());
+    let ctx = CallContext::rootless().with_host_kind(HostKind::Interactive);
+    let target = Target::host("github.com");
+    for _ in 0..3 {
+        assert!(forge_plugins::claims(github(), &target, &ctx));
+        let acting = forge_plugins::identity(github(), None, &ctx).expect("alice");
+        assert_eq!(acting.login.as_deref(), Some("alice"));
+    }
+    let asked = |verb: &str| {
+        argv_lines(&log)
+            .iter()
+            .filter(|line| line.split_whitespace().nth(1) == Some(verb))
+            .count()
+    };
+    assert_eq!(asked("claims"), 1, "one claims process for three asks");
+    assert_eq!(asked("identity"), 1, "one identity process for three asks");
+
+    forge_plugins::forget_reused_answers();
+    assert!(forge_plugins::identity(github(), None, &ctx).is_some());
+    let identity_calls = asked("identity");
+    std::env::remove_var("JOY_STUB_ARGV");
+    assert_eq!(
+        identity_calls, 2,
+        "after a sign in the connector is asked again"
+    );
+}
+
+/// `claims` is a question about a host: asked at once from several
+/// tasks, about a remote and about its bare host, from a window and from
+/// the background, as one login or none, it is one connector process.
+/// A start asked it five times (Windows, 2026-12-24).
+#[test]
+fn claims_about_one_host_asked_at_once_from_everywhere_run_the_connector_once() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    forge_plugins::forget_reused_answers();
+    let log = argv_log(dir.path());
+    let asks: Vec<(Target, CallContext)> = vec![
+        (
+            Target::host("github.com"),
+            CallContext::rootless().with_host_kind(HostKind::Interactive),
+        ),
+        (Target::host("GitHub.com"), CallContext::rootless()),
+        (
+            Target::remote("https://github.com/o/r.git"),
+            CallContext::rootless().with_host_kind(HostKind::Interactive),
+        ),
+        (
+            Target::remote("git@github.com:o/r.git"),
+            CallContext::rootless().with_facts(joy_core::forge_plugins::CallerFacts {
+                login: Some("alice".into()),
+                ..Default::default()
+            }),
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (target, ctx) in &asks {
+            scope.spawn(move || assert!(forge_plugins::claims(github(), target, ctx)));
+        }
+    });
+    let claims = argv_lines(&log)
+        .iter()
+        .filter(|line| line.split_whitespace().nth(1) == Some("claims"))
+        .count();
+    std::env::remove_var("JOY_STUB_ARGV");
+    assert_eq!(claims, 1, "one claims process for four asks at once");
+}
+
+/// Outside a project a public host is its own forge: finding the
+/// connector for github.com, gitlab.com or codeberg.org asks no claims
+/// round, where it used to start a claims process per host and
+/// connector at every start. A host that is not public still asks.
+#[test]
+fn the_connector_for_a_public_host_outside_a_project_is_found_without_a_claims_round() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    forge_plugins::forget_reused_answers();
+    let log = argv_log(dir.path());
+    let ctx = CallContext::rootless().with_host_kind(HostKind::Interactive);
+    for (host, id) in [
+        ("github.com", "github"),
+        ("gitlab.com", "gitlab"),
+        ("codeberg.org", "gitea"),
+    ] {
+        assert_eq!(
+            forge_plugins::claimant(host, &ctx).map(|spec| spec.id),
+            Some(id)
+        );
+    }
+    let claims = |log: &std::path::Path| {
+        argv_lines(log)
+            .iter()
+            .filter(|line| line.split_whitespace().nth(1) == Some("claims"))
+            .count()
+    };
+    let before = claims(&log);
+    let _ = forge_plugins::claimant("git.example.com", &ctx);
+    let after = claims(&log);
+    std::env::remove_var("JOY_STUB_ARGV");
+    assert_eq!(before, 0, "no claims process for the public hosts");
+    assert!(after > 0, "a host that is not public is still asked");
+}
+
+/// A connector call on the thread a window host named as its window's
+/// is said, with the kind of work: a command that forgot to leave the
+/// window's thread shows up in the telemetry of the machine it held.
+#[test]
+fn a_connector_call_on_the_window_thread_is_warned() {
+    let _guard = lock();
+    let dir = tempfile::tempdir().expect("a temp directory");
+    stub(dir.path(), COMBINED_BINARY, PROTOCOL_2);
+    only(dir.path());
+    joy_core::host::mark_window_thread();
+    let log = WarnLog::default();
+    tracing::subscriber::with_default(log.clone(), || {
+        let _ = forge_plugins::query::<serde_json::Value>(
+            github(),
+            "identity",
+            None,
+            &[],
+            &CallContext::rootless(),
+        );
+    });
+    let lines = log.lines();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("window's thread") && line.contains("forge connector")),
+        "no line about the window's thread in {lines:?}"
+    );
+}

@@ -1,6 +1,6 @@
 [package]
 name = "joy-gitlab"
-version = "0.25.1"
+version = "0.25.2"
 edition = "2021"
 license = "MIT"
 description = "The joy-forge connector's forge for GitLab: claims, identity, store, files over the REST API"
