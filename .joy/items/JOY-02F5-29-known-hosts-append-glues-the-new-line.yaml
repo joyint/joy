@@ -1,7 +1,7 @@
 id: JOY-02F5-29
 title: known_hosts append glues the new line to a last line without newline
 type: bug
-status: review
+status: closed
 priority: critical
 assignees:
 - member: claude
@@ -10,8 +10,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-02T22:11:43.917073850Z
-updated: 2026-12-02T22:11:48.138400111Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:46.925200497Z
+updated_by: horst.schwarz@joydev.com
 description: 'Review finding VCS2-02. Cause: known_hosts::append wrote the line straight in append mode; a file whose last byte is not a newline had its last entry corrupted. Fix: inside the existing lock the last byte is read and a newline is written first in the same write when the file is non-empty and lacks it. Test: a_file_without_a_final_newline_keeps_its_last_line in known_hosts/tests.rs.'
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com

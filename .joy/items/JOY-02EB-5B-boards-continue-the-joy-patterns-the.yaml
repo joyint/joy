@@ -1,7 +1,7 @@
 id: JOY-02EB-5B
 title: 'Boards: continue the joy patterns the audit found broken'
 type: rework
-status: review
+status: closed
 priority: high
 parent: JOY-02E8-AC
 assignees:
@@ -11,8 +11,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T08:50:44.657816179Z
-updated: 2026-12-01T09:18:03.310642388Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:45.905155122Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   Audit of the boards code (JOY-02E7-1A, JOY-02E8-AC) against the existing patterns, and the four decisions taken by Horst on 2026-12-01.
 
