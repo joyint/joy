@@ -239,7 +239,7 @@ fn the_default_answer_starts_the_entry_over() {
 
     assert!(ok, "{seen}");
     assert_eq!(seen.matches("(y/N) ").count(), 1, "{seen}");
-    assert!(seen.contains("■■■■■ excellent (entropy >64 bit)"), "{seen}");
+    assert!(seen.contains("■■■■■ excellent (entropy 72 bit)"), "{seen}");
     assert!(seen.contains("RECOVERY KEY"), "{seen}");
 }
 
@@ -257,7 +257,7 @@ fn a_strong_passphrase_fills_the_bar() {
     );
 
     assert!(ok, "{seen}");
-    assert!(seen.contains("■■■■■ excellent (entropy >64 bit)"), "{seen}");
+    assert!(seen.contains("■■■■■ excellent (entropy 116 bit)"), "{seen}");
     assert!(
         !seen.contains("(y/N)"),
         "a strong passphrase is not questioned: {seen}"
