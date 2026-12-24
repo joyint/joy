@@ -709,6 +709,7 @@ release *ARGS:
         exit 1
     fi
     echo "Bumping version files..."
+    unreleased=$(git rev-parse HEAD)
     joy release bump "$bump" "$prerelease"
     echo "Refreshing Cargo.lock..."
     cargo update --workspace
@@ -721,7 +722,12 @@ release *ARGS:
         git commit --quiet -m "chore: Cargo.lock for the release [no-item]"
     fi
     joy release record "$bump" "$prerelease"
-    tag=$(git describe --tags --exact-match HEAD 2>/dev/null || echo "unknown")
+    # Answered no, joy records nothing and still ends well. Without the tag
+    # nothing is published, and the checkout goes back to before the bump.
+    if ! tag=$(git describe --tags --exact-match HEAD 2>/dev/null); then
+        git reset -q --hard "$unreleased"
+        stop "the release was not recorded, so nothing was published."
+    fi
     echo "Tagged ${tag}; publishing it."
     just publish $dry
 
@@ -741,8 +747,27 @@ publish-crates *ARGS: sync-tutorial
     # A dry run packages and verifies every crate of the workspace
     # together and uploads nothing: one at a time, a crate whose new
     # dependency is not on crates.io yet could not be verified.
+    #
+    # Within `just release-all --dry-run`, a sibling repository released
+    # earlier in the same run (crypt before joy) uploaded nothing, so
+    # crates.io lacks what this tree takes from it. release-all names those
+    # siblings' checkouts in DRY_RUN_RELEASED, and only their crates stand
+    # in for crates.io here. A sibling that is not released in that run is
+    # not named, so a dependency on unreleased work still fails as it would
+    # in the real run. The checkout is back at its old version by now; the
+    # requirements on sibling crates are "0", which it meets.
     if [ "{{ARGS}}" = --dry-run ]; then
-        cargo publish --workspace --dry-run
+        patches=()
+        if [ -n "${DRY_RUN_RELEASED:-}" ]; then
+            taken=$(cargo metadata --format-version 1 | jq -c '[.packages[] | select(.source == null) | .name]')
+            for dir in $DRY_RUN_RELEASED; do
+                while read -r name path; do
+                    patches+=(--config "patch.crates-io.$name.path=\"$path\"")
+                done < <(cargo metadata --format-version 1 --no-deps --manifest-path "$dir/Cargo.toml" \
+                    | jq -r --argjson taken "$taken" '.packages[] | select(.publish == null and (.name | IN($taken[]))) | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
+            done
+        fi
+        cargo publish --workspace --dry-run ${patches[@]+"${patches[@]}"}
         exit 0
     fi
     if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
