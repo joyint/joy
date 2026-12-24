@@ -34,9 +34,18 @@ tap = "joyint/homebrew-tap"
 # Target platforms to build for (Rust target-triple syntax).
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
-# Runners that replace dist's defaults. dist 0.31.0 puts
-# aarch64-apple-darwin on macos-14, a hosted image GitHub is retiring;
-# release.yml and nightly.yml take their matrix from `dist plan`, so this
-# table is all a runner change needs.
+# Runners that replace dist's defaults. release.yml, nightly.yml and
+# integration-build.yml take their matrix from `dist plan`, so this table
+# is all a runner change needs.
+#
+# aarch64-apple-darwin is cross-compiled on GitHub's Intel macOS runner,
+# the one x86_64-apple-darwin uses already: the hosted arm64 pool
+# (macos-15) left the jobs unassigned until GitHub cancelled them with
+# "The job was not acquired by Runner of type hosted even after multiple
+# attempts", among them the v0.25.1 and v0.9.1 release runs. From mac to
+# mac dist only adds the target with rustup; nothing in the apple jobs
+# runs the built binary (codesign, the archive check and notarytool read
+# it), so an arm64 binary built on an Intel host goes through the same
+# steps.
 [dist.github-custom-runners]
-aarch64-apple-darwin = "macos-15"
+aarch64-apple-darwin = "macos-15-intel"
