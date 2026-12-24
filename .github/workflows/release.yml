@@ -405,10 +405,10 @@ jobs:
               fi
               # --timestamp because a Developer ID signature without a
               # secure timestamp stops verifying when the certificate
-              # expires; --options runtime because the hardened runtime
-              # is what a notarized build needs and what the app already
-              # uses, so both copies of the connector carry the same
-              # flags.
+              # expires and is refused by the notary service; --options
+              # runtime because the hardened runtime is what notarization
+              # requires and what the app already uses, so both copies of
+              # the connector carry the same flags.
               codesign --force --timestamp --options runtime \
                 --sign "$APPLE_SIGNING_IDENTITY" --identifier "$identifier" "${linked[0]}"
               echo "Signed ${linked[0]}, which cargo copies to $built, as $identifier"
@@ -474,6 +474,76 @@ jobs:
             done
           done
           if [ "$failed" != 0 ]; then exit 1; fi
+      # Notarization, required by Gatekeeper for software distributed with
+      # a Developer ID: "Beginning in macOS 10.15, all software built after
+      # June 1, 2019, and distributed with Developer ID must be notarized."
+      # A browser download carries the quarantine flag, and without a
+      # ticket Gatekeeper blocks the first run of joy and joy-forge.
+      #
+      # The notary service takes ZIP, UDIF disk images and flat installer
+      # packages, not tar.xz, so the contents of the archive that ships are
+      # submitted as a ZIP. The ticket belongs to each binary's code
+      # signature, not to the container, so it covers the same binaries in
+      # the tar.xz. A ticket cannot be stapled to a standalone binary;
+      # Gatekeeper finds it online at the first run. Apple, "Notarizing
+      # macOS software before distribution" and "Customizing the
+      # notarization workflow", developer.apple.com/documentation/security.
+      #
+      # The App Store Connect API key, under the secret names joyint/app
+      # uses: APPLE_API_KEY is the key id, APPLE_API_ISSUER the issuer id,
+      # APPLE_API_KEY_B64 the .p8 private key, base64 encoded.
+      - name: Notarize the macOS binaries
+        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
+        shell: bash
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY_B64 }}
+          TARGETS: ${{ join(matrix.targets, ' ') }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for secret in APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_B64; do
+            if [ -z "${!secret:-}" ]; then missing="$missing $secret"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::the secrets$missing are empty, so the macOS binaries would ship without notarization"
+            echo "::error::and Gatekeeper would block them after a browser download."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$APPLE_API_KEY_B64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          auth=(--key "$key" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+          for target in $TARGETS; do
+            case "$target" in *apple*) ;; *) continue ;; esac
+            archive="target/distrib/joy-cli-$target.tar.xz"
+            unpacked="$RUNNER_TEMP/notarize-$target"
+            rm -rf "$unpacked"
+            mkdir -p "$unpacked"
+            tar -xJf "$archive" -C "$unpacked"
+            submission="$RUNNER_TEMP/joy-cli-$target.zip"
+            ditto -c -k --keepParent "$unpacked" "$submission"
+            result="$RUNNER_TEMP/notarize-$target.json"
+            # notarytool's exit code is not what decides: the status in
+            # its answer is, and a submission that never got an answer
+            # has no status and fails just the same.
+            xcrun notarytool submit "$submission" "${auth[@]}" --wait --output-format json > "$result" || true
+            cat "$result"
+            status="$(plutil -extract status raw -o - "$result" 2>/dev/null || true)"
+            id="$(plutil -extract id raw -o - "$result" 2>/dev/null || true)"
+            # The log lists every issue, warnings included, for an
+            # accepted submission too.
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" "${auth[@]}" || true
+            fi
+            if [ "$status" != "Accepted" ]; then
+              echo "::error::notarization of $archive ended with status '${status:-none}'"
+              exit 1
+            fi
+            echo "$archive: joy and joy-forge are notarized (submission $id)"
+          done
       - name: Remove the throwaway signing keychain
         if: ${{ always() && env.JOY_SIGNING_KEYCHAIN != '' }}
         shell: bash
