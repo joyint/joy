@@ -232,6 +232,13 @@ fn verify(root: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct LogPayload {
+    total: usize,
+    has_more: bool,
+    events: Vec<joy_core::event_log::LogEntry>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,11 +273,4 @@ mod tests {
         let result = format_local_time("not-a-date");
         assert_eq!(result, "not-a-date");
     }
-}
-
-#[derive(serde::Serialize)]
-struct LogPayload {
-    total: usize,
-    has_more: bool,
-    events: Vec<joy_core::event_log::LogEntry>,
 }

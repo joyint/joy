@@ -318,9 +318,13 @@ jobs:
       # stays the same across every version.
       #
       # Which file gets signed matters. target/<target>/dist/joy is not
-      # the file cargo links: cargo links target/<target>/dist/deps/joy-<hash>
-      # and copies it up to target/<target>/dist/joy on every build, a
-      # fresh one included. codesign writes a new file in place of the one
+      # the file cargo links: cargo links into its build directory and
+      # copies the result up to target/<target>/dist/joy on every build,
+      # a fresh one included. Where in the build directory depends on the
+      # cargo version: target/<target>/dist/deps/joy-<hash> up to cargo
+      # 1.97 at least, target/<target>/dist/build/<package>/<hash>/out/joy
+      # with the cargo 1.100 of the v0.25.1 release runners, where the
+      # deps/ lookup found nothing. codesign writes a new file in place of the one
       # it signs, so a signature on the copied-up file lives only until the
       # next cargo build, and the re-archive below is one: v0.25.0 shipped
       # its apple archives ad hoc signed (aarch64) and unsigned (x86_64)
@@ -390,17 +394,20 @@ jobs:
                 echo "::error::$built is missing, the archive would ship without it"
                 exit 1
               fi
-              # The file cargo copied up to $built, found by its bytes:
-              # its name carries a hash cargo picks, and the bytes are
-              # the one thing both copies share.
+              # The file cargo copied up to $built, found by its bytes
+              # anywhere below $dir: its path is cargo's to choose and
+              # has changed between cargo versions, the bytes are the
+              # one thing both copies share. Only files of the same size
+              # are compared.
+              size="$(wc -c < "$built" | tr -d ' ')"
               linked=()
-              for candidate in "$dir"/deps/*; do
-                if [ -f "$candidate" ] && cmp -s "$candidate" "$built"; then
+              while IFS= read -r -d '' candidate; do
+                if cmp -s "$candidate" "$built"; then
                   linked+=("$candidate")
                 fi
-              done
+              done < <(find "$dir" -type f -size "${size}c" ! -path "$built" -print0)
               if [ "${#linked[@]}" != 1 ]; then
-                echo "::error::expected one file in $dir/deps with the bytes of $built, found ${#linked[@]}: ${linked[*]:-none}"
+                echo "::error::expected one file below $dir with the bytes of $built, found ${#linked[@]}: ${linked[*]:-none}"
                 exit 1
               fi
               # --timestamp because a Developer ID signature without a

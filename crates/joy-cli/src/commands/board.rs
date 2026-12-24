@@ -1537,6 +1537,23 @@ struct GroupPayload {
     items: Vec<Item>,
 }
 
+#[derive(serde::Serialize)]
+struct BoardListPayload {
+    total: usize,
+    boards: Vec<BoardListEntry>,
+}
+
+#[derive(serde::Serialize)]
+struct BoardListEntry {
+    /// None for a fixed board.
+    id: Option<String>,
+    title: String,
+    group: String,
+    whose: &'static str,
+    /// How many members a saved board has.
+    members: Option<usize>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1623,21 +1640,4 @@ mod tests {
             "(no milestone) [0/1]"
         );
     }
-}
-
-#[derive(serde::Serialize)]
-struct BoardListPayload {
-    total: usize,
-    boards: Vec<BoardListEntry>,
-}
-
-#[derive(serde::Serialize)]
-struct BoardListEntry {
-    /// None for a fixed board.
-    id: Option<String>,
-    title: String,
-    group: String,
-    whose: &'static str,
-    /// How many members a saved board has.
-    members: Option<usize>,
 }
