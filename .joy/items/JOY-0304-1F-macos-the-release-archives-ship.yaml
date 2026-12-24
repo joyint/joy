@@ -1,0 +1,13 @@
+id: JOY-0304-1F
+title: 'macOS: the release archives ship without the Developer ID signature and without notarization'
+type: bug
+status: closed
+priority: high
+capabilities:
+- implement
+- review
+created_by: horst.schwarz@joydev.com
+created: 2026-12-24T13:42:02.632509681Z
+updated: 2026-12-24T13:42:26.446974710Z
+updated_by: horst.schwarz@joydev.com
+description: The sign step signed a copy that the re-archive replaced with the unsigned file, and the check read the file before packing. The linked file is signed now, the check reads the shipped archives, and the binaries are notarized.
