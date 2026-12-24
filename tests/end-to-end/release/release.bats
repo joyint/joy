@@ -33,6 +33,8 @@ case "$1 $2" in
         case "$3" in major) ma=$((ma+1)) mi=0 pa=0 ;; minor) mi=$((mi+1)) pa=0 ;; *) pa=$((pa+1)) ;; esac
         echo "$ma.$mi.$pa" > "$version_file" ;;
     "release record")
+        # Answered no: joy prints this and records nothing.
+        if [ -e "$FAKE/answer-no" ]; then echo "Aborted."; exit 0; fi
         v=v$(cat "$version_file")
         git add "$version_file" && git commit -q -m "release $v [no-item]" && git tag -a "$v" -m "notes of $v" ;;
     "release publish")
@@ -49,6 +51,16 @@ EOF
 echo "cargo $*" >> "$CALLS"
 case "$1" in
     pkgid) echo "path+file:///x#0.0.1" ;;
+    # The workspace's graph takes sib-crate by path; the sibling's own
+    # workspace has it, one crate the graph does not take, and one that is
+    # never published.
+    metadata)
+        if [[ " $* " == *" --no-deps "* ]]; then
+            dir=$(dirname "${@: -1}")
+            printf '{"packages":[{"name":"sib-crate","publish":null,"manifest_path":"%s/crates/sib-crate/Cargo.toml"},{"name":"sib-other","publish":null,"manifest_path":"%s/crates/sib-other/Cargo.toml"},{"name":"sib-private","publish":[],"manifest_path":"%s/crates/sib-private/Cargo.toml"}]}\n' "$dir" "$dir" "$dir"
+        else
+            echo '{"packages":[{"name":"sib-crate","source":null},{"name":"sib-private","source":null},{"name":"serde","source":"registry+https://github.com/rust-lang/crates.io-index"}]}'
+        fi ;;
 esac
 exit 0
 EOF
@@ -160,4 +172,29 @@ has_crates() { just --show publish-crates >/dev/null 2>&1; }
     [[ "$output" == *"No items closed since last release."* ]]
     ! git describe --tags --exact-match HEAD
     ! grep -q "^joy release bump" "$CALLS"
+}
+
+@test "a release that is not recorded publishes nothing and puts the checkout back" {
+    # the version file as a repository has it, written by the bump
+    echo 0.0.1 > .release-test-version
+    git add .release-test-version && git commit -q -m "version file [no-item]" && git push -q origin integration
+    touch "$FAKE/answer-no"
+    run just release minor
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Not releasing: the release was not recorded, so nothing was published."* ]]
+    ! grep -q "^cargo publish" "$CALLS"
+    ! grep -q "forge release" "$CALLS"
+    ! git describe --tags --exact-match HEAD
+    [ "$(cat .release-test-version)" = 0.0.1 ]
+    [ -z "$(git status --porcelain)" ]
+}
+
+@test "within a release-all dry run, the crates of siblings released before stand in for crates.io" {
+    run just release --dry-run
+    [ "$status" -eq 0 ]
+    grep -qx "cargo publish --workspace --dry-run" "$CALLS"
+    : > "$CALLS"
+    DRY_RUN_RELEASED="$T/sib" run just release --dry-run
+    [ "$status" -eq 0 ]
+    grep -qx "cargo publish --workspace --dry-run --config patch.crates-io.sib-crate.path=\"$T/sib/crates/sib-crate\"" "$CALLS"
 }
