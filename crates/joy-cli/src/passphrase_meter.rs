@@ -317,7 +317,7 @@ mod tests {
             got.as_deref(),
             Some("ladle quartz nimbus fjord carapace velvet")
         );
-        assert!(out.contains("■■■■■ excellent (entropy >64 bit)"), "{out}");
+        assert!(out.contains("■■■■■ excellent (entropy 116 bit)"), "{out}");
         assert!(out.contains("■■□□□ sufficient (entropy"), "{out}");
         // a strong passphrase is taken without a question
         assert!(!out.contains("accept the risk"), "{out:?}");

@@ -746,7 +746,7 @@ risk. (y/N)`; the default starts the entry over.
 | sufficient | from 28 bit |
 | good | from 45 bit |
 | very good | from 60 bit |
-| excellent | 64 bit, the estimator's ceiling, shown as `>64 bit` |
+| excellent | from 64 bit |
 
 The estimate is zxcvbn's (Dropbox; Wheeler and Lowe, "zxcvbn: Low-Budget
 Password Strength Estimation", USENIX Security 2016), as the open source
@@ -755,9 +755,9 @@ knows common passwords, dictionary words, names, keyboard walks, dates
 and repeats, and counts ten guesses per character of anything else.
 Green means that guessing offline, with the wrapped seed in hand and
 Joy's Argon2id parameters slowing every guess, is out of reach. It says
-nothing about quantum computers. The Rust estimator stops counting at
-64 bit; everything beyond is "excellent". Four random words with spaces
-reach it; a proverb of four words stays at "good"; twenty-five random
+nothing about quantum computers. The number has no ceiling: the line
+shows the estimate in whole bits, past 64 bit too. Four random words
+with spaces reach "excellent" (72 bit); a proverb of four words stays at "good"; twenty-five random
 characters reach it. The same line and the same question show in the
 app when a passphrase is chosen there.
 
