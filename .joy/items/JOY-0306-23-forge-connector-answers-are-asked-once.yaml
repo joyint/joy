@@ -1,0 +1,13 @@
+id: JOY-0306-23
+title: Forge connector answers are asked once and every connector call is measured
+type: bug
+status: closed
+priority: high
+capabilities:
+- implement
+- review
+created_by: horst.schwarz@joydev.com
+created: 2026-12-24T19:42:45.473499083Z
+updated: 2026-12-24T19:42:47.357408766Z
+updated_by: horst.schwarz@joydev.com
+description: The desktop asked the forge connector the same claims, identity and resolve questions several times per start and project open, some of them on the window thread. Answers are reused briefly, a public host is its own forge, concurrent questions share one process, the launcher check has a time limit, and every connector and tool call writes a telemetry span.
