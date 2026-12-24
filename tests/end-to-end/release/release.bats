@@ -33,6 +33,8 @@ case "$1 $2" in
         case "$3" in major) ma=$((ma+1)) mi=0 pa=0 ;; minor) mi=$((mi+1)) pa=0 ;; *) pa=$((pa+1)) ;; esac
         echo "$ma.$mi.$pa" > "$version_file" ;;
     "release record")
+        # A joy that knows --force says so in its help.
+        if [ "${3:-}" = --help ]; then [ -e "$FAKE/old-joy" ] || echo "  -f, --force  Record without asking"; exit 0; fi
         # Answered no: joy prints this and records nothing.
         if [ -e "$FAKE/answer-no" ]; then echo "Aborted."; exit 0; fi
         v=v$(cat "$version_file")
@@ -197,4 +199,21 @@ has_crates() { just --show publish-crates >/dev/null 2>&1; }
     DRY_RUN_RELEASED="$T/sib" run just release --dry-run
     [ "$status" -eq 0 ]
     grep -qx "cargo publish --workspace --dry-run --config patch.crates-io.sib-crate.path=\"$T/sib/crates/sib-crate\"" "$CALLS"
+}
+
+@test "release --force hands joy release record its --force, in the dry run too" {
+    run just release minor --force --dry-run
+    [ "$status" -eq 0 ]
+    grep -q "^joy release record minor .*--force$" "$CALLS"
+    run just release minor --force
+    [ "$status" -eq 0 ]
+    [ "$(git describe --tags --exact-match HEAD)" = v0.1.0 ]
+}
+
+@test "release --force with a joy that does not know it stops before it changes anything" {
+    touch "$FAKE/old-joy"
+    run just release --force
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Not releasing: the installed joy does not know 'joy release record --force' yet"* ]]
+    ! grep -q "^joy release bump" "$CALLS"
 }

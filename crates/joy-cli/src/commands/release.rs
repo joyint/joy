@@ -82,6 +82,10 @@ struct RecordArgs {
     /// Release description
     #[arg(long)]
     description: Option<String>,
+
+    /// Record without asking; the release is still shown
+    #[arg(short, long)]
+    force: bool,
 }
 
 #[derive(clap::Args)]
@@ -286,7 +290,7 @@ fn record(args: RecordArgs) -> Result<()> {
         println!(
             "\nNo items closed since the previous release; recording empty release {version}."
         );
-    } else {
+    } else if !args.force {
         print!("\nRecord release {}? [y/N] ", version);
         std::io::stdout().flush()?;
         let mut input = String::new();

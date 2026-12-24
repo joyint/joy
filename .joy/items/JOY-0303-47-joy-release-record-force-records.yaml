@@ -1,0 +1,18 @@
+id: JOY-0303-47
+title: joy release record --force records without asking
+type: story
+status: new
+priority: medium
+tags:
+- release
+- cli
+capabilities:
+- plan
+- implement
+- review
+effort: 3
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-24T10:02:18.176737071Z
+updated: 2026-12-24T10:02:18.176737071Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Today ''joy release record'' always asks ''Record release vX? [y/N]'' after printing the release list, so an automated release (just release --force, just release-all --force) stops in every repository. --force records without asking; the release list is still printed. Without --force nothing changes: the owner wants to see the list before he releases. Named --force on the owner''s word, not --yes.'
