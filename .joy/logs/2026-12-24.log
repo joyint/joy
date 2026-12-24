@@ -26,3 +26,6 @@
 2026-12-24T07:50:47.667Z JOY-02FC-A6 item.status_changed "review -> closed" [horst.schwarz@joydev.com]
 2026-12-24T10:02:12.747Z auth auth.session_created "session created for claude via delegation token" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-24T10:02:18.178Z JOY-0303-47 item.created [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-24T10:09:00.512Z v0.25.0 release.created [horst.schwarz@joydev.com]
+2026-12-24T13:42:02.635Z JOY-0304-1F item.created [horst.schwarz@joydev.com]
+2026-12-24T13:42:26.453Z JOY-0304-1F item.status_changed "new -> closed" [horst.schwarz@joydev.com]

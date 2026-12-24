@@ -241,23 +241,38 @@ jobs:
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Re-archive signed Windows binaries
+        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        run: |
+          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
       # JOY-029E-9D: both binaries exist and both carry a signature, checked
-      # before dist re-archives them. A connector that failed to build, or a
-      # signing step that walked past it, fails the release here instead of
-      # shipping an unsigned binary inside a signed release.
-      - name: Check the signed Windows binaries
+      # in the zip that is uploaded, after dist re-archived them: a signature
+      # on the file in target/ proves nothing about the file that ships
+      # (the macOS block below lost its signature exactly there). A
+      # connector that failed to build, or a signing step that walked past
+      # it, fails the release here instead of shipping an unsigned binary
+      # inside a signed release.
+      - name: Check the signed Windows binaries in the archive
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         shell: pwsh
         run: |
-          $dir = "target/${{ join(matrix.targets, '_') }}/dist"
+          $archive = "target/distrib/joy-cli-${{ join(matrix.targets, '_') }}.zip"
+          if (-not (Test-Path $archive)) {
+            Write-Host "::error::$archive is missing"
+            exit 1
+          }
+          $dir = Join-Path $env:RUNNER_TEMP "shipped-windows"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          Expand-Archive -Path $archive -DestinationPath $dir
           $failed = $false
           foreach ($name in @("joy.exe", "joy-forge.exe")) {
-            $path = Join-Path $dir $name
-            if (-not (Test-Path $path)) {
-              Write-Host "::error::$path is missing, the archive would ship without it"
+            $found = @(Get-ChildItem -Path $dir -Recurse -File -Filter $name)
+            if ($found.Count -ne 1) {
+              Write-Host "::error::$archive must hold exactly one $name, it holds $($found.Count)"
               $failed = $true
               continue
             }
+            $path = $found[0].FullName
             # Only Valid passes. Get-AuthenticodeSignature has four other
             # ways to say no and every one of them matters here:
             # NotSigned (the signing step walked past the file),
@@ -277,14 +292,10 @@ jobs:
             Write-Host "$name is signed and valid, by $($sig.SignerCertificate.Subject)"
           }
           if ($failed) { exit 1 }
-      - name: Re-archive signed Windows binaries
-        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
-        run: |
-          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
       # --- JOY-02A8-F4: Developer ID sign the macOS binaries, then repackage ---
       # Same shape as the Windows block above and for the same reason:
       # dist build compiles AND archives in one step, so the binaries are
-      # signed in place and dist build is run again, which re-archives the
+      # signed first and dist build is run again, which re-archives the
       # signed files and refreshes the manifest hashes.
       #
       # Why this has to happen at all:
@@ -305,6 +316,18 @@ jobs:
       # the file name, which is a name anybody can take; with it the
       # requirement names com.joydev.joy and com.joydev.joy-forge and
       # stays the same across every version.
+      #
+      # Which file gets signed matters. target/<target>/dist/joy is not
+      # the file cargo links: cargo links target/<target>/dist/deps/joy-<hash>
+      # and copies it up to target/<target>/dist/joy on every build, a
+      # fresh one included. codesign writes a new file in place of the one
+      # it signs, so a signature on the copied-up file lives only until the
+      # next cargo build, and the re-archive below is one: v0.25.0 shipped
+      # its apple archives ad hoc signed (aarch64) and unsigned (x86_64)
+      # although this step had signed them (the Windows archive of the
+      # same run is signed, so the Windows signer does not hit this).
+      # Hence the binary cargo links is the one signed here; the next
+      # build copies it up with its signature.
       - name: Sign the macOS binaries (Developer ID Application)
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
         shell: bash
@@ -362,26 +385,47 @@ jobs:
             for pair in "joy:com.joydev.joy" "joy-forge:com.joydev.joy-forge"; do
               name="${pair%%:*}"
               identifier="${pair##*:}"
-              path="$dir/$name"
-              if [ ! -f "$path" ]; then
-                echo "::error::$path is missing, the archive would ship without it"
+              built="$dir/$name"
+              if [ ! -f "$built" ]; then
+                echo "::error::$built is missing, the archive would ship without it"
+                exit 1
+              fi
+              # The file cargo copied up to $built, found by its bytes:
+              # its name carries a hash cargo picks, and the bytes are
+              # the one thing both copies share.
+              linked=()
+              for candidate in "$dir"/deps/*; do
+                if [ -f "$candidate" ] && cmp -s "$candidate" "$built"; then
+                  linked+=("$candidate")
+                fi
+              done
+              if [ "${#linked[@]}" != 1 ]; then
+                echo "::error::expected one file in $dir/deps with the bytes of $built, found ${#linked[@]}: ${linked[*]:-none}"
                 exit 1
               fi
               # --timestamp because a Developer ID signature without a
               # secure timestamp stops verifying when the certificate
-              # expires; --options runtime because the hardened runtime
-              # is what a notarized build needs and what the app already
-              # uses, so both copies of the connector carry the same
-              # flags.
+              # expires and is refused by the notary service; --options
+              # runtime because the hardened runtime is what notarization
+              # requires and what the app already uses, so both copies of
+              # the connector carry the same flags.
               codesign --force --timestamp --options runtime \
-                --sign "$APPLE_SIGNING_IDENTITY" --identifier "$identifier" "$path"
-              echo "Signed $path as $identifier"
+                --sign "$APPLE_SIGNING_IDENTITY" --identifier "$identifier" "${linked[0]}"
+              echo "Signed ${linked[0]}, which cargo copies to $built, as $identifier"
             done
           done
-      # The proof, and the release stops here without it: the identifier
-      # is the one the keychain requirement is written against, and the
-      # authority is Apple's Developer ID and not an ad hoc signature.
-      - name: Check the signed macOS binaries
+      - name: Re-archive the signed macOS binaries
+        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
+        run: |
+          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+      # The proof, and the release stops here without it. It reads the
+      # binaries out of the archive that is uploaded, not out of target/:
+      # what was signed and what ships are two different files, and a
+      # check of the first one passed while the second was ad hoc signed.
+      # The identifier is the one the keychain requirement is written
+      # against, and the authority is Apple's Developer ID and not an ad
+      # hoc signature.
+      - name: Check the signed macOS binaries in the archives
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
         shell: bash
         env:
@@ -391,35 +435,115 @@ jobs:
           failed=0
           for target in $TARGETS; do
             case "$target" in *apple*) ;; *) continue ;; esac
-            dir="target/$target/dist"
+            archive="target/distrib/joy-cli-$target.tar.xz"
+            if [ ! -f "$archive" ]; then
+              echo "::error::$archive is missing"
+              failed=1
+              continue
+            fi
+            unpacked="$RUNNER_TEMP/shipped-$target"
+            rm -rf "$unpacked"
+            mkdir -p "$unpacked"
+            tar -xJf "$archive" -C "$unpacked"
             for pair in "joy:com.joydev.joy" "joy-forge:com.joydev.joy-forge"; do
               name="${pair%%:*}"
               identifier="${pair##*:}"
-              path="$dir/$name"
+              found="$(find "$unpacked" -type f -name "$name")"
+              if [ "$(printf '%s\n' "$found" | grep -c .)" != 1 ]; then
+                echo "::error::$archive must hold exactly one $name, it holds: ${found:-none}"
+                failed=1
+                continue
+              fi
               # codesign -dvv writes its report to stderr.
-              report="$(codesign -dvv "$path" 2>&1 || true)"
+              report="$(codesign -dvv "$found" 2>&1 || true)"
               echo "$report"
               if ! printf '%s' "$report" | grep -qx "Identifier=$identifier"; then
-                echo "::error::$path does not carry the identifier $identifier"
+                echo "::error::$name in $archive does not carry the identifier $identifier"
                 failed=1
               fi
               if ! printf '%s' "$report" | grep -q "^Authority=Developer ID Application:"; then
-                echo "::error::$path is not signed by a Developer ID Application certificate"
+                echo "::error::$name in $archive is not signed by a Developer ID Application certificate"
                 failed=1
               fi
               # An ad hoc signature has no authority line at all and says
               # so here; a signature over changed bytes fails --verify.
-              if ! codesign --verify --strict --verbose=2 "$path"; then
-                echo "::error::$path does not verify"
+              if ! codesign --verify --strict --verbose=2 "$found"; then
+                echo "::error::$name in $archive does not verify"
                 failed=1
               fi
             done
           done
           if [ "$failed" != 0 ]; then exit 1; fi
-      - name: Re-archive the signed macOS binaries
+      # Notarization, required by Gatekeeper for software distributed with
+      # a Developer ID: "Beginning in macOS 10.15, all software built after
+      # June 1, 2019, and distributed with Developer ID must be notarized."
+      # A browser download carries the quarantine flag, and without a
+      # ticket Gatekeeper blocks the first run of joy and joy-forge.
+      #
+      # The notary service takes ZIP, UDIF disk images and flat installer
+      # packages, not tar.xz, so the contents of the archive that ships are
+      # submitted as a ZIP. The ticket belongs to each binary's code
+      # signature, not to the container, so it covers the same binaries in
+      # the tar.xz. A ticket cannot be stapled to a standalone binary;
+      # Gatekeeper finds it online at the first run. Apple, "Notarizing
+      # macOS software before distribution" and "Customizing the
+      # notarization workflow", developer.apple.com/documentation/security.
+      #
+      # The App Store Connect API key, under the secret names joyint/app
+      # uses: APPLE_API_KEY is the key id, APPLE_API_ISSUER the issuer id,
+      # APPLE_API_KEY_B64 the .p8 private key, base64 encoded.
+      - name: Notarize the macOS binaries
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
+        shell: bash
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY_B64 }}
+          TARGETS: ${{ join(matrix.targets, ' ') }}
         run: |
-          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          set -euo pipefail
+          missing=""
+          for secret in APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_B64; do
+            if [ -z "${!secret:-}" ]; then missing="$missing $secret"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::the secrets$missing are empty, so the macOS binaries would ship without notarization"
+            echo "::error::and Gatekeeper would block them after a browser download."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$APPLE_API_KEY_B64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          auth=(--key "$key" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+          for target in $TARGETS; do
+            case "$target" in *apple*) ;; *) continue ;; esac
+            archive="target/distrib/joy-cli-$target.tar.xz"
+            unpacked="$RUNNER_TEMP/notarize-$target"
+            rm -rf "$unpacked"
+            mkdir -p "$unpacked"
+            tar -xJf "$archive" -C "$unpacked"
+            submission="$RUNNER_TEMP/joy-cli-$target.zip"
+            ditto -c -k --keepParent "$unpacked" "$submission"
+            result="$RUNNER_TEMP/notarize-$target.json"
+            # notarytool's exit code is not what decides: the status in
+            # its answer is, and a submission that never got an answer
+            # has no status and fails just the same.
+            xcrun notarytool submit "$submission" "${auth[@]}" --wait --output-format json > "$result" || true
+            cat "$result"
+            status="$(plutil -extract status raw -o - "$result" 2>/dev/null || true)"
+            id="$(plutil -extract id raw -o - "$result" 2>/dev/null || true)"
+            # The log lists every issue, warnings included, for an
+            # accepted submission too.
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" "${auth[@]}" || true
+            fi
+            if [ "$status" != "Accepted" ]; then
+              echo "::error::notarization of $archive ended with status '${status:-none}'"
+              exit 1
+            fi
+            echo "$archive: joy and joy-forge are notarized (submission $id)"
+          done
       - name: Remove the throwaway signing keychain
         if: ${{ always() && env.JOY_SIGNING_KEYCHAIN != '' }}
         shell: bash

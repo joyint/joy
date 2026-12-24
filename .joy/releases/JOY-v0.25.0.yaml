@@ -1,0 +1,72 @@
+version: v0.25.0
+date: 2026-12-24
+previous: v0.24.2
+contributors:
+- id: claude delegated-by:horst.schwarz@joydev.com
+  events: 121
+  items: 27
+- id: horst.schwarz@joydev.com
+  events: 27
+  items: 27
+- id: vibe delegated-by:horst.schwarz@joydev.com
+  events: 3
+  items: 1
+items:
+  stories:
+  - id: JOY-02E7-1A
+    title: The base board in joy-core, the fixed boards on it, joy kanban and joy roadmap
+  - id: JOY-02E8-AC
+    title: 'Saved boards in .joy/config/boards: add, ls, show, edit, rm, share, pin'
+  - id: JOY-02E9-74
+    title: 'A filter on a time span: --created and --updated, pinnable'
+  - id: JOY-02E9-C5
+    title: from and until on every item, the job's window moves there
+  tasks:
+  - id: JOY-02EB-84
+    title: just check remembers a green run, tests under nextest
+  - id: JOY-02EE-B7
+    title: Notice of a refused AI turn carries its reason; the sender is named through the member resolver
+  bugs:
+  - id: JOY-02E4-79
+    title: A joy release shows as Latest before its downloads exist
+  - id: JOY-02E6-42
+    title: A forge state that waits for the person is logged as an error
+  - id: JOY-02E7-0D
+    title: A model list that cannot be loaded shows the protocol library's raw error
+  - id: JOY-02E8-F7
+    title: A model list that cannot be loaded says it in a sentence a person can read
+  - id: JOY-02ED-B4
+    title: A lane that cannot come up loses its reason when the waiting turn sees it closed first
+  - id: JOY-02EF-D0
+    title: A member shows by name everywhere, never by ref
+  - id: JOY-02F0-3A
+    title: Vibe plan file is read from any announced path
+  - id: JOY-02F1-40
+    title: Fast-forward and merge overwrite uncommitted changes in a person's checkout
+  - id: JOY-02F2-4D
+    title: Sync merge silently resolves every conflict outside joy in favour of the forge
+  - id: JOY-02F3-73
+    title: Status rules can be bypassed through add --status and edit --validity
+  - id: JOY-02F4-7E
+    title: joy crypt add on a directory encrypts .git, .joy and targets outside the project
+  - id: JOY-02F5-29
+    title: known_hosts append glues the new line to a last line without newline
+  - id: JOY-02F6-54
+    title: A short item id matches an arbitrary item when several share the counter
+  - id: JOY-02F7-A8
+    title: release show, release record and project panic on multi-byte characters at the cut
+  - id: JOY-02F8-A0
+    title: Source files carry the commercial license header while the manifests say MIT
+  - id: JOY-02F9-D5
+    title: Tutorial quick start uses CB after a plain joy init; init help and three tutorial errors
+  - id: JOY-02FA-AB
+    title: joy never picks allow-always when it answers a permission request
+  - id: JOY-02FC-A6
+    title: One read of an item names what the item points at
+  reworks:
+  - id: JOY-02EA-21
+    title: A parent no longer closes by itself when its last child closes
+  - id: JOY-02EB-5B
+    title: 'Boards: continue the joy patterns the audit found broken'
+  - id: JOY-02FB-B8
+    title: State the trust limit on a person's own machine in ARCHITECTURE.md
