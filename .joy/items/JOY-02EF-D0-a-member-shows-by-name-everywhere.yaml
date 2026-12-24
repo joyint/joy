@@ -1,7 +1,7 @@
 id: JOY-02EF-D0
 title: A member shows by name everywhere, never by ref
 type: bug
-status: review
+status: closed
 priority: high
 assignees:
 - member: claude
@@ -10,8 +10,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-01T21:59:56.583672212Z
-updated: 2026-12-01T22:00:15.385801132Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:46.316445795Z
+updated_by: horst.schwarz@joydev.com
 description: 'Owner rule 2026-12-01: a person is never shown by the raw member ref. joy chat show resolves the author, the delegator, the readers and every @ref in a message''s text (notices ''@x left'' included, old lines too) through the installed resolver (new joy_model::member_ref::resolve_mentions); joy chat info names readers and participants via color::user; a board grouped by assignee names its groups via the resolver (boards::group_name); auth/enroll/grants/redeem/vouch/privacy/saved_board errors and the CLI''s ai/auth ''not a registered member'' texts name members through resolve_str.'
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com

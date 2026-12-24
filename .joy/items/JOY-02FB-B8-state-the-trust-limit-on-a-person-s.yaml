@@ -1,7 +1,7 @@
 id: JOY-02FB-B8
 title: State the trust limit on a person's own machine in ARCHITECTURE.md
 type: rework
-status: review
+status: closed
 priority: medium
 assignees:
 - member: claude
@@ -10,8 +10,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-03T15:57:31.125336408Z
-updated: 2026-12-03T15:57:39.289607236Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:47.554917613Z
+updated_by: horst.schwarz@joydev.com
 description: 'Review findings AUTH-01, AUTH-02, AUTH-03. Owner decision (2026-12-03): joy does not protect, on a person''s own machine, against a program that runs as the same operating-system user; ARCHITECTURE.md must say so plainly instead of implying the opposite. Signed sessions without the seed in the file are a possible later piece of work, not promised. Change: added the paragraph ''The limit on a person''s own machine.'' after the AI members paragraph in the Components section.'
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
