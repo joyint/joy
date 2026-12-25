@@ -372,5 +372,5 @@ load setup
         GIT_COMMITTER_NAME="Test" GIT_COMMITTER_EMAIL="test@example.com" \
         JOY_SESSION="$SID" joy add task "Isolated subshell test"
     [ "$status" -eq 0 ]
-    grep -q "delegated-by" .joy/logs/*.log
+    log_grep -q "delegated-by"
 }

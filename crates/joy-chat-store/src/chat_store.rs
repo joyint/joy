@@ -61,8 +61,14 @@ fn sealing_members(project: &Project) -> Vec<sealed::Member> {
         .members()
         .filter(|(_, m)| m.kind != joy_core::model::project::MemberKind::Platform)
         .filter_map(|(id, m)| {
-            let hex = m.verify_key.as_ref()?;
-            let key = joy_core::auth::PublicKey::from_hex(hex).ok()?;
+            // An invited member has no key of their own yet. Their
+            // invitation names one that only the holder of the one-time
+            // password can rebuild, and a chat is sealed for that until
+            // they redeem (JOY-02F0-B6). The browser asks the same rule.
+            let key = joy_chat::invitation::sealing_key(
+                m.verify_key.as_deref(),
+                m.enrollment_verifier.as_deref(),
+            )?;
             Some(sealed::Member {
                 id: id.clone(),
                 verify_key: key,
@@ -198,6 +204,29 @@ pub fn save(root: &std::path::Path, chat: &Chat, seed: &[u8; 32]) -> Result<(), 
     Err(JoyError::Other(
         "chat ref kept moving under this save; try again".into(),
     ))
+}
+
+/// Seal every chat `seed` opens for the members it is for RIGHT NOW,
+/// without changing a word in it (JOY-02F0-B6).
+///
+/// Two moments need it, and both are the same act. When a member is
+/// invited, the inviting member runs it, and every team chat gets a key
+/// slot for the invitation. When the invited member redeems, they run
+/// it with the invitation's seed, which opens those slots, and every
+/// chat gets a slot for the key they hold from now on. So a new member
+/// reads the team chats right after redeeming, and nobody else has to
+/// write first. A chat whose recipients all hold their slot already
+/// gets no new object.
+pub fn seal_for_current_members(root: &std::path::Path, seed: &[u8; 32]) -> Result<(), JoyError> {
+    let project = joy_core::store::load_project(root)
+        .map_err(|_| JoyError::AuthFailed("sealed chats need a Joy project".into()))?;
+    let members = sealing_members(&project);
+    for (cid, held) in snapshot_all(root)? {
+        if let Some(write) = sealed::reseal(&cid, &held, &members, seed).map_err(from_chat)? {
+            commit(root, &cid, &write)?;
+        }
+    }
+    Ok(())
 }
 
 /// Store the bytes a client produced for one chat, without a key.
@@ -745,6 +774,80 @@ mod tests {
         let a = load(dir.path(), &chat.id, &anna).unwrap().unwrap();
         assert_eq!(a.messages.len(), 2);
         assert_eq!(a.participants.len(), 2);
+    }
+
+    /// The whole way of an invitation (JOY-02F0-B6): the chat is there
+    /// first, then somebody is invited, redeems, and reads it. Between
+    /// the invitation and the read nobody writes a word.
+    #[test]
+    fn an_invited_member_reads_the_team_chat_right_after_redeeming() {
+        use joy_chat::model::chat::ChatKind;
+        use joy_core::auth::otp;
+
+        let (dir, horst, _anna) = project();
+        let project_file = joy_core::store::joy_dir(dir.path()).join(joy_core::store::PROJECT_FILE);
+        let mut chat = Chat::new("eeee4444eeee4444eeee4444eeee4444", vec![], ts(0));
+        chat.kind = ChatKind::Team;
+        chat.messages
+            .push(msg("m1", 1, "horst@example.com", "before the invitation"));
+        save(dir.path(), &chat, &horst).unwrap();
+
+        // The invitation: a member with no key of their own, and what is
+        // stored of their one-time password. The inviting member seals
+        // the chats they hold for it.
+        let password = otp::generate_otp();
+        let invitation = otp::hash_otp(&password).unwrap();
+        let mut project = joy_core::store::load_project(dir.path()).unwrap();
+        let mut invited = Member::person(MemberCapabilities::All);
+        invited.enrollment_verifier = Some(invitation.clone());
+        project.register_member("new@example.com", invited).unwrap();
+        joy_core::store::write_yaml(&project_file, &project).unwrap();
+        seal_for_current_members(dir.path(), &horst).unwrap();
+
+        // Redeeming: the member gets a key of their own and the
+        // invitation is spent. Their new key opens nothing yet.
+        let own = [9u8; 32];
+        let mut project = joy_core::store::load_project(dir.path()).unwrap();
+        let member = project.member_by_key_mut("new@example.com").unwrap();
+        member.verify_key = Some(IdentityKeypair::from_seed(&own).public_key().to_hex());
+        member.enrollment_verifier = None;
+        joy_core::store::write_yaml(&project_file, &project).unwrap();
+        assert!(
+            load(dir.path(), &chat.id, &own)
+                .unwrap()
+                .is_none_or(|c| c.messages.is_empty()),
+            "the new key holds no slot before the invitation is taken over"
+        );
+
+        // The password rebuilds the invitation's seed, and that seals
+        // the chats for the key the member holds now.
+        let from_password = otp::invitation_seed(&password, &invitation).unwrap();
+        seal_for_current_members(dir.path(), &from_password).unwrap();
+
+        let read = load(dir.path(), &chat.id, &own).unwrap().unwrap();
+        assert_eq!(read.messages.len(), 1);
+        assert_eq!(read.messages[0].text, "before the invitation");
+
+        // The invitation's key is retired with that: what is written
+        // from now on, the one-time password does not open.
+        let mut next = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
+        next.messages
+            .push(msg("m2", 2, "horst@example.com", "after the redemption"));
+        save(dir.path(), &next, &horst).unwrap();
+        let own_view = load(dir.path(), &chat.id, &own).unwrap().unwrap();
+        assert_eq!(own_view.messages.len(), 2, "the member reads on");
+        let password_view = load(dir.path(), &chat.id, &from_password)
+            .unwrap()
+            .map(|c| c.messages.len())
+            .unwrap_or(0);
+        assert_eq!(
+            password_view, 1,
+            "the one-time password opens what was there until the redemption, and nothing after"
+        );
+
+        // Somebody who guesses a password opens nothing.
+        let guessed = otp::invitation_seed("WRONG-CODE-1234", &invitation);
+        assert!(guessed.is_none());
     }
 
     #[test]

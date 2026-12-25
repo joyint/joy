@@ -44,6 +44,14 @@ Joy is a small Rust CLI that keeps your backlog next to your code: epics, storie
 
 ## Install
 
+macOS and Linux (installer):
+
+```sh
+curl -fsSL get.joyint.com/joy | sh
+```
+
+The installer of the latest release puts `joy` and its forge connector `joy-forge` into `~/.local/bin` and adds that directory to your PATH in the shell profile (no administrator rights).
+
 macOS and Linux (Homebrew):
 
 ```sh
@@ -55,6 +63,8 @@ Windows (winget):
 ```powershell
 winget install -s winget joyint.joy
 ```
+
+Windows (installer): `joy-cli-x86_64-pc-windows-msvc.msi` from the [release page](https://github.com/joyint/joy/releases/latest).
 
 On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
 
@@ -71,7 +81,7 @@ Everywhere else: the archive for your system from the [release page](https://git
 <details>
 <summary>Updates</summary>
 
-joy is upgraded by what installed it: `brew upgrade joyint/tap/joy`, `winget upgrade -s winget joyint.joy`, the newer .deb or .rpm, your AUR helper (`yay -Syu`), or the newer archive. `joy update` names the command and refreshes the joy-managed files of the clone you run it in.
+Installed with the installer, joy updates itself: `joy update`. Everything else is upgraded by what installed it, and `joy update` names the command: `brew upgrade joyint/tap/joy`, `winget upgrade -s winget joyint.joy`, the newer .msi, the newer .deb or .rpm, your AUR helper (`yay -Syu`), or the newer archive. Either way it refreshes the joy-managed files of the clone you run it in.
 
 From source: `cargo install joy-cli`.
 
@@ -136,7 +146,7 @@ AI members can do what you allow them to (plan, implement, review, ...), but nev
 |---|---|
 | **Boards and views** | `joy` for the kanban board, `joy ls --tree`, `joy roadmap`, `joy board show decisions`, `joy find` |
 | **Milestones and releases** | `joy milestone`, and `joy release` to bump versions, write the release record and publish to your forge |
-| **Audit log** | `joy log` - an append-only event log, versioned with the project |
+| **Audit log** | `joy log` - an event log versioned with the project, checksummed per file and checked by `joy log verify` |
 | **Members and gates** | `joy project` - capabilities per member, status rules that require a human sign-off |
 | **Encryption** | `joy crypt` - selective end-to-end encryption of items and paths |
 | **Team chats** | `joy chat` - sealed chats that live in the repository |

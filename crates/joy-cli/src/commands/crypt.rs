@@ -381,12 +381,16 @@ fn resolve_target_paths(root: &std::path::Path, target: &str) -> Result<Vec<std:
     {
         bail!("'{target}' is inside {own}, which belongs to joy and git and is never encrypted");
     }
+    // The canonical form only decides containment; the paths handed back
+    // lie under the caller's root, so the callers can strip it to stage
+    // them (JOY-0308-95).
+    let under_root = root.join(inside);
     if meta.is_file() {
-        return Ok(vec![canonical]);
+        return Ok(vec![under_root]);
     }
     if meta.is_dir() {
         let mut out = Vec::new();
-        walk_files(&canonical, &mut out)?;
+        walk_files(&under_root, &mut out)?;
         return Ok(out);
     }
     bail!(
@@ -677,12 +681,9 @@ fn run_edit(file: &str) -> Result<()> {
         std::process::id(),
         abs.file_name().and_then(|s| s.to_str()).unwrap_or("file")
     ));
-    std::fs::write(&tmp, &plaintext)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
+    // The plaintext of an encrypted file, in the shared temp directory:
+    // owner-only from its first byte (JOY-02FE-EF).
+    joy_core::util::private_file::write_private(&tmp, &plaintext)?;
 
     let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_string());
     // Run via `sh -c` so EDITOR can be a shell command with flags or
@@ -963,21 +964,24 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
         // every token they will issue until they rotate.
         let ai_id = target_member;
         let _ = target; // target lookup was for existence check; not used further on AI path
-        let mut wraps: Vec<(String, String)> = Vec::new();
+        let mut delegations: Vec<(String, joy_core::auth::PublicKey)> = Vec::new();
         for (operator_email, member) in project.members() {
             let Some(entry) = member.delegation_to(ai_id) else {
                 continue;
             };
             let delegation_pk = joy_core::auth::PublicKey::from_hex(&entry.delegation_verifier)?;
-            let wrap_hex = joy_crypt::zone::wrap_for_member(
-                &unlocked.zone_key,
-                &unlocked.zone,
-                &unlocked.acting_seed,
-                &granter_verify_key,
-                &delegation_pk,
-            );
-            wraps.push((operator_email.clone(), wrap_hex));
+            delegations.push((operator_email.clone(), delegation_pk));
         }
+        // the one grant computation of every caller (CRYPT-001C-FF)
+        let grant = joy_crypt::zone::grant(
+            &unlocked.zone_key,
+            &unlocked.zone,
+            &unlocked.acting_seed,
+            &granter_verify_key,
+            None,
+            &delegations,
+        );
+        let wraps = grant.delegation_wraps;
         if wraps.is_empty() {
             anyhow::bail!(
                 "No operator has a delegation registered for {ai_id}. Each operator who wants to \
@@ -998,15 +1002,10 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
 
         // Ensure the granter's own (human) wrap is also present so they
         // do not lose access by being the first in the zone.
-        let granter_wrap = joy_crypt::zone::wrap_for_self(
-            &unlocked.zone_key,
-            &unlocked.zone,
-            &unlocked.acting_seed,
-        );
         let g = project.member_by_key_mut(&unlocked.acting_member).unwrap();
         g.crypt_wraps
             .entry(unlocked.zone.clone())
-            .or_insert(granter_wrap);
+            .or_insert(grant.granter_wrap);
 
         store::save_project(&unlocked.root, &project)?;
         joy_core::git_ops::auto_git_post_command(
@@ -1034,16 +1033,21 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
     })?;
     let target_verify_key = joy_core::auth::PublicKey::from_hex(target_verify_hex)?;
 
-    // Wrap the zone key for the target. The granter's verify_key
-    // travels in the wrap header so the target can locate the right
-    // X25519 public for ECDH.
-    let wrap_hex = joy_crypt::zone::wrap_for_member(
+    // Wrap the zone key for the target, by the one grant computation of
+    // every caller (CRYPT-001C-FF). The granter's verify_key travels in
+    // the wrap header so the target can locate the right X25519 public
+    // for ECDH.
+    let grant = joy_crypt::zone::grant(
         &unlocked.zone_key,
         &unlocked.zone,
         &unlocked.acting_seed,
         &granter_verify_key,
-        &target_verify_key,
+        Some(&target_verify_key),
+        &[],
     );
+    let wrap_hex = grant
+        .target_wrap
+        .expect("a human grant wraps for its target");
 
     let m = project
         .member_by_email_mut(target_member)
@@ -1052,12 +1056,10 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
 
     // Ensure the granter's own wrap is also present (auto-create path
     // when this is the first add+grant in the same session).
-    let granter_wrap =
-        joy_crypt::zone::wrap_for_self(&unlocked.zone_key, &unlocked.zone, &unlocked.acting_seed);
     let g = project.member_by_key_mut(&unlocked.acting_member).unwrap();
     g.crypt_wraps
         .entry(unlocked.zone.clone())
-        .or_insert(granter_wrap);
+        .or_insert(grant.granter_wrap);
 
     store::save_project(&unlocked.root, &project)?;
     joy_core::git_ops::auto_git_post_command(
@@ -1256,7 +1258,7 @@ mod target_tests {
         let dir = project();
         let mut found = resolve_target_paths(dir.path(), ".").unwrap();
         found.sort();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = dir.path();
         assert_eq!(found, vec![root.join("b.md"), root.join("notes/a.md")]);
     }
 
@@ -1321,7 +1323,37 @@ mod target_tests {
         // met inside a walk: left out
         let mut found = resolve_target_paths(dir.path(), ".").unwrap();
         found.sort();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = dir.path();
         assert_eq!(found, vec![root.join("b.md"), root.join("notes/a.md")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_paths_lie_under_the_root_as_given_not_its_canonical_form() {
+        // the callers strip the root they hold to stage each file, and that
+        // root is not canonical (JOY-0308-95)
+        let dir = project();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("foreign.md"), "x").unwrap();
+        std::os::unix::fs::symlink(other.path().join("foreign.md"), dir.path().join("f.md"))
+            .unwrap();
+        let aliases = tempfile::tempdir().unwrap();
+        let root = aliases.path().join("project");
+        std::os::unix::fs::symlink(dir.path(), &root).unwrap();
+        for target in [".", "notes", "notes/a.md", "b.md"] {
+            let found = resolve_target_paths(&root, target).unwrap();
+            assert!(!found.is_empty(), "{target} found nothing");
+            for path in &found {
+                assert!(path.strip_prefix(&root).is_ok(), "{}", path.display());
+            }
+        }
+        assert!(resolve_target_paths(&root, "..")
+            .unwrap_err()
+            .to_string()
+            .contains("outside the project"));
+        assert!(resolve_target_paths(&root, "f.md")
+            .unwrap_err()
+            .to_string()
+            .contains("symlink"));
     }
 }

@@ -1,7 +1,7 @@
 id: JOY-02E9-74
 title: 'A filter on a time span: --created and --updated, pinnable'
 type: story
-status: review
+status: closed
 priority: high
 assignees:
 - member: claude
@@ -12,8 +12,8 @@ capabilities:
 effort: 4
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-11-29T16:57:26.049729298Z
-updated: 2026-11-29T17:02:55.446762220Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-24T07:50:45.571413930Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   Part of the boards epic (ADR JI-01AA-CE in the umbrella project). Horst 2026-11-29: a board needs a filter on a time span that can be pinned, e.g. for what changed in the last two weeks.
 

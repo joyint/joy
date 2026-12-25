@@ -36,6 +36,14 @@
 //! every unix host so it never could. What is left here is the window
 //! rule and nothing else.
 //!
+//! The second rule is about secrets (JOY-02FE-EF): a child never
+//! inherits [`SECRET_ENV`], the passphrase and the session credential.
+//! A forge plugin, the `gh` and `curl` it runs, a credential helper, the
+//! editor: none of them needs either, and each would have held it. A
+//! caller that hands a session to a child on purpose (an agent that acts
+//! under it) sets it on that command with `.env(..)`, which wins over
+//! the removal because it comes later.
+//!
 //! Async callers build the same command and convert it:
 //! `tokio::process::Command::from(joy_process::command("joy-forge"))`.
 
@@ -46,13 +54,21 @@
 use std::ffi::OsStr;
 use std::process::Command;
 
-/// A [`Command`] for `program`, prepared for this host.
+/// The variables no child inherits: the passphrase given to joy, and
+/// the delegation session credential (it carries private keys).
+pub const SECRET_ENV: &[&str] = &["JOY_PASSPHRASE", "JOY_SESSION"];
+
+/// A [`Command`] for `program`, prepared for this host, with
+/// [`SECRET_ENV`] kept out of its environment.
 ///
 /// The only entry point: `clippy.toml` disallows
 /// `std::process::Command::new` and `tokio::process::Command::new`
 /// everywhere else, so a new spawn cannot quietly skip the rule.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
+    for name in SECRET_ENV {
+        command.env_remove(name);
+    }
     prepare(&mut command, host_has_console());
     command
 }
@@ -222,6 +238,29 @@ mod tests {
             assert_eq!(command.get_envs().count(), 0);
             assert_eq!(command.get_args().count(), 0);
         }
+    }
+
+    /// A child never sees the passphrase or the session of the process
+    /// that starts it, and a session handed over on purpose arrives.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_inherits_no_secret_but_one_handed_over() {
+        // nextest runs every test in a process of its own
+        std::env::set_var("JOY_PASSPHRASE", "seven nations army");
+        std::env::set_var("JOY_SESSION", "joy_s_of-the-parent");
+        let seen = |command: &mut Command| {
+            let out = command.arg("-c").arg("env").output().expect("sh runs");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let plain = seen(&mut command("sh"));
+        assert!(!plain.contains("JOY_PASSPHRASE"), "{plain}");
+        assert!(!plain.contains("JOY_SESSION"), "{plain}");
+        let handed = seen(command("sh").env("JOY_SESSION", "joy_s_for-the-agent"));
+        assert!(
+            handed.contains("JOY_SESSION=joy_s_for-the-agent"),
+            "{handed}"
+        );
+        assert!(!handed.contains("JOY_PASSPHRASE"), "{handed}");
     }
 
     /// Unix has no console to be without.

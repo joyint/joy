@@ -1,0 +1,13 @@
+id: JOY-0305-9A
+title: 'macOS: the release sign step finds no linked binary with cargo 1.100'
+type: bug
+status: closed
+priority: high
+capabilities:
+- implement
+- review
+created_by: horst.schwarz@joydev.com
+created: 2026-12-24T14:46:15.825716051Z
+updated: 2026-12-24T14:46:40.582811401Z
+updated_by: horst.schwarz@joydev.com
+description: cargo 1.100 links into dist/build/<package>/<hash>/out and has no deps directory, so the sign step found nothing and the release build of the tag failed. The step now searches the whole dist directory for the one file with the same bytes.

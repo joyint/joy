@@ -4,3 +4,4 @@
 //! Small primitives that belong to no single subsystem.
 
 pub mod file_lock;
+pub mod private_file;

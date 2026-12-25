@@ -35,11 +35,31 @@ pub fn is_joycrypt_blob(bytes: &[u8]) -> bool {
 
 /// Three-way merge of a YAML document.
 pub fn merge_yaml_doc(base: &str, ours: &str, theirs: &str) -> Result<String, JoyError> {
+    merge_yaml_doc_with(base, ours, theirs, None)
+}
+
+/// [`merge_yaml_doc`] with the caller's word on which side changed the
+/// document last. An item file no longer holds `updated` (JOY-02FF-73):
+/// the caller looks the item's newest event up in each side's log and
+/// says which is newer. A document that still holds `updated` decides by
+/// it; one with neither falls back to the incoming side.
+pub fn merge_yaml_doc_with(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    newer: Option<Side>,
+) -> Result<String, JoyError> {
     let base_v = parse(base)?;
     let ours_v = parse(ours)?;
     let theirs_v = parse(theirs)?;
 
-    let tiebreaker = pick_tiebreaker(&ours_v, &theirs_v);
+    let tiebreaker = match (
+        newer,
+        top_level_updated(&ours_v).or(top_level_updated(&theirs_v)),
+    ) {
+        (Some(side), None) => side,
+        _ => pick_tiebreaker(&ours_v, &theirs_v),
+    };
     let merged = merge_value(&base_v, &ours_v, &theirs_v, tiebreaker, "");
     serde_yaml_ng::to_string(&merged).map_err(JoyError::from)
 }
@@ -52,10 +72,24 @@ fn parse(s: &str) -> Result<Value, JoyError> {
     }
 }
 
-#[derive(Copy, Clone)]
-enum Side {
+/// The side of a merge: the current branch's or the incoming one's.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Side {
     Ours,
     Theirs,
+}
+
+/// Which side changed an item last, by the newest event about it in each
+/// side's log: `ours` and `theirs` are those times (UTC stamps of one
+/// shape, so the later is the greater string). Equal or unknown: None.
+pub fn newer_side(ours: Option<&str>, theirs: Option<&str>) -> Option<Side> {
+    match (ours, theirs) {
+        (Some(o), Some(t)) if o > t => Some(Side::Ours),
+        (Some(o), Some(t)) if t > o => Some(Side::Theirs),
+        (Some(_), None) => Some(Side::Ours),
+        (None, Some(_)) => Some(Side::Theirs),
+        _ => None,
+    }
 }
 
 fn pick_tiebreaker(ours: &Value, theirs: &Value) -> Side {
@@ -503,6 +537,31 @@ mod tests {
         assert!(!is_joycrypt_blob(b"id: A\nupdated: 2026-01-01T00:00:00Z\n"));
         assert!(!is_joycrypt_blob(b"JOY"));
         assert!(!is_joycrypt_blob(b""));
+    }
+
+    #[test]
+    fn without_updated_the_side_with_the_newer_event_wins() {
+        let base = "id: A\nstatus: open\n";
+        let ours = "id: A\nstatus: in-progress\n";
+        let theirs = "id: A\nstatus: review\n";
+        let newer = newer_side(
+            Some("2026-12-22T10:00:00.000Z"),
+            Some("2026-12-22T09:00:00.000Z"),
+        );
+        assert_eq!(newer, Some(Side::Ours));
+        let merged: Value =
+            serde_yaml_ng::from_str(&merge_yaml_doc_with(base, ours, theirs, newer).unwrap())
+                .unwrap();
+        assert_eq!(merged["status"].as_str(), Some("in-progress"));
+        let newer = newer_side(
+            Some("2026-12-22T08:00:00.000Z"),
+            Some("2026-12-22T09:00:00.000Z"),
+        );
+        let merged: Value =
+            serde_yaml_ng::from_str(&merge_yaml_doc_with(base, ours, theirs, newer).unwrap())
+                .unwrap();
+        assert_eq!(merged["status"].as_str(), Some("review"));
+        assert_eq!(newer_side(None, None), None);
     }
 
     #[test]

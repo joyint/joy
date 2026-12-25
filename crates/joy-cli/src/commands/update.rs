@@ -1,9 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `joy update` -- bring the current repo's joy-managed state in line
-//! with this joy, and name the command that upgrades joy itself where
-//! it was installed. joy never replaces its own binary.
+//! `joy update` -- update joy itself and bring the current repo's
+//! joy-managed state in line with it.
+//!
+//! Two ways and no third for the binary (JOY-030A-F0): a joy the release's
+//! installer put in place updates itself through `axoupdater`, which runs
+//! the installer of the latest release; every other joy belongs to what
+//! installed it, is never touched, and gets that upgrade command named.
 //!
 //! Per-artefact logic lives in [`crate::update_registry`]. This module
 //! is a thin orchestrator: iterate the registry and format rows
@@ -12,6 +16,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use axoupdater::{AxoUpdater, AxoupdateResult};
 use clap::Args;
 
 use joy_core::store;
@@ -20,6 +25,9 @@ use crate::color;
 use crate::migrations::Outcome as DataUpdate;
 use crate::update_registry::{self, RowMark, UpdateItem};
 
+/// The name the release's installer writes its receipt under and its
+/// assets carry: the Cargo package, not the binary.
+const PKG_NAME: &str = "joy-cli";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Section ordering used in the displayed output. Items are grouped by
@@ -35,18 +43,24 @@ const SECTION_ORDER: &[&str] = &[
 
 #[derive(Args)]
 #[command(after_help = "\
-Synchronises the current repo's joy-managed state with this joy and
-names the command that upgrades joy where it was installed. What the
-sync changed goes into one commit; at a terminal joy asks first.
+Updates joy when the installer (get.joyint.com/joy) installed it, and
+names the upgrade command of the package manager otherwise. Then
+synchronises the current repo's joy-managed state. What the sync
+changed goes into one commit; at a terminal joy asks first.
 
 Examples:
-  joy update                Sync this repo
+  joy update                Update joy, then sync this repo
   joy update --check        Check whether anything would change
+  joy update --no-binary    Sync only, do not touch joy itself
   joy update --force        Commit what the sync changed without asking")]
 pub struct UpdateArgs {
     /// Read-only audit; exit 2 if stale.
     #[arg(long)]
     pub check: bool,
+
+    /// Do not update joy itself; only run the in-repo sync.
+    #[arg(long = "no-binary")]
+    pub no_binary: bool,
 
     /// Commit what the sync changed without asking.
     #[arg(long)]
@@ -61,7 +75,7 @@ pub fn run(args: UpdateArgs) -> Result<()> {
         return run_check();
     }
     if crate::output::is_json() {
-        return run_update_json();
+        return run_update_json(args.no_binary);
     }
 
     let cwd = std::env::current_dir()?;
@@ -71,7 +85,14 @@ pub fn run(args: UpdateArgs) -> Result<()> {
     println!();
 
     println!("{}", color::section("Binary"));
-    print_binary_row();
+    if args.no_binary {
+        binary_row(
+            color::empty_mark(),
+            &color::inactive("skipped (--no-binary)"),
+        );
+    } else {
+        print_binary_row(&update_binary(true));
+    }
     print_connector_row();
 
     if let Some(root) = project_root {
@@ -84,7 +105,7 @@ pub fn run(args: UpdateArgs) -> Result<()> {
                 "{}",
                 color::footer(&format!(
                     "In-repo sync skipped: this process is still running joy {CURRENT_VERSION} but the repo is at {marker}. \
-                     Upgrade joy as shown above, then run `joy update` again."
+                     Once joy is updated as shown above, run `joy update` again."
                 ))
             );
             return Ok(());
@@ -264,7 +285,11 @@ fn run_check() -> Result<()> {
     println!();
 
     println!("{}", color::section("Binary"));
-    print_binary_row();
+    let binary = check_binary();
+    print_binary_row(&binary);
+    if matches!(binary, Binary::Available) {
+        stale = true;
+    }
     if print_connector_row() {
         stale = true;
     }
@@ -389,27 +414,49 @@ struct UpdateRowJson {
 }
 
 /// The binary half of `joy update --json`: this joy, where it came
-/// from, and the command that upgrades it there.
+/// from, what became of its update, and the command that upgrades it.
 #[derive(serde::Serialize)]
 struct BinaryJson {
+    /// `"up_to_date"`, `"update_available"`, `"updated"`, `"failed"`,
+    /// `"unmanaged"` (a package manager owns it) or `"skipped"`.
+    state: &'static str,
     current_version: &'static str,
     installed_by: &'static str,
     upgrade: String,
+    /// Set on `"updated"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_version: Option<String>,
+    /// Set on `"failed"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
-fn binary_json() -> BinaryJson {
+/// `None` is the update the person skipped with `--no-binary`.
+fn binary_json(binary: Option<Binary>) -> BinaryJson {
     let (installed_by, upgrade) = binary_channel();
+    let (state, new_version, error) = match binary {
+        None => ("skipped", None, None),
+        Some(Binary::Foreign) => ("unmanaged", None, None),
+        Some(Binary::Current) => ("up_to_date", None, None),
+        Some(Binary::Available) => ("update_available", None, None),
+        Some(Binary::Updated(new)) => ("updated", Some(new), None),
+        Some(Binary::Failed(why)) => ("failed", None, Some(why)),
+    };
     BinaryJson {
+        state,
         current_version: CURRENT_VERSION,
         installed_by,
         upgrade,
+        new_version,
+        error,
     }
 }
 
 fn run_check_json() -> Result<()> {
     let cwd = std::env::current_dir()?;
-    let binary = binary_json();
-    let mut has_issues = false;
+    let binary = check_binary();
+    let mut has_issues = matches!(binary, Binary::Available);
+    let binary = binary_json(Some(binary));
     let mut sections: Vec<CheckSection> = Vec::new();
     let mut repo_root: Option<String> = None;
 
@@ -468,11 +515,11 @@ fn run_check_json() -> Result<()> {
     Ok(())
 }
 
-fn run_update_json() -> Result<()> {
+fn run_update_json(no_binary: bool) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let project_root = store::find_project_root(&cwd);
 
-    let binary = binary_json();
+    let binary = binary_json((!no_binary).then(|| update_binary(false)));
 
     let mut sections: Vec<UpdateSection> = Vec::new();
     let mut refreshed_count = 0u32;
@@ -541,11 +588,76 @@ fn run_update_json() -> Result<()> {
     Ok(())
 }
 
-/// Where joy came from and the command that upgrades it there, read from
-/// the binary's own path and what a package left on disk. Anything else
-/// (a build tree, an archive unpacked by hand) gets the release page and
-/// the package managers.
-fn binary_channel() -> (&'static str, String) {
+/// What became of joy itself.
+#[derive(Debug, PartialEq)]
+enum Binary {
+    /// Not the installer's: never touched, its upgrade command is named.
+    Foreign,
+    Current,
+    /// A newer release is there (`--check`).
+    Available,
+    /// Replaced by this version.
+    Updated(String),
+    /// The update or the check did not work out, and why.
+    Failed(String),
+}
+
+/// The updater of this joy, when the release's installer put it in place:
+/// its receipt is there and names the directory this very binary runs
+/// from. `None` for every other joy.
+fn updater() -> Option<AxoUpdater> {
+    let mut updater = AxoUpdater::new_for(PKG_NAME);
+    updater.load_receipt().ok()?;
+    updater
+        .check_receipt_is_for_this_executable()
+        .unwrap_or(false)
+        .then_some(updater)
+}
+
+/// Whether a newer release is there, for a joy that updates itself.
+fn check_binary() -> Binary {
+    let Some(mut updater) = own_updater() else {
+        return Binary::Foreign;
+    };
+    checked(updater.is_update_needed_sync())
+}
+
+fn checked(needed: AxoupdateResult<bool>) -> Binary {
+    match needed {
+        Ok(true) => Binary::Available,
+        Ok(false) => Binary::Current,
+        Err(e) => Binary::Failed(e.to_string()),
+    }
+}
+
+/// Update a joy that updates itself. `show` lets the installer talk; a
+/// `--json` envelope must stay clean.
+fn update_binary(show: bool) -> Binary {
+    let Some(mut updater) = own_updater() else {
+        return Binary::Foreign;
+    };
+    if !show {
+        updater.disable_installer_output();
+    }
+    match updater.run_sync() {
+        Ok(Some(done)) => Binary::Updated(done.new_version.to_string()),
+        Ok(None) => Binary::Current,
+        Err(e) => Binary::Failed(e.to_string()),
+    }
+}
+
+/// [`updater`], unless a package manager owns the binary: its path or
+/// its package decides before any receipt does.
+fn own_updater() -> Option<AxoUpdater> {
+    if package_manager().is_some() {
+        return None;
+    }
+    updater()
+}
+
+/// The package manager this binary belongs to, read from the binary's own
+/// path and what a package left on disk.
+fn package_manager() -> Option<(&'static str, String)> {
     // The binary itself, not a link to it: Homebrew links
     // /usr/local/bin/joy into its Cellar on Intel Macs, and
     // /usr/local/bin alone says nothing about who put it there.
@@ -553,9 +665,27 @@ fn binary_channel() -> (&'static str, String) {
         .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
         .map(|p| p.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    manager_by_path(&path)
-        .or_else(|| system_package(&path, |file| file.exists()))
+    manager_by_path(&path).or_else(|| system_package(&path, |file| file.exists()))
+}
+
+/// Where joy came from and the command that upgrades it there. Anything
+/// no package manager and no installer put there (a build tree, an archive
+/// unpacked by hand) gets the release page and the package managers.
+fn binary_channel() -> (&'static str, String) {
+    package_manager()
+        .or_else(|| updater().map(|_| ("the installer", install_command().to_string())))
         .unwrap_or(("no package manager", elsewhere()))
+}
+
+/// The command that installs joy anew where the installer had put it, in
+/// the form the website gives it. The PowerShell installer is offered
+/// nowhere, so on Windows this is winget.
+fn install_command() -> &'static str {
+    if cfg!(windows) {
+        "winget install -s winget joyint.joy"
+    } else {
+        "curl -fsSL get.joyint.com/joy | sh"
+    }
 }
 
 /// The upgrade of a joy no package manager knows.
@@ -566,20 +696,46 @@ fn elsewhere() -> String {
     )
 }
 
-/// The Binary section: this joy, where it came from, how to upgrade it.
-fn print_binary_row() {
-    let (installed_by, upgrade) = binary_channel();
-    println!(
-        "  {}{:<24} {}",
-        color::empty_mark(),
-        "binary",
-        color::inactive(&format!("joy {CURRENT_VERSION}, {installed_by}"))
-    );
-    println!("      upgrade with: {upgrade}");
-    println!(
-        "      {}",
-        color::inactive("managed files are re-synced automatically after you upgrade.")
-    );
+fn binary_row(mark: &str, words: &str) {
+    println!("  {mark}{:<24} {words}", "binary");
+}
+
+/// The Binary section: what became of this joy, or, where joy does not
+/// update itself, where it came from and how to upgrade it.
+fn print_binary_row(binary: &Binary) {
+    match binary {
+        Binary::Current => binary_row(
+            color::check_mark(),
+            &color::inactive(&format!("up to date ({CURRENT_VERSION})")),
+        ),
+        Binary::Available => binary_row(
+            color::warn_mark(),
+            &color::warning(&format!("update available (current {CURRENT_VERSION})")),
+        ),
+        Binary::Updated(new) => binary_row(
+            color::check_mark(),
+            &color::success(&format!("updated {CURRENT_VERSION} -> {new}")),
+        ),
+        Binary::Failed(why) => {
+            binary_row(
+                color::warn_mark(),
+                &color::warning(&format!("update failed: {why}")),
+            );
+            println!("      install it anew with: {}", install_command());
+        }
+        Binary::Foreign => {
+            let (installed_by, upgrade) = binary_channel();
+            binary_row(
+                color::empty_mark(),
+                &color::inactive(&format!("joy {CURRENT_VERSION}, {installed_by}")),
+            );
+            println!("      upgrade with: {upgrade}");
+            println!(
+                "      {}",
+                color::inactive("managed files are re-synced automatically after you upgrade.")
+            );
+        }
+    }
 }
 
 /// Where the latest release and its .deb and .rpm packages are.
@@ -622,6 +778,13 @@ fn manager_by_path(path: &str) -> Option<(&'static str, String)> {
         Some(("winget", "winget upgrade -s winget joyint.joy".to_string()))
     } else if path.contains("/.cargo/") || path.contains("\\.cargo\\") {
         Some(("cargo", "cargo install joy-cli".to_string()))
+    } else if path.contains("\\joy-cli\\bin\\") {
+        // The directory the release's .msi installs into, below
+        // Program Files unless the person picked another place.
+        Some((
+            "the .msi installer",
+            format!("the new .msi from {LATEST_RELEASE}"),
+        ))
     } else if path.contains("/cellar/")
         || path.starts_with("/opt/homebrew/")
         || path.contains("/.linuxbrew/")
@@ -772,6 +935,27 @@ mod tests {
             manager_by_path("/home/someone/.cargo/bin/joy").map(|(m, _)| m),
             Some("cargo")
         );
+    }
+
+    #[test]
+    fn an_msi_install_is_told_where_the_new_msi_is() {
+        assert_eq!(
+            manager_by_path(r"\\?\c:\program files\joy-cli\bin\joy.exe"),
+            Some((
+                "the .msi installer",
+                "the new .msi from https://github.com/joyint/joy/releases/latest".to_string()
+            ))
+        );
+        assert_eq!(manager_by_path(r"c:\tools\joy.exe"), None);
+    }
+
+    /// A check that failed is a failure and never "up to date".
+    #[test]
+    fn a_check_that_failed_is_not_up_to_date() {
+        assert_eq!(checked(Ok(false)), Binary::Current);
+        assert_eq!(checked(Ok(true)), Binary::Available);
+        let failed = checked(Err(axoupdater::AxoupdateError::NoInstallerForPackage {}));
+        assert!(matches!(failed, Binary::Failed(_)), "{failed:?}");
     }
 
     #[test]

@@ -100,7 +100,12 @@ setup() {
     # Isolate per-user state between tests: nothing of the person's own
     # home leaks into a test run.
     export HOME="$TEST_DIR"
-    export XDG_STATE_HOME="$TEST_DIR/.state"
+    # The person's state lives outside the project, as on a real machine:
+    # joy writes its telemetry file there on any command that asks the
+    # connector (JOY-0266-CA, JOY-0306-23), and inside the repository it
+    # would be an untracked project file (JOY-0309-2E). bats removes the
+    # directory after the case.
+    export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
     export XDG_CONFIG_HOME="$TEST_DIR/.config"
     # Overriding HOME hides ~/.gitconfig but not /etc/gitconfig, and a CI
     # image that puts a git identity there makes the cases about a
@@ -259,6 +264,69 @@ members_text() {
 # grep over members_text, with grep's own arguments: `members_grep -q X`.
 members_grep() {
     members_text | grep "$@"
+}
+
+# Every event line joy keeps, as written at rest, one per line in the
+# shape of the old day files: `AT TARGET EVENT "DETAILS" [BY]`. Reads the
+# old .log files, the writer files in the day directories and the flush
+# files (JOY-02FF-73), so a test that asks "was this recorded" does not
+# have to know which file holds it.
+log_lines() {
+    {
+        cat .joy/logs/*.log 2>/dev/null || true
+        cat .joy/logs/*.yaml .joy/logs/*/*.yaml 2>/dev/null | sed -nE \
+            's/^- \{ at: "([^"]*)",( w: "[^"]*", n: [0-9]+,)? target: "([^"]*)", event: ([^,]*), by: "((\\.|[^"\\])*)"(, details: "((\\.|[^"\\])*)")? \}$/\1 \3 \4 "\8" [\5]/p'
+    } | sort
+}
+
+# grep over log_lines, with grep's own arguments: `log_grep -q X`.
+log_grep() {
+    log_lines | grep "$@"
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
+}
+
+# Move writer files of UTC day $1 to day $2, as if they had been
+# written then: the day line, the event times and the checksum follow,
+# and a file already there for that writer gets the events appended.
+# $3 narrows it to the files of one branch (`branch_writers`). A case
+# cannot wait for a day to end; this is the harness doing what the
+# clock would.
+age_log_day() {
+    local from="$1" to="$2" glob="${3:-*}" f name dest events last by at sum
+    mkdir -p ".joy/logs/$to"
+    for f in .joy/logs/"$from"/$glob.yaml; do
+        [ -f "$f" ] || continue
+        name="$(basename "$f")"
+        dest=".joy/logs/$to/$name"
+        events="$TEST_DIR/.aged-events"
+        {
+            if [ -f "$dest" ]; then grep '^- ' "$dest"; fi
+            grep '^- ' "$f" | sed -e "s/at: \"$from/at: \"$to/"
+        } > "$events"
+        last="$(tail -n 1 "$events")"
+        by="$(printf '%s\n' "$last" | sed -E 's/.* by: ("([^"\\]|\\.)*").*/\1/')"
+        at="$(printf '%s\n' "$last" | sed -E 's/^- \{ at: ("[^"]*").*/\1/')"
+        sum="$( { sed -n 1p "$f"; echo "day: $to"; cat "$events"; } | sha256_of)"
+        {
+            sed -n 1p "$f"
+            echo "day: $to"
+            echo "checksum: { value: \"sha256:$sum\", by: $by, at: $at, events: $(wc -l < "$events" | tr -d ' ') }"
+            echo "events:"
+            cat "$events"
+        } > "$dest"
+        rm -f "$f" "$events"
+    done
+    rmdir ".joy/logs/$from" 2>/dev/null || true
+}
+
+# The file name prefix of the writer files of branch $1 (default: the
+# branch checked out), for `age_log_day`'s third argument.
+branch_writers() {
+    local branch="${1:-$(git symbolic-ref --short HEAD)}"
+    echo "$(printf '%s' "$branch" | sha256_of | cut -c1-8)-*"
 }
 
 # The name of the first AI member the project has, or nothing.

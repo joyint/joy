@@ -122,7 +122,7 @@ pub fn run(args: InitArgs) -> Result<()> {
                 // The pre-acquired passphrase takes the place of the
                 // global flag for the rest of this run, so run_init runs
                 // non-interactively and does not prompt a second time.
-                std::env::set_var("JOY_PASSPHRASE", pass);
+                crate::auth_gate::give_passphrase(pass.clone());
                 crate::commands::auth::run_init(Some(&result.founder), true, true)?;
             }
 

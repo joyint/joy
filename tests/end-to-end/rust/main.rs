@@ -45,6 +45,7 @@ mod joy {
     mod member_fixtures;
     mod old_project_data_terminal;
     mod passphrase_meter_terminal;
+    mod secrets_stay_out_of_children;
     mod without_git;
 }
 

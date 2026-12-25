@@ -24,6 +24,7 @@ pub mod chat_events;
 pub mod chat_seal;
 pub mod chat_wrap;
 pub mod error;
+pub mod invitation;
 pub mod mentions;
 pub mod model;
 pub mod sealed;

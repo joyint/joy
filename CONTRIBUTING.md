@@ -17,7 +17,7 @@ Every change is tied to a Joy item; this is what makes the audit trail usable. T
 
 Never change code without an item; untracked changes are invisible to governance.
 
-At the start of a task, read the relevant decisions: `joy board show decisions` in this repository, and also the ecosystem-wide decisions in the Joyint umbrella project (Joydev-internal). They are binding policy.
+At the start of a task, read the relevant decisions: `joy board show decisions` in this repository, and the ecosystem-wide decisions the maintainers point you to. They are binding policy.
 
 ## Architecture Decisions
 
@@ -27,7 +27,7 @@ A decision is an **ADR** when it records an architecturally significant choice: 
 
 Keep ADRs few. Every decision is read at the start of every session (`joy board show decisions`), so each one costs every session that follows. A UI interpretation, a design call taken or re-taken while working a story, or a rule that only the one story needs belongs in that story or as a comment on its item, not in an ADR.
 
-An ADR lives in the project whose code or contract it governs; genuinely cross-subproject ADRs (naming, open-core licensing, terminology, the AI governance taxonomy, the documentation and source-of-truth conventions) live in the Joyint umbrella project and apply here too.
+An ADR lives in the project whose code or contract it governs; genuinely cross-subproject ADRs (naming, open-core licensing, terminology, the AI governance taxonomy, the documentation and source-of-truth conventions) are kept by the maintainers and apply here too.
 
 ## Documentation Rules
 
@@ -97,15 +97,14 @@ for tests. A demo is not a test and a test is not a demo.
 | `just test` | unit and component tests, with the coverage statistics |
 | `just test-end-to-end [group]` | the end-to-end tests: all, or one group |
 
-**Workflow.** While you iterate, run `just check`: it is fast and needs no
-infrastructure; it is the gate before every push. Before a release or a rollout, run `just test-end-to-end`
-once. CI runs `just check` on every pull request and the end-to-end tests in
-the nightly run.
+`just check` is the gate before every push. The end-to-end tests run on demand,
+before a hand-over for validation and in the nightly run (see
+[Release process](#release-process)).
 
 **In this repository** `just check` also syncs the tutorial copy and
 type-checks the Windows-only code. `just check` and `just test-end-to-end`
 pass at once when exactly these inputs passed before (for the end-to-end
-tests: this selection, `all`, `rust`, `bats` or `install`); `--force` runs
+tests: this selection, `all` or a group); `--force` runs
 them anyway. Unit tests are the `#[cfg(test)]` modules in `src/`; component
 tests are `crates/<crate>/tests/components/`, against mocks from the test
 crates `joy-test-env` and `joy-forge-fake`, which nothing shipped depends on.
@@ -118,20 +117,53 @@ against the release build:
 |---|---|
 | `rust` | Rust; starts `joy` and `joy-forge`, forge servers on the loopback interface |
 | `bats` | bats, python3; drives `joy` from a shell against a fake forge |
-| `install` | Linux: nfpm, dpkg-deb, rpm (builds and checks the .deb and .rpm); Windows: winget |
+| `install` | installs joy as a customer does. Windows: winget. Elsewhere: the installer script, fresh and as `joy update`, against a local release; on Linux also nfpm, dpkg-deb, rpm (builds and checks the .deb and .rpm) |
+| `release` | bats; `just release` against a local `origin`, joy and cargo stood in |
 
 A filter after the group narrows it (a nextest filter for `rust`, a bats
 `--filter` for `bats`). A fake forge on the loopback interface is harness:
 test code the product talks to as it talks to a real forge. Every run goes
 through cargo-nextest, which gives each case a process of its own.
 
+## Development workflow
+
+### Branching model
+
+`main` is always the newest state; every change arrives in it by pull request.
+
+A branch `integration` marks the commit that is currently being validated, together with the other Joyint products, before a release. The maintainers' tooling moves it; nobody commits on it, and it only moves forward.
+
+A fix for something found during validation branches off `integration` and goes by pull request into `main`, merged with a merge commit, never squashed, so the fix commit stays reachable from `integration`.
+
+### Release process
+
+Each test depth has its moment:
+
+- **While you work.** `just check` is the gate before every push: it runs the toolchain check, tutorial sync, format check, lint, the guards and `just test`. Do not push a red tree.
+- **Pull request.** CI runs the same checks (format check, lint, the unit and component tests on Linux and Windows). The end-to-end tests never run on a pull request.
+- **Before validation.** Nothing is handed on for validation by people before every automated test is green: `just check` and the complete end-to-end chain (`just test-end-to-end`, groups `rust`, `bats` and `install`). Validation then never finds what an end-to-end test would have shown. Validation happens on the maintainers' integration environment, together with the other Joyint products.
+- **Nightly.** CI runs the end-to-end chain on `main` every night, so it answers whether a release would be possible right now.
+- **Release.** Only from a validated state. Joy ships as crates and binaries and is not deployed; how a release is cut is described under "CI/CD and Release" below.
+- **Hotfix (exception).** A precise fix into a validated, tested state may be released after `just check` alone.
+
 ## CI/CD and Release
 
-CI (`.github/workflows/ci.yaml`) runs the parts of `just check` on Linux and Windows for every push to `main` and every pull request, and the end-to-end groups and the host key pins every night and on manual dispatch. Do not push a red tree.
+Releases are cut from the branch `integration`: the state that passed every automated test and was validated. `main` may be ahead of it.
 
-Releases are cut locally with the `justfile`, not from CI. `just release [patch|minor|major]` bumps the version, refreshes `Cargo.lock`, runs `just check` (and rolls the bump back if it fails), records the release, and tags the commit locally; `just publish` then publishes the crates to crates.io (idempotent, safe to re-run) and creates the forge release. Pushing the tag triggers the CI release build for the target binaries and the packages. Secrets such as `CARGO_REGISTRY_TOKEN` come from the environment, never from vendor-locked CI logic.
+1. `git switch integration && git pull --ff-only`
+2. `just release --dry-run`: every step except pushes, uploads and the forge release (`cargo publish --dry-run` instead); the checkout is put back as it was. Go on when it ends without an error.
+3. `just release minor` (or `patch`, `major`; a prerelease as a second word: `just release minor rc1`). It tests nothing and updates no third-party dependency. It commits joy's generated files (`.joy/`), writes the new version into the version files, refreshes the workspace's own entries in `Cargo.lock`, records the release and tags it, publishes the crates to crates.io, pushes `integration` and the tag. Without items closed since the last release it releases nothing.
+   It shows the release and asks before it records it; `just release minor --force` records without asking (it needs a joy whose `joy release record` knows `--force`).
+4. The tag starts `.github/workflows/release.yml`: binaries and installers (archives, Homebrew, AUR, winget, Linux packages) and the forge release with them. Its last step, `just publish-packages`, puts the Linux packages on packages.joyint.com/joy for apt and dnf.
+5. After the release: merge `integration` into `main` with a merge commit, then update the third-party dependencies on `main`, committed only when `just check` stays green.
 
-Between releases, `.github/workflows/nightly.yml` builds the current `main` for the same targets every night (and on demand) and replaces the archives of one rolling prerelease with the tag `nightly`. It is for a machine that needs the current state and cannot build it. No package manager offers a nightly: it is a prerelease and its tag carries no version; the workflow checks both after every run.
+**A step failed.** Put the cause right and run `just release` again: a tagged commit is only published again, crates already on crates.io are skipped. It stops with one line when the checkout is not on `integration`, when `origin` has no `integration`, or when the local `integration` is behind `origin/integration`.
+
+**Fixes during validation** branch off `integration` and are merged into `main` with a merge commit, never squashed. Every release draws a new version, a hotfix too.
+
+**Tests.** `just test-end-to-end release` runs `just release` against a local `origin` with joy and cargo stood in. Only a real release shows crates.io, the forge and the tag build.
+
+Between releases, `.github/workflows/nightly.yml` builds the current `main` for the same targets every night when `main` moved (and on demand), and `.github/workflows/integration-build.yml` builds the commit the project's integration pins. Both keep the archives as artifacts of the run, one per platform (`joy-nightly-<target>`, `joy-integration-<target>`), for 90 days. Signed in to GitHub, download them from the Artifacts section of the run's page, or with `gh run download <run-id> -R joyint/joy -n <name>`. The integration build also carries the installers of a release, `joy-integration-installers`: both scripts and the .msi. Nothing is published.
 
 ## Commit Messages
 

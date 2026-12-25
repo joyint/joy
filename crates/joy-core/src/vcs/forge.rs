@@ -5006,6 +5006,18 @@ fn resolve_joy_conflict(
     if is_joy_log(path) {
         return Some(union_lines(&ours, &theirs));
     }
+    // the log of JOY-02FF-73: a writer file is the longer side or both
+    // sides' lines; a flush file is immutable and named by its content,
+    // so two that collide are the same file
+    if crate::event_log::files::is_writer_path(path) {
+        let text = |b: &[u8]| String::from_utf8_lossy(b).to_string();
+        return Some(
+            crate::event_log::files::merge_writer_file(&text(&ours), &text(&theirs)).into_bytes(),
+        );
+    }
+    if crate::event_log::files::is_flush_path(path) {
+        return (ours == theirs).then_some(ours);
+    }
     if rendered_exception && is_joy_rendered_file(path) {
         return Some(if path == "SECURITY.md" {
             theirs
@@ -5018,9 +5030,23 @@ fn resolve_joy_conflict(
     }
     let text = |b: Vec<u8>| String::from_utf8(b).ok();
     let (base, ours, theirs) = (text(base)?, text(ours)?, text(theirs)?);
-    crate::merge::merge_yaml_doc(&base, &ours, &theirs)
+    // an item says no more when it changed (JOY-02FF-73): the newest
+    // event about it in each side's log does
+    let id = [&ours, &theirs].iter().find_map(|t| {
+        let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(t).ok()?;
+        v.get("id")?.as_str().map(String::from)
+    });
+    let newer = id.and_then(|id| {
+        let newest = |c: &git2::Commit<'_>| {
+            c.tree()
+                .ok()
+                .and_then(|t| crate::event_log::files::newest_event_in_tree(repo, &t, &id))
+        };
+        crate::merge::newer_side(newest(head).as_deref(), newest(their).as_deref())
+    });
+    crate::merge::merge_yaml_doc_with(&base, &ours, &theirs, newer)
         .ok()
-        .map(|s| s.into_bytes())
+        .map(|s| crate::items::merged_file_text(path, s).into_bytes())
 }
 
 /// Every Joy YAML file the merge resolves: any `.yaml` under `.joy/`

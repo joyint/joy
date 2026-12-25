@@ -38,17 +38,54 @@ use joy_core::context::Context;
 use joy_core::guard::Action;
 use joy_core::model::project::Project;
 
-/// The global `--passphrase`, carried as `JOY_PASSPHRASE`. Empty counts
-/// as absent.
+/// What this call was given to prove itself with, held in this
+/// process's memory and nowhere else (JOY-02FE-EF). It used to ride in
+/// this process's own environment as `JOY_PASSPHRASE`, and every child
+/// joy started (a forge plugin, `gh`, `curl`, a credential helper, the
+/// editor) inherited it from there.
+struct Given {
+    passphrase: Option<zeroize::Zeroizing<String>>,
+    stdin: bool,
+}
+
+static GIVEN: std::sync::Mutex<Given> = std::sync::Mutex::new(Given {
+    passphrase: None,
+    stdin: false,
+});
+
+fn given() -> std::sync::MutexGuard<'static, Given> {
+    GIVEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Hold `passphrase` as the one this call was given: the global
+/// `--passphrase`, or one the person just chose or typed that the rest
+/// of the run must not ask for again.
+pub fn give_passphrase(passphrase: String) {
+    given().passphrase = Some(zeroize::Zeroizing::new(passphrase));
+}
+
+/// The global `--passphrase-stdin`: the passphrase is read from stdin
+/// when a command first needs it.
+pub fn give_passphrase_stdin() {
+    given().stdin = true;
+}
+
+/// The passphrase given to this call: the global `--passphrase` (or one
+/// held by [`give_passphrase`]), else `JOY_PASSPHRASE` from the
+/// environment joy was started in, a documented input. Empty counts as
+/// absent.
 pub fn passphrase_flag() -> Option<String> {
+    if let Some(held) = given().passphrase.as_ref() {
+        return Some(held.as_str().to_string()).filter(|s| !s.is_empty());
+    }
     std::env::var("JOY_PASSPHRASE")
         .ok()
         .filter(|s| !s.is_empty())
 }
 
-/// The global `--passphrase-stdin`, carried as `JOY_PASSPHRASE_STDIN`.
+/// The global `--passphrase-stdin`.
 pub fn passphrase_from_stdin() -> bool {
-    std::env::var("JOY_PASSPHRASE_STDIN").is_ok_and(|v| v == "1")
+    given().stdin
 }
 
 /// Whether the call brought a passphrase along, by flag or by stdin, so

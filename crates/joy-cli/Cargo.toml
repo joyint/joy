@@ -1,8 +1,9 @@
 [package]
 name = "joy-cli"
-version = "0.24.2"
+version = "0.25.4"
 edition = "2021"
 license = "MIT"
+authors = ["Joydev GmbH"]
 description = "CLI for Joy product management - Git-native, terminal-first"
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
@@ -12,6 +13,12 @@ readme = "README.md"
 # `brew install joyint/tap/joy`.
 [package.metadata.dist]
 formula = "joy"
+
+[package.metadata.wix]
+upgrade-guid = "D347D245-2384-41F6-9762-493B4B5AF412"
+path-guid = "79E1D3EB-C376-4143-8C67-9090E35C2B4F"
+license = false
+eula = false
 
 [[bin]]
 name = "joy"
@@ -42,7 +49,7 @@ joy-process = { workspace = true }
 # `error` and no person can act on. The cost is stated rather than
 # hidden: on unix this pulls vendored OpenSSL into every CLI build and
 # into `cargo install joy-cli`.
-joy-core = { version = "0.24.2", path = "../joy-core", features = ["tutorial", "interactive", "forge-net"] }
+joy-core = { version = "0.25.4", path = "../joy-core", features = ["tutorial", "interactive", "forge-net"] }
 # The forge connectors, linked as LIBRARIES into the `joy-forge` bin
 # above. `joy` itself never calls them: nothing in its call graph
 # references these crates, so the linker drops them from that binary.
@@ -51,10 +58,10 @@ joy-github = { workspace = true }
 joy-gitlab = { workspace = true }
 joy-gitea = { workspace = true }
 tempfile = "3"
-joy-chat = { version = "0.24.2", path = "../joy-chat" }
-joy-chat-store = { version = "0.24.2", path = "../joy-chat-store" }
-joy-ai = { version = "0.24.2", path = "../joy-ai" }
-joy-telemetry = { version = "0.24.2", path = "../joy-telemetry" }
+joy-chat = { version = "0.25.4", path = "../joy-chat" }
+joy-chat-store = { version = "0.25.4", path = "../joy-chat-store" }
+joy-ai = { version = "0.25.4", path = "../joy-ai" }
+joy-telemetry = { version = "0.25.4", path = "../joy-telemetry" }
 joy-crypt = { workspace = true }
 joy-passphrase = { workspace = true }
 clap = { workspace = true }
@@ -74,6 +81,9 @@ rpassword = "7"
 sigpipe = "0.1"
 unicode-width = "0.2.0"
 hex = "0.4"
+# `joy update` of a joy the release's installer put in place. Its receipt
+# decides, so every package manager's joy stays that manager's.
+axoupdater = { version = "0.10", features = ["blocking"] }
 
 [dev-dependencies]
 # What a test never inherits from the person's shell, said once

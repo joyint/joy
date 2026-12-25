@@ -216,7 +216,7 @@ EOF
     setup_ai_session testai
     run joy project set description "AI edit"
     [ "$status" -ne 0 ]
-    grep -q "guard.denied" .joy/logs/*.log
+    log_grep -q "guard.denied"
 }
 
 @test "warned action produces guard.warned event in log" {
@@ -227,7 +227,7 @@ EOF
     act_as dev@example.com "$DEV_PASSPHRASE"
     run joy status "$ITEM_ID" review
     [ "$status" -eq 0 ]  # Warn allows but logs
-    grep -q "guard.warned" .joy/logs/*.log
+    log_grep -q "guard.warned"
 }
 
 # ============================================================
@@ -382,7 +382,7 @@ EOF
     [ "$status" -ne 0 ]
     [[ "$output" == *"testai does not have 'implement' capability"* ]]
     ! grep -q "^status: in-progress" .joy/items/"$ITEM_ID"-*.yaml
-    grep -q "guard.denied" .joy/logs/*.log
+    log_grep -q "guard.denied"
 }
 
 # What an AI member may do is what a person signed. Capabilities written

@@ -1624,8 +1624,20 @@ fn run_auth_otp(otp: &str, user_flag: Option<&str>) -> Result<()> {
     // so the desktop app runs the exact same flow instead of shelling out or
     // re-implementing it; only the I/O below is the CLI's.
     let passphrase = read_chosen_passphrase("Choose passphrase: ")?;
+    // What opens the team chats for the invitation, asked before the
+    // redemption spends it (JOY-02F0-B6).
+    let invitation = joy_core::auth::enroll::invitation_seed(&project, otp);
     let outcome =
         joy_core::auth::enroll::redeem_with_passphrase(&root, otp, &passphrase, member.as_deref())?;
+    // The team chats are sealed for the key the member holds from now
+    // on, so they read them at once and nobody has to write first. The
+    // member is enrolled either way: a chat store that cannot be written
+    // is said, and is no reason to call the redemption failed.
+    if let Some(seed) = invitation {
+        if let Err(e) = joy_chat_store::chat_store::seal_for_current_members(&root, &seed) {
+            eprintln!("Warning: the team chats could not be opened for you yet: {e}");
+        }
+    }
 
     println!("Authentication initialized for {}.", outcome.member_key);
     println!("Public key registered. Session active (24h).");

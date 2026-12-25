@@ -375,7 +375,7 @@ fn run_show(args: ShowArgs) -> Result<()> {
                 return Ok(());
             }
             // when and by whom, as `joy show` says it for an item
-            let date = color::label(&b.created.format("%Y-%m-%d %H:%M").to_string());
+            let date = color::label(&crate::output::local_minute(&b.created));
             match b.created_by.as_deref() {
                 Some(id) => println!(
                     "{} {} by {}",
@@ -923,7 +923,7 @@ fn render_columns(
 
     // Header
     let created = project
-        .map(|p| p.created.format("%Y-%m-%d").to_string())
+        .map(|p| crate::output::local_day(&p.created))
         .unwrap_or_default();
 
     let last_change = event_log::read_events(root, None, None, 1)
@@ -931,7 +931,11 @@ fn render_columns(
         .and_then(|events| events.into_iter().next());
     let last_str = match &last_change {
         Some(e) => {
-            let date = e.timestamp.get(..10).unwrap_or(&e.timestamp);
+            let date = e
+                .timestamp
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .map(|t| crate::output::local_day(&t))
+                .unwrap_or_else(|_| e.timestamp.get(..10).unwrap_or(&e.timestamp).to_string());
             let user = e.user.split('@').next().unwrap_or(&e.user);
             format!("{} {}", date, user)
         }
@@ -1533,6 +1537,23 @@ struct GroupPayload {
     items: Vec<Item>,
 }
 
+#[derive(serde::Serialize)]
+struct BoardListPayload {
+    total: usize,
+    boards: Vec<BoardListEntry>,
+}
+
+#[derive(serde::Serialize)]
+struct BoardListEntry {
+    /// None for a fixed board.
+    id: Option<String>,
+    title: String,
+    group: String,
+    whose: &'static str,
+    /// How many members a saved board has.
+    members: Option<usize>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1619,21 +1640,4 @@ mod tests {
             "(no milestone) [0/1]"
         );
     }
-}
-
-#[derive(serde::Serialize)]
-struct BoardListPayload {
-    total: usize,
-    boards: Vec<BoardListEntry>,
-}
-
-#[derive(serde::Serialize)]
-struct BoardListEntry {
-    /// None for a fixed board.
-    id: Option<String>,
-    title: String,
-    group: String,
-    whose: &'static str,
-    /// How many members a saved board has.
-    members: Option<usize>,
 }

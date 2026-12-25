@@ -56,7 +56,7 @@ A Joy project is initialized in any directory (typically a Git repo root). It cr
 │   ├── skills/              # AI tool skills
 │   └── agents/              # Agent role definitions
 ├── jobs/                    # AI job tracking (versioned)
-└── logs/                    # Append-only event log (versioned)
+└── logs/                    # Event log: a file per clone, branch and UTC day, flushed per day
 ```
 
 Both `config.yaml` and `credentials.yaml` support two levels: global (`~/.config/joy/`) and project-local (`.joy/`). Project-local values override global defaults. This lets you set your API key once globally and override per project when needed.
@@ -93,8 +93,7 @@ tags:
 due_date: 2026-04-15                # optional due date
 reminder: 2026-04-14T09:00:00Z      # optional reminder (used by Jyn and CalDAV)
 source: null                         # optional: dispatch source (e.g. "joy:PROJ-002A")
-created: 2026-03-09T10:00:00Z
-updated: 2026-03-09T10:00:00Z
+created: 2026-03-09T10:00:00Z         # when it last changed is read from the log
 description: |
   Integrate Mollie for payment processing.
   Must support SEPA and card payments.
@@ -203,6 +202,8 @@ joy log                                 # Event log (audit trail)
   joy log --since 7d
   joy log --item JOY-002A
   joy log --limit 50                    # max entries (default: 20)
+  joy log flush                         # fold closed UTC days into one file per day
+  joy log verify                        # check checksums and links of the log files
 
 joy roadmap                             # Milestone roadmap (tree view)
   joy roadmap --all                    # include closed and deferred items

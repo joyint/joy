@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 use anyhow::Result;
-use chrono::{DateTime, Local};
 use clap::Args;
 
 use joy_core::items;
@@ -184,7 +183,7 @@ pub fn run(args: ShowArgs) -> Result<()> {
                 println!(
                     "  #{} {} {} tokens={} cost={} branch={}",
                     n + 1,
-                    activity.started.format("%Y-%m-%d %H:%M"),
+                    crate::output::local_minute(&activity.started),
                     activity.outcome,
                     activity.tokens,
                     cents_display(activity.cost_cents, currency),
@@ -234,8 +233,7 @@ pub fn run(args: ShowArgs) -> Result<()> {
             if i > 0 {
                 println!();
             }
-            let local_dt: DateTime<Local> = comment.date.with_timezone(&Local);
-            let date_str = local_dt.format("%Y-%m-%d %H:%M").to_string();
+            let date_str = crate::output::local_minute(&comment.date);
             // 1-based index lets users locate a comment for `joy comment edit
             // <ID> <INDEX>` or `joy comment rm <ID> <INDEX>` without counting.
             println!(
@@ -266,8 +264,7 @@ pub fn run(args: ShowArgs) -> Result<()> {
             if !comment.edits.is_empty() {
                 println!();
                 for edit in &comment.edits {
-                    let edit_local: DateTime<Local> = edit.date.with_timezone(&Local);
-                    let edit_str = edit_local.format("%Y-%m-%d %H:%M").to_string();
+                    let edit_str = crate::output::local_minute(&edit.date);
                     println!(
                         "  {} {} by {}",
                         color::label("Updated:"),
@@ -282,7 +279,7 @@ pub fn run(args: ShowArgs) -> Result<()> {
     // Blank line separates the footer block from the last comment body.
     println!();
     println!("{}", color::label(&"-".repeat(w)));
-    let created_date = item.created.format("%Y-%m-%d %H:%M").to_string();
+    let created_date = crate::output::local_minute(&item.created);
     let created_line = match &item.created_by {
         Some(by) => format!(
             "{} {} by {}",
@@ -301,10 +298,8 @@ pub fn run(args: ShowArgs) -> Result<()> {
     // (decision JOY-0175-9B): the log is the one audit record, so every
     // item has its full history without storing a byte of it twice.
     for entry in joy_core::event_log::item_attribute_history(&root, &item.id)? {
-        // UTC like the Created line above; joy log is the local-time view
-        let date = chrono::DateTime::parse_from_rfc3339(&entry.timestamp)
-            .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_else(|_| entry.timestamp.clone());
+        // local time like every time joy prints; the log holds UTC
+        let date = crate::output::local_minute_of(&entry.timestamp);
         // a status step says its statuses, and the reason where the
         // platform had one; every other entry stays the line it was
         let what = entry

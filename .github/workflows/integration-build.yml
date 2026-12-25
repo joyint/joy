@@ -1,0 +1,385 @@
+# Copyright (c) 2026 Joydev GmbH (joydev.com)
+# SPDX-License-Identifier: MIT
+#
+# Integration builds: the commit of joy that the project's integration
+# pins, built for every target a release is built for, so the state people
+# validate can be installed on their machines. The archives stay with the
+# run as workflow artifacts, one per platform (joy-integration-<target>),
+# to download from the run's page or with `gh run download`, both behind a
+# GitHub sign-in. Nothing is published.
+#
+# A copy of nightly.yml with these differences: it builds the commit it is
+# given (inputs; `just integration` in the project starts it for exactly
+# the commits it pins) and its siblings at the commits given with it, and
+# its artifacts are named joy-integration-<target>. It also makes the
+# installers of a release (joy-integration-installers), so an install and
+# `joy update` can be tried before one.
+
+name: Integration build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The commit of joy to build (the one integration pins)
+        required: true
+      crypt_ref:
+        description: The commit of crypt to build against
+        required: true
+  # A pull request that touches this workflow builds everything, unsigned,
+  # so a change here is tried before it is on main.
+  pull_request:
+    paths:
+      - ".github/workflows/integration-build.yml"
+
+permissions:
+  contents: read
+  # the summary reads the artifacts of its own run
+  actions: read
+
+jobs:
+  plan:
+    runs-on: "ubuntu-22.04"
+    outputs:
+      # A run with nothing to build still hands the build job a manifest
+      # it can read, so that its condition is a plain "no" and not an
+      # expression error.
+      val: ${{ steps.plan.outputs.manifest || '{"ci":{"github":{"artifacts_matrix":{"include":null}}}}' }}
+      build: ${{ steps.decide.outputs.build }}
+      sha: ${{ steps.commit.outputs.sha }}
+      # a pull request run signs nothing
+      signing: ${{ github.event_name != 'pull_request' }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - id: decide
+        name: Always build
+        run: echo "build=true" >> "$GITHUB_OUTPUT"
+      # The commit this run builds, resolved once for every job.
+      - id: commit
+        name: The commit to build
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # joy-core depends on joy-crypt via `path = "../crypt/crates/joy-crypt"`.
+      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so we clone the
+      # public crypt repo via shell into the parent directory of the workspace
+      # so the relative path resolves the same way as in the umbrella checkout.
+      - name: Clone joyint/crypt sibling
+        if: ${{ steps.decide.outputs.build == 'true' }}
+        run: |
+          git init ../crypt
+          git -C ../crypt fetch --depth 1 https://github.com/joyint/crypt.git ${{ inputs.crypt_ref || 'main' }}
+          git -C ../crypt checkout --detach FETCH_HEAD
+      - name: Install dist
+        if: ${{ steps.decide.outputs.build == 'true' }}
+        # bash for pipefail, so a failed curl is not a silent success
+        shell: bash
+        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.31.0/cargo-dist-installer.sh | sh"
+      - name: Cache dist
+        if: ${{ steps.decide.outputs.build == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/dist
+          retention-days: 1
+      - id: plan
+        if: ${{ steps.decide.outputs.build == 'true' }}
+        run: |
+          dist plan --output-format=json > plan-dist-manifest.json
+          echo "dist ran successfully"
+          cat plan-dist-manifest.json
+          echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+      # The shape a person unpacks (design D2.1, as release.yml checks it):
+      # joy and the connector in every archive.
+      - name: Check the archive shape
+        if: ${{ steps.decide.outputs.build == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=$(jq -r '
+            .artifacts | to_entries[]
+            | select(.value.kind == "executable-zip") | . as $archive
+            | (["joy", "joy-forge"] - [$archive.value.assets[].name])
+            | select(length > 0)
+            | "\($archive.key) is missing \(join(", "))"' plan-dist-manifest.json)
+          if [ -n "$missing" ]; then
+            echo "$missing" >&2
+            exit 1
+          fi
+      - name: "Upload dist-manifest.json"
+        if: ${{ steps.decide.outputs.build == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: artifacts-plan-dist-manifest
+          path: plan-dist-manifest.json
+          retention-days: 1
+
+  # The build steps of release.yml's build-local-artifacts, without a tag
+  # and without the macOS Developer ID signing.
+  build:
+    name: build (${{ join(matrix.targets, ', ') }})
+    needs:
+      - plan
+    if: ${{ needs.plan.outputs.build == 'true' && fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
+    runs-on: ${{ matrix.runner }}
+    # The `release` environment is what the GitHub OIDC token subject
+    # (repo:joyint/joy:environment:release) has to name for the Entra
+    # federated credential of the Windows signing step (JOY-0190). A pull
+    # request run signs nothing and stays out of that environment.
+    environment: ${{ needs.plan.outputs.signing == 'true' && 'release' || '' }}
+    permissions:
+      contents: read
+      # OIDC token for the Azure login of the Windows signing step.
+      id-token: write
+    container: ${{ matrix.container && matrix.container.image || null }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+      # The commit the binaries are built from: joy-telemetry stamps it on
+      # every record as joyint.build.
+      JOY_BUILD_HASH: ${{ needs.plan.outputs.sha }}
+    steps:
+      - name: enable windows longpaths
+        run: |
+          git config --global core.longpaths true
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Clone joyint/crypt sibling
+        run: |
+          git init ../crypt
+          git -C ../crypt fetch --depth 1 https://github.com/joyint/crypt.git ${{ inputs.crypt_ref || 'main' }}
+          git -C ../crypt checkout --detach FETCH_HEAD
+      - name: Install Rust non-interactively if not already installed
+        if: ${{ matrix.container }}
+        run: |
+          if ! command -v cargo > /dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          fi
+      # The key of release.yml on purpose: a release tag can restore a
+      # cache saved on main, so the nightly keeps the release build warm.
+      - name: Cache Rust build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ runner.os }}-${{ join(matrix.targets, '-') }}
+          workspaces: |
+            . -> target
+          cache-on-failure: true
+      - name: Install dist
+        run: ${{ matrix.install_dist.run }}
+      - name: Fetch local artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - name: Install dependencies
+        run: |
+          ${{ matrix.packages_install }}
+      - name: Build artifacts
+        run: |
+          dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          echo "dist ran successfully"
+      # Signed as a release is (operator, 2026-10-04): an unsigned joy.exe
+      # is likely to be blocked on a managed Windows machine, which is the
+      # machine a nightly is for. Sign in place, check, then let dist
+      # re-archive the signed binaries (see release.yml for why twice).
+      - name: Sign Windows binaries (Artifact Signing)
+        if: ${{ needs.plan.outputs.signing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        uses: ./.github/actions/sign-windows-exe
+        with:
+          files-folder: target/${{ join(matrix.targets, '_') }}/dist
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # Only Valid passes; see release.yml for what the other states mean.
+      - name: Check the signed Windows binaries
+        if: ${{ needs.plan.outputs.signing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        shell: pwsh
+        run: |
+          $dir = "target/${{ join(matrix.targets, '_') }}/dist"
+          $failed = $false
+          foreach ($name in @("joy.exe", "joy-forge.exe")) {
+            $path = Join-Path $dir $name
+            if (-not (Test-Path $path)) {
+              Write-Host "::error::$path is missing, the archive would ship without it"
+              $failed = $true
+              continue
+            }
+            $sig = Get-AuthenticodeSignature $path
+            if ($sig.Status -ne "Valid") {
+              Write-Host "::error::$name has signature status $($sig.Status): $($sig.StatusMessage)"
+              $failed = $true
+              continue
+            }
+            Write-Host "$name is signed and valid, by $($sig.SignerCertificate.Subject)"
+          }
+          if ($failed) { exit 1 }
+      - name: Re-archive signed Windows binaries
+        if: ${{ needs.plan.outputs.signing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        run: |
+          dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+      # The macOS binaries are NOT Developer ID signed here. They are ad
+      # hoc signed, so to the macOS keychain a nightly connector is a
+      # different program from the released one (release.yml, JOY-02A8-F4)
+      # and asks again for a stored forge token.
+      - id: cargo-dist
+        name: Post-build
+        shell: bash
+        run: |
+          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
+          dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+      - name: "Upload artifacts"
+        uses: actions/upload-artifact@v6
+        with:
+          name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          path: |
+            ${{ steps.cargo-dist.outputs.paths }}
+            ${{ env.BUILD_MANIFEST_NAME }}
+          retention-days: 1
+      # What a person downloads: this platform's archive and its checksum,
+      # as one artifact named for the platform. Taken from this job's own
+      # manifest, not from target/distrib, where the fetch above can have
+      # put the builds of platforms that finished earlier.
+      - name: Select the archive a person downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p for-people
+          while IFS= read -r path; do
+            path="${path#"${path%%[![:space:]]*}"}"
+            case "$path" in
+              *joy-cli-*.tar.xz|*joy-cli-*.zip|*joy-cli-*.tar.xz.sha256|*joy-cli-*.zip.sha256)
+                cp "$path" for-people/ ;;
+            esac
+          done <<'EOF'
+          ${{ steps.cargo-dist.outputs.paths }}
+          EOF
+          ls -l for-people
+          archives=$(find for-people -type f \( -name '*.tar.xz' -o -name '*.zip' \) | wc -l)
+          if [ "$archives" -lt 1 ]; then
+            echo "::error::this platform built no archive"
+            exit 1
+          fi
+      - name: Upload the archive for people
+        uses: actions/upload-artifact@v6
+        with:
+          name: joy-integration-${{ join(matrix.targets, '_') }}
+          path: for-people/
+          if-no-files-found: error
+          retention-days: 90
+
+  # The installers a release carries, made from the archives of this run as
+  # release.yml's build-global-artifacts makes them: both scripts, and the
+  # .msi of the Windows build. With them an install and `joy update` are
+  # tried on macOS and Windows before anything is released. The .msi is not
+  # signed here; the programs in it are.
+  installers:
+    needs:
+      - plan
+      - build
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    runs-on: "ubuntu-22.04"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Clone joyint/crypt sibling
+        run: |
+          git init ../crypt
+          git -C ../crypt fetch --depth 1 https://github.com/joyint/crypt.git ${{ inputs.crypt_ref || 'main' }}
+          git -C ../crypt checkout --detach FETCH_HEAD
+      - name: Install cached dist
+        uses: actions/download-artifact@v7
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/
+      - run: chmod +x ~/.cargo/bin/dist
+      - name: Fetch local artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - name: Build the installer scripts
+        run: dist build --output-format=json "--artifacts=global" > dist-manifest.json
+      - name: Select the installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p for-people
+          cp target/distrib/joy-cli-installer.sh target/distrib/joy-cli-installer.ps1 \
+             target/distrib/joy-cli-x86_64-pc-windows-msvc.msi for-people/
+          ls -l for-people
+      - name: Upload the installers
+        uses: actions/upload-artifact@v6
+        with:
+          name: joy-integration-installers
+          path: for-people/
+          if-no-files-found: error
+          retention-days: 90
+
+  # Where the builds are, said on the run's page, and which platform is
+  # missing: a run that lacks a platform fails here and names it, and the
+  # artifacts of the platforms that built stay with the run.
+  summary:
+    needs:
+      - plan
+      - build
+    if: ${{ always() && needs.plan.outputs.build == 'true' }}
+    runs-on: "ubuntu-22.04"
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      MANIFEST: ${{ needs.plan.outputs.val }}
+      PREFIX: joy-integration-
+    steps:
+      - name: Say where the builds are and which platform is missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          run="${{ github.run_id }}"
+          url="${{ github.server_url }}/$GH_REPO/actions/runs/$run"
+          expected=$(jq -r '(.ci.github.artifacts_matrix.include // [])[] | env.PREFIX + (.targets | join("_"))' <<< "$MANIFEST" | sort)
+          present=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --paginate -q '.artifacts[].name' | grep "^$PREFIX" | sort || true)
+          missing=$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$present") | sed '/^$/d')
+          {
+            echo "## The builds of this run"
+            echo
+            echo "Signed in to GitHub: the **Artifacts** section at the bottom of $url, or"
+            echo
+            echo '```'
+            echo "gh run download $run -R $GH_REPO -n <name>"
+            echo '```'
+            echo
+            for name in $present; do echo "- \`$name\`"; done
+            if [ -n "$missing" ]; then echo; echo "**Not built:** $(tr '\n' ' ' <<< "$missing")"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$expected" ]; then
+            echo "::error::the plan named no platform"
+            exit 1
+          fi
+          if [ -n "$missing" ]; then
+            for name in $missing; do echo "::error::no build for ${name#"$PREFIX"}"; done
+            exit 1
+          fi
+          echo "every platform built; the archives: $url"

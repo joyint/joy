@@ -537,7 +537,7 @@ pub fn cli_main() -> anyhow::Result<()> {
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
 
     let raw: Vec<String> = std::env::args().collect();
-    let cli = Cli::parse_from(rewrite_trailing_help(raw, &Cli::command()));
+    let mut cli = Cli::parse_from(rewrite_trailing_help(raw, &Cli::command()));
 
     // Every run keeps its records on the device (JOY-0266-CA): the
     // tracing layer writes OTel-shaped JSON lines to the personal state
@@ -557,16 +557,17 @@ pub fn cli_main() -> anyhow::Result<()> {
         std::env::set_var("JOY_USER", user);
     }
     // --passphrase and --passphrase-stdin are read by the auth gate
-    // wherever a command needs proof (auth_gate.rs), on every command;
-    // the environment carries them the same way JOY_SESSION is carried.
+    // wherever a command needs proof (auth_gate.rs), on every command.
+    // The auth gate holds them in memory: never in this process's
+    // environment, which every child it starts would inherit.
     if cli.passphrase.is_some() && cli.passphrase_stdin {
         anyhow::bail!("--passphrase and --passphrase-stdin are mutually exclusive");
     }
-    if let Some(ref passphrase) = cli.passphrase {
-        std::env::set_var("JOY_PASSPHRASE", passphrase);
+    if let Some(passphrase) = cli.passphrase.take() {
+        auth_gate::give_passphrase(passphrase);
     }
     if cli.passphrase_stdin {
-        std::env::set_var("JOY_PASSPHRASE_STDIN", "1");
+        auth_gate::give_passphrase_stdin();
     }
 
     // Honour -w / --working-dir BEFORE anything that depends on cwd

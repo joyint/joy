@@ -41,7 +41,8 @@ const MODEL_FILES: &[&str] = &[
     "src/model/item.rs",
     "src/model/project.rs",
     "src/model/release.rs",
-    "src/event_log.rs",
+    "src/event_log/mod.rs",
+    "src/event_log/files.rs",
 ];
 
 #[test]

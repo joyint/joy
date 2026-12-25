@@ -64,7 +64,7 @@ _test:
     cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|forge-fake)/'
 
 # The end-to-end tests against the release build: all groups, or one
-# group (rust, bats, install) with what narrows it (a nextest filter, a
+# group (rust, bats, install, release) with what narrows it (a nextest filter, a
 # bats --filter), unless exactly these inputs passed this selection before (--force)
 [positional-arguments]
 test-end-to-end *ARGS:
@@ -99,9 +99,14 @@ _test-end-to-end:
     IFS=$'\037' read -ra args <<< "${JOYINT_END_TO_END_ARGS:-all}"
     group="${args[0]}"
     set -- "${args[@]:1}"
-    case "$group" in all|rust|bats|install) ;;
-        *) echo "unknown group: $group (all, rust, bats, install)" >&2; exit 1 ;;
+    case "$group" in all|rust|bats|install|release) ;;
+        *) echo "unknown group: $group (all, rust, bats, install, release)" >&2; exit 1 ;;
     esac
+    if [ "$group" = all ] || [ "$group" = release ]; then
+        # `just release` against a local origin, joy and cargo stood in
+        bats tests/end-to-end/release/release.bats
+    fi
+    [ "$group" != release ] || exit 0
     if [ "$group" != install ]; then
         cargo build --release -p joy-cli
     fi
@@ -113,13 +118,13 @@ _test-end-to-end:
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
         # The install a customer on this system makes: winget on Windows,
-        # the .deb and .rpm the release builds on Linux.
+        # the installer and `joy update` elsewhere, and on Linux the .deb
+        # and .rpm the release builds.
         if [ "${OS:-}" = Windows_NT ]; then
             tests/end-to-end/install/winget.sh
-        elif [ "$(uname -s)" = Linux ]; then
-            tests/end-to-end/install/packages.sh
         else
-            echo "install: no case for $(uname -s)"
+            tests/end-to-end/install/installer.sh
+            [ "$(uname -s)" != Linux ] || tests/end-to-end/install/packages.sh
         fi
     fi
 
@@ -526,20 +531,86 @@ check-host-key-pins:
     done < <(jq -r '.hosts[] | "\(.host) \(.port)"' "$pins")
     # 3. the page each forge publishes still carries the recorded
     # fingerprints. GitHub publishes them as JSON, GitLab and Codeberg
-    # as prose, so the prose pages are searched for the strings.
-    github=$(curl -sS --max-time 30 https://api.github.com/meta | jq -r '.ssh_key_fingerprints[]')
-    pages=$(curl -sS --max-time 30 https://docs.gitlab.com/user/gitlab_com/ \
-            https://docs.codeberg.org/security/ssh-fingerprint/)
+    # as prose, so the prose pages are searched for the strings. An
+    # answer that is not a plain 200 with a body is "could not fetch",
+    # named with the status and what came back, never "fingerprint
+    # missing" and never a jq error. GH_TOKEN (the run's token in CI)
+    # is sent to api.github.com alone; without it the call is
+    # unauthenticated, as it is on a developer machine.
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    # fetch URL NAME [curl args]: leaves the status in $code, the body in
+    # $tmp/NAME and the headers in $tmp/NAME.h; 000 is "no answer at all"
+    fetch() {
+        local url=$1 name=$2
+        shift 2
+        code=$(curl -sS --max-time 30 -D "$tmp/$name.h" -o "$tmp/$name" -w '%{http_code}' "$@" "$url" 2>"$tmp/$name.err") || code=000
+        [ -f "$tmp/$name" ] || : >"$tmp/$name"
+        [ -f "$tmp/$name.h" ] || : >"$tmp/$name.h"
+    }
+    # fetch_failed URL NAME: the one line that names a bad answer
+    fetch_failed() {
+        local detail
+        if [ "$code" = "000" ]; then
+            detail="no answer: $(tr '\n' ' ' <"$tmp/$2.err")"
+        else
+            detail="body: $(head -c 300 "$tmp/$2" | tr '\n' ' ')"
+            detail="$detail; $({ grep -iE '^(x-ratelimit-(limit|remaining|used|resource|reset)|retry-after):' "$tmp/$2.h" || true; } | tr -d '\r' | tr '\n' ' ')"
+        fi
+        echo "could not fetch $1: HTTP $code, $detail"
+    }
+    auth=()
+    if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
+        auth=(-H "Authorization: Bearer ${GH_TOKEN:-$GITHUB_TOKEN}")
+    fi
+    github_url=${HOST_KEY_PINS_GITHUB_META:-https://api.github.com/meta}
+    github=""
+    github_ok=1
+    fetch "$github_url" github "${auth[@]}"
+    if [ "$code" = "200" ] && github=$(jq -er '.ssh_key_fingerprints | select(type == "object" or type == "array") | .[]' "$tmp/github" 2>/dev/null); then
+        :
+    else
+        github_ok=0
+        if [ "$code" = "200" ]; then
+            echo "could not fetch $github_url: HTTP 200 but no ssh_key_fingerprints in the answer; body: $(head -c 300 "$tmp/github" | tr '\n' ' ')"
+        else
+            fetch_failed "$github_url" github
+        fi
+        bad=1
+    fi
+    gitlab_ok=1
+    gitlab_url=https://docs.gitlab.com/user/gitlab_com/
+    fetch "$gitlab_url" gitlab
+    if [ "$code" != "200" ] || [ ! -s "$tmp/gitlab" ]; then
+        gitlab_ok=0
+        fetch_failed "$gitlab_url" gitlab
+        bad=1
+    fi
+    codeberg_ok=1
+    codeberg_url=https://docs.codeberg.org/security/ssh-fingerprint/
+    fetch "$codeberg_url" codeberg
+    if [ "$code" != "200" ] || [ ! -s "$tmp/codeberg" ]; then
+        codeberg_ok=0
+        fetch_failed "$codeberg_url" codeberg
+        bad=1
+    fi
     while read -r host fingerprint; do
         bare=${fingerprint#SHA256:}
+        # a page that could not be fetched was named above; its pins are
+        # not also reported as missing
         case "$host" in
             # a here string and not a pipe: `grep -q` leaves the
             # writer with SIGPIPE, and under `pipefail` that reads as a
             # failed search for a fingerprint that was found
             github.com|ssh.github.com)
+                [ "$github_ok" = 1 ] || continue
                 grep -qxF "$bare" <<<"$github" || { echo "pin $host: $fingerprint is not on GitHub's page"; bad=1; } ;;
+            *gitlab.com)
+                [ "$gitlab_ok" = 1 ] || continue
+                grep -qF "$bare" "$tmp/gitlab" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
             *)
-                grep -qF "$bare" <<<"$pages" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
+                [ "$codeberg_ok" = 1 ] || continue
+                grep -qF "$bare" "$tmp/codeberg" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
         esac
     done < <(jq -r '.hosts[] | .host as $h | .keys[] | "\($h) \(.fingerprint)"' "$pins")
     # 4. the page a refusal sends a person to still answers. A pinned
@@ -638,7 +709,9 @@ auto-commit:
     files=(.joy/ Cargo.lock package-lock.json yarn.lock)
     staged=false
     for f in "${files[@]}"; do
-        if git status --porcelain "$f" 2>/dev/null | grep -q .; then
+        # no pipe into `grep -q`: under pipefail git dies of SIGPIPE when
+        # many files changed, and the files stay uncommitted without a word
+        if [ -n "$(git status --porcelain -- "$f" 2>/dev/null)" ]; then
             git add "$f"
             staged=true
         fi
@@ -648,15 +721,50 @@ auto-commit:
         echo "Committed pending changes."
     fi
 
-# Local-only release: bump version files, refresh Cargo.lock, record,
-# commit, tag. No push, no crates.io publish, no forge release.
-# Follow with `just publish` once this succeeds.
-# Release (bump: patch, minor, or major; prerelease: e.g. alpha, beta, rc1)
-release bump="patch" prerelease="":
+# Release the branch integration: versions, tag, push, publish (bump: patch, minor, or major; prerelease: e.g. alpha, beta, rc1; --dry-run; --force: no question)
+release *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
-    if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
-        echo "No changes since last tag, skipping."
+    stop() { echo "Not releasing: $1"; exit 1; }
+    bump=patch prerelease="" dry="" force=""
+    for arg in {{ARGS}}; do
+        case "$arg" in
+            --dry-run) dry=--dry-run ;;
+            --force) force=--force ;;
+            patch|minor|major) bump=$arg ;;
+            -*) stop "unknown flag $arg (--dry-run, --force)." ;;
+            *) prerelease=$arg ;;
+        esac
+    done
+    # --force needs a joy whose release record takes it (JOY-0303-47).
+    [ -z "$force" ] || grep -q -- --force <<< "$(joy release record --help 2>/dev/null)" \
+        || stop "the installed joy does not know 'joy release record --force' yet; update joy, or release without --force."
+    # The release is cut from the validated state: the branch integration,
+    # as origin has it. It writes the versions, records and tags them,
+    # pushes and publishes, and tests nothing: that state passed every
+    # test before it was handed on for validation.
+    branch=$(git symbolic-ref -q --short HEAD || echo "a detached HEAD")
+    [ "$branch" = integration ] \
+        || stop "the checkout is on $branch, not on the branch integration (git switch integration)."
+    git fetch -q origin || stop "origin cannot be reached."
+    git rev-parse -q --verify refs/remotes/origin/integration >/dev/null \
+        || stop "origin has no branch integration: no state has been handed on for validation."
+    git merge-base --is-ancestor origin/integration HEAD \
+        || stop "the local integration is behind or apart from origin/integration (git merge --ff-only origin/integration)."
+    # A dry run takes every step and leaves out only what cannot be taken
+    # back (push, the tag on the forge, the uploads, the forge release);
+    # what it commits and tags here is taken back when it ends.
+    if [ -n "$dry" ]; then
+        [ -z "$(git status --porcelain)" ] || stop "a dry run starts from a clean checkout, so it can leave it as it found it."
+        start=$(git rev-parse HEAD)
+        tags_before=$(git tag -l)
+        trap 'git reset -q --hard "$start"; LC_ALL=C comm -13 <(LC_ALL=C sort <<< "$tags_before") <(git tag -l | LC_ALL=C sort) | xargs -r git tag -d >/dev/null; echo "Dry run: the checkout is back at ${start:0:8}."' EXIT
+    fi
+    # Run again after a failure: a tagged HEAD is released already and is
+    # only published (push, crates, forge release are idempotent).
+    if tag=$(git describe --tags --exact-match HEAD 2>/dev/null); then
+        echo "$tag is recorded already; publishing it."
+        just publish $dry
         exit 0
     fi
     just auto-commit
@@ -678,35 +786,11 @@ release bump="patch" prerelease="":
         git status --short | sed -n '1,20s/^/  /p'
         exit 1
     fi
-    echo "Updating external dependencies..."
-    cargo update
-    just auto-commit
     echo "Bumping version files..."
-    joy release bump "{{bump}}" "{{prerelease}}"
+    unreleased=$(git rev-parse HEAD)
+    joy release bump "$bump" "$prerelease"
     echo "Refreshing Cargo.lock..."
     cargo update --workspace
-    echo "Checking (format, lint, test)..."
-    # The output is kept: a check that fails only here, on the bumped
-    # tree, cannot be asked again once the bump is rolled back.
-    check_log="${TMPDIR:-/tmp}/joy-release-check.log"
-    if ! just check > "$check_log" 2>&1; then
-        echo "Checks failed. What failed, from $check_log:"
-        grep -E 'FAILED|panicked at|^error|^not ok|recipe .* failed' "$check_log" | tail -n 20 || true
-        echo "The last lines:"
-        tail -n 25 "$check_log"
-        echo "Rolling bump back."
-        # The root manifest is a version file too (release.version-files
-        # in .joy/project.yaml): it carries the `[workspace.package]`
-        # version that joy-process, joy-forge-net and joy-telemetry
-        # inherit and the joy-* pins of `[workspace.dependencies]`.
-        # Restoring only crates/ left those at the NEW version while the
-        # ten literal carrying crates went back to the old one, which is
-        # exactly the mismatch the pre-flight of `publish-crates` and
-        # `every_published_crate_has_its_version_bumped` exist to stop
-        # (JOY-02A4-89).
-        git restore Cargo.toml crates/ Cargo.lock
-        exit 1
-    fi
     # The record commits only what joy wrote, the version files. The lock
     # file refreshed for the bumped version goes in before it: left
     # uncommitted behind the tag, it keeps this checkout changed, and the
@@ -715,9 +799,15 @@ release bump="patch" prerelease="":
         git add Cargo.lock
         git commit --quiet -m "chore: Cargo.lock for the release [no-item]"
     fi
-    joy release record "{{bump}}" "{{prerelease}}"
-    tag=$(git describe --tags --exact-match HEAD 2>/dev/null || echo "unknown")
-    echo "Tagged ${tag} locally. Run 'just publish' to ship."
+    joy release record "$bump" "$prerelease" $force
+    # Answered no, joy records nothing and still ends well. Without the tag
+    # nothing is published, and the checkout goes back to before the bump.
+    if ! tag=$(git describe --tags --exact-match HEAD 2>/dev/null); then
+        git reset -q --hard "$unreleased"
+        stop "the release was not recorded, so nothing was published."
+    fi
+    echo "Tagged ${tag}; publishing it."
+    just publish $dry
 
 # Publish workspace crates to crates.io, then push and create the
 # forge release. Reads CARGO_REGISTRY_TOKEN from the environment
@@ -729,9 +819,35 @@ release bump="patch" prerelease="":
 # versions are skipped. The local-first path calls this via
 # `just publish`; publish.yml is manual-only for recovery runs.
 # The forge release is handled separately by `joy release publish`.
-publish-crates: sync-tutorial
+publish-crates *ARGS: sync-tutorial
     #!/usr/bin/env bash
     set -euo pipefail
+    # A dry run packages and verifies every crate of the workspace
+    # together and uploads nothing: one at a time, a crate whose new
+    # dependency is not on crates.io yet could not be verified.
+    #
+    # Within `just release-all --dry-run`, a sibling repository released
+    # earlier in the same run (crypt before joy) uploaded nothing, so
+    # crates.io lacks what this tree takes from it. release-all names those
+    # siblings' checkouts in DRY_RUN_RELEASED, and only their crates stand
+    # in for crates.io here. A sibling that is not released in that run is
+    # not named, so a dependency on unreleased work still fails as it would
+    # in the real run. The checkout is back at its old version by now; the
+    # requirements on sibling crates are "0", which it meets.
+    if [ "{{ARGS}}" = --dry-run ]; then
+        patches=()
+        if [ -n "${DRY_RUN_RELEASED:-}" ]; then
+            taken=$(cargo metadata --format-version 1 | jq -c '[.packages[] | select(.source == null) | .name]')
+            for dir in $DRY_RUN_RELEASED; do
+                while read -r name path; do
+                    patches+=(--config "patch.crates-io.$name.path=\"$path\"")
+                done < <(cargo metadata --format-version 1 --no-deps --manifest-path "$dir/Cargo.toml" \
+                    | jq -r --argjson taken "$taken" '.packages[] | select(.publish == null and (.name | IN($taken[]))) | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
+            done
+        fi
+        cargo publish --workspace --dry-run ${patches[@]+"${patches[@]}"}
+        exit 0
+    fi
     if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
         echo "Error: CARGO_REGISTRY_TOKEN is not set."
         echo "  - Local: add it to the umbrella's .env (see .env.example)."
@@ -930,8 +1046,29 @@ publish-crates: sync-tutorial
 # joy's notes from the annotated tag. Created here it was "Latest" for the
 # ten minutes the archives take to build, and every download of the
 # latest joy in that time got a 404.
-publish: publish-crates
+publish *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dry=""
+    for arg in {{ARGS}}; do
+        case "$arg" in
+            --dry-run) dry=--dry-run ;;
+            *) echo "unknown flag: $arg (--dry-run)" >&2; exit 1 ;;
+        esac
+    done
+    just publish-crates $dry
+    if [ -n "$dry" ]; then
+        echo "Dry run: would push $(git symbolic-ref -q --short HEAD) and $(git describe --tags --exact-match HEAD 2>/dev/null || echo 'no tag') to origin and create the forge release."
+        exit 0
+    fi
     joy release publish --forge none
+
+# Publish the .deb and .rpm of the released <version> (with or without the
+# v) to packages.joyint.com/joy, with the signed lists apt and dnf read. The
+# release's publish-packages job runs it; packaging/linux/publish.sh names
+# the environment it needs.
+publish-packages version:
+    "{{source_directory()}}/packaging/linux/publish.sh" "{{version}}"
 
 # Push the AUR package joyint-joy-bin for the published release <version>
 # (with or without the v): the template in packaging/aur takes the

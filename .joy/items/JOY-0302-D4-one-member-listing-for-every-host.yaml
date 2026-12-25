@@ -1,0 +1,12 @@
+id: JOY-0302-D4
+title: One member listing for every host
+type: task
+status: review
+priority: medium
+capabilities:
+- implement
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-23T10:03:40.473121548Z
+updated: 2026-12-23T10:41:24.135799955Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Step A of the name display (operator 2026-12-23): joy delivers per member what it resolves, the ref, the address where the viewer can read it, the name from the members file, whether it is an AI member, and its file id. The desktop (lib.rs joy_list_members) and the platform (joy_ops list_members) each built this list themselves; both call member_ref::views now. A platform member is listed with the platforms, not here.'

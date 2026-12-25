@@ -119,53 +119,13 @@ const SECRET_KEYS: &[&str] = &[
     "api-key",
     "apikey",
 ];
-pub const REDACTED: &str = "[redacted]";
+/// The redaction by shape lives in joy-core, which every host and
+/// joy-core itself reaches; this is its public path for the hosts.
+pub use joy_core::redact::{redact_text, REDACTED};
 
 fn secret_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
     SECRET_KEYS.iter().any(|s| lower.contains(s))
-}
-
-fn token_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '=' | '+' | '/' | '.' | '~')
-}
-
-/// Secrets by shape inside free text: joy delegation tokens, HTTP basic
-/// credentials, bearer tokens.
-pub fn redact_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while !rest.is_empty() {
-        let hit = ["joy_t_", "Basic ", "Bearer "]
-            .iter()
-            .filter_map(|marker| rest.find(marker).map(|at| (at, *marker)))
-            .min_by_key(|(at, _)| *at);
-        let Some((at, marker)) = hit else {
-            out.push_str(rest);
-            break;
-        };
-        let body_start = at + marker.len();
-        let body_len = rest[body_start..]
-            .chars()
-            .take_while(|c| token_char(*c))
-            .count();
-        let min = if marker == "joy_t_" { 20 } else { 8 };
-        if body_len >= min {
-            out.push_str(&rest[..at]);
-            out.push_str(REDACTED);
-            let consumed = body_start
-                + rest[body_start..]
-                    .chars()
-                    .take(body_len)
-                    .map(char::len_utf8)
-                    .sum::<usize>();
-            rest = &rest[consumed..];
-        } else {
-            out.push_str(&rest[..body_start]);
-            rest = &rest[body_start..];
-        }
-    }
-    out
 }
 
 fn redact_value(key: &str, value: Value) -> Value {
@@ -252,7 +212,7 @@ impl Visit for Fields {
     fn record_error(&mut self, field: &Field, value: &(dyn std::error::Error + 'static)) {
         self.attributes.insert(
             field.name().to_string(),
-            Value::String(redact_text(&value.to_string())),
+            redact_value(field.name(), Value::String(value.to_string())),
         );
     }
 }
@@ -326,6 +286,9 @@ where
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let mut fields = Fields::default();
         event.record(&mut fields);
+        // Redacted once, for the record and for the span it may fail: an
+        // error text is as free as any message.
+        let message = redact_text(&fields.message);
         let (level, severity_number) = severity(event.metadata().level());
         let current = ctx.event_span(event).and_then(|span| {
             span.extensions()
@@ -336,7 +299,7 @@ where
         if *event.metadata().level() == Level::ERROR {
             if let Some(span) = ctx.event_span(event) {
                 if let Some(open) = span.extensions_mut().get_mut::<OpenSpan>() {
-                    open.error.get_or_insert_with(|| fields.message.clone());
+                    open.error.get_or_insert_with(|| message.clone());
                 }
             }
         }
@@ -345,7 +308,7 @@ where
             time_ms: now_ms(),
             level: level.to_string(),
             severity_number,
-            message: redact_text(&fields.message),
+            message,
             attributes: fields.attributes,
             trace_id: current.as_ref().map(|(t, _)| t.clone()),
             span_id: current.map(|(_, s)| s),
@@ -403,8 +366,15 @@ impl FileSink {
 
     /// One finished JSON line into the file - the sink's own records, or a
     /// line another process handed over (the desktop frontend's records
-    /// arrive this way, JAPP-01AE-E5).
+    /// arrive this way, JAPP-01AE-E5). A handed-over line is redacted here
+    /// too: this file is the last place a secret could still be stopped.
+    ///
+    /// The file is the person's alone (0600 on unix) from its first byte:
+    /// it is created with that mode, and one found wider is narrowed when
+    /// it is opened. Windows protects it by the inherited ACL of the
+    /// person's state directory.
     pub fn append_line(&self, line: &str) {
+        let line = redact_text(line);
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(dir) = self.path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -415,11 +385,7 @@ impl FileSink {
                 let _ = std::fs::rename(&self.path, rolled);
             }
         }
-        let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-        else {
+        let Ok(mut file) = open_private_append(&self.path) else {
             return; // a full or missing disk must not take the process down
         };
         let _ = file
@@ -450,6 +416,31 @@ impl Sink for FileSink {
             self.append_line(&line);
         }
     }
+}
+
+/// Open `path` for appending, created 0600 on unix and narrowed to 0600
+/// if it already exists with more.
+#[cfg(unix)]
+fn open_private_append(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    let mode = file.metadata()?.permissions().mode();
+    if mode & 0o077 != 0 {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_private_append(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
 }
 
 /// Records kept in memory, for tests and for hosts that want to look.
@@ -599,6 +590,59 @@ mod tests {
         assert_eq!(logs[0].attributes["item"], "X");
         assert_eq!(redact_text("Basic abc"), "Basic abc"); // too short to be a credential
         assert_eq!(redact_text("no secrets here"), "no secrets here");
+    }
+
+    /// An error event's text marks its span as failed, and that error
+    /// text is redacted like every other field (it was not).
+    #[test]
+    fn a_span_error_is_redacted() {
+        let sink = Arc::new(MemorySink::default());
+        with_layer(sink.clone(), || {
+            let span = tracing::info_span!("push");
+            let _s = span.enter();
+            tracing::error!("push to https://u:hunter2hunter2@forge.example failed");
+        });
+        let spans = sink.spans.lock().unwrap();
+        assert_eq!(
+            spans[0].error.as_deref(),
+            Some("push to https://u:[redacted]@forge.example failed")
+        );
+    }
+
+    /// The telemetry file is the person's alone from its first byte,
+    /// whatever the umask, and an older wider file is narrowed.
+    #[cfg(unix)]
+    #[test]
+    fn the_telemetry_file_is_private_from_the_first_byte() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("joy-telemetry-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("telemetry.jsonl");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        // The widest umask there is: whatever the file gets, it got
+        // from joy. umask is per process, and nextest runs each test in
+        // its own.
+        // SAFETY: umask has no preconditions.
+        let old = unsafe { libc::umask(0) };
+        FileSink::new(path.clone()).append_line("{}");
+        unsafe { libc::umask(old) };
+        assert_eq!(mode(&path), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        FileSink::new(path.clone()).append_line("{}");
+        assert_eq!(mode(&path), 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line another process hands over is redacted on its way in.
+    #[test]
+    fn a_handed_over_line_is_redacted() {
+        let dir = std::env::temp_dir().join(format!("joy-telemetry-line-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sink = FileSink::new(dir.join("telemetry.jsonl"));
+        sink.append_line(r#"{"message":"sent ghp_abcdefghijklmnop0123"}"#);
+        assert_eq!(sink.tail(1), [r#"{"message":"sent [redacted]"}"#]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
