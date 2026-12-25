@@ -1,0 +1,18 @@
+version: v0.25.4
+date: 2026-12-25
+previous: v0.25.3
+contributors:
+- id: claude delegated-by:horst.schwarz@joydev.com
+  events: 15
+  items: 4
+items:
+  tasks:
+  - id: JOY-0307-9E
+    title: 'Ship the generated installers again: shell installer and MSI'
+  - id: JOY-030A-F0
+    title: joy update updates an installer install again; releases carry both generated installers
+  bugs:
+  - id: JOY-0308-95
+    title: joy crypt add and rm on Windows leave the encrypted files unstaged
+  - id: JOY-0309-2E
+    title: A reused claims answer of one forge is handed to another forge of the combined connector
