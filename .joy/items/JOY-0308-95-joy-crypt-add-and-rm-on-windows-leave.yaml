@@ -1,0 +1,29 @@
+id: JOY-0308-95
+title: joy crypt add and rm on Windows leave the encrypted files unstaged
+type: bug
+status: review
+priority: high
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-25T02:26:57.113186497Z
+updated: 2026-12-25T02:31:22.861178637Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  What is wrong: resolve_target_paths (crates/joy-cli/src/commands/crypt.rs) returns canonicalized paths since JOY-02F4-7E. The callers run_add and run_rm stage each file with file.strip_prefix(&unlocked.root), and unlocked.root comes from find_project_root(current_dir()), which is not canonical. On Windows canonicalize yields a \\?\C:\ prefix, so strip_prefix always fails and auto_git_add is skipped without a word, while project.yaml with the zone is staged. HEAD and the forge keep the plaintext although joy reports the files encrypted; crypt rm has the same gap the other way. The same happens anywhere the root path differs from its canonical form (a symlinked project path, macOS /var).
+
+  What is specified: JOY-02F4-7E (joy crypt add on a directory encrypts .git, .joy and targets outside the project) asks for the canonical form only for the inside check: the target must lie under the canonical project root, .git/.joy and symlink targets are refused, the walk skips .git, .joy and symlinks, and the same function serves crypt rm. It does not ask for canonical paths to be returned; staging the files was the behaviour before.
+
+  Fix: keep the canonical containment and control-folder checks, but return and walk root.join(inside), so every path lies under the caller's root.
+
+  Acceptance: every path resolve_target_paths returns starts with the root it was given, also when that root is not canonical; '..', targets outside, .git/.joy and symlink targets stay refused. Unit tests in crypt.rs target_tests compare against the given root, plus one test with a symlinked root.
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-25T02:27:01.316193490Z
+  text: 'Plan: in resolve_target_paths keep canonical_root/canonical and the CONTROL_DIRS check; return root.join(inside) for a file and walk root.join(inside) for a folder. Tests: the two walk tests in target_tests compare against dir.path(); a new unix test passes a symlink to the project as root and checks every result lies under it while ''..'' and a symlink target stay refused.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-25T02:31:22.818936542Z
+  text: '[x] resolve_target_paths returns and walks root.join(inside); containment and .git/.joy checks still on canonical paths, [x] the two walk tests compare against the given root, [x] new unix unit test the_paths_lie_under_the_root_as_given_not_its_canonical_form (red without the fix, green with it), [x] just check steps and just test green (1574 unit, 71 component).'
