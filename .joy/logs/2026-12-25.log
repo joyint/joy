@@ -25,3 +25,4 @@
 2026-12-25T07:00:31.214Z JOY-0309-2E item.status_changed "in-progress -> closed" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-25T08:16:05.353Z JOY-030A-F0 item.created [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-25T08:54:03.230Z JOY-030A-F0 item.status_changed "new -> closed" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-25T10:40:12.083Z v0.25.4 release.created [horst.schwarz@joydev.com]
