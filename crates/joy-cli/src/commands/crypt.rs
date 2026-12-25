@@ -377,12 +377,16 @@ fn resolve_target_paths(root: &std::path::Path, target: &str) -> Result<Vec<std:
     {
         bail!("'{target}' is inside {own}, which belongs to joy and git and is never encrypted");
     }
+    // The canonical form only decides containment; the paths handed back
+    // lie under the caller's root, so the callers can strip it to stage
+    // them (JOY-0308-95).
+    let under_root = root.join(inside);
     if meta.is_file() {
-        return Ok(vec![canonical]);
+        return Ok(vec![under_root]);
     }
     if meta.is_dir() {
         let mut out = Vec::new();
-        walk_files(&canonical, &mut out)?;
+        walk_files(&under_root, &mut out)?;
         return Ok(out);
     }
     bail!(
@@ -1250,7 +1254,7 @@ mod target_tests {
         let dir = project();
         let mut found = resolve_target_paths(dir.path(), ".").unwrap();
         found.sort();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = dir.path();
         assert_eq!(found, vec![root.join("b.md"), root.join("notes/a.md")]);
     }
 
@@ -1315,7 +1319,37 @@ mod target_tests {
         // met inside a walk: left out
         let mut found = resolve_target_paths(dir.path(), ".").unwrap();
         found.sort();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = dir.path();
         assert_eq!(found, vec![root.join("b.md"), root.join("notes/a.md")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_paths_lie_under_the_root_as_given_not_its_canonical_form() {
+        // the callers strip the root they hold to stage each file, and that
+        // root is not canonical (JOY-0308-95)
+        let dir = project();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("foreign.md"), "x").unwrap();
+        std::os::unix::fs::symlink(other.path().join("foreign.md"), dir.path().join("f.md"))
+            .unwrap();
+        let aliases = tempfile::tempdir().unwrap();
+        let root = aliases.path().join("project");
+        std::os::unix::fs::symlink(dir.path(), &root).unwrap();
+        for target in [".", "notes", "notes/a.md", "b.md"] {
+            let found = resolve_target_paths(&root, target).unwrap();
+            assert!(!found.is_empty(), "{target} found nothing");
+            for path in &found {
+                assert!(path.strip_prefix(&root).is_ok(), "{}", path.display());
+            }
+        }
+        assert!(resolve_target_paths(&root, "..")
+            .unwrap_err()
+            .to_string()
+            .contains("outside the project"));
+        assert!(resolve_target_paths(&root, "f.md")
+            .unwrap_err()
+            .to_string()
+            .contains("symlink"));
     }
 }

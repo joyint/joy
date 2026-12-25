@@ -1976,14 +1976,16 @@ pub fn identity_full(
 /// ([`forget_reused_answers`]).
 pub const ANSWER_REUSE: Duration = Duration::from_secs(30);
 
-/// Everything an answer can depend on: the verb, the connector file
-/// (canonical, with its mtime, as the handshake cache keys it, so a
-/// replaced connector is asked afresh), the target, the checkout, the
-/// host kind and the caller's facts. A call that carries a token VALUE
-/// is never reused at all (see [`query_reused`]).
+/// Everything an answer can depend on: the verb, the forge asked (the
+/// combined connector answers every forge from one file, JOY-0309-2E),
+/// the connector file (canonical, with its mtime, as the handshake cache
+/// keys it, so a replaced connector is asked afresh), the target, the
+/// checkout, the host kind and the caller's facts. A call that carries a
+/// token VALUE is never reused at all (see [`query_reused`]).
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct AnswerKey {
     verb: &'static str,
+    forge: &'static str,
     connector: CacheKey,
     target: Option<String>,
     extra: Vec<String>,
@@ -2049,6 +2051,7 @@ where
     let about_host = verb == "claims" && resolved.protocol >= PROTOCOL;
     let key = AnswerKey {
         verb,
+        forge: resolved.id,
         connector: (
             canonical(&resolved.resolved_path),
             mtime_of(&resolved.resolved_path),

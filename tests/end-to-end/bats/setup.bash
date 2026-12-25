@@ -100,7 +100,12 @@ setup() {
     # Isolate per-user state between tests: nothing of the person's own
     # home leaks into a test run.
     export HOME="$TEST_DIR"
-    export XDG_STATE_HOME="$TEST_DIR/.state"
+    # The person's state lives outside the project, as on a real machine:
+    # joy writes its telemetry file there on any command that asks the
+    # connector (JOY-0266-CA, JOY-0306-23), and inside the repository it
+    # would be an untracked project file (JOY-0309-2E). bats removes the
+    # directory after the case.
+    export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
     export XDG_CONFIG_HOME="$TEST_DIR/.config"
     # Overriding HOME hides ~/.gitconfig but not /etc/gitconfig, and a CI
     # image that puts a git identity there makes the cases about a

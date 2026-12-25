@@ -1,0 +1,19 @@
+id: JOY-0309-2E
+title: A reused claims answer of one forge is handed to another forge of the combined connector
+type: bug
+status: closed
+priority: high
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-25T03:52:28.326369700Z
+updated: 2026-12-25T07:00:31.211021568Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Since the answer reuse of JOY-0306-23 (a42a120a, b1568606) the key of a reused connector answer names the connector file, verb, target and caller, but not the forge. The combined joy-forge answers every forge from one file, so the first forge asked for a host decides claims for all forges for 30 s: after gitea claims git.internal.test, github claims it too, and when github is asked first, the gitea instance in forges.yaml is not claimed. The connector itself answers correctly (joy-forge github claims --remote git@git.internal.test:team/app.git -> false). Red in nightly umbrella run 51712040369: joy::forge_connector::an_internal_host_in_forges_yaml_is_claimed_without_any_forge_cli (acceptance of JOY-0298-E4). Fix: the forge id is part of the key.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-25T07:00:31.066012516Z
+  text: 'Result: b4ba738b puts the forge id into the key of a reused connector answer. Proof: the red test fails on the nightly''s joy (c930336b, github claims git.internal.test) and passes on the same tree with that change alone. 6992a9ad moves the state directory of a bats case out of the project repository: two update_command cases saw joy''s telemetry file as an untracked project file (red with the old setup, 16 of 16 green with the new one; no assertion changed). CI did not reach them because the group stops after the red rust part. Whole end-to-end group green: release 11, rust 220, bats 732 (2 skipped by the cases themselves), packages. Units 1574, components 71.'
