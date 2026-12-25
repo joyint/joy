@@ -15,7 +15,7 @@ use joy_core::templates;
     override_usage = "joy add [TYPE] [TITLE] [SCOPE] [OPTIONS]",
     after_help = "\
 Item IDs use the project acronym as prefix and are auto-generated:
-  ACRONYM-0001 to ACRONYM-FFFF (e.g. JOY-0001, JOY-00AF)
+  ACRONYM-0001 to ACRONYM-FFFF (e.g. PROJ-0001, PROJ-00AF)
 
 Use --id to assign a specific ID manually."
 )]
@@ -100,7 +100,9 @@ pub struct AddArgs {
     #[arg(long)]
     allow_duplicate: bool,
 
-    /// The level an AI assignee works a job at: proposing or autonomous. Default: proposing.
+    /// The level an AI assignee works a job at
+    ///
+    /// Proposing or autonomous. Default: proposing.
     #[arg(long, value_name = "LEVEL")]
     level: Option<String>,
 }
@@ -141,7 +143,7 @@ pub fn run(args: AddArgs) -> Result<()> {
     let scope_str = args.scope.or(args.pos_scope);
     let scope: Option<Vec<String>> = if item_type == ItemType::Job {
         let spec = scope_str.ok_or_else(|| {
-            anyhow::anyhow!("a job needs a scope: joy add job \"Title\" JOY-0001,JOY-0002")
+            anyhow::anyhow!("a job needs a scope: joy add job \"Title\" PROJ-0001,PROJ-0002")
         })?;
         let mut scope: Vec<String> = Vec::new();
         for raw in spec.split(',') {
@@ -163,7 +165,7 @@ pub fn run(args: AddArgs) -> Result<()> {
             }
         }
         if scope.is_empty() {
-            bail!("a job needs a scope: joy add job \"Title\" JOY-0001,JOY-0002");
+            bail!("a job needs a scope: joy add job \"Title\" PROJ-0001,PROJ-0002");
         }
         Some(scope)
     } else {

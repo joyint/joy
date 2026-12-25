@@ -21,7 +21,7 @@ use crate::error::JoyError;
 use crate::store;
 
 const KEY: &str = ".joy/ai/agents";
-const TO: &str = "removed (AI members carry their config on project.yaml, JI-0164)";
+const TO: &str = "removed (AI members carry their config on project.yaml)";
 
 /// Read-only: what this migration would remove for the project at `root`.
 pub fn pending(root: &Path) -> Result<Vec<Reconciled>, JoyError> {

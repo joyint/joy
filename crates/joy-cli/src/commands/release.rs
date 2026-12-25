@@ -52,8 +52,9 @@ struct BumpArgs {
     #[arg(long = "pre", long = "prerelease")]
     pre_flag: Option<String>,
 
-    /// Use the version currently written in the configured files as
-    /// the baseline, instead of the latest release / git tag. Useful
+    /// Use the version in the configured files as the baseline
+    ///
+    /// Instead of the latest release / git tag. Useful
     /// when a scaffolded template was published with a non-default
     /// version (e.g. Next.js projects start at 0.1.0) or when an
     /// out-of-band `npm version` ran. All files must agree.
@@ -93,8 +94,9 @@ struct PublishArgs {
     /// Version to publish. Defaults to the current tag on HEAD.
     version: Option<String>,
 
-    /// Override the forge for this publish. Highest precedence:
-    /// takes priority over `forge:` in project.yaml and over
+    /// Override the forge for this publish
+    ///
+    /// Highest precedence: takes priority over `forge:` in project.yaml and over
     /// auto-detection. Use `none` to push the tag without creating
     /// a forge release.
     #[arg(long)]

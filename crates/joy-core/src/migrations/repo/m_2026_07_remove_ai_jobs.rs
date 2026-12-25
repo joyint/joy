@@ -21,7 +21,7 @@ use crate::error::JoyError;
 use crate::store;
 
 const KEY: &str = ".joy/ai/jobs";
-const TO: &str = "removed (jobs are items in .joy/jobs/, JOY-01FE-37)";
+const TO: &str = "removed (jobs are items in .joy/jobs/)";
 
 /// Read-only: what this migration would remove for the project at `root`.
 pub fn pending(root: &Path) -> Result<Vec<Reconciled>, JoyError> {

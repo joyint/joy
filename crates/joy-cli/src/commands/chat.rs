@@ -33,14 +33,16 @@ enum ChatCommand {
         /// Also list chats you left or deleted that still exist.
         #[arg(long, short)]
         all: bool,
-        /// Only chats with an @mention at me; LAST/UNREAD scope to those
-        /// mentions (my mention inbox).
+        /// Only chats with an @mention of you
+        ///
+        /// LAST/UNREAD scope to those mentions (your mention inbox).
         #[arg(long)]
         mine: bool,
     },
-    /// Show a chat's messages
-    /// Show a chat's messages and mark it read (opening a chat is
-    /// reading it, as in the apps); filters narrow what is shown
+    /// Show a chat's messages and mark it read
+    ///
+    /// Opening a chat is reading it, as in the apps; filters narrow what is
+    /// shown.
     Show {
         id: String,
         /// Only messages you have not read yet

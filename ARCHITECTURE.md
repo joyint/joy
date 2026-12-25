@@ -2,7 +2,7 @@
 
 Joy is a terminal-native, git-native product-management tool. Its data model lives in `joy-core`, a library crate shared with [Jyn](https://github.com/joyint/jyn).
 
-This document is an **orientation, not the specification**. The specification lives in the Joy items of this repository (`joy ls`, `joy show <ID>`), and the code is the ground truth; where this document and the code disagree, the code wins. Treat it as a first, comprehensive map, then read the items and the source.
+This document is an **orientation, not the specification**: the specification lives in the Joy items (`joy ls`, `joy show <ID>`), and where this document and the code disagree, the code wins.
 
 **Cross-cutting decisions:** architecture decisions that span the Joyint ecosystem (naming, open-core licensing, terminology, the five-pillar AI governance taxonomy, the documentation and source-of-truth conventions) live as decision items in the **Joyint umbrella project** and apply here as well. Consider them alongside this repository's own decisions (`joy board show decisions`).
 
@@ -64,12 +64,12 @@ joy/
 
 ## Sync and Data Flow
 
-The CLI and the Tauri app operate on a local `.joy/` directory through `joy-core` as a Rust library, reading and writing the files directly. Synchronisation uses Git directly: `git push` / `git pull` to a Git remote. Git is the sync backend - the data is versioned YAML carried as Git history (see `JOY-01CC-94 - ADR: Git as sync backend` for the rationale). The platform's server-side services (auth, billing, forge management, CalDAV, notifications, AI proxy) are a separate project reached over gRPC, and are out of scope here.
+The CLI and the Tauri app operate on a local `.joy/` directory through `joy-core` as a Rust library, reading and writing the files directly. Synchronisation is Git: the data is versioned YAML carried as Git history and travels with the repository's push and pull (see `JOY-01CC-94 - ADR: Git as sync backend` for the rationale); forge sign-in and forge API calls go through the `joy-forge` connector. The `joy` CLI does not talk to the platform; the platform runs `joy-core` on its own checkout of the same repository.
 
 ## Security
 
 - **Credentials and configuration.** Secrets live in `credentials.yaml` (gitignored, `0600`); settings live in `config.yaml` (committed). Both exist at a global level (`~/.config/joy/`) and a project level (`.joy/`), with project values overriding global ones.
-- **Identity and authorization.** Identity is the e-mail address (`git config user.email` locally, OAuth on the server); AI members are known by their name (`claude`). Human-to-AI delegation uses per-delegator, per-session tokens. See the auth decisions `JOY-01CD-DA`, `JOY-01E0-2E`, `JOY-01E1-E7`, and `JOY-01E3-6B` (pseudonymized identity for GDPR erasure).
+- **Identity and authorization.** A member is known by e-mail address and proves it with a key derived from their passphrase (`joy auth` starts a session); AI members are known by their name (`claude`). Human-to-AI delegation uses per-delegator, per-session tokens. See the auth decisions `JOY-01CD-DA`, `JOY-01E0-2E`, `JOY-01E1-E7`, and `JOY-01E3-6B` (pseudonymized identity for GDPR erasure).
 - **Encryption.** Project data can be selectively end-to-end encrypted on the client; `joy-core` consumes the encryption layer, whose implementation is the [crypt](https://github.com/joyint/crypt) project.
 - **Runtime gates.** `joy-core/src/guard.rs` is the single point that enforces status-transition gates, capabilities, and the `allow_ai` flag (for example, AI can create items but a human approves them into the backlog).
 - **AI governance.** Joy's governance rests on five pillars (Trustship, Guardianship, Orchestration, Traceability, Settlement); see [VISION.md](./VISION.md#ai-governance-the-five-pillars).
@@ -100,8 +100,6 @@ Jobs, chats and schema changes:
 - `JOY-01F1-B0 - ADR: chat record schema and persistence cadence`
 - `JOY-01F5-78 - ADR: shared vs personal chat state split`
 - `JOY-0244-9E - ADR: Transitional schema compatibility lives only in src/migrations`
-
-Ecosystem-wide decisions (naming, open-core licensing, terminology, AI governance taxonomy, documentation and source-of-truth conventions) live in the Joyint umbrella project and also apply.
 
 ## Performance Targets
 

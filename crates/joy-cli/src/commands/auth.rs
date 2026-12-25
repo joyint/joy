@@ -41,8 +41,10 @@ enum AuthCommand {
     Token(TokenArgs),
     /// Manage your per-(operator, AI) delegations: rotate, list
     Delegation(DelegationArgs),
-    /// Change your passphrase: re-wraps your identity seed, which stays
-    /// the same, so chats and zones keep opening (ADR-039)
+    /// Change your passphrase
+    ///
+    /// Re-wraps your identity seed, which stays the same, so chats and zones
+    /// keep opening.
     Passphrase(PassphraseArgs),
     /// Recover identity via recovery key, or rotate the recovery key
     Recover(RecoverArgs),
@@ -105,14 +107,16 @@ struct DelegationArgs {
 
 #[derive(Subcommand)]
 enum DelegationCommand {
-    /// Rotate your delegation keypair for an AI member. Generates a fresh
-    /// salt and verifier, invalidates every token you have issued for this
-    /// AI, and removes your zone-key wraps for this AI (re-grant where
-    /// needed). Other operators' delegations are untouched.
+    /// Rotate your delegation keypair for an AI member
+    ///
+    /// Generates a fresh salt and verifier, invalidates every token you have
+    /// issued for this AI, and removes your zone-key wraps for this AI
+    /// (re-grant where needed). Other operators' delegations are untouched.
     Rotate(DelegationRotateArgs),
-    /// List delegations recorded in project.yaml. Shows every operator's
-    /// delegation for the given AI member, or every (operator, AI) pair
-    /// when no member id is given.
+    /// List delegations recorded in project.yaml
+    ///
+    /// Shows every operator's delegation for the given AI member, or every
+    /// (operator, AI) pair when no member id is given.
     Ls(DelegationLsArgs),
 }
 

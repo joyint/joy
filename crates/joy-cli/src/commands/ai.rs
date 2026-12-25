@@ -76,7 +76,9 @@ struct AddArgs {
     /// Name of the AI member, e.g. claude or reviewer
     name: String,
 
-    /// The tool that runs it (claude, qwen, vibe, copilot). Default: the tool the name names.
+    /// The tool that runs it
+    ///
+    /// One of claude, qwen, vibe, copilot. Default: the tool the name names.
     #[arg(long)]
     adapter: Option<String>,
 
@@ -106,8 +108,9 @@ struct InitArgs {
     #[arg(long, value_hint = clap::ValueHint::FilePath)]
     contributing: Option<String>,
 
-    /// Only set up a specific tool (claude, qwen, vibe, agy, copilot) — even
-    /// when it is not auto-detected. Skips the docs prompts.
+    /// Only set up this tool, even when not auto-detected
+    ///
+    /// One of claude, qwen, vibe, agy, copilot. Skips the docs prompts.
     #[arg(long)]
     tool: Option<String>,
 }

@@ -61,12 +61,13 @@ enum CryptCommand {
 
 #[derive(Args)]
 struct AddArgs {
-    /// Item ID (e.g. JOY-0123) or path glob (e.g. data/customer-x/).
+    /// Item ID (e.g. PROJ-0123) or path glob (e.g. data/customer-x/).
     /// Required unless `--all` is given.
     #[arg(value_hint = clap::ValueHint::AnyPath)]
     target: Option<String>,
-    /// Encrypt every item in the project under the addressed zone and
-    /// flip the project default so newly created items inherit the
+    /// Encrypt every item in the project under the zone
+    ///
+    /// Also flips the project default so newly created items inherit the
     /// zone. Mutually exclusive with the positional target.
     #[arg(long, conflicts_with = "target")]
     all: bool,
@@ -74,12 +75,13 @@ struct AddArgs {
 
 #[derive(Args)]
 struct RmArgs {
-    /// Item ID (e.g. JOY-0123) or path glob (e.g. data/customer-x/).
+    /// Item ID (e.g. PROJ-0123) or path glob (e.g. data/customer-x/).
     /// Required unless `--all` is given.
     #[arg(value_hint = clap::ValueHint::AnyPath)]
     target: Option<String>,
-    /// Remove every item from the addressed zone (and clear the
-    /// project default). Inverse of `add --all`.
+    /// Remove every item from the zone
+    ///
+    /// Also clears the project default. Inverse of `add --all`.
     #[arg(long, conflicts_with = "target")]
     all: bool,
 }
@@ -107,8 +109,10 @@ struct ZoneArgs {
 enum ZoneCommand {
     /// List all configured zones with their member and item counts.
     Ls,
-    /// Remove a named zone. Refuses to drop a zone that still has
-    /// items or members assigned, so revocations have to happen first.
+    /// Remove a named zone
+    ///
+    /// Refuses to drop a zone that still has items or members assigned, so
+    /// revocations have to happen first.
     Rm(ZoneRmArgs),
 }
 

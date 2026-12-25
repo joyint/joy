@@ -37,7 +37,7 @@ Joy is a small Rust CLI that keeps your backlog next to your code: epics, storie
 ## Why Joy
 
 - **Your backlog is in the repo.** An item is a small YAML file. It branches, merges and reviews like code, and `git log` is its history. Clone the repo and you have the whole project, offline.
-- **It merges.** Two branches that touch the same item combine field by field instead of leaving conflict markers. `joy init` sets this up in your clone; a pull request the forge cannot merge is merged in the clone and pushed.
+- **It merges.** Two branches that touch the same item combine field by field instead of leaving conflict markers. `joy init` sets this up in your clone; a pull request the forge cannot merge, you merge in your clone and push.
 - **AI tools are members, not ghosts.** `joy ai init` sets up Claude Code, GitHub Copilot, Qwen Code, Mistral Vibe and Google Antigravity. Each one acts under its own name (`claude`) with a delegation token you issue, and every change records who delegated it.
 - **Fast and scriptable.** Ten core commands cover daily use, every command takes `--json`, and a commit-msg hook ties commits to items.
 - **Private where it has to be.** `joy crypt add` encrypts single items or paths end to end. They stay ciphertext in the working directory, in every commit and on the forge.
