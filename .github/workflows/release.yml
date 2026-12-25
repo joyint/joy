@@ -977,3 +977,43 @@ jobs:
           done
           ls -l
           gh release upload "$TAG" ./* --clobber --repo "$GITHUB_REPOSITORY"
+
+  # packages.joyint.com/joy: apt and dnf install and update joyint-joy from
+  # there. `needs: linux-packages` is the ordering guarantee: all four
+  # packages are on the release before the lists name them. Nothing needs
+  # this job, so its failure never holds the release.
+  publish-packages:
+    needs:
+      - plan
+      - linux-packages
+    if: ${{ always() && needs.linux-packages.result == 'success' }}
+    runs-on: "ubuntu-22.04"
+    permissions:
+      contents: read
+    env:
+      PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+      # rsync destination and its key, which may write to the directory of
+      # joy and nowhere else.
+      PACKAGES_UPLOAD: ${{ secrets.PACKAGES_UPLOAD }}
+      PACKAGES_SSH_KEY: ${{ secrets.PACKAGES_SSH_KEY }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends apt-utils createrepo-c gpgv rpm-common rsync
+      # The host key is pinned, never scanned.
+      - name: Publish to packages.joyint.com
+        shell: bash
+        run: |
+          ssh="$RUNNER_TEMP/ssh"
+          install -d -m 700 "$ssh"
+          printf '%s\n' "$PACKAGES_SSH_KEY" > "$ssh/key"
+          chmod 600 "$ssh/key"
+          printf '%s\n' '[packages.joyint.com]:42837 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILLCVHRzNfYBRGSDtx3gcwgoCEgsuezuphIleQtkA54N' > "$ssh/known_hosts"
+          export RSYNC_RSH="ssh -p 42837 -i $ssh/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh/known_hosts"
+          just publish-packages "$TAG"
