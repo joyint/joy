@@ -1120,9 +1120,9 @@ fn run_revoke(zone: &str, target_member: &str) -> Result<()> {
         zone
     );
     println!(
-        "Note: rotating the zone key after a revoke is recommended; \
-         previously-shared content remains decryptable to the revoked member \
-         if they retained a copy of the working-directory ciphertext."
+        "Note: {} can no longer fetch the zone key from the project, but a key \
+         they already held still opens what the zone holds.",
+        color::user(target_member)
     );
     Ok(())
 }
