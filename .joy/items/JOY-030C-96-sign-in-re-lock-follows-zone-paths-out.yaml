@@ -1,0 +1,22 @@
+id: JOY-030C-96
+title: Sign-in re-lock follows zone paths out of the project
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-25T23:52:06.864794904Z
+updated: 2026-12-25T23:59:17.997437946Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review 2026-12-02, finding AUTH-05. Cause: relock_unlocked_files in joy-core joined every zone path from project.yaml onto the root and followed it with is_file/is_dir, so an absolute path, ''..'' or a symlink checked into the repository made ''joy auth'' encrypt files outside the project, and a zone wrap made by someone outside the project was used as well. ''joy crypt add'' had its own check, resolve_file_path let absolute paths through. Fix: one shared check in joy-core (crypt::zone_path_under, project_relative, zone_files): relative only, no ''..'', not into .git/.joy, no symlink at any step (symlink_metadata, never followed, not in walks either). The re-lock skips a refused path or a wrap whose granter (the verify key in the wrap header, proven by the unwrap) is no project member and names it; the sign-in goes on. joy crypt add/rm and resolve_file_path use the same functions. Tests: auth::login::relock_tests, crypt::zone_path_tests, joy-cli target_tests.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-25T23:52:17.433192162Z
+  text: 'Fixed: zone paths from project.yaml are checked by joy_core::crypt::zone_path_under (relative, no ''..'', not .git/.joy, no symlink at any step) before the sign-in re-lock walks them; walks use joy_core::crypt::zone_files (symlinks neither followed nor taken). A zone wrap whose granter is no project member re-locks nothing. Refused paths and wraps come back in LoginOutcome.relock_skipped and joy auth prints them as ''Warning: re-lock skipped ...''; the sign-in goes on. joy crypt add/rm use the same check and store an absolute or ''..'' target in its project-relative form; joy crypt read/write/lock/unlock/edit refuse a path outside the project. Not covered: a repository writer who also adds a member row with their own verify key passes the granter check (the granter''s attestation is not verified); the desktop app does not show relock_skipped yet. Tests: auth::login::relock_tests (4), crypt::zone_path_tests (3), joy-cli commands::crypt::target_tests (7).'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-25T23:59:17.997437285Z
+  text: 'Result, replaces the earlier one: the fix was cut down to the sign-in re-lock alone. It skips a file or folder whose real place (links and .. resolved) is outside the project or in a .git or .joy folder. crypt add, read, write and edit are unchanged, and the check of who made a zone wrap was taken out: it would have stopped the re-lock for a member whose granter has left the project. It belongs to the signed member files (ALT-01, AUTH-04). Tests: auth::login::relock_tests.'

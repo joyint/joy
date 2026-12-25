@@ -369,6 +369,9 @@ pub fn relock_unlocked_files(
     let Some(member) = project.member_by_key(member_key) else {
         return 0;
     };
+    let Ok(root) = std::fs::canonicalize(root) else {
+        return 0;
+    };
     let mut relocked = 0;
     for (zone, wrap_hex) in &member.crypt_wraps {
         let Ok(zone_key) = joy_crypt::zone::unwrap_for_member(wrap_hex, zone, seed) else {
@@ -378,7 +381,7 @@ pub fn relock_unlocked_files(
             continue;
         };
         for pattern in &zone_cfg.paths {
-            relock_path(root, &zone_key, zone, pattern, &mut relocked);
+            relock_path(&root, &zone_key, zone, pattern, &mut relocked);
         }
     }
     relocked
@@ -393,29 +396,55 @@ fn relock_path(
 ) {
     let abs = root.join(pattern);
     if abs.is_file() {
-        if relock_file(&abs, zone_key, zone) {
+        if relock_file(root, &abs, zone_key, zone) {
             *relocked += 1;
         }
     } else if abs.is_dir() {
-        relock_dir(&abs, zone_key, zone, relocked);
+        relock_dir(root, &abs, zone_key, zone, relocked);
     }
 }
 
-fn relock_dir(dir: &Path, zone_key: &joy_crypt::zone::ZoneKey, zone: &str, relocked: &mut usize) {
+/// Whether the re-lock may touch `path` (AUTH-05): its real place, links
+/// and `..` resolved, lies in the project and not in a `.git` or `.joy`
+/// folder. A zone path is written by anyone who can push, so it must not
+/// lead the sign-in to a file of the person's own.
+fn may_relock(canonical_root: &Path, path: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|real| {
+        real.strip_prefix(canonical_root).is_ok_and(|inside| {
+            !inside
+                .components()
+                .any(|c| c.as_os_str() == ".git" || c.as_os_str() == ".joy")
+        })
+    })
+}
+
+fn relock_dir(
+    root: &Path,
+    dir: &Path,
+    zone_key: &joy_crypt::zone::ZoneKey,
+    zone: &str,
+    relocked: &mut usize,
+) {
+    if !may_relock(root, dir) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let p = entry.path();
         if p.is_dir() {
-            relock_dir(&p, zone_key, zone, relocked);
-        } else if p.is_file() && relock_file(&p, zone_key, zone) {
+            relock_dir(root, &p, zone_key, zone, relocked);
+        } else if p.is_file() && relock_file(root, &p, zone_key, zone) {
             *relocked += 1;
         }
     }
 }
 
-fn relock_file(path: &Path, zone_key: &joy_crypt::zone::ZoneKey, zone: &str) -> bool {
+fn relock_file(root: &Path, path: &Path, zone_key: &joy_crypt::zone::ZoneKey, zone: &str) -> bool {
+    if !may_relock(root, path) {
+        return false;
+    }
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
@@ -439,4 +468,86 @@ fn relock_file(path: &Path, zone_key: &joy_crypt::zone::ZoneKey, zone: &str) -> 
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod relock_tests {
+    use super::*;
+    use crate::model::project::{CryptZone, MemberCapabilities};
+
+    const ZONE: &str = "secret";
+    const SEED: [u8; 32] = [1u8; 32];
+
+    /// Re-lock a project whose one member holds the key of a zone that
+    /// lists `paths`; the count of files it encrypted.
+    fn relock(root: &Path, paths: &[&str]) -> usize {
+        let key = joy_crypt::zone::ZoneKey::generate();
+        let pk = IdentityKeypair::from_seed(&SEED).public_key();
+        let mut me = Member::person(MemberCapabilities::All);
+        me.verify_key = Some(pk.to_hex());
+        me.crypt_wraps.insert(
+            ZONE.into(),
+            joy_crypt::zone::wrap_for_member(&key, ZONE, &SEED, &pk, &pk),
+        );
+        let mut project = Project::new("x".into(), None);
+        project.register_member("me@example.com", me).unwrap();
+        project.crypt.zones.insert(
+            ZONE.into(),
+            CryptZone {
+                paths: paths.iter().map(|p| p.to_string()).collect(),
+                ..Default::default()
+            },
+        );
+        relock_unlocked_files(root, &project, "me@example.com", &SEED)
+    }
+
+    fn write(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "plain").unwrap();
+    }
+
+    fn plain(path: &Path) -> bool {
+        std::fs::read(path).unwrap() == b"plain"
+    }
+
+    #[test]
+    fn what_lies_in_the_project_is_relocked_however_its_path_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let absolute = root.join("c/d.md").to_string_lossy().into_owned();
+        for file in ["notes/a.md", "notes/deep/b.md", "c/d.md", "e.md"] {
+            write(&root.join(file));
+        }
+        assert_eq!(relock(root, &["notes/", "./e.md", &absolute]), 4);
+        assert!(!plain(&root.join("notes/deep/b.md")));
+    }
+
+    #[test]
+    fn a_file_outside_the_project_is_never_encrypted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let mine = dir.path().join("home/mine.md");
+        write(&mine);
+        write(&root.join("notes/a.md"));
+        let absolute = mine.to_string_lossy().into_owned();
+        assert_eq!(relock(&root, &[&absolute, "../home", "../home/mine.md"]), 0);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(mine.parent().unwrap(), root.join("notes/link")).unwrap();
+            std::os::unix::fs::symlink(&mine, root.join("notes/file.md")).unwrap();
+            assert_eq!(relock(&root, &["notes"]), 1);
+        }
+        assert!(plain(&mine));
+    }
+
+    #[test]
+    fn a_zone_over_the_whole_project_leaves_git_and_joy_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for file in [".git/HEAD", ".joy/project.yaml", "a.md"] {
+            write(&root.join(file));
+        }
+        assert_eq!(relock(root, &["."]), 1);
+        assert!(plain(&root.join(".git/HEAD")) && plain(&root.join(".joy/project.yaml")));
+    }
 }
