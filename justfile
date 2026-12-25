@@ -63,13 +63,13 @@ test-end-to-end group="all" *ARGS:
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
         # The install a customer on this system makes: winget on Windows,
-        # the .deb and .rpm the release builds on Linux.
+        # the installer and `joy update` elsewhere, and on Linux the .deb
+        # and .rpm the release builds.
         if [ "${OS:-}" = Windows_NT ]; then
             tests/end-to-end/install/winget.sh
-        elif [ "$(uname -s)" = Linux ]; then
-            tests/end-to-end/install/packages.sh
         else
-            echo "install: no case for $(uname -s)"
+            tests/end-to-end/install/installer.sh
+            [ "$(uname -s)" != Linux ] || tests/end-to-end/install/packages.sh
         fi
     fi
 

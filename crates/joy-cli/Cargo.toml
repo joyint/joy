@@ -81,6 +81,9 @@ rpassword = "7"
 sigpipe = "0.1"
 unicode-width = "0.2.0"
 hex = "0.4"
+# `joy update` of a joy the release's installer put in place. Its receipt
+# decides, so every package manager's joy stays that manager's.
+axoupdater = { version = "0.10", features = ["blocking"] }
 
 [dev-dependencies]
 # What a test never inherits from the person's shell, said once

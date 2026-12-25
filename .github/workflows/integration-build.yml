@@ -8,10 +8,12 @@
 # to download from the run's page or with `gh run download`, both behind a
 # GitHub sign-in. Nothing is published.
 #
-# A copy of nightly.yml with two differences: it builds the commit it is
+# A copy of nightly.yml with these differences: it builds the commit it is
 # given (inputs; `just integration` in the project starts it for exactly
 # the commits it pins) and its siblings at the commits given with it, and
-# its artifacts are named joy-integration-<target>.
+# its artifacts are named joy-integration-<target>. It also makes the
+# installers of a release (joy-integration-installers), so an install and
+# `joy update` can be tried before one.
 
 name: Integration build
 
@@ -276,6 +278,60 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: joy-integration-${{ join(matrix.targets, '_') }}
+          path: for-people/
+          if-no-files-found: error
+          retention-days: 90
+
+  # The installers a release carries, made from the archives of this run as
+  # release.yml's build-global-artifacts makes them: both scripts, and the
+  # .msi of the Windows build. With them an install and `joy update` are
+  # tried on macOS and Windows before anything is released. The .msi is not
+  # signed here; the programs in it are.
+  installers:
+    needs:
+      - plan
+      - build
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    runs-on: "ubuntu-22.04"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Clone joyint/crypt sibling
+        run: |
+          git init ../crypt
+          git -C ../crypt fetch --depth 1 https://github.com/joyint/crypt.git ${{ inputs.crypt_ref || 'main' }}
+          git -C ../crypt checkout --detach FETCH_HEAD
+      - name: Install cached dist
+        uses: actions/download-artifact@v7
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/
+      - run: chmod +x ~/.cargo/bin/dist
+      - name: Fetch local artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - name: Build the installer scripts
+        run: dist build --output-format=json "--artifacts=global" > dist-manifest.json
+      - name: Select the installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p for-people
+          cp target/distrib/joy-cli-installer.sh target/distrib/joy-cli-installer.ps1 \
+             target/distrib/joy-cli-x86_64-pc-windows-msvc.msi for-people/
+          ls -l for-people
+      - name: Upload the installers
+        uses: actions/upload-artifact@v6
+        with:
+          name: joy-integration-installers
           path: for-people/
           if-no-files-found: error
           retention-days: 90
