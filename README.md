@@ -44,6 +44,14 @@ Joy is a small Rust CLI that keeps your backlog next to your code: epics, storie
 
 ## Install
 
+macOS and Linux (installer):
+
+```sh
+curl -fsSL get.joyint.com/joy | sh
+```
+
+The installer of the latest release puts `joy` and its forge connector `joy-forge` into `~/.local/bin` and adds that directory to your PATH in the shell profile (no administrator rights).
+
 macOS and Linux (Homebrew):
 
 ```sh
@@ -55,6 +63,8 @@ Windows (winget):
 ```powershell
 winget install -s winget joyint.joy
 ```
+
+Windows (installer): `joy-cli-x86_64-pc-windows-msvc.msi` from the [release page](https://github.com/joyint/joy/releases/latest).
 
 On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens the Windows Game Controllers panel (`joy.cpl`).
 
@@ -71,7 +81,7 @@ Everywhere else: the archive for your system from the [release page](https://git
 <details>
 <summary>Updates</summary>
 
-joy is upgraded by what installed it: `brew upgrade joyint/tap/joy`, `winget upgrade -s winget joyint.joy`, the newer .deb or .rpm, your AUR helper (`yay -Syu`), or the newer archive. `joy update` names the command and refreshes the joy-managed files of the clone you run it in.
+joy is upgraded by what installed it: the installer again (`curl -fsSL get.joyint.com/joy | sh`), `brew upgrade joyint/tap/joy`, `winget upgrade -s winget joyint.joy`, the newer .msi, the newer .deb or .rpm, your AUR helper (`yay -Syu`), or the newer archive. `joy update` names the command and refreshes the joy-managed files of the clone you run it in.
 
 From source: `cargo install joy-cli`.
 

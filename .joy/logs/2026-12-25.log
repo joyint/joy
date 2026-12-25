@@ -1,0 +1,5 @@
+2026-12-25T01:58:56.889Z auth auth.session_created "session created for claude via delegation token" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-25T01:59:03.144Z auth auth.session_created "session created for claude via delegation token" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-25T01:59:03.249Z JOY-0307-9E item.created [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-25T01:59:20.721Z auth auth.session_created "session created for claude via delegation token" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-25T01:59:20.784Z JOY-0307-9E item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]

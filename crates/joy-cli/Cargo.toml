@@ -3,6 +3,7 @@ name = "joy-cli"
 version = "0.25.3"
 edition = "2021"
 license = "MIT"
+authors = ["Joydev GmbH"]
 description = "CLI for Joy product management - Git-native, terminal-first"
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
@@ -12,6 +13,12 @@ readme = "README.md"
 # `brew install joyint/tap/joy`.
 [package.metadata.dist]
 formula = "joy"
+
+[package.metadata.wix]
+upgrade-guid = "D347D245-2384-41F6-9762-493B4B5AF412"
+path-guid = "79E1D3EB-C376-4143-8C67-9090E35C2B4F"
+license = false
+eula = false
 
 [[bin]]
 name = "joy"
