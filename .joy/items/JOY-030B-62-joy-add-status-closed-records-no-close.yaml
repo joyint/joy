@@ -2,14 +2,14 @@ id: JOY-030B-62
 title: joy add --status closed records no close event, so the release silently skips the item
 type: bug
 status: new
-priority: critical
+priority: high
 capabilities:
 - implement
 - review
 effort: 2
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-25T10:23:22.321042140Z
-updated: 2026-12-25T10:23:22.321042140Z
+updated: 2026-12-25T10:24:39.874458805Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   joy add with -s closed creates the item as closed but writes only item.created to the event log. joy release show and joy release record count item.status_changed events, so the item is missing from the release, and a repository whose only closed item was made this way reports: No items closed since last release. just release-all then skips the whole repository without a warning. Found on 2026-12-25 with JYN-0016-E3: jyn would have been left out of the release.
