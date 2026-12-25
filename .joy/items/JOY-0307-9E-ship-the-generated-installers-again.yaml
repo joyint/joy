@@ -1,7 +1,7 @@
 id: JOY-0307-9E
 title: 'Ship the generated installers again: shell installer and MSI'
 type: task
-status: in-progress
+status: closed
 priority: high
 assignees:
 - member: claude
@@ -9,6 +9,6 @@ capabilities:
 - implement
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-25T01:59:03.246946542Z
-updated: 2026-12-25T01:59:20.780365173Z
+updated: 2026-12-25T02:58:50.162614630Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: 'Every release ships the installers cargo-dist generates again: joy-cli-installer.sh for macOS and Linux (served by the website as curl -fsSL get.joyint.com/joy | sh) and joy-cli-x86_64-pc-windows-msvc.msi for Windows beside winget. No PowerShell installer. Both put joy-forge beside joy. joy update names the installer again for an install by the shell installer (its receipt names the directory joy runs from) and the new .msi for an MSI install. Homebrew, winget, .deb, .rpm, AUR and the archives stay as they are.'

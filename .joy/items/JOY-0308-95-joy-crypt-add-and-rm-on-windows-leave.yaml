@@ -1,7 +1,7 @@
 id: JOY-0308-95
 title: joy crypt add and rm on Windows leave the encrypted files unstaged
 type: bug
-status: review
+status: closed
 priority: high
 assignees:
 - member: claude
@@ -10,7 +10,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-25T02:26:57.113186497Z
-updated: 2026-12-25T02:31:22.861178637Z
+updated: 2026-12-25T02:58:42.712413093Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   What is wrong: resolve_target_paths (crates/joy-cli/src/commands/crypt.rs) returns canonicalized paths since JOY-02F4-7E. The callers run_add and run_rm stage each file with file.strip_prefix(&unlocked.root), and unlocked.root comes from find_project_root(current_dir()), which is not canonical. On Windows canonicalize yields a \\?\C:\ prefix, so strip_prefix always fails and auto_git_add is skipped without a word, while project.yaml with the zone is staged. HEAD and the forge keep the plaintext although joy reports the files encrypted; crypt rm has the same gap the other way. The same happens anywhere the root path differs from its canonical form (a symlinked project path, macOS /var).
