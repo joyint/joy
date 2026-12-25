@@ -1,12 +1,12 @@
 id: JOY-030A-F0
 title: joy update updates an installer install again; releases carry both generated installers
 type: task
-status: new
+status: closed
 priority: critical
 capabilities:
 - implement
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-25T08:16:05.349369593Z
-updated: 2026-12-25T08:16:05.349369593Z
+updated: 2026-12-25T08:54:03.224776493Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: joy up to 0.24.2 updates itself by running the installer script of the latest release (joy-cli-installer.sh, joy-cli-installer.ps1). Releases since 0.25.0 lack them, so those installs report up to date for ever. Every release carries both generated scripts again. A joy the installer put in place updates itself through axoupdater; every other joy names the upgrade command of what installed it. A failed update check is reported as failed, never as up to date. The PowerShell script is an asset for joy update only and is offered nowhere. An end-to-end test updates 0.24.2 and the new joy against a local release.
