@@ -1,0 +1,19 @@
+id: JOY-030D-45
+title: Create the session directory private (0700)
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-25T23:53:11.584263061Z
+updated: 2026-12-25T23:53:17.841622101Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding AUTH-02 (directory part). save_session created the sessions directory with the umask''s rights (usually 0755). Fix: create_private_dir_all in util::private_file (DirBuilder mode 0700 on Unix, existing directories keep their rights), used by save_session. Test: util::private_file::tests::a_new_directory_is_private_and_an_existing_one_is_left_alone.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-25T23:53:17.825322300Z
+  text: 'Fixed: sessions directory is created 0700 via private_file::create_private_dir_all; existing directories untouched. Test a_new_directory_is_private_and_an_existing_one_is_left_alone.'
