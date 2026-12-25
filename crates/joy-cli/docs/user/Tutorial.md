@@ -564,8 +564,8 @@ joy update --check               # Read-only: every joy-managed artefact
 joy update                       # Refresh anything that is stale
 ```
 
-`joy update` also names the command that upgrades joy itself. See
-"Updating joy" below.
+`joy update` also updates joy itself, or names the command that does.
+See "Updating joy" below.
 
 ---
 
@@ -959,17 +959,19 @@ Environment variables that override these for one shell:
 
 ## 10. Updating joy
 
-The `joy` binary is upgraded by what installed it: the installer runs
-again (`curl -fsSL get.joyint.com/joy | sh`), a package manager upgrades
-it (winget, Homebrew, the .deb or .rpm, the AUR, cargo), the newer .msi
-replaces the older one, and an archive from the release page is
-replaced by the newer archive. `joy update` names
-that command, and keeps the joy-managed artefacts in each clone current
+A joy installed with `curl -fsSL get.joyint.com/joy | sh` updates
+itself: `joy update` runs the installer of the latest release. Every
+other joy is upgraded by what installed it, and `joy update` names the
+command without touching the binary: a package manager (winget,
+Homebrew, the .deb or .rpm, the AUR, cargo), the newer .msi, or the
+newer archive from the release page. In both cases `joy update` keeps
+the joy-managed artefacts in each clone current
 (`.gitattributes`, the YAML merge driver registration, the commit-msg
 hook, `SECURITY.md`, AI tool instruction files, ...):
 
 ```sh
-joy update                       # Refresh in-repo state, name the upgrade
+joy update                       # Update joy or name the upgrade, refresh in-repo state
+joy update --no-binary           # Refresh in-repo state only
 joy update --check               # Read-only audit of every joy-managed artefact
 joy update --force               # Commit what the refresh changed without asking
 joy update --json                # Same, machine-readable envelope
@@ -1009,8 +1011,8 @@ the only path that touches in-repo state.
 If the repo was last synced by a newer joy binary than the one you are
 running, joy refuses to roll repo state back. The first joy invocation
 prints a one-line warning, `joy update --check` reports the version
-marker as stale, and `joy update` names the upgrade and skips the
-in-repo refresh. Once the new binary is in `$PATH`, the auto-sync (or
+marker as stale, and `joy update` updates joy or names the upgrade and
+skips the in-repo refresh. Once the new binary is in `$PATH`, the auto-sync (or
 another `joy update`) does the rest.
 
 ### A project from a newer joy
@@ -1024,7 +1026,8 @@ needs a newer joy, install the update. A project without the line is format
 ### Two real flows
 
 - **You have an older binary in a freshly synced repo.** `joy update`
-  names the upgrade; after it the next joy invocation auto-syncs.
+  updates joy or names the upgrade; after it the next joy invocation
+  auto-syncs.
 - **You have a current binary in an older repo.** Nothing to do
   explicitly: the very next joy command (any of them) auto-syncs.
 

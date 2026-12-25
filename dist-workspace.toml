@@ -28,11 +28,14 @@ allow-dirty = ["ci"]
 # Linux, which the website serves as `curl -fsSL get.joyint.com/joy | sh`.
 # `msi` is joy-cli-x86_64-pc-windows-msvc.msi, the Windows installer to
 # download beside winget (wix/main.wxs, made by `dist generate --mode
-# msi`). No `powershell` installer, on purpose. `homebrew` is the formula
+# msi`). `powershell` is joy-cli-installer.ps1, offered nowhere: a joy on
+# Windows that the installer once put in place runs it on `joy update`,
+# as every joy up to 0.24.2 does. Both scripts must stay on every release
+# under these names, or those installs never update again. `homebrew` is the formula
 # the release's homebrew job commits into the tap below; the formula is
 # named `joy` in crates/joy-cli/Cargo.toml, so a customer types
 # `brew install joyint/tap/joy`.
-installers = ["shell", "msi", "homebrew"]
+installers = ["shell", "powershell", "msi", "homebrew"]
 # Where the shell installer puts joy and joy-forge. The installer adds
 # the directory to PATH in the shell profile when it is missing there.
 install-path = "~/.local/bin"

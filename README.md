@@ -81,7 +81,7 @@ Everywhere else: the archive for your system from the [release page](https://git
 <details>
 <summary>Updates</summary>
 
-joy is upgraded by what installed it: the installer again (`curl -fsSL get.joyint.com/joy | sh`), `brew upgrade joyint/tap/joy`, `winget upgrade -s winget joyint.joy`, the newer .msi, the newer .deb or .rpm, your AUR helper (`yay -Syu`), or the newer archive. `joy update` names the command and refreshes the joy-managed files of the clone you run it in.
+Installed with the installer, joy updates itself: `joy update`. Everything else is upgraded by what installed it, and `joy update` names the command: `brew upgrade joyint/tap/joy`, `winget upgrade -s winget joyint.joy`, the newer .msi, the newer .deb or .rpm, your AUR helper (`yay -Syu`), or the newer archive. Either way it refreshes the joy-managed files of the clone you run it in.
 
 From source: `cargo install joy-cli`.
 
