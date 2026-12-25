@@ -23,10 +23,19 @@ ci = "github"
 # instead of the auto-generated 'gh release create' that conflicts with
 # joy's own forge-release step. See release.yml comment block.
 allow-dirty = ["ci"]
-# `homebrew` is the formula the release's homebrew job commits into the
-# tap below; the formula is named `joy` in crates/joy-cli/Cargo.toml, so
-# a customer types `brew install joyint/tap/joy`.
-installers = ["homebrew"]
+# The installers dist generates; the hand-maintained release.yml uploads
+# them with the archives. `shell` is joy-cli-installer.sh for macOS and
+# Linux, which the website serves as `curl -fsSL get.joyint.com/joy | sh`.
+# `msi` is joy-cli-x86_64-pc-windows-msvc.msi, the Windows installer to
+# download beside winget (wix/main.wxs, made by `dist generate --mode
+# msi`). No `powershell` installer, on purpose. `homebrew` is the formula
+# the release's homebrew job commits into the tap below; the formula is
+# named `joy` in crates/joy-cli/Cargo.toml, so a customer types
+# `brew install joyint/tap/joy`.
+installers = ["shell", "msi", "homebrew"]
+# Where the shell installer puts joy and joy-forge. The installer adds
+# the directory to PATH in the shell profile when it is missing there.
+install-path = "~/.local/bin"
 # The tap the formula goes to (github.com/joyint/homebrew-tap). dist's own
 # publish job is not used: release.yml is hand-maintained and its homebrew
 # job pushes the formula.

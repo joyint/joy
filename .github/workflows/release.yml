@@ -245,6 +245,35 @@ jobs:
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         run: |
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+      # JOY-0307-9E: the .msi is made by the re-archive above, from the
+      # signed binaries, so it can only be signed now, by the same action,
+      # certificate and settings as the binaries. Signing changes its
+      # bytes: its .sha256 file and its sha256 in dist-manifest.json, which
+      # the global job writes into sha256.sum and the host job into the
+      # release's manifest, are written again from the signed file. All of
+      # it happens before Post-build copies the manifest and uploads.
+      - name: Sign the Windows installer (Artifact Signing)
+        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        uses: ./.github/actions/sign-windows-exe
+        with:
+          files-folder: target/distrib
+          files-folder-filter: msi
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Checksum the signed Windows installer
+        if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          msi="joy-cli-${{ join(matrix.targets, '_') }}.msi"
+          sum=$(sha256sum "target/distrib/$msi" | cut -d' ' -f1)
+          # the format dist writes: "<sha256> *<name>" and an empty line
+          printf '%s *%s\n\n' "$sum" "$msi" > "target/distrib/$msi.sha256"
+          jq --arg msi "$msi" --arg sum "$sum" \
+            '.artifacts[$msi].checksums.sha256 = $sum' dist-manifest.json > dist-manifest.signed.json
+          mv dist-manifest.signed.json dist-manifest.json
+          echo "$msi: $sum"
       # JOY-029E-9D: both binaries exist and both carry a signature, checked
       # in the zip that is uploaded, after dist re-archived them: a signature
       # on the file in target/ proves nothing about the file that ships
@@ -290,6 +319,29 @@ jobs:
               continue
             }
             Write-Host "$name is signed and valid, by $($sig.SignerCertificate.Subject)"
+          }
+          # JOY-0307-9E: the installer that is uploaded is signed the same
+          # way, and its .sha256 file and its manifest entry name the
+          # signed bytes.
+          $msi = "joy-cli-${{ join(matrix.targets, '_') }}.msi"
+          $msiPath = "target/distrib/$msi"
+          if (-not (Test-Path $msiPath)) {
+            Write-Host "::error::$msiPath is missing"
+            exit 1
+          }
+          $sig = Get-AuthenticodeSignature $msiPath
+          if ($sig.Status -ne "Valid") {
+            Write-Host "::error::$msi has signature status $($sig.Status): $($sig.StatusMessage)"
+            $failed = $true
+          } else {
+            Write-Host "$msi is signed and valid, by $($sig.SignerCertificate.Subject)"
+          }
+          $sum = (Get-FileHash -Algorithm SHA256 $msiPath).Hash.ToLower()
+          $file = (Get-Content "$msiPath.sha256" -Raw).Split(" ")[0]
+          $listed = (Get-Content dist-manifest.json -Raw | ConvertFrom-Json).artifacts.$msi.checksums.sha256
+          if ($file -ne $sum -or $listed -ne $sum) {
+            Write-Host "::error::$msi is $sum, its .sha256 file says $file, dist-manifest.json says $listed"
+            $failed = $true
           }
           if ($failed) { exit 1 }
       # --- JOY-02A8-F4: Developer ID sign the macOS binaries, then repackage ---

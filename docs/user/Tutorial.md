@@ -959,9 +959,11 @@ Environment variables that override these for one shell:
 
 ## 10. Updating joy
 
-The `joy` binary is upgraded by the package manager that installed it
-(winget, Homebrew, the .deb or .rpm, the AUR, cargo); an archive from
-the release page is replaced by the newer archive. `joy update` names
+The `joy` binary is upgraded by what installed it: the installer runs
+again (`curl -fsSL get.joyint.com/joy | sh`), a package manager upgrades
+it (winget, Homebrew, the .deb or .rpm, the AUR, cargo), the newer .msi
+replaces the older one, and an archive from the release page is
+replaced by the newer archive. `joy update` names
 that command, and keeps the joy-managed artefacts in each clone current
 (`.gitattributes`, the YAML merge driver registration, the commit-msg
 hook, `SECURITY.md`, AI tool instruction files, ...):
