@@ -8,12 +8,12 @@ capabilities:
 - implement
 - review
 effort: 5
-created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-05-05T17:25:04.549031Z
-updated: 2026-08-31T15:20:14.693988836Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-26T07:26:47.039963947Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
 comments:
-- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+- author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-05-05T17:26:06.752353Z
   text: |-
     Forward Secrecy nach einem joy crypt revoke: heute behaelt der ehemalige Granted-Member alle Daten, die er vor dem Revoke clonen konnte, fuer immer entschluesselbar (sein Wrap ist weg, aber der Zone-Key war ihm vorher bekannt). joy crypt zone rotate verspricht: ab dem Zeitpunkt des Rotates ist alter Key wertlos.
@@ -34,6 +34,9 @@ comments:
     - Tests fuer Konsistenz (kein File mit alter Key-Version verbleibt)
 
     Heavy. Spec-Diskussion zuerst.
-- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+- author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-08-31T15:20:14.693987826Z
   text: 'State in English for the record (2026-08-31), replacing the German sketch. Still new. Forward secrecy after a joy crypt revoke: today the formerly granted member keeps everything they could clone before the revoke decryptable forever, because their wrap is gone but the zone key was known to them. joy crypt zone rotate would promise that the old key is worthless from the moment of the rotation: generate a fresh zone key, decrypt every file and item in the zone with the old key and re-encrypt with the new one.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T07:26:47.039962905Z
+  text: 'Decision by Horst, 2026-12-26 (review finding ALT-03): joy crypt revoke itself is to renew the zone key, so a removed member cannot read what is written afterwards. Later, in a round of its own, because it changes how revoke behaves today. Until then the revoke hint says that the key stays the same.'
