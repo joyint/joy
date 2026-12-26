@@ -46,3 +46,5 @@
 2026-12-26T22:10:11.521Z JOY-0317-D4 item.status_changed "in-progress -> review" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-26T22:10:11.752Z JOY-02BE-58 item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-26T22:10:11.770Z JOY-02BE-58 item.status_changed "in-progress -> review" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T22:20:24.923Z JOY-0317-D4 item.status_changed "review -> closed" [horst.schwarz@joydev.com]
+2026-12-26T22:20:25.010Z JOY-02BE-58 item.status_changed "review -> closed" [horst.schwarz@joydev.com]

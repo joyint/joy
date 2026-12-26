@@ -1,7 +1,7 @@
 id: JOY-0317-D4
 title: A member with the hidden address of a self-hosted GitHub or GitLab is not recognised
 type: bug
-status: review
+status: closed
 priority: medium
 assignees:
 - member: claude
@@ -10,8 +10,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-26T21:30:56.931931464Z
-updated: 2026-12-26T22:10:11.516665958Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-26T22:20:24.919506063Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   A forge hides a person's address behind one of its own, 123+anna@users.noreply.github.com. To find the member behind it, joy asks the forge connector who is acting, and does not say on which forge. The connector then asks github.com or gitlab.com. In a project on a company's own GitHub or GitLab, where the address reads 123+anna@users.noreply.github.company.test, nobody is found there and joy refuses the member as unknown. The desktop app asks the same way when a project is founded.
 
