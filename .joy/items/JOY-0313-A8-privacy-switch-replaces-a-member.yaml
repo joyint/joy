@@ -1,0 +1,19 @@
+id: JOY-0313-A8
+title: Privacy switch replaces a member address inside a longer one
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-26T00:06:32.266587797Z
+updated: 2026-12-26T00:08:45.791076075Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding AUTH-13. Cause: rewrite_file in privacy.rs replaced the addresses one after the other as plain substrings, so anna@corp.de was replaced inside hanna@corp.de; and the member map was taken out before the keys were checked. Fix: one pass over the text, leftmost and longest match first; the switch works on a copy of the member map. Output is byte-identical without overlapping addresses. Test: switching_keeps_members_with_a_common_tail_apart and siblings in privacy.rs.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T00:08:45.679275290Z
+  text: 'Result: single pass replacement, project untouched when a member has no key. Three new tests failed before the fix and pass now; replacing_addresses_that_do_not_overlap_gives_the_same_bytes compares with the former replacement.'

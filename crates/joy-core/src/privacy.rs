@@ -284,20 +284,62 @@ pub fn erase_member(
     Ok(removed)
 }
 
+/// Replace each `from -> to` in one pass over the text: the leftmost
+/// match wins, and the longest where several start at the same place, so
+/// an address is never replaced inside a longer one (`anna@` in
+/// `hanna@`). No look at the characters around a match: an address stands
+/// next to anything in a text, also right behind a YAML escape like `\n`,
+/// and one left standing would be cleartext in an anonymous project.
+/// `None` when nothing matched.
+fn replace_all(content: &str, replacements: &[(String, String)]) -> Option<String> {
+    // Each entry with the place of its next match at or after `pos`.
+    let mut next: Vec<(usize, &str, &str)> = replacements
+        .iter()
+        .filter(|(from, _)| !from.is_empty())
+        .filter_map(|(from, to)| Some((content.find(from.as_str())?, from.as_str(), to.as_str())))
+        .collect();
+    if next.is_empty() {
+        return None;
+    }
+    next.sort_by_key(|(_, from, _)| std::cmp::Reverse(from.len()));
+    let mut out = String::with_capacity(content.len());
+    let mut pos = 0;
+    while let Some(&first) = next.iter().min_by_key(|(at, _, _)| *at) {
+        let mut hit = first;
+        // Behind a backslash the first letter may belong to an escape:
+        // `\nanna@` is anna on a new line, not nanna, when both exist.
+        let before = &content[pos..hit.0];
+        let backslashes = before.len() - before.trim_end_matches('\\').len();
+        if backslashes % 2 == 1 {
+            if let Some(&inner) = next.iter().find(|(at, _, _)| *at == first.0 + 1) {
+                hit = inner;
+            }
+        }
+        let (at, from, to) = hit;
+        out.push_str(&content[pos..at]);
+        out.push_str(to);
+        pos = at + from.len();
+        next.retain_mut(|(at, from, _)| {
+            if *at < pos {
+                match content[pos..].find(*from) {
+                    Some(offset) => *at = pos + offset,
+                    None => return false,
+                }
+            }
+            true
+        });
+    }
+    out.push_str(&content[pos..]);
+    Some(out)
+}
+
 /// Replace each `from -> to` in a single text file, if present.
 fn rewrite_file(path: &Path, replacements: &[(String, String)]) -> Result<(), JoyError> {
     if !path.exists() {
         return Ok(());
     }
-    let mut content = std::fs::read_to_string(path).map_err(|e| io_err("read", e))?;
-    let mut changed = false;
-    for (from, to) in replacements {
-        if !from.is_empty() && content.contains(from.as_str()) {
-            content = content.replace(from.as_str(), to);
-            changed = true;
-        }
-    }
-    if changed {
+    let content = std::fs::read_to_string(path).map_err(|e| io_err("read", e))?;
+    if let Some(content) = replace_all(&content, replacements) {
         std::fs::write(path, content).map_err(|e| io_err("write", e))?;
     }
     Ok(())
@@ -429,7 +471,9 @@ pub fn switch_to_anonymous(
     let mut mf = MembersFile::default();
     let in_files = project.member_layout() == crate::model::project::MemberLayout::Files;
 
-    for (key, mut member) in project.take_members() {
+    // From a copy: a member that cannot be switched leaves the project
+    // as it was.
+    for (key, mut member) in project.member_map().clone() {
         if member.kind != crate::model::project::MemberKind::Person {
             // AI or platform member: keep name and entry as-is.
             new_members.insert(key, member);
@@ -746,6 +790,110 @@ mod tests {
         assert!(pj2.has_member_key(EMAIL));
         assert_eq!(pj2.privacy_mode(), PrivacyMode::Open);
         assert!(pj2.member_by_key(EMAIL).unwrap().email_tag.is_none());
+    }
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    /// Every form an address stands in, against the replacement as it
+    /// was before: without overlapping addresses the bytes are the same.
+    #[test]
+    fn replacing_addresses_that_do_not_overlap_gives_the_same_bytes() {
+        let list = pairs(&[
+            ("anna@corp.de", "m-aaaaaaaaaa"),
+            ("bob+joy@corp.de", "m-bbbbbbbbbb"),
+        ]);
+        let text = "- member: anna@corp.de\nby: 'bob+joy@corp.de'\n\
+            x: \"a\\nanna@corp.de\\tbob+joy@corp.de\"\n\
+            [anna@corp.de delegated-by:bob+joy@corp.de] (anna@corp.de), anna@corp.de.\n\
+            _anna@corp.de_ mailto:anna@corp.de anna@corp.deanna@corp.de Xanna@corp.de \u{e4}anna@corp.de";
+        let mut before = text.to_string();
+        for (from, to) in &list {
+            before = before.replace(from.as_str(), to);
+        }
+        assert_eq!(replace_all(text, &list).unwrap(), before);
+        assert_eq!(replace_all("nobody@corp.de", &list), None);
+    }
+
+    #[test]
+    fn an_address_is_never_replaced_inside_a_longer_one() {
+        let list = pairs(&[
+            ("anna@corp.de", "m-1"),
+            ("anna@corp.dev", "m-2"),
+            ("hanna@corp.de", "m-3"),
+            ("nanna@corp.de", "m-4"),
+        ]);
+        assert_eq!(
+            replace_all(
+                "hanna@corp.de anna@corp.de anna@corp.dev nanna@corp.de",
+                &list
+            )
+            .unwrap(),
+            "m-3 m-1 m-2 m-4"
+        );
+        // an escaped line break in a quoted scalar is not part of the name
+        assert_eq!(
+            replace_all(r#""a\nanna@corp.de \\nanna@corp.de""#, &list).unwrap(),
+            r#""a\nm-1 \\m-4""#
+        );
+    }
+
+    fn add_person(project: &mut Project, email: &str, seed: &[u8; 32]) {
+        let mut member = Member::person(MemberCapabilities::All);
+        member.verify_key = Some(Keypair::from_seed(seed).public_key().to_hex());
+        member.kdf_nonce = Some(NONCE.to_string());
+        project.register_member(email, member).unwrap();
+    }
+
+    #[test]
+    fn switching_keeps_members_with_a_common_tail_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let seed = [7u8; 32];
+        let mut project = setup(root, &seed);
+        add_person(&mut project, "anna@corp.de", &[8u8; 32]);
+        add_person(&mut project, "hanna@corp.de", &[9u8; 32]);
+        let joy = store::joy_dir(root);
+        store::write_yaml_preserve(&joy.join(store::PROJECT_FILE), &project).unwrap();
+        let item = joy.join(store::ITEMS_DIR).join("T-0002-y.yaml");
+        let log = joy.join(store::LOG_DIR).join("2026-06-10.log");
+        let item_text = "id: T-0002\ntitle: y\nassignees:\n- member: hanna@corp.de\n\
+            - member: anna@corp.de\ndescription: ask hanna@corp.de, then anna@corp.de.\n";
+        let log_text = "2026-06-10T09:00:00Z T-0002 item.created [hanna@corp.de]\n\
+            2026-06-10T09:01:00Z T-0002 item.updated [anna@corp.de]\n";
+        std::fs::write(&item, item_text).unwrap();
+        std::fs::write(&log, log_text).unwrap();
+
+        let renamed = switch_to_anonymous(root, &mut project, &seed).unwrap();
+        let id = |email: &str| renamed.iter().find(|(e, _)| e == email).unwrap().1.clone();
+        let named = |text: &str| {
+            text.replace("hanna@corp.de", &id("hanna@corp.de"))
+                .replace("anna@corp.de", &id("anna@corp.de"))
+        };
+        assert_eq!(std::fs::read_to_string(&item).unwrap(), named(item_text));
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), named(log_text));
+
+        switch_to_open(root, &mut project, &seed).unwrap();
+        assert_eq!(std::fs::read_to_string(&item).unwrap(), item_text);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), log_text);
+    }
+
+    #[test]
+    fn a_member_without_a_key_leaves_the_project_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let seed = [7u8; 32];
+        let mut project = setup(root, &seed);
+        project
+            .register_member("zoe@corp.de", Member::person(MemberCapabilities::All))
+            .unwrap();
+        let before = serde_yaml_ng::to_string(&project).unwrap();
+        assert!(switch_to_anonymous(root, &mut project, &seed).is_err());
+        assert!(project.has_member_key(EMAIL) && project.has_member_key("zoe@corp.de"));
+        assert_eq!(serde_yaml_ng::to_string(&project).unwrap(), before);
     }
 
     /// The delegating operator of a token is written down as a member
