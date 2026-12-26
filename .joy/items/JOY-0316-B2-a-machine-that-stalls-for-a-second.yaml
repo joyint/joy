@@ -1,7 +1,7 @@
 id: JOY-0316-B2
 title: A machine that stalls for a second makes joy give up packing a small chat store
 type: bug
-status: in-progress
+status: review
 priority: medium
 assignees:
 - member: claude
@@ -10,7 +10,7 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-26T13:06:29.579309542Z
-updated: 2026-12-26T13:06:29.650180734Z
+updated: 2026-12-26T18:00:50.415021883Z
 updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   The walk before packing has a budget of one second, meant for a store too big to walk. It was read off the clock before any real work was done, so a stall of the machine looked like a big store: nothing was packed, nothing was said, and the store was left alone for ten minutes.
@@ -18,3 +18,7 @@ description: |-
   Seen on 2026-12-26 on a Windows runner: 'a store worth packing is packed by the write itself' was red once, in the one run where that case took 4.9 s instead of about 2. 2280 further rounds on Windows were green, with single runs of the packing up to 0.56 s where 20 ms are usual. That the stall fell into the walk is concluded from the times, not recorded; the case is reproduced by a unit test that gives the walk no time.
 
   Expected: a small store is always walked to its end, whatever the clock says; the budget holds only a large one. A run that packs nothing says so in the log.
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T18:00:50.346395765Z
+  text: 'Result: 16384 steps of the walk are always taken, the budget holds only beyond them. A run that packs nothing is logged with its reason.'
