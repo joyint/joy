@@ -210,10 +210,12 @@ _clean-env recipe:
     cargo="${CARGO_HOME:-$HOME/.cargo}" rustup="${RUSTUP_HOME:-$HOME/.rustup}"
     # Of the PATH, nothing from the person's home but the tools of the build.
     path=
-    for tool in cargo just node yarn bats python3 nfpm dist winget; do
+    for tool in cargo cargo-nextest cargo-llvm-cov just node yarn bats python3 nfpm dist winget; do
         tool=$(command -v "$tool" || true)
         case "$tool" in "$HOME"/*) tool=$(dirname "$tool"):; [[ ":$path" == *":$tool"* ]] || path+="$tool" ;; esac
     done
+    # The shell of this recipe first: Windows has a bash of its own (WSL).
+    path="$(dirname "$BASH"):$path"
     IFS=: read -ra dirs <<< "$PATH"
     for dir in "${dirs[@]}"; do case "$dir" in "$HOME"|"$HOME"/*) ;; *) path+="$dir:" ;; esac; done
     env=(HOME="$home" PATH="${path%:}" CARGO_HOME="$cargo" RUSTUP_HOME="$rustup" JOYINT_CLEAN_ENV=1
