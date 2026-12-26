@@ -29,7 +29,7 @@ setup_publishable_project() {
     joy init --name "Test" >/dev/null
     git add -A
     git commit -m "init [no-item]" --quiet
-    git remote add origin "https://github.com/example/demo.git"
+    git remote add origin "https://github.test/example/demo.git"
     git config remote.origin.pushurl "$BARE"
     git push --quiet -u origin HEAD
     joy release record patch --description "Fixed the thing" </dev/null >/dev/null
@@ -38,7 +38,7 @@ setup_publishable_project() {
 # The forge boundary: the fake API for the REST calls, gh for the token.
 install_forge_stub() {
     start_fake_forge
-    point_forge_at_fake github.com github
+    point_forge_at_fake github.test github
     printf '%s' "${1-}" > "$FAKE_FORGE_DIR/release_body"
     install_gh_token_stub "gho_release-test-token"
 }
@@ -94,7 +94,7 @@ run the installer"
 @test "publishing needs neither curl nor gh on the API path" {
     setup_publishable_project
     start_fake_forge
-    point_forge_at_fake github.com github
+    point_forge_at_fake github.test github
     : > "$FAKE_FORGE_DIR/release_body"
     # The machine of the acceptance: no gh and no curl exist at all.
     # The PATH is built from nothing but joy (with the connector beside
@@ -111,7 +111,7 @@ run the installer"
     run -1 command -v curl
     # the token is the forge's own variable, which is what a person or a
     # CI runner exports
-    export GH_TOKEN="gho_only-in-the-environment"
+    export GH_ENTERPRISE_TOKEN="gho_only-in-the-environment"
 
     run -0 joy release publish --forge github
     PATH="$SAVED_PATH"

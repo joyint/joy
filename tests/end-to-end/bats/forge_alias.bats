@@ -33,13 +33,13 @@ extract_otp() {
 # fake API answers the one read the connector makes with it.
 install_gh_stub() {
     start_fake_forge
-    point_forge_at_fake github.com github
+    point_forge_at_fake github.test github
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
     install_gh_token_stub "gho_alias-test-token"
     # gh's config names the signed-in login, offline
     export GH_CONFIG_DIR="$TEST_DIR/gh-config"
     mkdir -p "$GH_CONFIG_DIR"
-    printf 'github.com:\n    user: alice-login\n' > "$GH_CONFIG_DIR/hosts.yml"
+    printf 'github.test:\n    user: alice-login\n' > "$GH_CONFIG_DIR/hosts.yml"
 }
 
 setup_project_with_alice() {
@@ -53,7 +53,7 @@ setup_project_with_alice() {
     # alice enrolls normally, under her primary address
     joy auth --otp "$otp" --user alice@example.com --passphrase "$ALICE_PASSPHRASE"
     # a GitHub remote makes the GitHub connector the responsible one
-    git remote add origin git@github.com:example/forge-alias.git
+    git remote add origin git@github.test:example/forge-alias.git
 }
 
 @test "a member behind a github alias keeps working via the forge plugin" {
@@ -63,7 +63,7 @@ setup_project_with_alice() {
     # alice's own clone: it carries GitHub's privacy alias (gh auth
     # setup-git) and knows nothing about who acts here yet
     forget_this_device
-    git config user.email "777+alice-login@users.noreply.github.com"
+    git config user.email "777+alice-login@users.noreply.github.test"
 
     # login resolves through the connector chain: alias -> the GitHub
     # connector -> gh's token (stub) -> the forge (fake) ->
@@ -76,7 +76,7 @@ setup_project_with_alice() {
     [ "$status" -eq 0 ]
 
     # the audit trail carries the MEMBER, never the alias
-    run grep -rl "users.noreply.github.com" .joy/items
+    run grep -rl "users.noreply.github.test" .joy/items
     [ "$status" -ne 0 ]
     grep -q "created_by: alice@example.com" .joy/items/*.yaml
 }
@@ -87,7 +87,7 @@ setup_project_with_alice() {
     # no addresses, so the resolution honestly fails like before.
     export GH_CONFIG_DIR="$TEST_DIR/empty-gh-config"
     forget_this_device
-    git config user.email "777+alice-login@users.noreply.github.com"
+    git config user.email "777+alice-login@users.noreply.github.test"
 
     # the clone offers the alias, and nothing can place it
     run joy auth --passphrase "$ALICE_PASSPHRASE"
@@ -107,8 +107,10 @@ setup_project_with_alice() {
 @test "joy init refuses a forge alias as founder identity" {
     # capture guard: the alias must never become a member key; the
     # refusal comes BEFORE anything is written
-    git remote add origin git@github.com:example/fresh.git
-    git config user.email "777+alice-login@users.noreply.github.com"
+    start_fake_forge
+    point_forge_at_fake github.test github
+    git remote add origin git@github.test:example/fresh.git
+    git config user.email "777+alice-login@users.noreply.github.test"
     run joy init --name "Alias Init" --acronym AL
     [ "$status" -ne 0 ]
     [[ "$output" == *"forge alias address"* ]]
@@ -137,15 +139,15 @@ setup_project_with_alice() {
     # repo had no remote — no plugin was responsible, so nothing could
     # judge the address, exactly how such projects came to exist. The
     # member key in project.yaml IS the alias.
-    git config user.email "777+alice-login@users.noreply.github.com"
+    git config user.email "777+alice-login@users.noreply.github.test"
     joy init --name "Legacy Alias" --acronym LA
     joy auth init --passphrase "$FOUNDER_PASSPHRASE"
-    members_grep -q "777+alice-login@users.noreply.github.com"
+    members_grep -q "777+alice-login@users.noreply.github.test"
 
     # Later the repo gets its GitHub remote and the person's clone uses
     # the PRIMARY address. Direction two: the plugin ATTRIBUTES the alias
     # member key (pure resolve) and matches it to the signed-in actor.
-    git remote add origin git@github.com:example/legacy-alias.git
+    git remote add origin git@github.test:example/legacy-alias.git
     install_gh_stub
     forget_this_device
     git config user.email alice@example.com
@@ -162,7 +164,7 @@ setup_project_with_alice() {
 # connector makes with it.
 install_tea_stub() {
     start_fake_forge
-    point_forge_at_fake codeberg.org gitea
+    point_forge_at_fake codeberg.test gitea
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
     STUB_DIR="$TEST_DIR/stub-bin"
     mkdir -p "$STUB_DIR"
@@ -182,7 +184,7 @@ STUB
     # tea's config names the signed-in login and its instance, offline
     export TEA_CONFIG_DIR="$TEST_DIR/tea-config"
     mkdir -p "$TEA_CONFIG_DIR"
-    printf 'logins:\n- name: codeberg\n  url: https://codeberg.org/\n  user: alice-login\n' \
+    printf 'logins:\n- name: codeberg\n  url: https://codeberg.test/\n  user: alice-login\n' \
         > "$TEA_CONFIG_DIR/config.yml"
 }
 
@@ -190,12 +192,12 @@ STUB
     setup_project_with_alice
     # this project lives on Codeberg, not GitHub
     git remote remove origin
-    git remote add origin git@codeberg.org:example/forge-alias.git
+    git remote add origin git@codeberg.test:example/forge-alias.git
     install_tea_stub
 
     # the clone flips to Gitea's private-email alias
     forget_this_device
-    git config user.email "alice-login@noreply.codeberg.org"
+    git config user.email "alice-login@noreply.codeberg.test"
 
     run joy auth --passphrase "$ALICE_PASSPHRASE"
     [ "$status" -eq 0 ]
@@ -203,7 +205,7 @@ STUB
     run joy add idea "written behind the codeberg alias"
     [ "$status" -eq 0 ]
 
-    run grep -rl "noreply.codeberg.org" .joy/items
+    run grep -rl "noreply.codeberg.test" .joy/items
     [ "$status" -ne 0 ]
     grep -q "created_by: alice@example.com" .joy/items/*.yaml
 }
@@ -222,7 +224,7 @@ STUB
     # the forge vouches for BOTH addresses, pending one first
     printf 'alice-second@example.com,alice@example.com' > "$FAKE_FORGE_DIR/email"
     forget_this_device
-    git config user.email "777+alice-login@users.noreply.github.com"
+    git config user.email "777+alice-login@users.noreply.github.test"
 
     # the enrolled slot answers, so login and write go through
     run joy auth --passphrase "$ALICE_PASSPHRASE"
@@ -241,7 +243,7 @@ STUB
     setup_project_with_alice
     install_gh_stub
     forget_this_device
-    git config user.email "alice-login@users.noreply.github.com"
+    git config user.email "alice-login@users.noreply.github.test"
 
     run joy auth --passphrase "$ALICE_PASSPHRASE"
     [ "$status" -eq 0 ]
@@ -249,7 +251,7 @@ STUB
     [ "$status" -eq 0 ]
 
     grep -q "created_by: alice@example.com" .joy/items/*.yaml
-    run grep -rl "users.noreply.github.com" .joy/items
+    run grep -rl "users.noreply.github.test" .joy/items
     [ "$status" -ne 0 ]
 }
 
@@ -259,10 +261,15 @@ STUB
 @test "an enterprise host from gh's own config is claimed" {
     setup_project_with_alice
     install_gh_stub
-    printf 'github.com:\n    user: alice-login\nghe.example.com:\n    user: alice-login\n' \
+    printf 'github.test:\n    user: alice-login\nghe.example.com:\n    user: alice-login\n' \
         > "$GH_CONFIG_DIR/hosts.yml"
     git remote remove origin
     git remote add origin git@ghe.example.com:example/forge-alias.git
+    # claimed by gh's config alone, and then asked at its own address
+    rm "$XDG_CONFIG_HOME/joy/forges.yaml"
+    run -0 joy-forge github claims --remote git@ghe.example.com:example/forge-alias.git
+    [ "$output" = '{"claims":true}' ]
+    point_forge_at_fake ghe.example.com github
     forget_this_device
     git config user.email "777+alice-login@users.noreply.ghe.example.com"
 
@@ -279,9 +286,9 @@ STUB
     setup_project_with_alice
     install_gh_stub
     git remote remove origin
-    git remote add origin git@github.com.evil.example:example/forge-alias.git
+    git remote add origin git@github.test.evil.example:example/forge-alias.git
     forget_this_device
-    git config user.email "777+alice-login@users.noreply.github.com.evil.example"
+    git config user.email "777+alice-login@users.noreply.github.test.evil.example"
 
     run joy auth --passphrase "$ALICE_PASSPHRASE"
     [ "$status" -ne 0 ]
@@ -297,7 +304,7 @@ STUB
 # The glab STUB: the GitLab forge boundary, same shape as the gh twin.
 install_glab_stub() {
     start_fake_forge
-    point_forge_at_fake gitlab.com gitlab
+    point_forge_at_fake gitlab.test gitlab
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
     STUB_DIR="$TEST_DIR/stub-bin"
     mkdir -p "$STUB_DIR"
@@ -318,7 +325,7 @@ STUB
     export PATH="$STUB_DIR:$PATH"
     export GLAB_CONFIG_DIR="$TEST_DIR/glab-config"
     mkdir -p "$GLAB_CONFIG_DIR"
-    printf 'hosts:\n  gitlab.com:\n    user: alice-login\n' > "$GLAB_CONFIG_DIR/config.yml"
+    printf 'hosts:\n  gitlab.test:\n    user: alice-login\n' > "$GLAB_CONFIG_DIR/config.yml"
 }
 
 # The second proof of the same contract (JOY-0255-B3); GitLab's alias
@@ -326,17 +333,17 @@ STUB
 @test "a member behind a gitlab alias keeps working via the gitlab plugin" {
     setup_project_with_alice
     git remote remove origin
-    git remote add origin git@gitlab.com:example/forge-alias.git
+    git remote add origin git@gitlab.test:example/forge-alias.git
     install_glab_stub
     forget_this_device
-    git config user.email "4711-alice-login@users.noreply.gitlab.com"
+    git config user.email "4711-alice-login@users.noreply.gitlab.test"
 
     run joy auth --passphrase "$ALICE_PASSPHRASE"
     [ "$status" -eq 0 ]
     run joy add idea "written behind the gitlab alias"
     [ "$status" -eq 0 ]
 
-    run grep -rl "users.noreply.gitlab.com" .joy/items
+    run grep -rl "users.noreply.gitlab.test" .joy/items
     [ "$status" -ne 0 ]
     grep -q "created_by: alice@example.com" .joy/items/*.yaml
 }
@@ -350,7 +357,7 @@ STUB
     setup_project_with_alice
     install_gh_stub
     forget_this_device
-    git config user.email "777+alice-login@users.noreply.github.com"
+    git config user.email "777+alice-login@users.noreply.github.test"
 
     run joy auth --user alice@example.com --passphrase "$ALICE_PASSPHRASE"
     [ "$status" -eq 0 ]

@@ -39,7 +39,7 @@ stop_fake_forge() {
 # Point one host at the fake through forges.yaml. HOME and
 # XDG_CONFIG_HOME are the test's own, so this file is the connector's.
 point_forge_at_fake() {
-    local host="${1:-github.com}" kind="${2:-github}"
+    local host="${1:-github.test}" kind="${2:-github}"
     mkdir -p "$XDG_CONFIG_HOME/joy"
     cat > "$XDG_CONFIG_HOME/joy/forges.yaml" <<YAML
 - host: $host

@@ -418,28 +418,30 @@ fn member_key_from_forge_account(root: &Path, project: &Project) -> Option<Strin
     }
     // No git config at all: the same two directions, without an address
     // to cache under.
-    let (spec, ctx) = responsible_forge(root, project)?;
-    let acting = crate::forge_plugins::identity(spec, None, &ctx)?;
+    let (spec, ctx, forge) = responsible_forge(root, project)?;
+    let acting = crate::forge_plugins::identity(spec, forge.as_ref(), &ctx)?;
     crate::privacy::member_key_for_any(project, &acting.emails)
         .or_else(|| crate::privacy::member_key_owned_by(project, spec, &ctx, &acting))
 }
 
 /// The connector that answers for this project's remotes, with the
-/// context it is asked in: the `forge:` override, else the claims round.
-/// `None` when there is no remote or no connector claims one.
+/// context it is asked in and the forge it is asked about: the `forge:`
+/// override, else the claims round. `None` when there is no remote or no connector claims one.
 fn responsible_forge(
     root: &Path,
     project: &Project,
 ) -> Option<(
     &'static crate::forge_plugins::ForgePluginSpec,
     crate::forge_plugins::CallContext,
+    Option<crate::forge_plugins::Target>,
 )> {
     let remotes = crate::vcs::default_vcs()
         .all_remotes(root)
         .unwrap_or_default();
     let ctx = crate::forge_plugins::CallContext::in_project(root);
     let spec = crate::forge_plugins::responsible_plugin(project.forge.as_deref(), &ctx, &remotes)?;
-    Some((spec, ctx))
+    let forge = crate::forge_plugins::acting_target(spec, &ctx, &remotes);
+    Some((spec, ctx, forge))
 }
 
 /// What this machine offers as an identity for the project, whether or
@@ -485,8 +487,8 @@ pub fn found_identity(root: &Path, project: &Project) -> FoundIdentity {
     if let Some(email) = email.as_deref() {
         add(email);
     }
-    let forge = responsible_forge(root, project).map(|(spec, ctx)| {
-        let answer = crate::forge_plugins::identity_full(spec, None, &ctx).ok();
+    let forge = responsible_forge(root, project).map(|(spec, ctx, forge)| {
+        let answer = crate::forge_plugins::identity_full(spec, forge.as_ref(), &ctx).ok();
         let (login, tool) = match answer {
             Some(identity) => {
                 let tool = identity.cli.filter(|cli| !cli.trim().is_empty());
@@ -701,12 +703,8 @@ pub fn acting_member(
 /// own validation, because `acting_member`'s callers are not all sure a
 /// member exists yet either.
 fn forge_account_candidate(root: &Path, project: &Project) -> Option<String> {
-    let remotes = crate::vcs::default_vcs()
-        .all_remotes(root)
-        .unwrap_or_default();
-    let ctx = crate::forge_plugins::CallContext::in_project(root);
-    let spec = crate::forge_plugins::responsible_plugin(project.forge.as_deref(), &ctx, &remotes)?;
-    let acting = crate::forge_plugins::identity(spec, None, &ctx)?;
+    let (spec, ctx, forge) = responsible_forge(root, project)?;
+    let acting = crate::forge_plugins::identity(spec, forge.as_ref(), &ctx)?;
     acting.emails.first().cloned()
 }
 
