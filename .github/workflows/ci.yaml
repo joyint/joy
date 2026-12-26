@@ -155,6 +155,46 @@ jobs:
           just test-components --no-fail-fast
         working-directory: joy
 
+  # The unit and component tests on every system joy ships for: nightly
+  # and on demand. A push tests Linux and Windows (job test).
+  test-nightly:
+    name: Test (nightly, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: joy
+      - uses: actions/checkout@v4
+        with:
+          repository: joyint/crypt
+          ref: ${{ inputs.crypt-ref || 'main' }}
+          path: crypt
+          token: ${{ secrets.ORG_READ_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: joy
+          cache-on-failure: true
+      - name: Configure a git identity for the tests
+        run: |
+          git config --global user.email "ci@joyint.dev"
+          git config --global user.name "Joyint CI"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - uses: extractions/setup-just@v3
+      - run: just test-units --no-fail-fast
+        working-directory: joy
+      - if: ${{ !cancelled() }}
+        run: just test-components --no-fail-fast
+        working-directory: joy
+
   # The Codeberg pin build step, run again: every
   # recorded blob is checked against the key the host really serves and
   # against the fingerprint its forge publishes (`just
@@ -184,13 +224,15 @@ jobs:
   # The end-to-end tests against the release build (`just
   # test-end-to-end`): nightly and on demand, never on a pull request.
   end-to-end:
-    name: End-to-end (${{ matrix.group }})
-    runs-on: ubuntu-latest
+    name: End-to-end (${{ matrix.group }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         group: [rust, bats]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -214,9 +256,15 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       - uses: extractions/setup-just@v3
+      # bats-core from its own release on every system: Ubuntu's package is
+      # older and Windows has none.
       - if: matrix.group == 'bats'
         name: Install bats
-        run: sudo apt-get update && sudo apt-get install -y bats
+        shell: bash
+        run: |
+          curl -fsSL https://github.com/bats-core/bats-core/archive/refs/tags/v1.11.0.tar.gz | tar xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/bats-core-1.11.0/install.sh" "$HOME/.bats"
+          echo "$HOME/.bats/bin" >> "$GITHUB_PATH"
       - run: just test-end-to-end ${{ matrix.group }}
         working-directory: joy
 
@@ -230,23 +278,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     env:
       NFPM: v2.49.2
     steps:
       - uses: actions/checkout@v4
         with:
           path: joy
-      - if: runner.os == 'Linux'
+      - if: runner.os != 'Windows'
         uses: actions/checkout@v4
         with:
           repository: joyint/crypt
           ref: ${{ inputs.crypt-ref || 'main' }}
           path: crypt
           token: ${{ secrets.ORG_READ_TOKEN || github.token }}
-      - if: runner.os == 'Linux'
+      - if: runner.os != 'Windows'
         uses: dtolnay/rust-toolchain@stable
-      - if: runner.os == 'Linux'
+      - if: runner.os != 'Windows'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: joy
