@@ -42,9 +42,9 @@ load setup
     grep -q '^name: joy$' .agents/skills/joy/SKILL.md
 
     touch -t 202001010000 .agents/skills/joy/SKILL.md
-    before=$(stat -c %Y .agents/skills/joy/SKILL.md)
+    before=$(mtime_of .agents/skills/joy/SKILL.md)
     joy ai init --tool agy </dev/null
-    [ "$(stat -c %Y .agents/skills/joy/SKILL.md)" = "$before" ]
+    [ "$(mtime_of .agents/skills/joy/SKILL.md)" = "$before" ]
 }
 
 @test "resetting Vibe and Antigravity separately preserves their shared instructions" {

@@ -79,7 +79,7 @@ item_id() {
     setup_human_auth
     make_job
     # as a joy before wrote it: the window with not_before and deadline
-    sed -i 's/^job:$/job:\n  window:\n    not_before: 2026-12-01T00:00:00Z\n    deadline: 2026-12-24T00:00:00Z/' "$JOB_FILE"
+    lines_after "job:" $'  window:\n    not_before: 2026-12-01T00:00:00Z\n    deadline: 2026-12-24T00:00:00Z' "$JOB_FILE"
     grep -q "deadline: 2026-12-24" "$JOB_FILE"
     run joy show "$JOB_ID"
     [ "$status" -eq 0 ]
@@ -158,10 +158,10 @@ item_id() {
 
 @test "--from and --until take words, and the file keeps the date they resolved to" {
     setup_human_auth
-    TOMORROW=$(date -d tomorrow +%Y-%m-%d)
-    YESTERDAY=$(date -d yesterday +%Y-%m-%d)
-    IN_A_WEEK=$(date -d "+7 days" +%Y-%m-%d)
-    AGO=$(date -d "-3 days" +%Y-%m-%d)
+    TOMORROW=$(day_from_today 1)
+    YESTERDAY=$(day_from_today -1)
+    IN_A_WEEK=$(day_from_today 7)
+    AGO=$(day_from_today -3)
     joy add task "Words" --from yesterday --until tomorrow
     ID=$(item_id Words)
     FILE=$(find .joy/items -name "$ID-*.yaml")
@@ -177,7 +177,7 @@ item_id() {
 
 @test "the ends of a span take words, and a pinned word stays a word" {
     setup_human_auth
-    TOMORROW=$(date -d tomorrow +%Y-%m-%d)
+    TOMORROW=$(day_from_today 1)
     joy add task "Soon" --until "$TOMORROW"
     joy add task "Far" --until 2031-01-01
     run joy ls --until today..+1w
@@ -245,7 +245,7 @@ span_lines() {
     joy add task "Day"
     ID=$(item_id "Day")
     FILE=$(find .joy/items -name "$ID-*.yaml")
-    sed -i 's/^created:/until: 2026-12-01\ncreated:/' "$FILE"
+    lines_before "created:" "until: 2026-12-01" "$FILE"
     TZ=PST8 run joy show "$ID"
     SPAN=$(span_lines)
     [[ "$SPAN" == *"Until:"*"2026-12-01"* && "$SPAN" != *"2026-12-01 "* ]]
@@ -274,7 +274,7 @@ span_lines() {
 
 @test "+3d and -3d are points everywhere, a duration alone only counts back in --created and --updated" {
     setup_human_auth
-    IN_3_DAYS=$(date -d "+3 days" +%Y-%m-%d)
+    IN_3_DAYS=$(day_from_today 3)
     joy add task "Points" --until +3d
     FILE=$(find .joy/items -name "$(item_id Points)-*.yaml")
     grep -q "^until: $IN_3_DAYS" "$FILE"

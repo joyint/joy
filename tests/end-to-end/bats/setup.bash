@@ -412,3 +412,31 @@ board_id() {
 job_id() {
     joy board show jobs --json | jq -r --arg t "$1" '.data.groups[].items[] | select(.title == $t) | .id' | head -1
 }
+
+# The local day N days from today, as YYYY-MM-DD: BSD date (macOS) counts
+# with -v, GNU date (Linux, Git Bash) with -d.
+day_from_today() {
+    if date -v+0d >/dev/null 2>&1; then
+        date -v"$(printf '%+d' "$1")d" +%Y-%m-%d
+    else
+        date -d "$1 days" +%Y-%m-%d
+    fi
+}
+
+# Put lines before the first one that starts with a word: sed's \n in a
+# replacement is GNU only. Args: <word> <lines> <file>.
+lines_before() {
+    LINES_BEFORE="$2" awk -v word="$1" '!done && index($0, word) == 1 { print ENVIRON["LINES_BEFORE"]; done = 1 } { print }' "$3" > "$3.new"
+    mv "$3.new" "$3"
+}
+
+# Put lines after the first one that is exactly a word. Args: <word> <lines> <file>.
+lines_after() {
+    LINES_AFTER="$2" awk -v word="$1" '{ print } !done && $0 == word { print ENVIRON["LINES_AFTER"]; done = 1 }' "$3" > "$3.new"
+    mv "$3.new" "$3"
+}
+
+# The time a file was last written, in seconds: GNU stat, else BSD stat.
+mtime_of() {
+    stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"
+}

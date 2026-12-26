@@ -75,13 +75,13 @@ load setup
     BRANCH=$(git symbolic-ref --short HEAD)
 
     git checkout -q -b branch-a
-    A_ID=$(joy add task "From branch a" --effort 2 | sed -n 's/^Created \([A-Z0-9-]\+\) .*/\1/p')
+    A_ID=$(joy add task "From branch a" --effort 2 | sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p')
     git add -A && git commit -m "branch a [no-item]" --quiet
 
     git checkout -q "$BRANCH"
     git checkout -q -b branch-b
     sleep 1
-    B_ID=$(joy add task "From branch b" --effort 2 | sed -n 's/^Created \([A-Z0-9-]\+\) .*/\1/p')
+    B_ID=$(joy add task "From branch b" --effort 2 | sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p')
     git add -A && git commit -m "branch b [no-item]" --quiet
 
     run git merge --no-edit -q branch-a

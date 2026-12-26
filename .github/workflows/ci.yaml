@@ -262,9 +262,12 @@ jobs:
         name: Install bats
         shell: bash
         run: |
-          curl -fsSL https://github.com/bats-core/bats-core/archive/refs/tags/v1.11.0.tar.gz | tar xz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/bats-core-1.11.0/install.sh" "$HOME/.bats"
-          echo "$HOME/.bats/bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/bats-core/bats-core/archive/refs/tags/v1.11.0.tar.gz | tar xz
+          bats-core-1.11.0/install.sh "$HOME/.bats"
+          bin="$HOME/.bats/bin"
+          if command -v cygpath >/dev/null; then bin=$(cygpath -w "$bin"); fi
+          echo "$bin" >> "$GITHUB_PATH"
       - run: just test-end-to-end ${{ matrix.group }}
         working-directory: joy
 

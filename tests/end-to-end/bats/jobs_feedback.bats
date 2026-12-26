@@ -106,7 +106,7 @@ make_job() {
     make_job
     local file
     file=$(find .joy/jobs -name "$JOB_ID-*.yaml")
-    sed -i 's/^job:$/job:\n  runs_on: runner.example.com\n  activity:\n  - started: 2026-12-01T10:00:00Z\n    outcome: succeeded\n    cost_cents: 123/' "$file"
+    lines_after "job:" $'  runs_on: runner.example.com\n  activity:\n  - started: 2026-12-01T10:00:00Z\n    outcome: succeeded\n    cost_cents: 123' "$file"
     joy edit "$JOB_ID" --feedback awaited
     run joy board show jobs
     [ "$status" -eq 0 ]

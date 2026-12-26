@@ -71,15 +71,13 @@ fn pids(dir: &Path) -> Vec<String> {
 
 /// A process that is gone, or dead and not yet reaped.
 fn ended(pid: &str) -> bool {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Err(_) => true,
-        Ok(stat) => matches!(
-            stat.rsplit(')')
-                .next()
-                .and_then(|rest| rest.split_whitespace().next()),
-            Some("Z" | "X")
-        ),
-    }
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .expect("ps runs");
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    stat.is_empty() || stat.starts_with(['Z', 'X'])
 }
 
 /// The lane kills its agent before it answers; the kernel ends the

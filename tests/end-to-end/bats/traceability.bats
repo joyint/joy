@@ -174,11 +174,11 @@ EOF
     # Capture IDs as items are created so we can verify the per-item
     # actor without relying on titles in the log (JOY-0175-9B).
     unset JOY_SESSION
-    HUMAN_ID=$(joy add task "Human task" | sed -n 's/^Created \([A-Z0-9-]\+\) .*/\1/p')
+    HUMAN_ID=$(joy add task "Human task" | sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p')
     CLAUDE_ID=$(JOY_SESSION="$SESSION_CLAUDE" joy add task "Claude task" \
-        | sed -n 's/^Created \([A-Z0-9-]\+\) .*/\1/p')
+        | sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p')
     COPILOT_ID=$(JOY_SESSION="$SESSION_COPILOT" joy add task "Copilot task" \
-        | sed -n 's/^Created \([A-Z0-9-]\+\) .*/\1/p')
+        | sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p')
     log_grep -q "$HUMAN_ID item.created .*test@example.com"
     log_grep -q "$CLAUDE_ID item.created .*claude delegated-by:test@example.com"
     log_grep -q "$COPILOT_ID item.created .*copilot delegated-by:test@example.com"

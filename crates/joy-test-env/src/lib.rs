@@ -289,13 +289,32 @@ pub fn project_text(root: &std::path::Path) -> String {
 /// socket is given for as long as this value lives (see the fifth point
 /// above). Bound and never listening: a connect is answered with a reset
 /// at once, which is what a forge that is down looks like to joy.
+///
+/// macOS drops a connection to such a socket without an answer, so the
+/// port there is one nobody holds, taken from below the range the system
+/// hands out by itself (49152 and up): no `bind` to port 0 is given it.
 pub struct ClosedPort {
-    _socket: socket2::Socket,
+    _socket: Option<socket2::Socket>,
     addr: std::net::SocketAddr,
 }
 
 impl ClosedPort {
     /// Take a free port on 127.0.0.1 and keep it.
+    #[cfg(target_os = "macos")]
+    pub fn new() -> ClosedPort {
+        let first = 20000 + (std::process::id() % 20000) as u16;
+        let addr = (first..49152)
+            .map(|port| std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+            .find(|addr| std::net::TcpListener::bind(addr).is_ok())
+            .expect("a free port below the ephemeral range");
+        ClosedPort {
+            _socket: None,
+            addr,
+        }
+    }
+
+    /// Take a free port on 127.0.0.1 and keep it.
+    #[cfg(not(target_os = "macos"))]
     pub fn new() -> ClosedPort {
         use socket2::{Domain, Protocol, Socket, Type};
         let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))
@@ -308,7 +327,7 @@ impl ClosedPort {
             .as_socket()
             .expect("an IP address");
         ClosedPort {
-            _socket: socket,
+            _socket: Some(socket),
             addr,
         }
     }
