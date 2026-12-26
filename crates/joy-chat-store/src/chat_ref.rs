@@ -216,8 +216,9 @@ fn read_chat_at(repo: &Repository, root_tree: &Tree, id: &str) -> Result<Option<
 /// Best effort throughout: a store that cannot be packed or swept stays
 /// as it is and the next write tries again.
 fn maintain_occasionally(repo: &Repository) {
-    // The `Outcome` is dropped, deliberately and not for free: a chat
-    // write has nowhere to put numbers, and the one statement a person
+    // The numbers of the `Outcome` are dropped, deliberately and not for
+    // free: a chat write has nowhere to put them. A run that did nothing
+    // is said in the log, with its reason. The one statement a person
     // must hear (`core.logAllRefUpdates=always`, which makes the sweep
     // reclaim nothing for ever) is said by maintenance itself rather
     // than left for a caller to notice. The counters that go nowhere
@@ -225,10 +226,16 @@ fn maintain_occasionally(repo: &Repository) {
     // agent's container wrote as another uid) belong to the maintenance
     // owner, the platform's sync worker lane, and that lane
     // does not exist yet.
-    let _ = joy_core::vcs::maintenance::maintain_if_due(
+    match joy_core::vcs::maintenance::maintain_if_due(
         repo,
         &joy_core::vcs::maintenance::Options::foreign_checkout(),
-    );
+    ) {
+        Ok(Some(outcome)) if outcome.abandoned_keep_set_budget => tracing::warn!(
+            "the store was not packed: it is too big to walk in time, or a reference, a reflog or an index could not be read"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "the store was not packed"),
+    }
 }
 
 /// Commit `root_tree` onto `parent` and move the chats ref there, but ONLY

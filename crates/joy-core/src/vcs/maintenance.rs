@@ -89,6 +89,14 @@ pub const GRACE_OWNED_STORE: Duration = Duration::from_secs(24 * 60 * 60);
 /// is the ceiling joy is willing to spend on somebody else's checkout.
 pub const KEEP_SET_BUDGET: Duration = Duration::from_secs(1);
 
+/// How many steps of the walk (a reference, a reflog, an object) are
+/// always taken, whatever the clock says. The budget is there for a store
+/// too big to walk, and a clock alone cannot tell one from a machine that
+/// stalls: a store of 25 objects was given up that way (JOY-0316-B2), and then left
+/// alone for [`MIN_INTERVAL`]. At the measured 15 us per object these are
+/// about a quarter of a second; only a larger store is held to the budget.
+const KEEP_SET_FLOOR: usize = 16_384;
+
 /// What a maintenance run is allowed to do.
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
@@ -105,7 +113,8 @@ pub struct Options {
     /// delete reachable objects, so the only safe answer to a store too
     /// big to walk is to leave it alone (the store joy's own writes grow
     /// is small, and a checkout of that size has a git that maintains
-    /// it).
+    /// it). A store of up to [`KEEP_SET_FLOOR`] steps is always walked to
+    /// its end; zero allows no walk at all.
     pub keep_set_budget: Duration,
 }
 
@@ -503,20 +512,19 @@ const PSEUDO_REFS: &[&str] = &[
 /// not there (no reflog, no index, no linked worktree) contributes
 /// nothing and stops nothing.
 fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
-    let deadline = Instant::now().checked_add(budget);
+    let mut budget = Budget::new(budget)?;
     let mut tips: Vec<Oid> = Vec::new();
     let mut reflogs: Vec<String> = PSEUDO_REFS.iter().map(|name| (*name).to_string()).collect();
 
     let refs = repo.references().ok()?;
-    for (n, reference) in refs.enumerate() {
+    for reference in refs {
         // The budget covers the PROLOGUE, not only the object walk.
         // Enumerating every reference and opening a reflog for each
         // of them is one file open per ref, so a checkout with tens
         // of thousands of refs (a large fork, a tag heavy release
         // repository) would spend a chat write's whole latency here
-        // before the walk ever starts. One clock read per 256 refs,
-        // the same rate the walk uses.
-        if n.is_multiple_of(256) && over_budget(deadline) {
+        // before the walk ever starts.
+        if budget.spent() {
             return None;
         }
         let reference = reference.ok()?;
@@ -532,8 +540,8 @@ fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
         }
     }
 
-    for (n, name) in reflogs.iter().enumerate() {
-        if n.is_multiple_of(256) && over_budget(deadline) {
+    for name in &reflogs {
+        if budget.spent() {
             return None;
         }
         let Ok(reflog) = repo.reflog(name) else {
@@ -554,8 +562,8 @@ fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
     // path and the duplicate ids cost nothing: the closure is a set.
     let git_dir = repo.path().to_path_buf();
     let common = repo.commondir().to_path_buf();
-    if !loose_refs_readable(repo, &common, deadline)
-        || (common != git_dir && !loose_refs_readable(repo, &git_dir, deadline))
+    if !loose_refs_readable(repo, &common, &mut budget)
+        || (common != git_dir && !loose_refs_readable(repo, &git_dir, &mut budget))
     {
         return None;
     }
@@ -573,13 +581,10 @@ fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
     // Linked worktrees keep their own HEAD, their own index and their own
     // pseudo refs under .git/worktrees/<name>/, which lives in the COMMON
     // directory. A detached HEAD there names a commit no reference does.
-    if over_budget(deadline) {
-        return None;
-    }
     match fs::read_dir(common.join("worktrees")) {
         Ok(worktrees) => {
             for dir in worktrees {
-                if over_budget(deadline) {
+                if budget.spent() {
                     return None;
                 }
                 let dir = dir.ok()?.path();
@@ -593,7 +598,7 @@ fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
         Err(_) => return None,
     }
 
-    closure(repo, tips, deadline)
+    closure(repo, tips, &mut budget)
 }
 
 fn index_oids(index: &git2::Index) -> Vec<Oid> {
@@ -617,9 +622,8 @@ fn is_absent(e: &std::io::Error) -> bool {
 /// name does. Files that are no reference to git either (`.lock`, a
 /// name git does not allow) are left out; one that vanished meanwhile is
 /// no damage.
-fn loose_refs_readable(repo: &Repository, dir: &Path, deadline: Option<Instant>) -> bool {
+fn loose_refs_readable(repo: &Repository, dir: &Path, budget: &mut Budget) -> bool {
     let mut dirs = vec![(dir.join("refs"), "refs".to_string())];
-    let mut visited = 0usize;
     while let Some((path, prefix)) = dirs.pop() {
         let entries = match fs::read_dir(&path) {
             Ok(entries) => entries,
@@ -627,8 +631,7 @@ fn loose_refs_readable(repo: &Repository, dir: &Path, deadline: Option<Instant>)
             Err(_) => return false,
         };
         for entry in entries {
-            visited += 1;
-            if visited.is_multiple_of(256) && over_budget(deadline) {
+            if budget.spent() {
                 return false;
             }
             let Ok(entry) = entry else {
@@ -693,8 +696,32 @@ fn oids_in_pseudo_ref(path: &Path) -> Option<Vec<Oid>> {
     )
 }
 
-fn over_budget(deadline: Option<Instant>) -> bool {
-    deadline.is_some_and(|end| Instant::now() >= end)
+/// What one keep set walk may cost: [`KEEP_SET_FLOOR`] steps in any case,
+/// and beyond them the time it was given.
+struct Budget {
+    /// `None` when the time cannot be expressed as an instant: no limit.
+    deadline: Option<Instant>,
+    steps: usize,
+}
+
+impl Budget {
+    /// `None` when the caller allows no walk at all.
+    fn new(time: Duration) -> Option<Self> {
+        (!time.is_zero()).then(|| Self {
+            deadline: Instant::now().checked_add(time),
+            steps: 0,
+        })
+    }
+
+    /// Count one step; true when the walk has to be given up. One clock
+    /// read per 256 steps: the walk itself is file opens, so the check has
+    /// to cost nothing next to them.
+    fn spent(&mut self) -> bool {
+        self.steps += 1;
+        self.steps > KEEP_SET_FLOOR
+            && self.steps.is_multiple_of(256)
+            && self.deadline.is_some_and(|end| Instant::now() >= end)
+    }
 }
 
 /// Walk commits, their parents, their trees and every tag target from the
@@ -704,26 +731,17 @@ fn over_budget(deadline: Option<Instant>) -> bool {
 /// A missing or unreadable object is skipped: maintenance never fails a
 /// write over a store it found damaged.
 ///
-/// The walk is bounded by `deadline`, because it is synchronous on a chat
+/// The walk is bounded by `budget`, because it is synchronous on a chat
 /// write and its cost is the reachable object count (about 15 us per
 /// object). Running out of time answers `None`, never a partial set: the
 /// sweep reads "not in the keep set" as "unreachable", so half a keep set
-/// deletes live objects. `None` for the deadline means the budget could
-/// not be expressed as an instant, and then the walk simply runs.
-fn closure(repo: &Repository, tips: Vec<Oid>, deadline: Option<Instant>) -> Option<HashSet<Oid>> {
+/// deletes live objects.
+fn closure(repo: &Repository, tips: Vec<Oid>, budget: &mut Budget) -> Option<HashSet<Oid>> {
     let odb = repo.odb().ok()?;
     let mut seen: HashSet<Oid> = HashSet::new();
     let mut stack = tips;
-    let mut visited = 0usize;
-    if over_budget(deadline) {
-        // The tips alone took the budget, or the caller asked for none.
-        return None;
-    }
     while let Some(oid) = stack.pop() {
-        // One clock read per 256 objects: the walk itself is file opens,
-        // so the check has to cost nothing next to them.
-        visited += 1;
-        if visited.is_multiple_of(256) && over_budget(deadline) {
+        if budget.spent() {
             return None;
         }
         if oid.is_zero() || !seen.insert(oid) {
@@ -1755,6 +1773,41 @@ mod tests {
         assert_eq!(outcome.packed, 0);
         assert!(path.exists(), "nothing is swept without a full keep set");
         assert!(repo.find_commit(tip).is_ok());
+    }
+
+    /// A machine that stalls is not a store too big to walk: with the time
+    /// long gone, a small store is still walked to its end and packed. On
+    /// a Windows runner a stall of three seconds had left it unpacked.
+    #[test]
+    fn a_small_store_is_packed_however_long_the_machine_stalls() {
+        let (_dir, repo) = repo();
+        let tip = commit_on_ref(&repo, "refs/joy/chats", "a chat");
+        let path = sweepable(&repo);
+
+        let outcome = maintain(
+            &repo,
+            &Options {
+                keep_set_budget: Duration::from_nanos(1),
+                ..eager()
+            },
+        )
+        .unwrap();
+
+        assert!(!outcome.abandoned_keep_set_budget, "{outcome:?}");
+        assert!(outcome.packed > 0, "{outcome:?}");
+        assert!(!path.exists(), "the sweep ran as well");
+        assert!(repo.find_commit(tip).is_ok());
+    }
+
+    /// Beyond the floor the time counts, and a walk that has it goes on.
+    #[test]
+    fn a_large_store_is_held_to_its_time() {
+        let mut out_of_time = Budget::new(Duration::from_nanos(1)).unwrap();
+        assert!((0..KEEP_SET_FLOOR).all(|_| !out_of_time.spent()));
+        assert!((0..256).any(|_| out_of_time.spent()));
+
+        let mut in_time = Budget::new(Duration::from_secs(3600)).unwrap();
+        assert!((0..KEEP_SET_FLOOR * 2).all(|_| !in_time.spent()));
     }
 
     /// One lost commit, old enough to go: whether the sweep ran is
