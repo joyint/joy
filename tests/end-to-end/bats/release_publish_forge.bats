@@ -3,6 +3,7 @@
 # Covers the resolution layer; calling out to gh is out of scope here.
 
 load setup
+load forge_fake
 
 setup_publish_repo() {
     # Skip joy auth init on purpose: with no registered members the
@@ -46,7 +47,9 @@ setup_publish_repo() {
 
 @test "publish auto-detects github from a single supported remote" {
     setup_publish_repo
-    git remote add origin git@github.com:fake/repo.git
+    start_fake_forge
+    point_forge_at_fake github.test github
+    git remote add origin git@github.test:fake/repo.git
     # The push will fail (no real remote) but the auto-detect note
     # must appear before that and forge resolution must succeed.
     run joy release publish
@@ -57,8 +60,8 @@ setup_publish_repo() {
 
 @test "publish on non-TTY with multiple supported forges fails with --forge hint" {
     setup_publish_repo
-    git remote add origin git@github.com:fake/repo.git
-    git remote add mirror git@github.com:fake/mirror.git
+    git remote add origin git@github.test:fake/repo.git
+    git remote add mirror git@github.test:fake/mirror.git
     # Two GitHub remotes still dedupe to one supported forge. Use a
     # distinct (currently-unsupported) host plus a "fake support" by
     # using two different recognized hosts: github + gitea.
@@ -71,7 +74,7 @@ setup_publish_repo() {
 
 @test "publish --forge with unsupported value fails before push" {
     setup_publish_repo
-    git remote add origin git@github.com:fake/repo.git
+    git remote add origin git@github.test:fake/repo.git
     run joy release publish --forge sourcehut
     [ "$status" -ne 0 ]
     [[ "$output" == *"unsupported forge 'sourcehut'"* ]]

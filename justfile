@@ -186,6 +186,52 @@ check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; ca
 [private]
 _check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env test
 
+# Run a recipe as an invented person, never as the one signed in here
+[private]
+_clean-env recipe:
+    #!/usr/bin/env bash
+    # No test sees the data of the person at this machine (Horst,
+    # 2026-12-26): not their home, accounts, tokens, keys or settings. This
+    # recipe is byte for byte the same in every Joyint justfile, keep the
+    # copies identical. The environment starts empty and gets a home of its
+    # own; what comes along is named below: the tools a build needs, and
+    # what the run itself was given (JOYINT_*). The invented person is
+    # signed in to the forges with tokens that are none, so a test that
+    # reaches a real forge is refused there and goes red. --no-dotenv: an
+    # .env holds release credentials.
+    set -euo pipefail
+    if [ -n "${JOYINT_CLEAN_ENV:-}" ]; then exec "{{just_executable()}}" --no-dotenv "{{recipe}}"; fi
+    home=$(mktemp -d)
+    trap 'rm -rf "$home"' EXIT
+    mkdir -p "$home/.config/gh" "$home/.config/glab-cli" "$home/.config/tea"
+    printf '[user]\n\tname = Test Person\n\temail = person@example.test\n[init]\n\tdefaultBranch = main\n' > "$home/.gitconfig"
+    printf 'github.com:\n    user: nobody\n    oauth_token: gho_not-a-token\n    git_protocol: https\n' > "$home/.config/gh/hosts.yml"
+    printf 'hosts:\n    gitlab.com:\n        user: nobody\n        token: glpat-not-a-token\n' > "$home/.config/glab-cli/config.yml"
+    printf 'logins:\n- name: codeberg\n  url: https://codeberg.org\n  user: nobody\n  token: not-a-token\n' > "$home/.config/tea/config.yml"
+    cargo="${CARGO_HOME:-$HOME/.cargo}" rustup="${RUSTUP_HOME:-$HOME/.rustup}"
+    # Of the PATH, nothing from the person's home but the tools of the build.
+    path=
+    for tool in cargo just node yarn bats python3 nfpm dist winget; do
+        tool=$(command -v "$tool" || true)
+        case "$tool" in "$HOME"/*) tool=$(dirname "$tool"):; [[ ":$path" == *":$tool"* ]] || path+="$tool" ;; esac
+    done
+    IFS=: read -ra dirs <<< "$PATH"
+    for dir in "${dirs[@]}"; do case "$dir" in "$HOME"|"$HOME"/*) ;; *) path+="$dir:" ;; esac; done
+    env=(HOME="$home" PATH="${path%:}" CARGO_HOME="$cargo" RUSTUP_HOME="$rustup" JOYINT_CLEAN_ENV=1)
+    if [ "${OS:-}" = Windows_NT ]; then
+        own=$(cygpath -w "$home")
+        mkdir -p "$home/AppData/Local" "$home/AppData/Roaming"
+        env+=(USERPROFILE="$own" LOCALAPPDATA="$own\AppData\Local" APPDATA="$own\AppData\Roaming")
+    fi
+    while IFS= read -r -d '' var; do
+        case "${var%%=*}" in
+            TERM|COLORTERM|NO_COLOR|LANG|LC_*|TZ|TMPDIR|TMP|TEMP|CI|JOYINT_*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY) env+=("$var") ;;
+            CARGO_TERM_COLOR|CARGO_INCREMENTAL|CARGO_TARGET_DIR|CARGO_BUILD_*|RUSTFLAGS|RUSTC_WRAPPER|SCCACHE_*|RUNNER_TEMP|RUNNER_TOOL_CACHE|GITHUB_ACTIONS) env+=("$var") ;;
+            OS|SYSTEMROOT|SystemRoot|SYSTEMDRIVE|SystemDrive|WINDIR|windir|COMSPEC|ComSpec|PATHEXT|PROCESSOR_*|NUMBER_OF_PROCESSORS|Program*|PROGRAM*|CommonProgram*|COMMONPROGRAM*|MSYS*|MINGW*) env+=("$var") ;;
+        esac
+    done < <(env -0)
+    env -i "${env[@]}" "{{just_executable()}}" --no-dotenv "{{recipe}}"
+
 # Run a recipe unless exactly its inputs passed it before (--force)
 [private]
 _once recipe inputs tools vars *ARGS:
@@ -245,7 +291,8 @@ _once recipe inputs tools vars *ARGS:
     }
     key() { local text; text=$(inputs) || return 1; printf '%s\n' "$text" | sha256sum | cut -c1-24; }
     cache="${RUNNER_TOOL_CACHE:+$RUNNER_TOOL_CACHE/joyint-check}"
-    root="${cache:-${XDG_CACHE_HOME:-$HOME/.cache}/joyint-check}"
+    root="${JOYINT_CHECK_ROOT:-${cache:-${XDG_CACHE_HOME:-$HOME/.cache}/joyint-check}}"
+    export JOYINT_CHECK_ROOT="$root"
     dir="$root/$repo/$name"
     lockfile="$root/$repo/lock-$(printf '%s' "$top" | sha256sum | cut -c1-16)"
     if [ "${JOYINT_CHECK_LOCK:-}" != "$lockfile" ]; then
@@ -258,7 +305,7 @@ _once recipe inputs tools vars *ARGS:
             echo "$repo: flock is missing, a second run in this checkout is not held back" >&2
         fi
     fi
-    if $lockonly; then exec "{{just_executable()}}" "$recipe"; fi
+    if $lockonly; then exec "{{just_executable()}}" _clean-env "$recipe"; fi
     if before=$(key); then
         if ! $force && [ -f "$dir/$before" ]; then
             echo "$repo: inputs $before passed \`just $name\` before ($(cat "$dir/$before")). Nothing in them changed, so this run passes on that verdict; \`just $name --force\` runs it again."
@@ -268,7 +315,7 @@ _once recipe inputs tools vars *ARGS:
         before=""
         echo "$repo: \`just $name\` runs in full and is not remembered"
     fi
-    "{{just_executable()}}" "$recipe"
+    "{{just_executable()}}" _clean-env "$recipe"
     if [ -n "$before" ] && after=$(key 2>/dev/null) && [ "$after" = "$before" ]; then
         mkdir -p "$dir"
         echo "green $(date -u +%Y-%m-%dT%H:%M:%SZ)${GITHUB_RUN_ID:+ in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}" > "$dir/$before.$$"
@@ -533,89 +580,27 @@ check-host-key-pins:
         fi
     done < <(jq -r '.hosts[] | "\(.host) \(.port)"' "$pins")
     # 3. the page each forge publishes still carries the recorded
-    # fingerprints. GitHub publishes them as JSON, GitLab and Codeberg
-    # as prose, so the prose pages are searched for the strings. An
+    # fingerprints: public pages, read without an account or a token. An
     # answer that is not a plain 200 with a body is "could not fetch",
     # named with the status and what came back, never "fingerprint
-    # missing" and never a jq error. GH_TOKEN (the run's token in CI)
-    # is sent to api.github.com alone; without it the call is
-    # unauthenticated, as it is on a developer machine.
+    # missing".
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    # fetch URL NAME [curl args]: leaves the status in $code, the body in
-    # $tmp/NAME and the headers in $tmp/NAME.h; 000 is "no answer at all"
-    fetch() {
-        local url=$1 name=$2
-        shift 2
-        code=$(curl -sS --max-time 30 -D "$tmp/$name.h" -o "$tmp/$name" -w '%{http_code}' "$@" "$url" 2>"$tmp/$name.err") || code=000
-        [ -f "$tmp/$name" ] || : >"$tmp/$name"
-        [ -f "$tmp/$name.h" ] || : >"$tmp/$name.h"
-    }
-    # fetch_failed URL NAME: the one line that names a bad answer
-    fetch_failed() {
-        local detail
-        if [ "$code" = "000" ]; then
-            detail="no answer: $(tr '\n' ' ' <"$tmp/$2.err")"
-        else
-            detail="body: $(head -c 300 "$tmp/$2" | tr '\n' ' ')"
-            detail="$detail; $({ grep -iE '^(x-ratelimit-(limit|remaining|used|resource|reset)|retry-after):' "$tmp/$2.h" || true; } | tr -d '\r' | tr '\n' ' ')"
+    check_page() {
+        local url=$1 hosts=$2 code host fingerprint
+        code=$(curl -sSL --max-time 30 -o "$tmp/page" -w '%{http_code}' "$url" 2>"$tmp/err") || code=000
+        if [ "$code" != 200 ] || [ ! -s "$tmp/page" ]; then
+            echo "could not fetch $url: HTTP $code, $(tr '\n' ' ' <"$tmp/err")$(head -c 300 "$tmp/page" 2>/dev/null | tr '\n' ' ')"
+            bad=1
+            return 0
         fi
-        echo "could not fetch $1: HTTP $code, $detail"
+        while read -r host fingerprint; do
+            grep -qF "${fingerprint#SHA256:}" "$tmp/page" || { echo "pin $host: $fingerprint is not on $url"; bad=1; }
+        done < <(jq -r --arg hosts "$hosts" '.hosts[] | select(.host | test($hosts)) | .host as $h | .keys[] | "\($h) \(.fingerprint)"' "$pins")
     }
-    auth=()
-    if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
-        auth=(-H "Authorization: Bearer ${GH_TOKEN:-$GITHUB_TOKEN}")
-    fi
-    github_url=${HOST_KEY_PINS_GITHUB_META:-https://api.github.com/meta}
-    github=""
-    github_ok=1
-    fetch "$github_url" github "${auth[@]}"
-    if [ "$code" = "200" ] && github=$(jq -er '.ssh_key_fingerprints | select(type == "object" or type == "array") | .[]' "$tmp/github" 2>/dev/null); then
-        :
-    else
-        github_ok=0
-        if [ "$code" = "200" ]; then
-            echo "could not fetch $github_url: HTTP 200 but no ssh_key_fingerprints in the answer; body: $(head -c 300 "$tmp/github" | tr '\n' ' ')"
-        else
-            fetch_failed "$github_url" github
-        fi
-        bad=1
-    fi
-    gitlab_ok=1
-    gitlab_url=https://docs.gitlab.com/user/gitlab_com/
-    fetch "$gitlab_url" gitlab
-    if [ "$code" != "200" ] || [ ! -s "$tmp/gitlab" ]; then
-        gitlab_ok=0
-        fetch_failed "$gitlab_url" gitlab
-        bad=1
-    fi
-    codeberg_ok=1
-    codeberg_url=https://docs.codeberg.org/security/ssh-fingerprint/
-    fetch "$codeberg_url" codeberg
-    if [ "$code" != "200" ] || [ ! -s "$tmp/codeberg" ]; then
-        codeberg_ok=0
-        fetch_failed "$codeberg_url" codeberg
-        bad=1
-    fi
-    while read -r host fingerprint; do
-        bare=${fingerprint#SHA256:}
-        # a page that could not be fetched was named above; its pins are
-        # not also reported as missing
-        case "$host" in
-            # a here string and not a pipe: `grep -q` leaves the
-            # writer with SIGPIPE, and under `pipefail` that reads as a
-            # failed search for a fingerprint that was found
-            github.com|ssh.github.com)
-                [ "$github_ok" = 1 ] || continue
-                grep -qxF "$bare" <<<"$github" || { echo "pin $host: $fingerprint is not on GitHub's page"; bad=1; } ;;
-            *gitlab.com)
-                [ "$gitlab_ok" = 1 ] || continue
-                grep -qF "$bare" "$tmp/gitlab" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
-            *)
-                [ "$codeberg_ok" = 1 ] || continue
-                grep -qF "$bare" "$tmp/codeberg" || { echo "pin $host: $fingerprint is not on the forge's page"; bad=1; } ;;
-        esac
-    done < <(jq -r '.hosts[] | .host as $h | .keys[] | "\($h) \(.fingerprint)"' "$pins")
+    check_page https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints 'github\.com$'
+    check_page https://docs.gitlab.com/user/gitlab_com/ 'gitlab\.com$'
+    check_page https://docs.codeberg.org/security/ssh-fingerprint/ 'codeberg\.org$'
     # 4. the page a refusal sends a person to still answers. A pinned
     # host whose key rotated is refused with that URL in the sentence,
     # so a moved page turns joy's one next step into a 404.

@@ -86,11 +86,11 @@ load forge_fake
     # The forge boundary is the fake API now: the
     # connector speaks HTTP itself, so there is no curl to stub.
     start_fake_forge
-    point_forge_at_fake github.com github
+    point_forge_at_fake github.test github
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
     export GH_TOKEN="s3cr3t-value"
 
-    run -0 joy-forge github identity --login alice-login --user-id 777 --token-env GH_TOKEN
+    run -0 joy-forge github identity --host github.test --login alice-login --user-id 777 --token-env GH_TOKEN
     [[ "$output" == *'"known":true'* ]]
     [[ "$output" == *'"login":"alice-login"'* ]]
     [[ "$output" == *'alice@example.com'* ]]
@@ -99,7 +99,7 @@ load forge_fake
 
     # a variable that holds nothing yields an honest empty answer rather
     # than a guess
-    run -0 joy-forge github identity --login alice-login --token-env NOT_SET_ANYWHERE
+    run -0 joy-forge github identity --host github.test --login alice-login --token-env NOT_SET_ANYWHERE
     [[ "$output" != *'alice@example.com'* ]]
     stop_fake_forge
 }

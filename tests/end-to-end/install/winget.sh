@@ -29,18 +29,9 @@ fail() { printf '  FAIL %s : %s\n' "$1" "$2"; FAILED=1; }
 
 command -v winget >/dev/null || { echo "winget is required" >&2; exit 1; }
 
-# The published releases, without drafts and prereleases. Every release
-# object carries tag_name, draft and prerelease once, in that order; the
-# assets inside it carry none of them. In CI the job token lifts the API's
-# rate limit.
-tags="$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
-        "https://api.github.com/repos/$REPO/releases?per_page=50" |
-    grep -oE '"(tag_name|draft|prerelease)": *("[^"]*"|true|false)' |
-    awk -F': *' '
-        /tag_name/   { gsub(/"/, "", $2); tag = $2 }
-        /draft/      { draft = $2 }
-        /prerelease/ { if (draft == "false" && $2 == "false") print tag }')"
-[ -n "$tags" ] || { echo "the releases API named no release" >&2; exit 1; }
+# The released versions, from the public tags: no account and no token.
+tags="$(git ls-remote --tags --refs "https://github.com/$REPO.git" | sed 's|.*refs/tags/||' | grep -E '^v[0-9]')"
+[ -n "$tags" ] || { echo "the repository names no release" >&2; exit 1; }
 
 if winget list --id "$ID" "${QUIET[@]}" >/dev/null 2>&1; then
     echo "$ID is installed through winget on this machine already; this test would remove it" >&2
