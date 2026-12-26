@@ -237,10 +237,20 @@ pub fn parse_when_in<Tz: TimeZone>(
         return Ok(When::Date(today));
     }
     if lower == "yesterday" {
-        return Ok(When::Date(today - Duration::days(1)));
+        return today
+            .checked_sub_signed(Duration::days(1))
+            .map(When::Date)
+            .ok_or_else(|| ParseWhenError {
+                input: input.to_string(),
+            });
     }
     if lower == "tomorrow" {
-        return Ok(When::Date(today + Duration::days(1)));
+        return today
+            .checked_add_signed(Duration::days(1))
+            .map(When::Date)
+            .ok_or_else(|| ParseWhenError {
+                input: input.to_string(),
+            });
     }
     if let Some(date) = parse_weekday(&lower, today) {
         return Ok(When::Date(date));
@@ -250,7 +260,12 @@ pub fn parse_when_in<Tz: TimeZone>(
     // filters `--created` and `--updated` take.
     if lower.starts_with(['+', '-']) {
         if let Some(days) = parse_offset(&lower) {
-            return Ok(When::Date(today + Duration::days(days)));
+            return today
+                .checked_add_signed(Duration::days(days))
+                .map(When::Date)
+                .ok_or_else(|| ParseWhenError {
+                    input: input.to_string(),
+                });
         }
     }
     // Time-bearing forms (date + HH:MM, with or without 'T') before the
@@ -336,7 +351,7 @@ fn parse_weekday(lower: &str, today: NaiveDate) -> Option<NaiveDate> {
     // name is always a future date (1..=7), never today.
     let raw = (target_idx + 7 - today_idx) % 7;
     let ahead = if raw == 0 { 7 } else { raw };
-    Some(today + Duration::days(ahead as i64))
+    today.checked_add_signed(Duration::days(ahead as i64))
 }
 
 /// Read a number of days or weeks, `3d`, `2w`, with an optional sign,
@@ -356,7 +371,7 @@ pub fn parse_offset(text: &str) -> Option<i64> {
     let n = sign * i64::from(num.parse::<u32>().ok()?);
     match unit {
         "d" => Some(n),
-        "w" => Some(n * 7),
+        "w" => n.checked_mul(7),
         _ => None,
     }
 }
@@ -412,6 +427,22 @@ pub fn render_when(due: NaiveDate, today: NaiveDate, mode: LabelMode) -> (String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offsets_beyond_the_calendar_are_refused_not_a_panic() {
+        let today = d(2026, 4, 14);
+        for input in ["+4294967295w", "+999999999d", "-999999999d", "-4294967295w"] {
+            assert!(parse_when(input, today).is_err(), "{input}");
+        }
+        assert_eq!(
+            parse_when("+3d", today).unwrap(),
+            When::Date(d(2026, 4, 17))
+        );
+        let last = NaiveDate::MAX;
+        assert!(parse_when("tomorrow", last).is_err());
+        assert!(parse_when("monday", last).is_err());
+        assert!(parse_when("yesterday", NaiveDate::MIN).is_err());
+    }
 
     #[test]
     fn yesterday_and_past_offsets_read_against_the_day() {
