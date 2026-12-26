@@ -208,17 +208,20 @@ _clean-env recipe:
     printf 'hosts:\n    gitlab.com:\n        user: nobody\n        token: glpat-not-a-token\n' > "$home/.config/glab-cli/config.yml"
     printf 'logins:\n- name: codeberg\n  url: https://codeberg.org\n  user: nobody\n  token: not-a-token\n' > "$home/.config/tea/config.yml"
     cargo="${CARGO_HOME:-$HOME/.cargo}" rustup="${RUSTUP_HOME:-$HOME/.rustup}"
-    # Of the PATH, nothing from the person's home but the tools of the build.
-    path=
+    # The PATH in its own order, without what lies in the person's home,
+    # except where a tool of the build lies. The shell of this recipe comes
+    # first: Windows has a bash of its own (WSL).
+    tools=:
     for tool in cargo cargo-nextest cargo-llvm-cov just node yarn bats python3 nfpm dist winget; do
-        tool=$(command -v "$tool" || true)
-        case "$tool" in "$HOME"/*) tool=$(dirname "$tool"):; [[ ":$path" == *":$tool"* ]] || path+="$tool" ;; esac
+        tool=$(command -v "$tool") && tools+="$(dirname "$tool"):"
     done
-    # The shell of this recipe first: Windows has a bash of its own (WSL).
-    path="$(dirname "$BASH"):$path"
+    path="$(dirname "$BASH")"
     IFS=: read -ra dirs <<< "$PATH"
-    for dir in "${dirs[@]}"; do case "$dir" in "$HOME"|"$HOME"/*) ;; *) path+="$dir:" ;; esac; done
-    env=(HOME="$home" PATH="${path%:}" CARGO_HOME="$cargo" RUSTUP_HOME="$rustup" JOYINT_CLEAN_ENV=1
+    for dir in "${dirs[@]}"; do
+        case "$dir" in "$HOME"|"$HOME"/*) [[ "$tools" == *":$dir:"* ]] || continue ;; esac
+        path+=":$dir"
+    done
+    env=(HOME="$home" PATH="$path" CARGO_HOME="$cargo" RUSTUP_HOME="$rustup" JOYINT_CLEAN_ENV=1
         PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}")
     if [ "${OS:-}" = Windows_NT ]; then
         own=$(cygpath -w "$home")

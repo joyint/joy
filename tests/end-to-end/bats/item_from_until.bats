@@ -262,6 +262,7 @@ span_lines() {
 }
 
 @test "spans are read on the local day" {
+    on_windows && skip "Windows keeps the zone in its settings, TZ does not change it"
     setup_human_auth
     # created now: its local day in each zone is the one the zone says
     joy add task "Now"
