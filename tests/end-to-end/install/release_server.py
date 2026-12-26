@@ -11,14 +11,15 @@ next one. Serves what the installer script and `joy update` ask GitHub for.
 import json
 import pathlib
 import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 
 assets, port_file, version_file = (pathlib.Path(arg) for arg in sys.argv[1:4])
 
 
 class GitHub(BaseHTTPRequestHandler):
     def do_GET(self):
-        base = f"http://127.0.0.1:{self.server.server_port}"
+        base = f"http://127.0.0.1:{self.server.server_address[1]}"
         tag = "v" + version_file.read_text().strip()
         release = {
             "tag_name": tag,
@@ -53,6 +54,8 @@ class GitHub(BaseHTTPRequestHandler):
         pass
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), GitHub)
-port_file.write_text(str(server.server_port))
+# not ThreadingHTTPServer: it asks the resolver for its own name before it
+# serves, which takes seconds on macOS
+server = ThreadingTCPServer(("127.0.0.1", 0), GitHub)
+port_file.write_text(str(server.server_address[1]))
 server.serve_forever()
