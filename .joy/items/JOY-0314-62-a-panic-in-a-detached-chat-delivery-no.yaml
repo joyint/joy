@@ -1,0 +1,19 @@
+id: JOY-0314-62
+title: A panic in a detached chat delivery no longer leaves the root busy for ever
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-26T00:09:32.247019545Z
+updated: 2026-12-26T00:09:37.376464725Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding AI-25. Cause: deliver_detached removed the root''s DELIVERIES entry only at the end of the loop, so a panic in sync_with_forge left it set and swallowed every later write; std::thread::spawn also panicked on spawn failure. Fix: a drop guard inside the thread frees the root on a panic (disarmed on the normal end, which removes under the lock), Builder::spawn with removal and a log line on Err. Test: chat_ref::tests::a_panicking_delivery_frees_its_root.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T00:09:37.352447789Z
+  text: 'Fixed with a drop guard and Builder::spawn. Tests: chat_ref::tests::a_panicking_delivery_frees_its_root, a_finished_delivery_leaves_a_newer_one_alone; cargo test -p joy-chat-store --lib chat_ref: 21 passed.'

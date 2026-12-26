@@ -688,25 +688,62 @@ pub fn deliver_detached(root: std::path::PathBuf, auth: joy_core::vcs::forge::Au
         }
         map.insert(root.clone(), false);
     }
-    std::thread::spawn(move || loop {
-        {
-            let gate = joy_core::vcs::forge::checkout_gate(&root);
-            let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
-            if let Err(e) = sync_with_forge(&root, &auth) {
-                log_failed_contact(&e);
+    let spawned = {
+        let root = root.clone();
+        std::thread::Builder::new().spawn(move || {
+            let mut release = DeliveryRelease {
+                root: Some(root.clone()),
+            };
+            loop {
+                {
+                    let gate = joy_core::vcs::forge::checkout_gate(&root);
+                    let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Err(e) = sync_with_forge(&root, &auth) {
+                        log_failed_contact(&e);
+                    }
+                }
+                let mut guard = DELIVERIES.lock().unwrap_or_else(|e| e.into_inner());
+                let map = guard.get_or_insert_with(std::collections::HashMap::new);
+                match map.get_mut(&root) {
+                    // a write landed while we were pushing: one more round
+                    Some(again) if *again => *again = false,
+                    _ => {
+                        map.remove(&root);
+                        // already removed under the lock: the guard must not
+                        // touch a delivery a later write may have started
+                        release.root = None;
+                        break;
+                    }
+                }
             }
+        })
+    };
+    if let Err(e) = spawned {
+        eprintln!("joy: chats delivery not started: {e}");
+        remove_delivery(&root);
+    }
+}
+
+fn remove_delivery(root: &std::path::Path) {
+    let mut guard = DELIVERIES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = guard.as_mut() {
+        map.remove(root);
+    }
+}
+
+/// Frees the root's entry when the delivery thread ends any way but the
+/// normal one (a panic in the loop), so a later write is not swallowed as
+/// "a delivery is running" for ever.
+struct DeliveryRelease {
+    root: Option<std::path::PathBuf>,
+}
+
+impl Drop for DeliveryRelease {
+    fn drop(&mut self) {
+        if let Some(root) = self.root.take() {
+            remove_delivery(&root);
         }
-        let mut guard = DELIVERIES.lock().unwrap_or_else(|e| e.into_inner());
-        let map = guard.get_or_insert_with(std::collections::HashMap::new);
-        match map.get_mut(&root) {
-            // a write landed while we were pushing: one more round
-            Some(again) if *again => *again = false,
-            _ => {
-                map.remove(&root);
-                break;
-            }
-        }
-    });
+    }
 }
 
 /// Read-side chat refresh: fetch and reconcile, never push. Lets a read
@@ -924,6 +961,52 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         Repository::init(dir.path()).unwrap();
         dir
+    }
+
+    fn delivery_running(root: &std::path::Path) -> bool {
+        let guard = DELIVERIES.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().is_some_and(|m| m.contains_key(root))
+    }
+
+    /// A panic inside a detached delivery must free the root, else every
+    /// later write to it is swallowed as "a delivery is running".
+    #[test]
+    fn a_panicking_delivery_frees_its_root() {
+        let root = std::path::PathBuf::from("/nonexistent/delivery-panic-root");
+        DELIVERIES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(std::collections::HashMap::new)
+            .insert(root.clone(), false);
+        let r = root.clone();
+        let outcome = std::thread::spawn(move || {
+            let _release = DeliveryRelease { root: Some(r) };
+            panic!("sync blew up");
+        })
+        .join();
+        assert!(outcome.is_err());
+        assert!(!delivery_running(&root), "the root must be free again");
+    }
+
+    /// A normal end removed the entry itself; the guard must not remove an
+    /// entry a later write started in the meantime.
+    #[test]
+    fn a_finished_delivery_leaves_a_newer_one_alone() {
+        let root = std::path::PathBuf::from("/nonexistent/delivery-newer-root");
+        DELIVERIES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(std::collections::HashMap::new)
+            .insert(root.clone(), false);
+        {
+            let mut release = DeliveryRelease {
+                root: Some(root.clone()),
+            };
+            release.root = None;
+        }
+        assert!(delivery_running(&root));
+        remove_delivery(&root);
+        assert!(!delivery_running(&root));
     }
 
     /// JOY-023B-7E: two writers that read the SAME tip must not overwrite
