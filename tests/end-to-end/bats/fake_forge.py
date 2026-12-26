@@ -26,7 +26,8 @@ wants to set or read:
 import json
 import os
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import socketserver
+from http.server import BaseHTTPRequestHandler
 
 STATE = sys.argv[1] if len(sys.argv) > 1 else "."
 
@@ -116,7 +117,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    server = HTTPServer(("127.0.0.1", 0), Handler)
+    # not HTTPServer: it asks the resolver for its own name before it
+    # serves, which takes seconds on macOS
+    server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
     write("port", str(server.server_address[1]))
     server.serve_forever()
 

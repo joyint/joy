@@ -115,7 +115,7 @@ project_with_a_job() {
     joy assign "$JOB_ID" "$FOUNDER_EMAIL"
     run joy approve "$JOB_ID"
     [ "$status" -eq 0 ]
-    ! grep -q "runs_on\|sealed" "$(find .joy/jobs -name "$JOB_ID-*.yaml")"
+    ! grep -qE "runs_on|sealed" "$(find .joy/jobs -name "$JOB_ID-*.yaml")"
     [ "$(head -1 .joy/project.yaml)" = "format: 4" ]
 }
 
@@ -158,7 +158,7 @@ project_with_a_job() {
     run joy job revoke "$JOB_ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"taken back from $PLATFORM"* ]]
-    ! grep -q "runs_on\|sealed" "$JOB_FILE"
+    ! grep -qE "runs_on|sealed" "$JOB_FILE"
     run joy show "$JOB_ID" --json
     echo "$output" | jq -e '.data.status == "new"' >/dev/null
     echo "$output" | jq -e --arg p "Taken back from $PLATFORM." '.data.comments[-1].text == $p' >/dev/null

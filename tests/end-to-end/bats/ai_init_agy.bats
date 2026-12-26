@@ -7,7 +7,7 @@ load setup
     setup_human_auth
     mkdir -p "$TEST_DIR/fake-bin"
     printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/fake-bin/agy"
-    chmod +x "$TEST_DIR/fake-bin/agy"
+    make_program "$TEST_DIR/fake-bin/agy"
     export PATH="$TEST_DIR/fake-bin:$PATH"
 
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null
@@ -42,9 +42,9 @@ load setup
     grep -q '^name: joy$' .agents/skills/joy/SKILL.md
 
     touch -t 202001010000 .agents/skills/joy/SKILL.md
-    before=$(stat -c %Y .agents/skills/joy/SKILL.md)
+    before=$(mtime_of .agents/skills/joy/SKILL.md)
     joy ai init --tool agy </dev/null
-    [ "$(stat -c %Y .agents/skills/joy/SKILL.md)" = "$before" ]
+    [ "$(mtime_of .agents/skills/joy/SKILL.md)" = "$before" ]
 }
 
 @test "resetting Vibe and Antigravity separately preserves their shared instructions" {

@@ -15,6 +15,7 @@ homepage = "https://joyint.com/en/joy"
 dist = false
 
 [dependencies]
+tracing = "0.1"
 joy-chat = { version = "0.25.4", path = "../joy-chat" }
 joy-core = { version = "0.25.4", path = "../joy-core" }
 joy-model = { workspace = true }

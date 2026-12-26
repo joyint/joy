@@ -60,7 +60,7 @@ case "\$1 \$2" in
 *) exit 1 ;;
 esac
 STUB
-    chmod +x "$STUB_DIR/gh"
+    make_program "$STUB_DIR/gh"
     export PATH="$STUB_DIR:$PATH"
 }
 

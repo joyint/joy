@@ -1721,12 +1721,13 @@ fn a_429_doubles_the_gap_and_the_strike_survives_the_next_success() {
         t0.elapsed()
     );
 
-    // and so does the one after it
-    let t0 = Instant::now();
+    // and so does the one after it. The slots line up one gap behind the
+    // other, so a contact that wakes late shortens the next one's wait:
+    // every slot is measured from the same start.
     run(url, "ls-remote", true, || Ok(())).unwrap();
     assert!(
-        t0.elapsed() >= Duration::from_millis(180),
-        "the doubled gap of 200 ms, waited {:?}",
+        t0.elapsed() >= Duration::from_millis(380),
+        "twice the doubled gap of 200 ms, waited {:?}",
         t0.elapsed()
     );
 
@@ -1743,12 +1744,11 @@ fn a_429_doubles_the_gap_and_the_strike_survives_the_next_success() {
     let _ = run(url, "ls-remote", true, || -> anyhow::Result<()> {
         Err(rate_limited(url))
     });
-    let t1 = Instant::now();
     run(url, "ls-remote", true, || Ok(())).unwrap();
     assert!(
-        t1.elapsed() >= Duration::from_millis(360),
-        "the twice doubled gap of 400 ms, waited {:?}",
-        t1.elapsed()
+        t0.elapsed() >= Duration::from_millis(980),
+        "three gaps of 200 ms and the twice doubled one of 400 ms, waited {:?}",
+        t0.elapsed()
     );
 
     // another host is not affected

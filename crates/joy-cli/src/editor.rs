@@ -13,6 +13,7 @@
 //!    never names a command to run.
 //! 3. `$VISUAL`
 //! 4. `$EDITOR`
+//! 5. on Windows `edit`, Microsoft's terminal editor, where it is installed
 //!
 //! Returns `Ok(Some(text))` on success, `Ok(None)` when the user
 //! saved an empty file (interpreted as "abort", same convention as
@@ -20,7 +21,8 @@
 
 use anyhow::{anyhow, Result};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 
 pub fn edit_text(
     editor_flag: Option<&str>,
@@ -32,20 +34,10 @@ pub fn edit_text(
     let path = scratch_path(file_suffix);
     joy_core::util::private_file::write_private(&path, initial.as_bytes())?;
 
-    let status = joy_process::command("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$@\""))
-        .arg("sh")
-        .arg(&path)
-        .status()
-        .map_err(|e| anyhow!("failed to launch editor '{editor}': {e}"))?;
-    if !status.success() {
-        let _ = fs::remove_file(&path);
-        anyhow::bail!("editor '{editor}' exited with status {status}");
-    }
-
-    let content = fs::read_to_string(&path)?;
+    let result = open(&editor, &path).and_then(|()| Ok(fs::read_to_string(&path)?));
     let _ = fs::remove_file(&path);
+    // an editor on Windows ends its lines with \r\n; the text is joy's
+    let content = result?.replace("\r\n", "\n");
     let trimmed = content.trim();
     if trimmed.is_empty() {
         return Ok(None);
@@ -53,7 +45,76 @@ pub fn edit_text(
     Ok(Some(trimmed.to_string()))
 }
 
-fn resolve_editor(editor_flag: Option<&str>) -> Result<String> {
+/// Open `path` in `editor` and wait until the person is done. An editor
+/// that does not start, or ends with an error, is an error.
+pub fn open(editor: &str, path: &Path) -> Result<()> {
+    let status =
+        run(editor, path).map_err(|e| anyhow!("failed to launch editor '{editor}': {e}"))?;
+    if !status.success() {
+        anyhow::bail!("editor '{editor}' exited with status {status}");
+    }
+    Ok(())
+}
+
+/// Through `sh -c`, so the editor can be a shell command with flags or
+/// pipes ("code -w", "vim -O"). The path arrives as `$1`.
+#[cfg(not(windows))]
+fn run(editor: &str, path: &Path) -> std::io::Result<ExitStatus> {
+    joy_process::command("sh")
+        .arg("-c")
+        .arg(format!("{editor} \"$@\""))
+        .arg("sh")
+        .arg(path)
+        .status()
+}
+
+/// Windows has no `sh` of its own (JOY-0315-CE), so joy starts the
+/// program itself, with its flags. It is looked up as Windows does it:
+/// `code` is a `code.cmd`.
+#[cfg(windows)]
+fn run(editor: &str, path: &Path) -> std::io::Result<ExitStatus> {
+    let argv = split_command(editor, |whole| joy_process::resolve(whole).is_some());
+    let program = argv
+        .first()
+        .and_then(joy_process::resolve)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "program not found"))?;
+    joy_process::command(program)
+        .args(&argv[1..])
+        .arg(path)
+        .status()
+}
+
+/// The words of an editor command. Quotes, double or single, hold a word
+/// with spaces together; a backslash is a backslash, as in a Windows path.
+/// A command that is a program as it stands (a path with spaces, written
+/// without quotes) is one word.
+#[cfg(any(windows, test))]
+fn split_command(editor: &str, is_program: impl Fn(&str) -> bool) -> Vec<String> {
+    let editor = editor.trim();
+    if is_program(editor) {
+        return vec![editor.to_string()];
+    }
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote: Option<char> = None;
+    for c in editor.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => words.extend(word.take()),
+            None => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// The editor to use, by the order above.
+pub fn resolve_editor(editor_flag: Option<&str>) -> Result<String> {
     if let Some(e) = editor_flag {
         return Ok(e.to_string());
     }
@@ -69,6 +130,16 @@ fn resolve_editor(editor_flag: Option<&str>) -> Result<String> {
         if !e.trim().is_empty() {
             return Ok(e);
         }
+    }
+    if cfg!(windows) {
+        if joy_process::resolve("edit").is_some() {
+            return Ok("edit".to_string());
+        }
+        return Err(anyhow!(
+            "no editor found. Install Microsoft's terminal editor \
+             (`winget install Microsoft.Edit`), or name yours with \
+             `joy config set editor <cmd>`."
+        ));
     }
     Err(anyhow!(
         "no editor configured. Set one of: --editor <cmd>, \
@@ -92,6 +163,29 @@ fn personal_editor(personal: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_splits_into_program_and_flags() {
+        let split = |s: &str| split_command(s, |_| false);
+        assert_eq!(split("edit"), ["edit"]);
+        assert_eq!(split("  code   -w "), ["code", "-w"]);
+        assert_eq!(
+            split(r#""C:\Program Files\Editor\ed.exe" -w --title "a b""#),
+            [r"C:\Program Files\Editor\ed.exe", "-w", "--title", "a b"]
+        );
+        assert_eq!(
+            split(r#"sh -c 'echo x >> "$1"' --"#),
+            ["sh", "-c", r#"echo x >> "$1""#, "--"]
+        );
+        assert_eq!(split(r#"ed """#), ["ed", ""]);
+        assert!(split("  ").is_empty());
+    }
+
+    #[test]
+    fn a_path_with_spaces_needs_no_quotes_when_it_is_a_program() {
+        let path = r"C:\Program Files\Notepad++\notepad++.exe";
+        assert_eq!(split_command(path, |whole| whole == path), [path]);
+    }
 
     #[test]
     fn the_editor_comes_from_the_members_own_config_only() {

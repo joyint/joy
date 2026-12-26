@@ -17,6 +17,17 @@ if [ ! -x "$JOY_BIN" ]; then
 fi
 export PATH="$(dirname "$JOY_BIN"):$PATH"
 
+# Whether this is Windows, where the tests run in Git Bash.
+on_windows() { [ "${OS:-}" = Windows_NT ]; }
+
+# Make a script a program joy finds and starts by its name. Windows starts
+# no script: there a program beside it runs it (run_script.rs).
+RUN_SCRIPT="$(dirname "$JOY_BIN")/run-script.exe"
+make_program() {
+    chmod +x "$1"
+    if on_windows; then cp "$RUN_SCRIPT" "$1.exe"; fi
+}
+
 # A case sees what CI sees: no terminal behind it. Started from one, joy
 # asks that terminal for its width and cuts its tables to it, so a title a
 # case looks for is gone in a narrow window, and it asks there for a
@@ -76,11 +87,18 @@ for name in gh glab tea; do
     if [ ! -x "$FORGE_CLI_STAND_INS/$name" ]; then
         printf '#!/bin/sh\nexit 1\n' > "$FORGE_CLI_STAND_INS/$name.$$"
         chmod 755 "$FORGE_CLI_STAND_INS/$name.$$"
+        if on_windows; then cp "$RUN_SCRIPT" "$FORGE_CLI_STAND_INS/$name.exe"; fi
         mv -f "$FORGE_CLI_STAND_INS/$name.$$" "$FORGE_CLI_STAND_INS/$name"
     fi
 done
 unset name
 export PATH="$FORGE_CLI_STAND_INS:$PATH"
+
+
+# jq writes \r\n on Windows, which a case would read as part of the value.
+if on_windows; then
+    jq() { command jq -b "$@"; }
+fi
 
 TEST_PASSPHRASE="correct horse battery staple extra words"
 
@@ -112,6 +130,13 @@ setup() {
     # MISSING identity pass on a laptop and fail on the runner. Ignoring
     # the system file completes the isolation the lines above intend.
     export GIT_CONFIG_NOSYSTEM=1
+    # On Windows git's home is these as well, and the person's (or the CI
+    # runner's) own git identity would answer from there.
+    if on_windows; then
+        USERPROFILE="$(cygpath -w "$TEST_DIR")"
+        export USERPROFILE
+        unset HOMEDRIVE HOMEPATH
+    fi
 }
 
 # Clean up after each test
@@ -245,6 +270,7 @@ sed_inplace() {
 # Run a shell command inside a real PTY, portably across BSD (macOS)
 # and util-linux `script` flavours.
 pty_run() {
+    command -v script >/dev/null || skip "no script(1) on Windows, so no terminal to run in"
     local cmd="export TEST_WANTS_TERMINAL=1; $1"
     if script --version 2>&1 | grep -q util-linux; then
         script -qc "$cmd" /dev/null
@@ -340,7 +366,7 @@ first_ai_member() {
 
 # The name a member file's member goes by: the one key under `identity`.
 identity_of() {
-    sed -n '/^identity:/{n;s/^  \([^:]*\):.*/\1/p;q}' "$1"
+    sed -n '/^identity:/{n;s/^  \([^:]*\):.*/\1/p;q;}' "$1"
 }
 
 # The file of one member, by address or by an AI member's name.
@@ -411,4 +437,32 @@ board_id() {
 # The ID of the job titled "$1", as the jobs board lists it.
 job_id() {
     joy board show jobs --json | jq -r --arg t "$1" '.data.groups[].items[] | select(.title == $t) | .id' | head -1
+}
+
+# The local day N days from today, as YYYY-MM-DD: BSD date (macOS) counts
+# with -v, GNU date (Linux, Git Bash) with -d.
+day_from_today() {
+    if date -v+0d >/dev/null 2>&1; then
+        date -v"$(printf '%+d' "$1")d" +%Y-%m-%d
+    else
+        date -d "$1 days" +%Y-%m-%d
+    fi
+}
+
+# Put lines before the first one that starts with a word: sed's \n in a
+# replacement is GNU only. Args: <word> <lines> <file>.
+lines_before() {
+    LINES_BEFORE="$2" awk -v word="$1" '!done && index($0, word) == 1 { print ENVIRON["LINES_BEFORE"]; done = 1 } { print }' "$3" > "$3.new"
+    mv "$3.new" "$3"
+}
+
+# Put lines after the first one that is exactly a word. Args: <word> <lines> <file>.
+lines_after() {
+    LINES_AFTER="$2" awk -v word="$1" '{ print } !done && $0 == word { print ENVIRON["LINES_AFTER"]; done = 1 }' "$3" > "$3.new"
+    mv "$3.new" "$3"
+}
+
+# The time a file was last written, in seconds: GNU stat, else BSD stat.
+mtime_of() {
+    stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"
 }

@@ -142,7 +142,7 @@ Each test depth has its moment:
 - **While you work.** `just check` is the gate before every push: it runs the toolchain check, tutorial sync, format check, lint, the guards and `just test`. Do not push a red tree.
 - **Pull request.** CI runs the same checks (format check, lint, the unit and component tests on Linux and Windows). The end-to-end tests never run on a pull request.
 - **Before validation.** Nothing is handed on for validation by people before every automated test is green: `just check` and the complete end-to-end chain (`just test-end-to-end`, groups `rust`, `bats` and `install`). Validation then never finds what an end-to-end test would have shown. Validation happens on the maintainers' integration environment, together with the other Joyint products.
-- **Nightly.** CI runs the end-to-end chain on `main` every night, so it answers whether a release would be possible right now.
+- **Nightly.** On GitHub's runners CI runs every test on Linux, macOS and Windows on `main` every night: the unit and component tests and the end-to-end groups `rust`, `bats` and `install`. So it answers whether a release would be possible right now on every system joy ships for. A case that cannot run on a system says so with a skip that names the reason.
 - **Release.** Only from a validated state. Joy ships as crates and binaries and is not deployed; how a release is cut is described under "CI/CD and Release" below.
 - **Hotfix (exception).** A precise fix into a validated, tested state may be released after `just check` alone.
 

@@ -541,8 +541,11 @@ mod tests {
 
     #[test]
     fn vibe_reads_the_plan_file_it_wrote_and_edited() {
-        let home = tempfile::tempdir().expect("tempdir");
-        let plans = home.path().join("plans");
+        let temp = tempfile::tempdir().expect("tempdir");
+        // the host hands over a canonical path; macOS' temp directory is
+        // behind a link
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let plans = home.join("plans");
         std::fs::create_dir_all(&plans).unwrap();
         let file = plans.join("1788989551-keen-brave-grove.md");
         // the tool wrote, then edited in place: the FILE is the truth
@@ -567,8 +570,8 @@ mod tests {
         ]);
         let plan = Vibe.plan(
             &TurnFacts {
-                cwd: home.path(),
-                state_dir: Some(home.path()),
+                cwd: &home,
+                state_dir: Some(&home),
             },
             &state,
         );
@@ -687,14 +690,17 @@ mod tests {
 
     #[test]
     fn vibe_takes_a_plan_path_only_from_a_call_that_was_allowed_and_completed() {
-        let home = tempfile::tempdir().expect("tempdir");
-        let plans = home.path().join("plans");
+        let temp = tempfile::tempdir().expect("tempdir");
+        // the host hands over a canonical path; macOS' temp directory is
+        // behind a link
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let plans = home.join("plans");
         std::fs::create_dir_all(&plans).unwrap();
         let file = plans.join("1-slug.md");
         std::fs::write(&file, "# on disk").unwrap();
         let facts = TurnFacts {
-            cwd: home.path(),
-            state_dir: Some(home.path()),
+            cwd: &home,
+            state_dir: Some(&home),
         };
         let mut state = vibe_wrote(&file, "");
         state.tools[0].status = "failed".into();

@@ -54,7 +54,7 @@ load setup
     # environment-dependent.
     mkdir -p "$TEST_DIR/fakebin"
     printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/fakebin/copilot"
-    chmod +x "$TEST_DIR/fakebin/copilot"
+    make_program "$TEST_DIR/fakebin/copilot"
 
     PATH_OVERRIDE="$(dirname "$JOY_BIN"):$TEST_DIR/fakebin:/usr/bin:/bin"
     run env PATH="$PATH_OVERRIDE" joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null

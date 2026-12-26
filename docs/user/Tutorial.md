@@ -301,7 +301,7 @@ joy comment edit CB-0005 1 "Schema looks good (verified all migrations)."
 joy comment rm CB-0005 2 --force # Delete comment #2
 ```
 
-`joy comment <ID>` without TEXT opens your editor on an empty tempfile; saving an empty buffer aborts. Editor resolution: `--editor <cmd>`, then `joy config set editor`, then `$VISUAL`, then `$EDITOR`. Comment indices for `edit` and `rm` are 1-based and match what `joy show <ID>` prints.
+`joy comment <ID>` without TEXT opens your editor on an empty tempfile; saving an empty buffer aborts. Editor resolution: `--editor <cmd>`, then `joy config set editor`, then `$VISUAL`, then `$EDITOR`. On Windows joy takes Microsoft's terminal editor `edit` when none of them names one. Comment indices for `edit` and `rm` are 1-based and match what `joy show <ID>` prints.
 
 When starting an item (`joy start`), Joy auto-assigns it to you if no one is assigned yet.
 
@@ -1098,7 +1098,7 @@ The default verbs keep plaintext off the local filesystem entirely:
 ```sh
 joy crypt read   data/customer-x/notes.txt | less          # decrypt to stdout
 echo "new content" | joy crypt write data/customer-x/notes.txt
-joy crypt edit   data/customer-x/notes.txt                 # $EDITOR on a temp; re-encrypted on save
+joy crypt edit   data/customer-x/notes.txt                 # your editor on a temp; re-encrypted on save
 ```
 
 For binary files that need a real path on disk (PPT, PDF, images,

@@ -114,6 +114,7 @@ run the installer"
     export GH_TOKEN="gho_only-in-the-environment"
 
     run -0 joy release publish --forge github
+    PATH="$SAVED_PATH"
     grep -q "POST /repos/example/demo/releases" "$FAKE_FORGE_DIR/calls"
     grep -q "Bearer gho_only-in-the-environment" "$FAKE_FORGE_DIR/authorization"
     teardown_fake

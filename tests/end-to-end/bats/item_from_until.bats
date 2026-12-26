@@ -79,7 +79,7 @@ item_id() {
     setup_human_auth
     make_job
     # as a joy before wrote it: the window with not_before and deadline
-    sed -i 's/^job:$/job:\n  window:\n    not_before: 2026-12-01T00:00:00Z\n    deadline: 2026-12-24T00:00:00Z/' "$JOB_FILE"
+    lines_after "job:" $'  window:\n    not_before: 2026-12-01T00:00:00Z\n    deadline: 2026-12-24T00:00:00Z' "$JOB_FILE"
     grep -q "deadline: 2026-12-24" "$JOB_FILE"
     run joy show "$JOB_ID"
     [ "$status" -eq 0 ]
@@ -89,7 +89,7 @@ item_id() {
     joy edit "$JOB_ID" --max-tokens 5
     grep -q "^from: 2026-12-01" "$JOB_FILE"
     grep -q "^until: 2026-12-24" "$JOB_FILE"
-    ! grep -q "window:\|not_before\|deadline" "$JOB_FILE"
+    ! grep -qE "window:|not_before|deadline" "$JOB_FILE"
     [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
 }
 
@@ -158,16 +158,16 @@ item_id() {
 
 @test "--from and --until take words, and the file keeps the date they resolved to" {
     setup_human_auth
-    TOMORROW=$(date -d tomorrow +%Y-%m-%d)
-    YESTERDAY=$(date -d yesterday +%Y-%m-%d)
-    IN_A_WEEK=$(date -d "+7 days" +%Y-%m-%d)
-    AGO=$(date -d "-3 days" +%Y-%m-%d)
+    TOMORROW=$(day_from_today 1)
+    YESTERDAY=$(day_from_today -1)
+    IN_A_WEEK=$(day_from_today 7)
+    AGO=$(day_from_today -3)
     joy add task "Words" --from yesterday --until tomorrow
     ID=$(item_id Words)
     FILE=$(find .joy/items -name "$ID-*.yaml")
     grep -q "^from: $YESTERDAY" "$FILE"
     grep -q "^until: $TOMORROW" "$FILE"
-    ! grep -q "tomorrow\|yesterday" "$FILE"
+    ! grep -qE "tomorrow|yesterday" "$FILE"
     joy edit "$ID" --until +1w --from=-3d
     grep -q "^until: $IN_A_WEEK" "$FILE"
     grep -q "^from: $AGO" "$FILE"
@@ -177,7 +177,7 @@ item_id() {
 
 @test "the ends of a span take words, and a pinned word stays a word" {
     setup_human_auth
-    TOMORROW=$(date -d tomorrow +%Y-%m-%d)
+    TOMORROW=$(day_from_today 1)
     joy add task "Soon" --until "$TOMORROW"
     joy add task "Far" --until 2031-01-01
     run joy ls --until today..+1w
@@ -221,6 +221,7 @@ span_lines() {
     done
     TZ=PST8 run joy show "$(item_id East)" --json
     echo "$output" | jq -e '.data.until == "2026-12-01"' >/dev/null
+    on_windows && skip "Windows keeps the zone in its settings, TZ does not change it"
     # a moment: 10:30 local, nine hours east, is 01:30 UTC; seen from the west it is the day before
     TZ=JST-9 joy add task "Moment" --until "2026-12-01 10:30"
     FILE=$(find .joy/items -name "*moment.yaml")
@@ -232,6 +233,7 @@ span_lines() {
 }
 
 @test "an input with a time is that local time, stored in UTC" {
+    on_windows && skip "Windows keeps the zone in its settings, TZ does not change it"
     setup_human_auth
     TZ=JST-9 joy add task "Timed" --until "2026-12-01 10:30"
     FILE=$(find .joy/items -name "*timed.yaml")
@@ -245,7 +247,7 @@ span_lines() {
     joy add task "Day"
     ID=$(item_id "Day")
     FILE=$(find .joy/items -name "$ID-*.yaml")
-    sed -i 's/^created:/until: 2026-12-01\ncreated:/' "$FILE"
+    lines_before "created:" "until: 2026-12-01" "$FILE"
     TZ=PST8 run joy show "$ID"
     SPAN=$(span_lines)
     [[ "$SPAN" == *"Until:"*"2026-12-01"* && "$SPAN" != *"2026-12-01 "* ]]
@@ -274,7 +276,7 @@ span_lines() {
 
 @test "+3d and -3d are points everywhere, a duration alone only counts back in --created and --updated" {
     setup_human_auth
-    IN_3_DAYS=$(date -d "+3 days" +%Y-%m-%d)
+    IN_3_DAYS=$(day_from_today 3)
     joy add task "Points" --until +3d
     FILE=$(find .joy/items -name "$(item_id Points)-*.yaml")
     grep -q "^until: $IN_3_DAYS" "$FILE"

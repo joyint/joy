@@ -12,7 +12,7 @@ cat > "\$1" <<'BODY'
 $1
 BODY
 EOF
-    chmod +x "$script"
+    make_program "$script"
     echo "$script"
 }
 
@@ -24,7 +24,7 @@ fake_editor_noop() {
 # leave the file unchanged
 true
 EOF
-    chmod +x "$script"
+    make_program "$script"
     echo "$script"
 }
 
@@ -35,7 +35,7 @@ fake_editor_empty() {
 #!/usr/bin/env bash
 truncate -s 0 "$1"
 EOF
-    chmod +x "$script"
+    make_program "$script"
     echo "$script"
 }
 
@@ -99,7 +99,7 @@ crates/a/Cargo.toml
 crates/b/Cargo.toml
 BODY
 EOF
-    chmod +x "$TEST_DIR/fake-editor.sh"
+    make_program "$TEST_DIR/fake-editor.sh"
 
     run joy project set release.version-files --editor "$TEST_DIR/fake-editor.sh"
     [ "$status" -eq 0 ]
@@ -118,7 +118,7 @@ EOF
 #!/usr/bin/env bash
 truncate -s 0 "$1"
 EOF
-    chmod +x "$TEST_DIR/fake-editor.sh"
+    make_program "$TEST_DIR/fake-editor.sh"
 
     run joy project set release.version-files --editor "$TEST_DIR/fake-editor.sh"
     [ "$status" -eq 0 ]
@@ -135,7 +135,7 @@ EOF
 #!/usr/bin/env bash
 true
 EOF
-    chmod +x "$TEST_DIR/fake-editor.sh"
+    make_program "$TEST_DIR/fake-editor.sh"
 
     run joy project set release.version-files --editor "$TEST_DIR/fake-editor.sh"
     [ "$status" -eq 0 ]

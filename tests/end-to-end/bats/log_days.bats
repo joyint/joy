@@ -9,7 +9,7 @@ load setup
 
 today() { date -u +%F; }
 
-created_id() { sed -n 's/^Created \([A-Z0-9-]\+\) .*/\1/p'; }
+created_id() { sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p'; }
 
 commit_all() { git add -A && git commit -m "$1 [no-item]" --quiet; }
 

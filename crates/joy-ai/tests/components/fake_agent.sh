@@ -25,7 +25,8 @@ while IFS= read -r line; do
             fi
             continue ;;
     esac
-    id=$(printf '%s' "$line" | sed -n 's/.*"id":\("[^"]*"\|[0-9][0-9]*\).*/\1/p')
+    # two patterns, not one with \|, which only GNU sed knows
+    id=$(printf '%s\n' "$line" | sed -n -e 's/.*"id":\("[^"]*"\).*/\1/p' -e t -e 's/.*"id":\([0-9][0-9]*\).*/\1/p')
     [ -n "$id" ] || continue
     case "$line" in
         *"\"method\":\"${FAKE_AGENT_SILENT:-none}\""*)

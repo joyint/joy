@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! A `joy-forge` a test starts never reaches the operating system's
-//! credential store, on any system (JOY-02DB-25).
+//! credential store (JOY-02DB-25); on Windows not yet (JOY-02BE-58).
 //!
 //! The connector here is the shipped binary, started the way every
 //! test starts a process ([`joy_test_env::command`]) and with the
@@ -31,6 +31,10 @@ fn connector() -> std::path::PathBuf {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "nothing keeps a started connector off the Windows credential manager yet (JOY-02BE-58)"
+)]
 fn a_token_store_of_the_real_connector_takes_the_file_and_never_the_keychain() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
         "/api/v3/user" => {

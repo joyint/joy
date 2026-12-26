@@ -8,7 +8,7 @@ setup_fake_ai_tools() {
     mkdir -p "$BIN_DIR"
     for cmd in claude copilot; do
         printf '#!/bin/sh\nexit 0\n' > "$BIN_DIR/$cmd"
-        chmod +x "$BIN_DIR/$cmd"
+        make_program "$BIN_DIR/$cmd"
     done
     PATH="$BIN_DIR:$PATH"
 }

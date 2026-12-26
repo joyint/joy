@@ -68,13 +68,13 @@ load setup
     [ "$status" -eq 0 ]
     [[ "${lines[0]}" != *"last synced with joy"* ]]
     [[ "$output" == *"the one item"* ]]
-    [[ "${lines[-2]}" == *"this repo was last synced with joy 99.0.0"* ]]
-    [[ "${lines[-1]}" == *"Update joy before continuing"* ]]
+    [[ "${lines[${#lines[@]}-2]}" == *"this repo was last synced with joy 99.0.0"* ]]
+    [[ "${lines[${#lines[@]}-1]}" == *"Update joy before continuing"* ]]
     # after an error too
     run joy show NOPE-0000
     [ "$status" -ne 0 ]
     [[ "${lines[0]}" == *"item not found"* ]]
-    [[ "${lines[-1]}" == *"Update joy before continuing"* ]]
+    [[ "${lines[${#lines[@]}-1]}" == *"Update joy before continuing"* ]]
 }
 
 @test "auto-sync keeps --json stdout clean (JOY-01FF-36)" {

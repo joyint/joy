@@ -33,7 +33,7 @@ record_git_calls() {
 echo "\$*" >> "$GIT_CALLS"
 exec "$REAL_GIT" "\$@"
 EOF
-    chmod +x "$STUB_DIR/git"
+    make_program "$STUB_DIR/git"
     export PATH="$STUB_DIR:$PATH"
 }
 

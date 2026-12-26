@@ -26,7 +26,7 @@ isolated_path() {
 
 fake_copilot() {
     printf '#!/bin/sh\necho "GitHub Copilot CLI 1.0.85."\n' > "$BIN_DIR/copilot"
-    chmod +x "$BIN_DIR/copilot"
+    make_program "$BIN_DIR/copilot"
 }
 
 # $1 = with-copilot: Copilot answers behind gh. Otherwise gh is there and
@@ -46,7 +46,7 @@ SH
 exit 1
 SH
     fi
-    chmod +x "$BIN_DIR/gh"
+    make_program "$BIN_DIR/gh"
 }
 
 # </dev/null accepts every prompt's default, as in ai.bats.
@@ -152,7 +152,7 @@ if [ -n "${CI:-}" ] || [ -n "${BUILD_NUMBER:-}" ] || [ -n "${RUN_ID:-}" ]; then
 fi
 echo "GitHub Copilot CLI 1.0.85."
 SH
-    chmod +x "$BIN_DIR/gh"
+    make_program "$BIN_DIR/gh"
 
     export CI=1 BUILD_NUMBER=42 RUN_ID=7
     init_and_detect

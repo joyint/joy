@@ -14,7 +14,7 @@ load setup
     ! grep -q 'Co-Authored-By: Mistral' AGENTS.md
     ! grep -q 'Your interaction level:' AGENTS.md
 
-    sed -i 's/data.member/vibe/' AGENTS.md
+    sed_inplace 's/data.member/vibe/' AGENTS.md
     joy ai init --tool vibe </dev/null
     grep -q 'data.member' AGENTS.md
     ! grep -q 'vibe' AGENTS.md

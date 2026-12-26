@@ -9,7 +9,7 @@ load setup
     setup_human_auth
     joy add task "Readable today" >/dev/null
     # what a later joy will write first
-    sed -i "s/^format: [0-9]*$/format: 99/" .joy/project.yaml
+    sed_inplace "s/^format: [0-9]*$/format: 99/" .joy/project.yaml
     grep -q "^format: 99$" .joy/project.yaml
 
     run --separate-stderr joy ls
