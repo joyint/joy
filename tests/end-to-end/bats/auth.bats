@@ -1016,8 +1016,9 @@ YAML
     joy crypt add "secret/" --passphrase "$TEST_PASSPHRASE" >/dev/null
 
     # Use a fake "editor" that appends a line. EDITOR receives the
-    # temp path as its single argument.
-    EDITOR='sh -c "echo after >> $1" --' \
+    # temp path as its single argument; the inner quotes keep the inner
+    # shell from reading a Windows path's backslashes.
+    EDITOR="sh -c 'echo after >> \"\$1\"' --" \
         joy crypt edit secret/notes.txt --passphrase "$TEST_PASSPHRASE"
 
     # File on disk is still encrypted; decrypt and check content.

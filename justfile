@@ -114,6 +114,9 @@ _test-end-to-end:
         cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
     fi
     if [ "$group" = all ] || [ "$group" = bats ]; then
+        if [ "${OS:-}" = Windows_NT ]; then
+            rustc -O -o target/release/run-script.exe tests/end-to-end/bats/run_script.rs
+        fi
         bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then

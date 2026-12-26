@@ -17,6 +17,17 @@ if [ ! -x "$JOY_BIN" ]; then
 fi
 export PATH="$(dirname "$JOY_BIN"):$PATH"
 
+# Whether this is Windows, where the tests run in Git Bash.
+on_windows() { [ "${OS:-}" = Windows_NT ]; }
+
+# Make a script a program joy finds and starts by its name. Windows starts
+# no script: there a program beside it runs it (run_script.rs).
+RUN_SCRIPT="$(dirname "$JOY_BIN")/run-script.exe"
+make_program() {
+    chmod +x "$1"
+    if on_windows; then cp "$RUN_SCRIPT" "$1.exe"; fi
+}
+
 # A case sees what CI sees: no terminal behind it. Started from one, joy
 # asks that terminal for its width and cuts its tables to it, so a title a
 # case looks for is gone in a narrow window, and it asks there for a
@@ -76,26 +87,13 @@ for name in gh glab tea; do
     if [ ! -x "$FORGE_CLI_STAND_INS/$name" ]; then
         printf '#!/bin/sh\nexit 1\n' > "$FORGE_CLI_STAND_INS/$name.$$"
         chmod 755 "$FORGE_CLI_STAND_INS/$name.$$"
+        if on_windows; then cp "$RUN_SCRIPT" "$FORGE_CLI_STAND_INS/$name.exe"; fi
         mv -f "$FORGE_CLI_STAND_INS/$name.$$" "$FORGE_CLI_STAND_INS/$name"
-        if [ "${OS:-}" = Windows_NT ]; then
-            printf '@exit /b 1\r\n' > "$FORGE_CLI_STAND_INS/$name.cmd"
-        fi
     fi
 done
 unset name
 export PATH="$FORGE_CLI_STAND_INS:$PATH"
 
-# Whether this is Windows, where the tests run in Git Bash.
-on_windows() { [ "${OS:-}" = Windows_NT ]; }
-
-# Make a script a program joy finds and starts by its name. Windows starts
-# no script: there a .cmd beside it runs it, as npm installs its programs.
-make_program() {
-    chmod +x "$1"
-    if on_windows; then
-        printf '@"%s" "%%~dpn0" %%*\r\n' "$(cygpath -w "$(command -v sh)")" > "$1.cmd"
-    fi
-}
 
 # jq writes \r\n on Windows, which a case would read as part of the value.
 if on_windows; then
