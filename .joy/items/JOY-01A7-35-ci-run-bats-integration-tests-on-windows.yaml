@@ -1,7 +1,7 @@
 id: JOY-01A7-35
 title: 'CI: run bats integration tests on windows'
 type: task
-status: review
+status: closed
 priority: medium
 assignees:
 - member: claude
@@ -15,8 +15,8 @@ capabilities:
 effort: 4
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-05-31T21:00:17.655885750Z
-updated: 2026-12-26T18:00:50.369952508Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-26T19:00:38.187833720Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   Follow-up to JOY-01A6-0D (bats on ubuntu). Extend the bats integration suite to windows-latest so the CLI is exercised end-to-end on Windows, closing the gap that JOY-01A2-96 surfaced (path/state-dir behaviour is platform-specific and currently only covered by Rust tests on Windows).
 
