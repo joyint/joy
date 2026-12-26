@@ -340,7 +340,7 @@ first_ai_member() {
 
 # The name a member file's member goes by: the one key under `identity`.
 identity_of() {
-    sed -n '/^identity:/{n;s/^  \([^:]*\):.*/\1/p;q}' "$1"
+    sed -n '/^identity:/{n;s/^  \([^:]*\):.*/\1/p;q;}' "$1"
 }
 
 # The file of one member, by address or by an AI member's name.

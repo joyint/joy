@@ -89,7 +89,7 @@ item_id() {
     joy edit "$JOB_ID" --max-tokens 5
     grep -q "^from: 2026-12-01" "$JOB_FILE"
     grep -q "^until: 2026-12-24" "$JOB_FILE"
-    ! grep -q "window:\|not_before\|deadline" "$JOB_FILE"
+    ! grep -qE "window:|not_before|deadline" "$JOB_FILE"
     [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
 }
 
@@ -167,7 +167,7 @@ item_id() {
     FILE=$(find .joy/items -name "$ID-*.yaml")
     grep -q "^from: $YESTERDAY" "$FILE"
     grep -q "^until: $TOMORROW" "$FILE"
-    ! grep -q "tomorrow\|yesterday" "$FILE"
+    ! grep -qE "tomorrow|yesterday" "$FILE"
     joy edit "$ID" --until +1w --from=-3d
     grep -q "^until: $IN_A_WEEK" "$FILE"
     grep -q "^from: $AGO" "$FILE"
