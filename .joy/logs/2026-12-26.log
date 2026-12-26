@@ -9,3 +9,7 @@
 2026-12-26T00:01:47.451Z JOY-0311-BD item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-26T00:01:47.472Z JOY-0311-BD comment.added [claude delegated-by:horst.schwarz@joydev.com]
 2026-12-26T00:01:47.493Z JOY-0311-BD item.status_changed "in-progress -> review" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T00:05:30.447Z JOY-0312-99 item.created [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T00:06:05.689Z JOY-0312-99 item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T00:06:05.728Z JOY-0312-99 comment.added [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T00:06:05.770Z JOY-0312-99 item.status_changed "in-progress -> review" [claude delegated-by:horst.schwarz@joydev.com]
