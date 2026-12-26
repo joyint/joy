@@ -221,6 +221,7 @@ span_lines() {
     done
     TZ=PST8 run joy show "$(item_id East)" --json
     echo "$output" | jq -e '.data.until == "2026-12-01"' >/dev/null
+    on_windows && skip "Windows keeps the zone in its settings, TZ does not change it"
     # a moment: 10:30 local, nine hours east, is 01:30 UTC; seen from the west it is the day before
     TZ=JST-9 joy add task "Moment" --until "2026-12-01 10:30"
     FILE=$(find .joy/items -name "*moment.yaml")
@@ -232,6 +233,7 @@ span_lines() {
 }
 
 @test "an input with a time is that local time, stored in UTC" {
+    on_windows && skip "Windows keeps the zone in its settings, TZ does not change it"
     setup_human_auth
     TZ=JST-9 joy add task "Timed" --until "2026-12-01 10:30"
     FILE=$(find .joy/items -name "*timed.yaml")

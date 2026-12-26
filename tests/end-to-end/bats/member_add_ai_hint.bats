@@ -8,6 +8,7 @@ load setup
     setup_human_auth
     run joy project member add copilot-chat --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
+    output="${output//joy.exe/joy}"
     [[ "$output" == *"Added member copilot-chat"* ]]
     [[ "$output" == *"Next steps:"* ]]
     [[ "$output" == *"joy auth token add copilot-chat"* ]]

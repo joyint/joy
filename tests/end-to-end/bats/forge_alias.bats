@@ -177,7 +177,7 @@ case "$*" in
 *) exit 1 ;;
 esac
 STUB
-    chmod +x "$STUB_DIR/tea"
+    make_program "$STUB_DIR/tea"
     export PATH="$STUB_DIR:$PATH"
     # tea's config names the signed-in login and its instance, offline
     export TEA_CONFIG_DIR="$TEST_DIR/tea-config"
@@ -314,7 +314,7 @@ case "$*" in
 *) exit 1 ;;
 esac
 STUB
-    chmod +x "$STUB_DIR/glab"
+    make_program "$STUB_DIR/glab"
     export PATH="$STUB_DIR:$PATH"
     export GLAB_CONFIG_DIR="$TEST_DIR/glab-config"
     mkdir -p "$GLAB_CONFIG_DIR"

@@ -77,10 +77,30 @@ for name in gh glab tea; do
         printf '#!/bin/sh\nexit 1\n' > "$FORGE_CLI_STAND_INS/$name.$$"
         chmod 755 "$FORGE_CLI_STAND_INS/$name.$$"
         mv -f "$FORGE_CLI_STAND_INS/$name.$$" "$FORGE_CLI_STAND_INS/$name"
+        if [ "${OS:-}" = Windows_NT ]; then
+            printf '@exit /b 1\r\n' > "$FORGE_CLI_STAND_INS/$name.cmd"
+        fi
     fi
 done
 unset name
 export PATH="$FORGE_CLI_STAND_INS:$PATH"
+
+# Whether this is Windows, where the tests run in Git Bash.
+on_windows() { [ "${OS:-}" = Windows_NT ]; }
+
+# Make a script a program joy finds and starts by its name. Windows starts
+# no script: there a .cmd beside it runs it, as npm installs its programs.
+make_program() {
+    chmod +x "$1"
+    if on_windows; then
+        printf '@"%s" "%%~dpn0" %%*\r\n' "$(cygpath -w "$(command -v sh)")" > "$1.cmd"
+    fi
+}
+
+# jq writes \r\n on Windows, which a case would read as part of the value.
+if on_windows; then
+    jq() { command jq -b "$@"; }
+fi
 
 TEST_PASSPHRASE="correct horse battery staple extra words"
 
@@ -112,6 +132,13 @@ setup() {
     # MISSING identity pass on a laptop and fail on the runner. Ignoring
     # the system file completes the isolation the lines above intend.
     export GIT_CONFIG_NOSYSTEM=1
+    # On Windows git's home is these as well, and the person's (or the CI
+    # runner's) own git identity would answer from there.
+    if on_windows; then
+        USERPROFILE="$(cygpath -w "$TEST_DIR")"
+        export USERPROFILE
+        unset HOMEDRIVE HOMEPATH
+    fi
 }
 
 # Clean up after each test
@@ -245,6 +272,7 @@ sed_inplace() {
 # Run a shell command inside a real PTY, portably across BSD (macOS)
 # and util-linux `script` flavours.
 pty_run() {
+    command -v script >/dev/null || skip "no script(1) on Windows, so no terminal to run in"
     local cmd="export TEST_WANTS_TERMINAL=1; $1"
     if script --version 2>&1 | grep -q util-linux; then
         script -qc "$cmd" /dev/null

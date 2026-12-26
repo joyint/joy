@@ -213,7 +213,7 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     [[ "$output" == \"joy_t_*\" ]]
     # The redeem hint goes to stderr, not stdout, so it never pollutes a
     # copied or piped token.
-    [[ "$stderr" == *"joy auth --token <TOKEN> --json"* ]]
+    [[ "${stderr//joy.exe/joy}" == *"joy auth --token <TOKEN> --json"* ]]
 }
 
 @test "joy auth token add rejects non-AI member" {

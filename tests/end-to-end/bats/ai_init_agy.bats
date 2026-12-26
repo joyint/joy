@@ -7,7 +7,7 @@ load setup
     setup_human_auth
     mkdir -p "$TEST_DIR/fake-bin"
     printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/fake-bin/agy"
-    chmod +x "$TEST_DIR/fake-bin/agy"
+    make_program "$TEST_DIR/fake-bin/agy"
     export PATH="$TEST_DIR/fake-bin:$PATH"
 
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null

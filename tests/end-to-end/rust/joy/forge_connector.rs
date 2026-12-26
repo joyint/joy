@@ -16,12 +16,10 @@ use std::sync::Once;
 use joy_core::forge_plugins::{self, CallContext, CallerFacts, Target};
 use joy_forge_fake::{FakeForge, Reply};
 
-use super::process_list;
-
 // The two cases that read the process list are unix gated (see the
 // module); on Windows the import would be the one unused name.
 #[cfg(unix)]
-use process_list::argv_of;
+use super::process_list::argv_of;
 
 /// The connector as cargo built it for this test run.
 fn connector() -> std::path::PathBuf {
