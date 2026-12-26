@@ -790,7 +790,7 @@ fn run_add_all(zone: &str) -> Result<()> {
     // ensures the zone key survives.
     unlocked.persist_wrap()?;
     unlocked.install_zone_key();
-    let items = joy_core::items::load_items(&unlocked.root).unwrap_or_default();
+    let items = joy_core::items::load_items(&unlocked.root)?;
     let mut updated = 0usize;
     let mut already = 0usize;
     for item in &items {
@@ -818,7 +818,7 @@ fn run_add_all(zone: &str) -> Result<()> {
 fn run_rm_all(zone: &str) -> Result<()> {
     let unlocked = unlock_zone(zone, false)?;
     unlocked.install_zone_key();
-    let items = joy_core::items::load_items(&unlocked.root).unwrap_or_default();
+    let items = joy_core::items::load_items(&unlocked.root)?;
     let mut updated = 0usize;
     for item in &items {
         if item.crypt_zone.as_deref() != Some(zone) {

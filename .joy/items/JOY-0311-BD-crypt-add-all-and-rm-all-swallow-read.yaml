@@ -1,0 +1,19 @@
+id: JOY-0311-BD
+title: crypt add --all and rm --all swallow read errors
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-26T00:00:39.948435921Z
+updated: 2026-12-26T00:01:47.489289742Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding CLI-13. Cause: run_add_all and run_rm_all load items with unwrap_or_default, so an unreadable item file looks like an empty project and reports 0 items. Fix: propagate the error with ? before anything is written. Test: bats test in crypt.bats.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T00:01:47.466926814Z
+  text: 'Result: load_items errors now abort add --all / rm --all. Bats test in crypt.bats.'
