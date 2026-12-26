@@ -560,7 +560,10 @@ fn pattern_matches(host: &str, port: u16, pattern: &str) -> bool {
     if host.len() < domain.len() {
         return false;
     }
-    let suffix = &host[host.len() - domain.len()..];
+    // A cut inside a multibyte character is no suffix match.
+    let Some(suffix) = host.get(host.len() - domain.len()..) else {
+        return false;
+    };
     if !suffix.eq_ignore_ascii_case(domain) {
         return false;
     }

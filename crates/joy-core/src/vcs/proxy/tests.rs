@@ -713,3 +713,15 @@ fn the_two_git_config_keys_are_read() {
     let (_dir, empty) = written_config("[http]\n\tsslCAInfo = \n");
     assert!(git_config_ca(&empty).is_empty());
 }
+
+/// A wildcard entry whose length cuts a multibyte host inside a
+/// character does not match, and does not panic (VCS2-12).
+#[test]
+fn no_proxy_multibyte_host_does_not_panic() {
+    let host = "\u{43f}\u{440}\u{438}\u{43c}\u{435}\u{440}.\u{440}\u{444}";
+    assert!(!no_proxy_matches(host, 443, ".com"));
+    assert!(!no_proxy_matches(host, 443, "lan"));
+    assert!(!no_proxy_matches(host, 443, ".c"));
+    assert!(no_proxy_matches("www.example.com", 443, ".example.com"));
+    assert!(!no_proxy_matches("notexample.com", 443, ".example.com"));
+}
