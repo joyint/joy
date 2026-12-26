@@ -51,7 +51,7 @@ enum CryptCommand {
     Read(FileArgs),
     /// Encrypt stdin into the given Crypt-marked file.
     Write(FileArgs),
-    /// Open $EDITOR on a temporary plaintext copy; re-encrypt on save.
+    /// Open your editor on a temporary plaintext copy; re-encrypt on save.
     Edit(FileArgs),
     /// Decrypt a Crypt-marked file in place; pair with `joy crypt lock`.
     Unlock(FileArgs),
@@ -675,6 +675,12 @@ fn run_edit(file: &str) -> Result<()> {
         Err(e) => return Err(e.into()),
     };
 
+    // Resolved before the plaintext is written anywhere.
+    let editor = match crate::editor::resolve_editor(None) {
+        Err(_) if !cfg!(windows) => "vi".to_string(),
+        editor => editor?,
+    };
+
     let tmpdir = std::env::temp_dir();
     let tmp = tmpdir.join(format!(
         "joy-crypt-edit-{}-{}",
@@ -685,23 +691,10 @@ fn run_edit(file: &str) -> Result<()> {
     // owner-only from its first byte (JOY-02FE-EF).
     joy_core::util::private_file::write_private(&tmp, &plaintext)?;
 
-    let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_string());
-    // Run via `sh -c` so EDITOR can be a shell command with flags or
-    // pipes ("code -w", "vim -O", ...). The temp path arrives as $1.
-    let cmd_line = format!("{} \"$@\"", editor);
-    let status = joy_process::command("sh")
-        .arg("-c")
-        .arg(&cmd_line)
-        .arg("sh")
-        .arg(&tmp)
-        .status()?;
-    if !status.success() {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("editor exited with non-zero status");
-    }
-
-    let edited = std::fs::read(&tmp)?;
+    // Whatever the editor does, the plaintext does not stay behind.
+    let edited = crate::editor::open(&editor, &tmp).and_then(|()| Ok(std::fs::read(&tmp)?));
     let _ = std::fs::remove_file(&tmp);
+    let edited = edited?;
 
     let blob = joy_crypt::zone::encrypt_blob(&zone, &zone_key, &edited);
     write_atomic(&abs, &blob)?;
