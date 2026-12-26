@@ -1,7 +1,7 @@
 id: JOY-0315-CE
 title: On Windows joy comment, joy project set and joy crypt edit open no editor outside Git Bash
 type: bug
-status: review
+status: closed
 priority: medium
 assignees:
 - member: claude
@@ -12,8 +12,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-26T08:54:16.793003852Z
-updated: 2026-12-26T18:00:50.391275023Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-26T19:00:38.249411177Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   The three commands that open an editor start it through `sh -c` (crates/joy-cli/src/editor.rs, crates/joy-cli/src/commands/crypt.rs). Windows has no sh of its own, and Git for Windows puts only its cmd directory on PATH by default, so in PowerShell or cmd the editor cannot start. Read from the code while the end-to-end tests were brought to Windows (JOY-01A7-35); the tests run in Git Bash, where sh is there, so they do not show it. joy crypt edit also falls back to vi when EDITOR is not set, which Windows does not have either, and it does not read the editor config or VISUAL as the other two do.
 
@@ -22,3 +22,6 @@ comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-12-26T18:00:50.326947111Z
   text: 'Result: on Windows joy starts the editor itself, with its flags, looked up through PATHEXT, and takes edit when none is named. joy crypt edit resolves its editor as joy comment does and removes the plaintext when the editor does not start. Tested on Windows without Git Bash on PATH with a stand-in for edit; the real edit has not been tried.'
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T18:58:03.871667923Z
+  text: 'Tested on Windows 11 with the CI build of main (nightly run 51992084444), as the user validation, without sh on PATH: joy comment, joy project set and joy crypt edit open the real edit, take over what was typed there and leave no plaintext behind.'

@@ -1,7 +1,7 @@
 id: JOY-0316-B2
 title: A machine that stalls for a second makes joy give up packing a small chat store
 type: bug
-status: review
+status: closed
 priority: medium
 assignees:
 - member: claude
@@ -10,8 +10,8 @@ capabilities:
 - review
 created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-12-26T13:06:29.579309542Z
-updated: 2026-12-26T18:00:50.415021883Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+updated: 2026-12-26T19:00:38.298388537Z
+updated_by: horst.schwarz@joydev.com
 description: |-
   The walk before packing has a budget of one second, meant for a store too big to walk. It was read off the clock before any real work was done, so a stall of the machine looked like a big store: nothing was packed, nothing was said, and the store was left alone for ten minutes.
 
