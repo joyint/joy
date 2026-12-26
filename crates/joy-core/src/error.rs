@@ -26,8 +26,9 @@ pub enum JoyError {
     #[error("not signed in: run `joy auth`, or pass `--user <address>`")]
     UnknownActingMember,
 
+    // The capture guard on the founding address: JOY-0253-8A.
     #[error(
-        "{0} is a forge alias address, not an identity (JOY-0253-8A).\n\
+        "{0} is a forge alias address, not an identity.\n\
          Set your real address first:\n  git config user.email \"you@example.com\"\n\
          or pass --user you@example.com"
     )]
@@ -112,6 +113,7 @@ pub enum JoyError {
     /// the id produces an attestation check that fails with "the entry
     /// appears to have been tampered with", which points a person at
     /// their own entry when the truth is a missing file.
+    // The capture guard on the founding address: JOY-0253-8A.
     #[error(
         "this project cannot name the member {0}: its encrypted members.yaml \
          could not be opened.\n\

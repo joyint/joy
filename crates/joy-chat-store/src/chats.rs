@@ -99,7 +99,7 @@ pub fn save_chat(root: &Path, chat: &mut Chat) -> Result<(), JoyError> {
         .map(|p| p.members().any(|(_, m)| m.verify_key.is_some()))
         .unwrap_or(false);
     Err(JoyError::AuthFailed(if has_identity {
-        "chat not persisted: authenticate first (ADR JAPP-002A-30)".into()
+        "chat not persisted: authenticate first".into()
     } else {
         "chat not persisted: chats are always sealed and this project has no identity yet. \
          Run `joy auth init` first."

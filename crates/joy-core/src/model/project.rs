@@ -1012,7 +1012,7 @@ impl Project {
         if member.kind == MemberKind::Person && self.privacy_mode() == PrivacyMode::Anonymous {
             return Err(JoyError::Other(format!(
                 "cannot register human member {id} in an anonymous project: \
-                 anonymous human onboarding is not yet supported (JOY-01C3-A7)"
+                 anonymous human onboarding is not yet supported"
             )));
         }
         // An AI member never holds manage, whichever host adds it and

@@ -50,8 +50,8 @@ The repository documents are README.md, VISION.md, ARCHITECTURE.md, and this fil
 ### Rust
 
 - **Edition:** 2021 (or latest stable).
-- **Formatting:** `rustfmt` with default settings; run `cargo fmt --all` before committing.
-- **Linting:** `clippy` at `warn` in CI, with `#[deny(clippy::all)]` in library crates. Run `cargo clippy --workspace -- -D warnings` before pushing.
+- **Formatting:** `rustfmt` with default settings; run `just fmt` before committing.
+- **Linting:** `clippy` with `-D warnings` on all targets and features (`just lint`), with `#[deny(clippy::all)]` in library crates.
 - **Naming:** types `PascalCase`, functions and modules `snake_case`, constants `SCREAMING_SNAKE_CASE`, crates kebab-case (`joy-core`).
 - **Error handling:** library crates (`joy-core`) use `thiserror` enums; the CLI (`joy-cli`) uses `anyhow`. No `unwrap()` or `expect()` in library code (allowed in tests and CLI `main()` only).
 - **Dependencies:** minimize; every new dependency must justify its inclusion.
@@ -79,30 +79,51 @@ There are three kinds of tests and they are never mixed.
   surface. Whatever lies beyond the interface is a mock that lives in test
   code. They need NO INFRASTRUCTURE.
 - **End-to-end tests** act as the user and check the product complete, exactly
-  as the customer has it. Only they may need infrastructure.
+  as the customer has it. Only they may need infrastructure: a database, a
+  container, a started server, the network, a third-party service, a built
+  binary, a browser or a display.
 
-Infrastructure is a database, a container, a started server, the network, a
-third-party service, a built binary, a browser or a display. A test that needs
-any of it is an end-to-end test and drives the real product from outside. A
-unit or component test never skips; an end-to-end test fails when its
-environment is missing.
-
-Test code never ships. Mocks, fakes and fixtures live in test code only, and
-product code has no switch, flag or path that exists for tests. A demo is not a
-test and a test is not a demo.
+A test that needs any of it is an end-to-end test and drives the real
+product from outside. A unit or component test never skips; an end-to-end
+test fails when its environment is missing. Test code never ships. Mocks, fakes and fixtures live
+in test code only, and product code has no switch, flag or path that exists
+for tests. A demo is not a test and a test is not a demo.
 
 | Command | Runs |
 |---|---|
+| `just check` | format check, lint, the static guards, the unit and component tests |
 | `just test-units` | the unit tests |
 | `just test-components` | the component tests |
-| `just test` | both, and prints the coverage statistics |
-| `just test-end-to-end` | the end-to-end tests |
-| `just check` | the static checks and `just test` |
+| `just test` | unit and component tests, with the coverage statistics |
+| `just test-end-to-end [group]` | the end-to-end tests: all, or one group |
 
-`just check` is the gate before every push. The end-to-end tests run on demand
-and in the nightly CI; the development workflow below says when they must be green.
+`just check` is the gate before every push. The end-to-end tests run on demand,
+before a hand-over for validation and in the nightly run (see
+[Release process](#release-process)).
 
-In this repository the unit tests are the `#[cfg(test)]` modules in each crate's `src/`. The component tests live in `crates/<crate>/tests/components/`, one test target named `components` per crate, and drive the crate's interface in process against mocks from `crates/joy-test-env` and `crates/joy-forge-fake`, test crates that nothing shipped depends on. The end-to-end tests live in `tests/end-to-end/` and run against the release build: `bats/` drives `joy` from a shell, `rust/joy/` starts `joy` and `joy-forge` from Rust, `rust/network/` takes joy's forge contact to servers the tests start on the loopback interface, and `install/` installs joy as a customer does: through winget on Windows, elsewhere with the installer script (a fresh install, `joy update` of 0.24.2 and of this joy, against a local release), and on Linux it builds the .deb and .rpm the release builds (`just packages`, nfpm with `packaging/linux/nfpm.yaml`) and checks their contents and a joy run from the unpacked .deb. A fake forge on the loopback interface is harness: test code the product talks to as it talks to a real forge. Every run goes through cargo-nextest, which gives each case a process of its own, and `joy_test_env::isolate!` in the root of every test binary keeps the developer's session, forge CLI and keychain out of every case (`just guard-test-env` holds it).
+**In this repository** `just check` also syncs the tutorial copy and
+type-checks the Windows-only code. `just check` and `just test-end-to-end`
+pass at once when exactly these inputs passed before (for the end-to-end
+tests: this selection, `all` or a group); `--force` runs
+them anyway. Unit tests are the `#[cfg(test)]` modules in `src/`; component
+tests are `crates/<crate>/tests/components/`, against mocks from the test
+crates `joy-test-env` and `joy-forge-fake`, which nothing shipped depends on.
+`joy_test_env::isolate!` in the root of every test binary keeps the
+developer's session, forge CLI and keychain out of every case (`just
+guard-test-env` holds it). End-to-end groups, in `tests/end-to-end/`, all
+against the release build:
+
+| Group | Needs |
+|---|---|
+| `rust` | Rust; starts `joy` and `joy-forge`, forge servers on the loopback interface |
+| `bats` | bats, python3; drives `joy` from a shell against a fake forge |
+| `install` | installs joy as a customer does. Windows: winget. Elsewhere: the installer script, fresh and as `joy update`, against a local release; on Linux also nfpm, dpkg-deb, rpm (builds and checks the .deb and .rpm) |
+| `release` | bats; `just release` against a local `origin`, joy and cargo stood in |
+
+A filter after the group narrows it (a nextest filter for `rust`, a bats
+`--filter` for `bats`). A fake forge on the loopback interface is harness:
+test code the product talks to as it talks to a real forge. Every run goes
+through cargo-nextest, which gives each case a process of its own.
 
 ## Development workflow
 

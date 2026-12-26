@@ -34,7 +34,9 @@ pub struct CommentArgs {
     /// Comment text for the bare form. If omitted, an editor is opened.
     text: Option<String>,
 
-    /// Editor command to use when TEXT is omitted (overrides config / $VISUAL / $EDITOR).
+    /// Editor to use when TEXT is omitted
+    ///
+    /// Overrides config / $VISUAL / $EDITOR.
     #[arg(long)]
     editor: Option<String>,
 }

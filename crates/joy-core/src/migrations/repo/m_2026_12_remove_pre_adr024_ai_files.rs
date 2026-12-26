@@ -27,7 +27,7 @@ const FILES: &[&str] = &[
     ".joy/capabilities",
 ];
 
-const TO: &str = "removed (AI templates come from the joy binary, ADR-024)";
+const TO: &str = "removed (AI templates come from the joy binary)";
 
 /// Read-only: what this migration would remove for the project at `root`.
 pub fn pending(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
