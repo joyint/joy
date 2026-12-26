@@ -1,0 +1,18 @@
+id: JOY-0315-CE
+title: On Windows joy comment, joy project set and joy crypt edit open no editor outside Git Bash
+type: bug
+status: new
+priority: medium
+tags:
+- windows
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-26T08:54:16.793003852Z
+updated: 2026-12-26T08:54:16.793003852Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: |-
+  The three commands that open an editor start it through `sh -c` (crates/joy-cli/src/editor.rs, crates/joy-cli/src/commands/crypt.rs). Windows has no sh of its own, and Git for Windows puts only its cmd directory on PATH by default, so in PowerShell or cmd the editor cannot start. Read from the code while the end-to-end tests were brought to Windows (JOY-01A7-35); the tests run in Git Bash, where sh is there, so they do not show it. joy crypt edit also falls back to vi when EDITOR is not set, which Windows does not have either, and it does not read the editor config or VISUAL as the other two do.
+
+  Expected: the editor a person configured starts in PowerShell and cmd, with its flags (code -w).

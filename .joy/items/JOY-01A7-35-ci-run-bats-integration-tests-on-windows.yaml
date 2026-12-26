@@ -1,8 +1,10 @@
 id: JOY-01A7-35
 title: 'CI: run bats integration tests on windows'
 type: task
-status: new
+status: in-progress
 priority: medium
+assignees:
+- member: claude
 deps:
 - JOY-01A6-0D
 milestone: JOY-MS-02
@@ -11,20 +13,17 @@ tags:
 capabilities:
 - implement
 effort: 4
-created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+created_by: claude delegated-by:horst.schwarz@joydev.com
 created: 2026-05-31T21:00:17.655885750Z
-updated: 2026-06-10T21:45:51.152073623Z
-updated_by: horst.schwarz@joydev.com
-history:
-- date: 2026-05-31T21:00:28.232806492Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-10T21:42:23.064236564Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-10T21:45:51.152073623Z
-  by: horst.schwarz@joydev.com
+updated: 2026-12-26T08:54:16.872295091Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
 description: |-
   Follow-up to JOY-01A6-0D (bats on ubuntu). Extend the bats integration suite to windows-latest so the CLI is exercised end-to-end on Windows, closing the gap that JOY-01A2-96 surfaced (path/state-dir behaviour is platform-specific and currently only covered by Rust tests on Windows).
 
   Non-trivial: bats needs a bash environment (Git-Bash/MSYS2 on windows-latest), and several tests assume Unix specifics -- util-linux 'script' for PTY (pty_run), 0o600 file permissions, /dev paths, sed/mktemp behaviour, and HOME/XDG overrides in tests/integration/setup.bash (Windows uses LOCALAPPDATA/APPDATA/USERPROFILE). Expect to gate or adapt individual tests (e.g. skip PTY/permission tests on Windows) rather than a clean lift-and-shift.
 
   Depends on JOY-01A6-0D. Related: JOY-01A3-D8 (TTY binding on non-Windows-Terminal consoles). Acceptance: a windows-latest bats job that runs the portable subset green, with platform-specific tests explicitly skipped and documented.
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T08:54:16.872294340Z
+  text: 'Scope since 2026-12-26 (operator): joy and jyn run every test nightly on GitHub''s runners on Linux, macOS and Windows; the umbrella''s chain stays on Linux on our runner. Branch ci/tests-on-three-systems. The unit, component, rust, bats and install groups run on all three. Skipped on Windows, each with its reason: the terminal cases (no script(1)), the cases that set a zone (TZ does not change it), the platform cases (a CA file from git config, Linux only, macOS too), the keychain case (JOY-02BE-58).'
