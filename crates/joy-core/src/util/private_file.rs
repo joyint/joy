@@ -35,6 +35,22 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     renamed
 }
 
+/// Create `dir` and any missing parents, readable by its owner only on
+/// Unix (0700). A directory that already exists keeps its rights.
+#[cfg(unix)]
+pub fn create_private_dir_all(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
+#[cfg(not(unix))]
+pub fn create_private_dir_all(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
 /// The staging file: beside the target, because a rename is only atomic
 /// inside one file system, and named per process so two writers never
 /// share one.
@@ -89,5 +105,22 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// A directory created under the widest umask is 0700; one that
+    /// already exists keeps its rights.
+    #[test]
+    fn a_new_directory_is_private_and_an_existing_one_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("a").join("b");
+        // SAFETY: umask has no preconditions.
+        let old = unsafe { libc::umask(0) };
+        let made = create_private_dir_all(&dir);
+        unsafe { libc::umask(old) };
+        made.unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        create_private_dir_all(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o755);
     }
 }

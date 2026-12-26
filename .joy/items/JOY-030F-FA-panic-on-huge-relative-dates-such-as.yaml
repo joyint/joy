@@ -1,0 +1,19 @@
+id: JOY-030F-FA
+title: Panic on huge relative dates such as +999999999d
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-25T23:59:48.463689197Z
+updated: 2026-12-26T00:00:16.384583792Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding CORE-12. Cause: parse_when_in and parse_weekday add a Duration to a NaiveDate with plain +/-, which panics when the result is out of range. Fix: checked_add_signed/checked_sub_signed, returning the existing ParseWhenError (None for the weekday helper). Test: unit tests in when.rs.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T00:00:16.363529223Z
+  text: 'Result: date arithmetic in when.rs is now checked; out-of-range offsets give the existing parse error. Test offsets_beyond_the_calendar_are_refused_not_a_panic.'

@@ -505,7 +505,7 @@ pub fn parse_session_env_full(
 /// the directory does not accumulate dead files.
 pub fn save_session(project_id: &str, token: &SessionToken) -> Result<(), JoyError> {
     let dir = session_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|e| JoyError::CreateDir {
+    crate::util::private_file::create_private_dir_all(&dir).map_err(|e| JoyError::CreateDir {
         path: dir.clone(),
         source: e,
     })?;

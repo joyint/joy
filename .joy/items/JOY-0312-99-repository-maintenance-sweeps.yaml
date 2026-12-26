@@ -1,0 +1,19 @@
+id: JOY-0312-99
+title: Repository maintenance sweeps reachable objects when a ref, reflog or index cannot be read
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-26T00:05:30.440074676Z
+updated: 2026-12-26T00:06:05.767959490Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding VCS1-08. Cause: read failures while building the keep set in vcs/maintenance.rs were skipped (libgit2 even drops a damaged loose ref silently), so the sweep took reachable objects for unreachable ones. Fix: a source that exists and cannot be read abandons the run like the budget does; a source that is absent stops nothing. Test: a_damaged_loose_reference_stops_the_sweep and siblings in vcs/maintenance.rs.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T00:06:05.724698034Z
+  text: 'Result: absent sources stop nothing, unreadable ones abandon the run. Four new tests failed before the fix and pass now; what_is_not_there_does_not_stop_the_sweep covers fresh, bare and odd but sound repositories.'

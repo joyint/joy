@@ -794,7 +794,7 @@ fn run_add_all(zone: &str) -> Result<()> {
     // ensures the zone key survives.
     unlocked.persist_wrap()?;
     unlocked.install_zone_key();
-    let items = joy_core::items::load_items(&unlocked.root).unwrap_or_default();
+    let items = joy_core::items::load_items(&unlocked.root)?;
     let mut updated = 0usize;
     let mut already = 0usize;
     for item in &items {
@@ -822,7 +822,7 @@ fn run_add_all(zone: &str) -> Result<()> {
 fn run_rm_all(zone: &str) -> Result<()> {
     let unlocked = unlock_zone(zone, false)?;
     unlocked.install_zone_key();
-    let items = joy_core::items::load_items(&unlocked.root).unwrap_or_default();
+    let items = joy_core::items::load_items(&unlocked.root)?;
     let mut updated = 0usize;
     for item in &items {
         if item.crypt_zone.as_deref() != Some(zone) {
@@ -1124,9 +1124,9 @@ fn run_revoke(zone: &str, target_member: &str) -> Result<()> {
         zone
     );
     println!(
-        "Note: rotating the zone key after a revoke is recommended; \
-         previously-shared content remains decryptable to the revoked member \
-         if they retained a copy of the working-directory ciphertext."
+        "Note: {} can no longer fetch the zone key from the project, but a key \
+         they already held still opens what the zone holds.",
+        color::user(target_member)
     );
     Ok(())
 }

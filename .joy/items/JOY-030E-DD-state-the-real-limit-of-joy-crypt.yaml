@@ -1,0 +1,19 @@
+id: JOY-030E-DD
+title: State the real limit of joy crypt revoke in its hint
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-25T23:53:32.431139078Z
+updated: 2026-12-25T23:53:46.448128973Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding ALT-03. The hint after ''joy crypt revoke'' recommended rotating the zone key, which joy cannot do. Fix: the hint now states the fact (revoked member cannot fetch the key any more; a key already held still opens the zone). No rotation built. Test: none, pure text, neighbours do not test texts.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-25T23:53:46.430281359Z
+  text: 'Result: hint text changed in run_revoke; no test asserted the old text.'

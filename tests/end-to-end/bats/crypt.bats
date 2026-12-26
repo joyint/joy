@@ -138,3 +138,20 @@ setup_bob_with_crypt() {
     [[ "$output" == *"plain update"* ]]
     [[ "$output" == *"plain note"* ]]
 }
+
+@test "crypt journey: add --all and rm --all stop on an unreadable item file (CLI-13)" {
+    setup_bob_with_crypt
+    joy add task "readable" >/dev/null
+    joy add task "broken" >/dev/null
+    broken=$(ls .joy/items/CT-0002-*.yaml)
+    printf 'id: [unclosed\n' > "$broken"
+
+    run joy crypt add --all --passphrase "$PASS_BOB"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"CT-0002"* ]]
+    [[ "$output" != *"0 item(s) encrypted"* ]]
+
+    run joy crypt rm --all --passphrase "$PASS_BOB"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"CT-0002"* ]]
+}

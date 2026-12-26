@@ -1,0 +1,19 @@
+id: JOY-0310-13
+title: NO_PROXY suffix match panics on a multibyte host
+type: bug
+status: review
+priority: medium
+assignees:
+- member: claude
+capabilities:
+- implement
+- review
+created_by: claude delegated-by:horst.schwarz@joydev.com
+created: 2026-12-26T00:00:22.218872092Z
+updated: 2026-12-26T00:00:32.771523408Z
+updated_by: claude delegated-by:horst.schwarz@joydev.com
+description: 'Review finding VCS2-12. Cause: no_proxy_matches slices host at a byte offset that can fall inside a multibyte character. Fix: host.get(..) returns None there, which is no match. Test: no_proxy_multibyte_host_does_not_panic in proxy/tests.rs.'
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-26T00:00:32.757919450Z
+  text: 'Result: multibyte-safe suffix slice. Test no_proxy_multibyte_host_does_not_panic.'

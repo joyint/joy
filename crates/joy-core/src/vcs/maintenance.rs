@@ -189,9 +189,10 @@ pub struct Outcome {
     /// never treated as class A, because its loose copy is the only
     /// copy there is.
     pub skipped_unpackable: usize,
-    /// The keep set walk ran out of its budget, so this run did nothing
-    /// at all: no pack and, above all, no sweep, because a partial keep
-    /// set would remove reachable objects.
+    /// The keep set walk ran out of its budget or met a reference, a
+    /// reflog or an index it could not read, so this run did nothing at
+    /// all: no pack and, above all, no sweep, because a partial keep set
+    /// would remove reachable objects.
     pub abandoned_keep_set_budget: bool,
     /// `core.logAllRefUpdates=always` is set, so every ref update grows a
     /// reflog, the keep set grows with it and the sweep reclaims little
@@ -277,9 +278,10 @@ pub fn maintain(repo: &Repository, opts: &Options) -> Result<Outcome, JoyError> 
     }
 
     let Some(keep) = keep_set(repo, opts.keep_set_budget) else {
-        // Out of budget. Nothing is packed and NOTHING is swept: a
-        // partial keep set is worse than no maintenance, because the
-        // sweep would read it as "these objects are unreachable".
+        // Out of budget, or a source could not be read. Nothing is
+        // packed and NOTHING is swept: a partial keep set is worse than
+        // no maintenance, because the sweep would read it as "these
+        // objects are unreachable".
         outcome.abandoned_keep_set_budget = true;
         return Ok(outcome);
     };
@@ -495,35 +497,38 @@ const PSEUDO_REFS: &[&str] = &[
 /// `refs/joy/chats` gets no reflog at all (libgit2 logs only
 /// `refs/heads/*`, `refs/remotes/*`, `refs/notes/*` and `HEAD`), so the
 /// chat store's lost compare and swap commits are pinned by nothing.
-/// `None` means the walk ran out of `budget` and the caller must do
-/// nothing at all: an incomplete keep set is not a keep set.
+/// `None` means the walk ran out of `budget`, or that a source of the
+/// keep set exists and cannot be read, and the caller must do nothing at
+/// all: an incomplete keep set is not a keep set. A source that is simply
+/// not there (no reflog, no index, no linked worktree) contributes
+/// nothing and stops nothing.
 fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
     let deadline = Instant::now().checked_add(budget);
     let mut tips: Vec<Oid> = Vec::new();
     let mut reflogs: Vec<String> = PSEUDO_REFS.iter().map(|name| (*name).to_string()).collect();
 
-    if let Ok(refs) = repo.references() {
-        for (n, reference) in refs.flatten().enumerate() {
-            // The budget covers the PROLOGUE, not only the object walk.
-            // Enumerating every reference and opening a reflog for each
-            // of them is one file open per ref, so a checkout with tens
-            // of thousands of refs (a large fork, a tag heavy release
-            // repository) would spend a chat write's whole latency here
-            // before the walk ever starts. One clock read per 256 refs,
-            // the same rate the walk uses.
-            if n.is_multiple_of(256) && over_budget(deadline) {
-                return None;
-            }
-            if let Some(oid) = reference.target() {
+    let refs = repo.references().ok()?;
+    for (n, reference) in refs.enumerate() {
+        // The budget covers the PROLOGUE, not only the object walk.
+        // Enumerating every reference and opening a reflog for each
+        // of them is one file open per ref, so a checkout with tens
+        // of thousands of refs (a large fork, a tag heavy release
+        // repository) would spend a chat write's whole latency here
+        // before the walk ever starts. One clock read per 256 refs,
+        // the same rate the walk uses.
+        if n.is_multiple_of(256) && over_budget(deadline) {
+            return None;
+        }
+        let reference = reference.ok()?;
+        if let Some(oid) = reference.target() {
+            tips.push(oid);
+        } else if let Ok(resolved) = reference.resolve() {
+            if let Some(oid) = resolved.target() {
                 tips.push(oid);
-            } else if let Ok(resolved) = reference.resolve() {
-                if let Some(oid) = resolved.target() {
-                    tips.push(oid);
-                }
             }
-            if let Ok(name) = reference.name() {
-                reflogs.push(name.to_string());
-            }
+        }
+        if let Ok(name) = reference.name() {
+            reflogs.push(name.to_string());
         }
     }
 
@@ -532,6 +537,9 @@ fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
             return None;
         }
         let Ok(reflog) = repo.reflog(name) else {
+            if reflog_exists(repo, name) {
+                return None;
+            }
             continue;
         };
         for entry in reflog.iter() {
@@ -546,15 +554,20 @@ fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
     // path and the duplicate ids cost nothing: the closure is a set.
     let git_dir = repo.path().to_path_buf();
     let common = repo.commondir().to_path_buf();
+    if !loose_refs_readable(repo, &common, deadline)
+        || (common != git_dir && !loose_refs_readable(repo, &git_dir, deadline))
+    {
+        return None;
+    }
     for name in PSEUDO_REFS {
-        tips.extend(oids_in_pseudo_ref(&git_dir.join(name)));
+        tips.extend(oids_in_pseudo_ref(&git_dir.join(name))?);
         if common != git_dir {
-            tips.extend(oids_in_pseudo_ref(&common.join(name)));
+            tips.extend(oids_in_pseudo_ref(&common.join(name))?);
         }
     }
-    tips.extend(index_oids(repo.index().ok()));
+    tips.extend(index_oids(&repo.index().ok()?));
     if common != git_dir {
-        tips.extend(index_oids(git2::Index::open(&common.join("index")).ok()));
+        tips.extend(index_oids(&git2::Index::open(&common.join("index")).ok()?));
     }
 
     // Linked worktrees keep their own HEAD, their own index and their own
@@ -563,40 +576,121 @@ fn keep_set(repo: &Repository, budget: Duration) -> Option<HashSet<Oid>> {
     if over_budget(deadline) {
         return None;
     }
-    if let Ok(worktrees) = fs::read_dir(common.join("worktrees")) {
-        for dir in worktrees.flatten() {
-            if over_budget(deadline) {
-                return None;
+    match fs::read_dir(common.join("worktrees")) {
+        Ok(worktrees) => {
+            for dir in worktrees {
+                if over_budget(deadline) {
+                    return None;
+                }
+                let dir = dir.ok()?.path();
+                for name in PSEUDO_REFS {
+                    tips.extend(oids_in_pseudo_ref(&dir.join(name))?);
+                }
+                tips.extend(index_oids(&git2::Index::open(&dir.join("index")).ok()?));
             }
-            let dir = dir.path();
-            for name in PSEUDO_REFS {
-                tips.extend(oids_in_pseudo_ref(&dir.join(name)));
-            }
-            tips.extend(index_oids(git2::Index::open(&dir.join("index")).ok()));
         }
+        Err(e) if is_absent(&e) => {}
+        Err(_) => return None,
     }
 
     closure(repo, tips, deadline)
 }
 
-fn index_oids(index: Option<git2::Index>) -> Vec<Oid> {
-    let Some(index) = index else {
-        return Vec::new();
-    };
+fn index_oids(index: &git2::Index) -> Vec<Oid> {
     index.iter().map(|entry| entry.id).collect()
+}
+
+/// Whether an error says "there is nothing here", which is an ordinary
+/// state of a repository, and not "this cannot be read".
+fn is_absent(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+/// Whether every loose reference file below `dir`/refs can be read.
+///
+/// libgit2's iterator drops a loose reference it cannot parse without an
+/// error, and answers with the older packed value when there is one, so
+/// the enumeration alone never shows a damaged reference. The lookup by
+/// name does. Files that are no reference to git either (`.lock`, a
+/// name git does not allow) are left out; one that vanished meanwhile is
+/// no damage.
+fn loose_refs_readable(repo: &Repository, dir: &Path, deadline: Option<Instant>) -> bool {
+    let mut dirs = vec![(dir.join("refs"), "refs".to_string())];
+    let mut visited = 0usize;
+    while let Some((path, prefix)) = dirs.pop() {
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(e) if is_absent(&e) => continue,
+            Err(_) => return false,
+        };
+        for entry in entries {
+            visited += 1;
+            if visited.is_multiple_of(256) && over_budget(deadline) {
+                return false;
+            }
+            let Ok(entry) = entry else {
+                return false;
+            };
+            let Ok(file_name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let name = format!("{prefix}/{file_name}");
+            if file_name.ends_with(".lock") || !git2::Reference::is_valid_name(&name) {
+                continue;
+            }
+            if entry.path().is_dir() {
+                dirs.push((entry.path(), name));
+                continue;
+            }
+            if let Err(e) = repo.find_reference(&name) {
+                if e.code() != git2::ErrorCode::NotFound {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Whether the reflog libgit2 just failed to read is there at all.
+///
+/// libgit2 creates a missing reflog while reading it, so a reference
+/// without one answers with whatever that creation ran into (a read only
+/// store, the stale log of a deleted branch in the way). Only a log that
+/// exists is a read failure.
+fn reflog_exists(repo: &Repository, name: &str) -> bool {
+    // libgit2's own rule: only `HEAD` logs per worktree.
+    let dir = if name == "HEAD" {
+        repo.path()
+    } else {
+        repo.commondir()
+    };
+    match fs::metadata(dir.join("logs").join(name)) {
+        Ok(meta) => meta.is_file(),
+        Err(e) => !is_absent(&e),
+    }
 }
 
 /// Every object id named in a pseudo ref file. `HEAD` and friends hold
 /// either `ref: <name>` (already covered by the reference walk) or a raw
-/// id; `FETCH_HEAD` holds one id per line.
-fn oids_in_pseudo_ref(path: &Path) -> Vec<Oid> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Vec::new();
+/// id; `FETCH_HEAD` holds one id per line, next to branch names in any
+/// encoding. `None` when the file is there and cannot be read.
+fn oids_in_pseudo_ref(path: &Path) -> Option<Vec<Oid>> {
+    let text = match fs::read(path) {
+        Ok(text) => text,
+        Err(e) if is_absent(&e) => return Some(Vec::new()),
+        Err(_) => return None,
     };
-    text.lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .filter_map(|word| Oid::from_str(word).ok())
-        .collect()
+    Some(
+        String::from_utf8_lossy(&text)
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter_map(|word| Oid::from_str(word).ok())
+            .collect(),
+    )
 }
 
 fn over_budget(deadline: Option<Instant>) -> bool {
@@ -617,9 +711,7 @@ fn over_budget(deadline: Option<Instant>) -> bool {
 /// deletes live objects. `None` for the deadline means the budget could
 /// not be expressed as an instant, and then the walk simply runs.
 fn closure(repo: &Repository, tips: Vec<Oid>, deadline: Option<Instant>) -> Option<HashSet<Oid>> {
-    let Ok(odb) = repo.odb() else {
-        return Some(HashSet::new());
-    };
+    let odb = repo.odb().ok()?;
     let mut seen: HashSet<Oid> = HashSet::new();
     let mut stack = tips;
     let mut visited = 0usize;
@@ -1663,6 +1755,104 @@ mod tests {
         assert_eq!(outcome.packed, 0);
         assert!(path.exists(), "nothing is swept without a full keep set");
         assert!(repo.find_commit(tip).is_ok());
+    }
+
+    /// One lost commit, old enough to go: whether the sweep ran is
+    /// whether its loose file is still there.
+    fn sweepable(repo: &Repository) -> PathBuf {
+        let path = loose_path(repo.commondir(), orphan_commit(repo, "a lost race"));
+        backdate(&path, GRACE_FOREIGN_CHECKOUT + Duration::from_secs(60));
+        path
+    }
+
+    fn assert_nothing_swept(repo: &Repository) {
+        let before = loose_objects(repo.commondir()).len();
+        let outcome = maintain(repo, &eager()).unwrap();
+        assert!(outcome.abandoned_keep_set_budget, "{outcome:?}");
+        assert_eq!(loose_objects(repo.commondir()).len(), before);
+    }
+
+    /// libgit2 skips a loose reference it cannot parse without a word,
+    /// so its whole history looked unreachable and was swept.
+    #[test]
+    fn a_damaged_loose_reference_stops_the_sweep() {
+        let (dir, repo) = repo();
+        let tip = commit_on_ref(&repo, "refs/joy/chats", "a chat");
+        sweepable(&repo);
+        for damaged in ["", "not an object id"] {
+            fs::write(dir.path().join(".git/refs/joy/chats"), damaged).unwrap();
+            assert_nothing_swept(&repo);
+        }
+        assert!(repo.find_commit(tip).is_ok());
+    }
+
+    /// With an older value in packed-refs libgit2 answers that one, and
+    /// the commits since then are the ones that would go.
+    #[test]
+    fn a_damaged_loose_reference_over_a_packed_one_stops_the_sweep() {
+        let (dir, repo) = repo();
+        let old = commit_on_ref(&repo, "refs/joy/chats", "one");
+        let new = commit_on_ref(&repo, "refs/joy/chats", "two");
+        let git = dir.path().join(".git");
+        fs::write(git.join("packed-refs"), format!("{old} refs/joy/chats\n")).unwrap();
+        fs::write(git.join("refs/joy/chats"), "").unwrap();
+        assert_nothing_swept(&repo);
+        assert!(repo.find_commit(new).is_ok());
+    }
+
+    #[test]
+    fn a_damaged_index_or_packed_refs_stops_the_sweep() {
+        for file in ["index", "packed-refs"] {
+            let (dir, repo) = repo();
+            sweepable(&repo);
+            fs::write(dir.path().join(".git").join(file), "damaged").unwrap();
+            assert_nothing_swept(&repo);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_reflog_stops_the_sweep() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = repo();
+        commit_on_ref(&repo, "refs/heads/main", "one");
+        sweepable(&repo);
+        let log = dir.path().join(".git/logs/refs/heads/main");
+        fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&log).is_ok() {
+            return; // root reads everything: there is no failure to show
+        }
+        assert_nothing_swept(&repo);
+    }
+
+    /// What is merely absent is no read failure: a fresh repository with
+    /// an unborn branch, a bare one, a reference whose reflog cannot even
+    /// be created, a lock and a file no git takes for a reference.
+    #[test]
+    fn what_is_not_there_does_not_stop_the_sweep() {
+        let (_dir, fresh) = repo();
+        let path = sweepable(&fresh);
+        maintain(&fresh, &eager()).unwrap();
+        assert!(!path.exists(), "fresh");
+
+        let dir = tempfile::tempdir().unwrap();
+        let bare = Repository::init_bare(dir.path()).unwrap();
+        commit_on_ref(&bare, "refs/joy/chats", "a chat");
+        let path = sweepable(&bare);
+        maintain(&bare, &eager()).unwrap();
+        assert!(!path.exists(), "bare");
+
+        let (dir, repo) = repo();
+        commit_on_ref(&repo, "refs/tags/topic/one", "a tag");
+        let git = dir.path().join(".git");
+        fs::create_dir_all(git.join("logs/refs/tags")).unwrap();
+        fs::write(git.join("logs/refs/tags/topic"), "").unwrap();
+        fs::write(git.join("refs/heads/main.lock"), "").unwrap();
+        fs::write(git.join("refs/.DS_Store"), "x").unwrap();
+        fs::write(git.join("refs/heads/link"), "ref: refs/heads/not-there\n").unwrap();
+        let path = sweepable(&repo);
+        maintain(&repo, &eager()).unwrap();
+        assert!(!path.exists(), "odd but sound");
     }
 
     /// the concurrency argument rests on another process being able to
