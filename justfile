@@ -190,10 +190,9 @@ _check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-c
 [private]
 _clean-env recipe:
     #!/usr/bin/env bash
-    # No test sees the data of the person at this machine (Horst,
-    # 2026-12-26): not their home, accounts, tokens, keys or settings. This
-    # recipe is byte for byte the same in every Joyint justfile, keep the
-    # copies identical. The environment starts empty and gets a home of its
+    # No test sees the data of the person at this machine: not their home,
+    # accounts, tokens, keys or settings. This recipe is byte for byte the
+    # same in every Joyint justfile, keep the copies identical. The environment starts empty and gets a home of its
     # own; what comes along is named below: the tools a build needs, and
     # what the run itself was given (JOYINT_*). The invented person is
     # signed in to the forges with tokens that are none, so a test that
@@ -217,7 +216,8 @@ _clean-env recipe:
     done
     IFS=: read -ra dirs <<< "$PATH"
     for dir in "${dirs[@]}"; do case "$dir" in "$HOME"|"$HOME"/*) ;; *) path+="$dir:" ;; esac; done
-    env=(HOME="$home" PATH="${path%:}" CARGO_HOME="$cargo" RUSTUP_HOME="$rustup" JOYINT_CLEAN_ENV=1)
+    env=(HOME="$home" PATH="${path%:}" CARGO_HOME="$cargo" RUSTUP_HOME="$rustup" JOYINT_CLEAN_ENV=1
+        PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}")
     if [ "${OS:-}" = Windows_NT ]; then
         own=$(cygpath -w "$home")
         mkdir -p "$home/AppData/Local" "$home/AppData/Roaming"
@@ -225,7 +225,7 @@ _clean-env recipe:
     fi
     while IFS= read -r -d '' var; do
         case "${var%%=*}" in
-            TERM|COLORTERM|NO_COLOR|LANG|LC_*|TZ|TMPDIR|TMP|TEMP|CI|JOYINT_*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY) env+=("$var") ;;
+            TERM|COLORTERM|NO_COLOR|LANG|LC_*|TZ|TMPDIR|TMP|TEMP|CI|JOYINT_*|JOY_BIN|PLAYWRIGHT_MODULE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY) env+=("$var") ;;
             CARGO_TERM_COLOR|CARGO_INCREMENTAL|CARGO_TARGET_DIR|CARGO_BUILD_*|RUSTFLAGS|RUSTC_WRAPPER|SCCACHE_*|RUNNER_TEMP|RUNNER_TOOL_CACHE|GITHUB_ACTIONS) env+=("$var") ;;
             OS|SYSTEMROOT|SystemRoot|SYSTEMDRIVE|SystemDrive|WINDIR|windir|COMSPEC|ComSpec|PATHEXT|PROCESSOR_*|NUMBER_OF_PROCESSORS|Program*|PROGRAM*|CommonProgram*|COMMONPROGRAM*|MSYS*|MINGW*) env+=("$var") ;;
         esac
