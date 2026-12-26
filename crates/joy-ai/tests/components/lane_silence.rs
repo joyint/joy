@@ -71,7 +71,7 @@ fn pids(dir: &Path) -> Vec<String> {
 
 /// A process that is gone, or dead and not yet reaped.
 fn ended(pid: &str) -> bool {
-    let out = std::process::Command::new("ps")
+    let out = joy_process::command("ps")
         .args(["-o", "stat=", "-p", pid])
         .output()
         .expect("ps runs");
