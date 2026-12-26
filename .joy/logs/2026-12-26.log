@@ -39,3 +39,7 @@
 2026-12-26T19:00:38.191Z JOY-01A7-35 item.status_changed "review -> closed" [horst.schwarz@joydev.com]
 2026-12-26T19:00:38.252Z JOY-0315-CE item.status_changed "review -> closed" [horst.schwarz@joydev.com]
 2026-12-26T19:00:38.301Z JOY-0316-B2 item.status_changed "review -> closed" [horst.schwarz@joydev.com]
+2026-12-26T21:30:56.936Z JOY-0317-D4 item.created [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T21:30:56.997Z JOY-0317-D4 item.status_changed "new -> in-progress" [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T21:34:34.309Z JOY-0317-D4 comment.added [claude delegated-by:horst.schwarz@joydev.com]
+2026-12-26T21:34:34.332Z JOY-02BE-58 comment.added [claude delegated-by:horst.schwarz@joydev.com]

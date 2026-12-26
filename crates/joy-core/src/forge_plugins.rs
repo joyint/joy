@@ -2580,6 +2580,31 @@ pub fn responsible_plugin(
     })
 }
 
+/// The forge `spec` is asked about when the question is who is ACTING in
+/// this project: the host of the first remote it claims. `None` for the
+/// public forges, which a connector asks by itself, and where it claims
+/// no remote. A connector that is told nothing asks the public one, and a
+/// company's own forge was never asked.
+///
+/// The host and not the remote: who is signed in there is the question,
+/// not which login reaches this repository.
+pub fn acting_target(
+    spec: &ForgePluginSpec,
+    ctx: &CallContext,
+    remotes: &[(String, String)],
+) -> Option<Target> {
+    let url = remotes.iter().find_map(|(_, url)| {
+        let target = Target::remote(url.as_str());
+        match &target {
+            Target::Remote(url) if claims(spec, &target, ctx) => Some(url.clone()),
+            _ => None,
+        }
+    })?;
+    let host = crate::vcs::contact::host_of(&url);
+    let public = crate::vcs::forge::known_forge_kind(&host).is_some();
+    (!host.is_empty() && !public).then(|| Target::host(host))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

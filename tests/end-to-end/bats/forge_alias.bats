@@ -265,6 +265,11 @@ STUB
         > "$GH_CONFIG_DIR/hosts.yml"
     git remote remove origin
     git remote add origin git@ghe.example.com:example/forge-alias.git
+    # claimed by gh's config alone, and then asked at its own address
+    rm "$XDG_CONFIG_HOME/joy/forges.yaml"
+    run -0 joy-forge github claims --remote git@ghe.example.com:example/forge-alias.git
+    [ "$output" = '{"claims":true}' ]
+    point_forge_at_fake ghe.example.com github
     forget_this_device
     git config user.email "777+alice-login@users.noreply.ghe.example.com"
 

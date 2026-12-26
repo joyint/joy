@@ -85,7 +85,7 @@ There are three kinds of tests and they are never mixed.
 
 A test that needs any of it is an end-to-end test and drives the real
 product from outside. A unit or component test never skips; an end-to-end
-test fails when its environment is missing. Test code never ships. Mocks, fakes and fixtures live
+test fails when its environment is missing. Every test recipe runs as an invented person: a home of its own, none of your accounts, keys or settings, and forge tokens that are none. A test that needs a repository or a forge runs against a stand-in at an invented address, never a real one. Test code never ships. Mocks, fakes and fixtures live
 in test code only, and product code has no switch, flag or path that exists
 for tests. A demo is not a test and a test is not a demo.
 

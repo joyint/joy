@@ -105,7 +105,8 @@ pub fn member_key_for_email_or_forge(
     let ctx = crate::forge_plugins::CallContext::in_project(root)
         .with_facts(facts.cloned().unwrap_or_default());
     let spec = crate::forge_plugins::responsible_plugin(project.forge.as_deref(), &ctx, &remotes)?;
-    let acting = crate::forge_plugins::identity(spec, None, &ctx)?;
+    let forge = crate::forge_plugins::acting_target(spec, &ctx, &remotes);
+    let acting = crate::forge_plugins::identity(spec, forge.as_ref(), &ctx)?;
     // Direction one: the unresolved address belongs to the ACTOR (their
     // alias in the git config) and the plugin can vouch for their real
     // addresses — try those through the same resolution.
