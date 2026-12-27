@@ -1,0 +1,24 @@
+version: v0.25.5
+date: 2026-12-27
+previous: v0.25.4
+contributors:
+- id: claude delegated-by:horst.schwarz@joydev.com
+  events: 23
+  items: 5
+- id: horst.schwarz@joydev.com
+  events: 5
+  items: 5
+items:
+  tasks:
+  - id: JOY-01A7-35
+    title: 'CI: run bats integration tests on windows'
+  bugs:
+  - id: JOY-0315-CE
+    title: On Windows joy comment, joy project set and joy crypt edit open no editor outside Git Bash
+  - id: JOY-0316-B2
+    title: A machine that stalls for a second makes joy give up packing a small chat store
+  - id: JOY-0317-D4
+    title: A member with the hidden address of a self-hosted GitHub or GitLab is not recognised
+  reworks:
+  - id: JOY-02BE-58
+    title: Tests cannot reach the keychain or a signed-in forge CLI on macOS and Windows
