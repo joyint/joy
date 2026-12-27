@@ -1,32 +1,37 @@
 id: JOY-02A0-6E
+
 title: 'J11: the remaining identity call sites in the CLI (new)'
+
 type: story
+
 status: closed
+
 priority: medium
+
 assignees:
 - member: ai:claude@joy
+
 deps:
 - JOY-0297-1A
+
 capabilities:
 - plan
-- implement
-- review
-effort: 4
-created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-created: 2026-09-16T23:23:36.476221991Z
-updated: 2026-09-17T21:01:12.713775421Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-description: |-
-  Package J11 of the forge connection NG rebuild (JI epic JI-0190-3A; wave 3; owner project JOY). Design: joy/docs/design/forge-connection-ng.md (v5), section 4, and the design sections the package names. Read those sections before starting; every rule there is binding.
 
-  Depends on: J9.
-  Files: joy/crates/joy-cli/src (the auth, crypt, chat, board, project, ai, event log and enroll commands), joy/crates/joy-core/src/identity.rs.
-  Work: the remaining `user_email()` call sites of D3.9 (20 in 9 files at the time of writing, minus the two J9 moves) move onto `joy_core::identity::resolve_identity`, which reads the delegation session first, then the project's member pin, and git config only as a prefill where a person is asked for an address. No command reads git config as its identity source afterwards.
-  Acceptance: every joy command that needs an identity works in a repository with no git config once the member is known; removing `user.email` from git config in a joy project changes no joy command's behaviour. Until this package is green, the "Level 1 solo" journey row stays partly and names J11.
+- implement
+
+- review
+
+effort: 4
+
+created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+created: 2026-09-16T23:23:36.476221991Z
+
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-09-17T15:36:10.681987647Z
   text: 'Plan (J11): the remaining user_email() call sites in joy-cli move onto joy_core::identity::resolve_identity (session, member pin, git config as a prefill only); no command reads git config as its identity source afterwards. Worktree .claude/worktrees/fcng-J11/joy, branch feat/forge-connection-ng-j11.'
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-09-17T21:01:12.642705200Z
   text: |-
@@ -49,3 +54,12 @@ comments:
     - `event_log::get_git_email` and `forge::repo_identity` now have zero callers inside joy. Both stay public and documented as such, because D4.5 names their remaining desktop callers (git_ops.rs:157, :202) as A-package work. They can be deleted when that lands.
     - The review named `joy ai setup` as an uncovered call site; there is no `joy ai setup` verb (`joy ai` has init, tutorial and the rest). Both call sites the review pointed at, ai.rs:272 and ai.rs:1025, are exercised by the `joy ai init --tool claude` step in the main script.
     - `joy project member erase` is covered only in anonymous mode, which is the only mode it works in by design (it refuses in open mode).
+
+description: |-
+  Package J11 of the forge connection NG rebuild (JI epic JI-0190-3A; wave 3; owner project JOY). Design: joy/docs/design/forge-connection-ng.md (v5), section 4, and the design sections the package names. Read those sections before starting; every rule there is binding.
+
+  Depends on: J9.
+  Files: joy/crates/joy-cli/src (the auth, crypt, chat, board, project, ai, event log and enroll commands), joy/crates/joy-core/src/identity.rs.
+  Work: the remaining `user_email()` call sites of D3.9 (20 in 9 files at the time of writing, minus the two J9 moves) move onto `joy_core::identity::resolve_identity`, which reads the delegation session first, then the project's member pin, and git config only as a prefill where a person is asked for an address. No command reads git config as its identity source afterwards.
+  Acceptance: every joy command that needs an identity works in a repository with no git config once the member is known; removing `user.email` from git config in a joy project changes no joy command's behaviour. Until this package is green, the "Level 1 solo" journey row stays partly and names J11.
+

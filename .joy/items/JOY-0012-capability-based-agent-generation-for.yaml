@@ -1,21 +1,29 @@
 id: JOY-0012
+
 title: Capability-based agent generation for AI tools
+
 type: epic
+
 status: closed
+
 priority: medium
+
 deps:
 - JOY-0090
+
 effort: 5
+
 created: 2026-03-20T21:02:31.070606074Z
-updated: 2026-08-31T15:19:46.385685929Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 comments:
 - author: horst.schwarz@joydev.com
   date: 2026-03-20T21:02:53.015937883Z
   text: 'Define agent roles that AI coding tools can assume when working with Joy. Each role has a specific interaction level, permissions, and behavioral rules. Roles are configured in joy config (agents.<role>.interaction-level) and defined as tool-specific agent files. Reference implementation: https://github.com/joydev-horst/aip-reference-a3/tree/main/.claude/agents -- working Claude Code agents with role-specific prompts. joy ai setup should generate these agent definitions alongside skills and instructions.'
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-21T21:33:00.257945427Z
   text: 'JoyProcess vision document created: docs/dev/vision/JoyProcess.md. Defines the capability model (conceive, plan, design, implement, test, review, document), type-to-capability mapping, member config with per-capability cost and interaction level limits, job tracking, and implementation layers. This document is the conceptual foundation for the agent role definitions epic and all its children.'
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-21T21:33:08.715800805Z
   text: |-
@@ -32,12 +40,16 @@ comments:
     > 2. Interaction Levels sind abstrakt. Level 3 vs. Level 4 -- wird ein Entwickler im Alltag den Unterschied spueren und bewusst waehlen? Oder werden die meisten einfach den Default lassen und sich wundern wenn die AI zu viel fragt oder zu wenig fragt? Die Levels muessen sich im Gebrauch beweisen, nicht im Dokument.
 
     > 3. Jobs fuer Menschen sind optional, also werden sie nicht genutzt. Wenn joy start automatisch einen Job erstellt, gut. Wenn es Extra-Aufwand ist, wird es niemand tun. Das muss reibungslos sein.
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-25T17:43:35.992229825Z
   text: 'Reframed per ADR-018: This epic now covers capability-based agent generation, not role-based agent definitions. joy ai setup generates tool-specific agent files from .joy/ai/capabilities/*.md YAML blocks. Children 0013-0016 rewritten to capability-based stories. Children 0018-001B generate from capability data.'
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-30T05:35:29.388271918Z
   text: ADR-024 changes the generation pipeline. Source data moves from .joy/ai/capabilities/*.md to data/ai/agents/*.yaml (tool-agnostic, embedded in binary). Templates in templates/ai/tools/*/agents/ render tool-specific output. Output goes directly into tool directories (.claude/, .qwen/, .vibe/, .github/), not into .joy/ai/ or .joy/capabilities/. Version-based freshness check replaces SHA-256 hashing for AI files.
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-31T15:19:46.385685039Z
   text: 'State in English for the record (2026-08-31), replacing the German passage of the critical review. Its substance: the model has a natural progression - a solo developer with capabilities: all notices no process at all, a team adds members and the capabilities become visible, an enterprise adds gates and they are enforced. No break, no reconfiguration, which is rare: most tools have a single-seat mode and a team mode that differ fundamentally. The epic itself was reframed by ADR-018 to capability-based agent generation and again by ADR-024, which moved the source data to data/ai/agents/*.yaml with templates rendering tool-specific output directly into the tool directories, and replaced SHA-256 hashing with a version-based freshness check.'
+

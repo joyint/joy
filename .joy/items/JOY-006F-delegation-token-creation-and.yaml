@@ -1,20 +1,32 @@
 id: JOY-006F
+
 title: Delegation token creation and validation for AI members
+
 type: story
+
 status: closed
+
 priority: high
+
 parent: JOY-006B
+
 assignees:
 - member: ai:claude@joy
+
 deps:
 - JOY-006E
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 3
+
 created: 2026-03-27T18:25:29.259179173Z
-updated: 2026-03-28T17:16:08.698981175Z
+
 comments:
 - author: ai:claude@joy
   date: 2026-03-28T17:16:08.670443485Z
@@ -37,3 +49,4 @@ comments:
 
     Token is passed to AI agents via --token flag (not env var).
     Dependencies: base64ct added for portable encoding.
+

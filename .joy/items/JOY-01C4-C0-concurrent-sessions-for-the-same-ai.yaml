@@ -1,19 +1,27 @@
 id: JOY-01C4-C0
+
 title: Concurrent sessions for the same AI member overwrite each other (single-slot session file)
+
 type: bug
+
 status: new
+
 priority: medium
+
 tags:
 - auth
+
 capabilities:
 - implement
+
 - review
+
 effort: 3
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-11T22:44:22.867784747Z
-updated: 2026-06-11T22:44:22.867784747Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history: []
+
 description: |-
   Two concurrent sessions sharing one AI member (e.g. ai:claude@joy) cannot both hold a valid session: the second token redemption invalidates the first, so the first session's next write fails with 'guard denied: ... must authenticate' and falls back to the git identity.
 
@@ -36,3 +44,6 @@ description: |-
   Touches ADR-033, so may warrant an ADR note. Proper workaround today: give each concurrent agent its own member id (e.g. ai:claude-1@joy / ai:claude-2@joy) so they use separate session files. (Sharing one JOY_SESSION across terminals also makes both work but defeats the per-terminal proof-of-possession and is not a recommended fix.)
 
   Discovered 2026-06-11 running two Claude sessions under ai:claude@joy in parallel; each new redemption kept invalidating the other's session.
+
+history: []
+

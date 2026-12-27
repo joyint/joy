@@ -8,6 +8,7 @@
 .joy/project.yaml merge=joy-yaml
 .joy/config.defaults.yaml merge=joy-yaml
 .joy/logs/*.log merge=union
+.joy/logs/*/*.yaml merge=joy-yaml
 ### joy:end
 
 # Embedded build assets: compiled into the binary via include_str! and

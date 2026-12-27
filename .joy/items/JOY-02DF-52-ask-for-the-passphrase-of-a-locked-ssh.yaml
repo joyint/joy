@@ -1,21 +1,33 @@
 id: JOY-02DF-52
+
 title: Ask for the passphrase of a locked ssh key instead of skipping it
+
 type: story
+
 status: new
+
 priority: medium
+
 tags:
 - ssh
+
 - forge
+
 - desktop
+
 - cli
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 created_by: claude delegated-by:horst.schwarz@joydev.com
+
 created: 2026-10-19T03:38:36.177516591Z
-updated: 2026-10-19T03:38:36.177516591Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+
 description: |-
   Seen 2026-10-18 by Philipp on the desktop app: the banner said 'store error: Sign in to GitHub to sync.' with the detail 'libgit2: no usable credential for github.com: the ssh agent at /run/user/1000/ssh-agent.socket holds no identity, so joy has nothing to offer github.com; key /home/lluq/.ssh/id_gh_lluq: passphrase needed, skipped'. He expected to be asked for the key's passphrase.
 
@@ -34,3 +46,4 @@ description: |-
   - the CLI asks on a terminal and never under a delegation or in the background
   - the passphrase is never written to disk or logged
   - signed in at the forge, nothing asks: https is used as today
+

@@ -1,22 +1,22 @@
 id: JOY-01D6-2A
+
 title: 'ADR: Management capabilities for CLI permission control'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: accepted
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:38:01.175788Z
-updated: 2026-06-15T20:38:56.326793Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:38:01.306203Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:38.609984Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:38:56.326793Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 description: |
   **Status:** Accepted (2026-03)
 
@@ -73,3 +73,14 @@ description: |
 
   * **11 capabilities instead of 7.** Slightly more to learn, but the management capabilities are intuitive.
   * **Item templates must be updated.** Management capabilities are not item-type defaults -- they only appear in member configurations.
+
+history:
+- date: 2026-06-15T06:38:01.306203Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:33:38.609984Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:38:56.326793Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

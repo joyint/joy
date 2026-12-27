@@ -1,22 +1,22 @@
 id: JOY-01D0-EB
+
 title: 'ADR: .joy/ directory versioning policy'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: accepted
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:37:58.956804Z
-updated: 2026-06-15T20:38:55.640935Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:37:59.084549Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:37.274879Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:38:55.640935Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 description: |
   **Status:** Accepted (2026-03)
 
@@ -69,3 +69,14 @@ description: |
   * AI tool configs (`.claude/`, `.qwen/`, `.vibe/`, etc.) are also generated and gitignored
   * The event log (`logs/`) is versioned as part of the project audit trail
   * `jobs/` lives at `.joy/jobs/` (not `.joy/ai/jobs/`) because jobs are a project-level concept, not an AI-only concept
+
+history:
+- date: 2026-06-15T06:37:59.084549Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:33:37.274879Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:38:55.640935Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

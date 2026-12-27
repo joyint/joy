@@ -1,23 +1,36 @@
 id: JOY-0193-4F
+
 title: ai_init_auth_inline tests hang on TTY stdin
+
 type: bug
+
 status: closed
+
 priority: high
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - implement
+
 - review
+
 effort: 1
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-05-15T21:33:25.327529769Z
-updated: 2026-05-15T21:34:33.953794771Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-05-15T21:33:31.774481085Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-05-15T21:34:33.953794771Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+comments:
+- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+  date: 2026-05-15T21:33:31.823427927Z
+  text: 'Plan: append ''</dev/null'' to the three ''joy ai init'' invocations in ai_init_auth_inline.bats. The non-interactive default-Y branch in joy ai init''s read_line() calls (docs templates, tool configure) will then pick up the empty input the same way it does in CI.'
+
+- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+  date: 2026-05-15T21:34:33.846960568Z
+  text: '[x] Appended ''</dev/null'' to all three ''joy ai init'' invocations in tests/integration/ai_init_auth_inline.bats and added a one-liner explaining the stdin redirection (same pattern as ai.bats and ai_init_attestation.bats). The three tests pass locally in 0.6s under non-TTY stdin (Bash subprocess); the fix should also clear the hang under interactive ''just check'' since the read_line() calls now get EOF and take the Default-Y branch immediately.'
+
 description: |-
   \`tests/integration/ai_init_auth_inline.bats\` calls \`joy ai init\`
   through \`run env PATH=... joy ai init --passphrase ...\` without
@@ -43,10 +56,11 @@ description: |-
   suite is robust against the caller's terminal state. A separate
   hardening (TTY-aware prompt helper in \`joy ai init\`) can be
   discussed later if needed.
-comments:
-- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-  date: 2026-05-15T21:33:31.823427927Z
-  text: 'Plan: append ''</dev/null'' to the three ''joy ai init'' invocations in ai_init_auth_inline.bats. The non-interactive default-Y branch in joy ai init''s read_line() calls (docs templates, tool configure) will then pick up the empty input the same way it does in CI.'
-- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-  date: 2026-05-15T21:34:33.846960568Z
-  text: '[x] Appended ''</dev/null'' to all three ''joy ai init'' invocations in tests/integration/ai_init_auth_inline.bats and added a one-liner explaining the stdin redirection (same pattern as ai.bats and ai_init_attestation.bats). The three tests pass locally in 0.6s under non-TTY stdin (Bash subprocess); the fix should also clear the hang under interactive ''just check'' since the read_line() calls now get EOF and take the Default-Y branch immediately.'
+
+history:
+- date: 2026-05-15T21:33:31.774481085Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-05-15T21:34:33.953794771Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

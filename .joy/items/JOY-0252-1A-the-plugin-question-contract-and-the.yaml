@@ -1,28 +1,43 @@
 id: JOY-0252-1A
+
 title: The plugin question contract and the forge plugin registry
+
 type: story
+
 status: closed
+
 priority: high
+
 parent: JOY-0251-AA
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 3
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-08-09T08:32:49.385073344Z
-updated: 2026-09-01T15:16:44.441400090Z
-updated_by: horst.schwarz@joydev.com
-description: 'Extend docs/plugins.md with the question contract: joy-<name> claims --remote <url> (JSON yes or no) and joy-<name> identity [--unresolved-email <a>] [--login, --user-id, --token-env for what a server supplies] (JSON: login, id, addresses[], or ''unknown''). A registry after the adapter pattern (joy_ai::adapters, one data row per forge plugin) in joy-core; project.yaml''s forge: stays the operator''s override. No forge knowledge outside the plugins.'
+
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-20T05:22:19.588431938Z
   text: 'Coverage audit 2026-08-20: partially covered by joy/tests/integration/forge_alias.bats:56, untested: by any bats/e2e: the question contract itself (joy-<name> claims ,remote <url> JSON, joy-<name> identity [,unresolved-email].'
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-20T06:14:18.617281789Z
   text: Now covered by bats (67bdeaf, 2026-08-20); see JOY-0260-1A.
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-31T15:37:40.733473723Z
   text: 'State in English for the record (2026-08-31): in review, and now covered by bats (67bdeaf, 2026-08-20); see JOY-0260-1A.'
+
+description: 'Extend docs/plugins.md with the question contract: joy-<name> claims --remote <url> (JSON yes or no) and joy-<name> identity [--unresolved-email <a>] [--login, --user-id, --token-env for what a server supplies] (JSON: login, id, addresses[], or ''unknown''). A registry after the adapter pattern (joy_ai::adapters, one data row per forge plugin) in joy-core; project.yaml''s forge: stays the operator''s override. No forge knowledge outside the plugins.'
+

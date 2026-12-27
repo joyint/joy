@@ -1,20 +1,29 @@
 id: JOY-0180-AA
+
 title: Integrate `joy auth init` into `joy ai init` flow
+
 type: story
+
 status: closed
+
 priority: medium
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 3
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-05-14T18:02:31.053985416Z
-updated: 2026-08-31T15:20:48.479788988Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-description: When `joy ai init` is run without prior authentication, it fails partway through (after creating doc templates and AI tool configs) with "no registered public key". Auth is a prerequisite for the AI member registration step, so detect missing auth at the start of `joy ai init` and run `joy auth init` inline (no extra y/n confirmation -- the passphrase prompt itself is the natural commitment point). The setup should complete in a single flow.
+
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-14T18:48:06.787199541Z
@@ -28,6 +37,7 @@ comments:
     - Visibility bump on `commands::auth::run_init` to `pub(crate)`.
     - Call site: in `ai_init()` between `sync_files` (line 133) and `check_docs` (line 135). Order in output becomes: AI Init banner -> Authentication (only when needed) -> Documentation -> AI Tools.
     - Bats test: `tests/integration/ai_init_auth_inline.bats` -- cold start, no prior auth, run `joy ai init --passphrase`, verify the call succeeds end-to-end (member ai:test@joy registered, verify_key present).
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-14T18:55:16.219659825Z
   text: |-
@@ -39,6 +49,7 @@ comments:
     [x] `cargo test -p joy-cli` green.
 
     Commit: bdede7c on main.
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-14T19:04:51.918927589Z
   text: |-
@@ -47,6 +58,7 @@ comments:
     2. Eine kurze Begründung warum AI Init jetzt Auth braucht fehlt im Output.
 
     Fix: `auth::run_init` signature change to return the validated passphrase. `ensure_human_auth_initialized` returns `Option<String>` (Some if newly bootstrapped). `ai_init` passes that forward to `setup_new_tools` so the subsequent `derive_acting_keypair` skips its prompt. Also: one-line explanation printed before the auth section, e.g. "AI tool members are attested with your project key -- authentication required before registration."
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-14T19:17:20.338865578Z
   text: |-
@@ -57,6 +69,10 @@ comments:
     [x] Smoke-tested: cold-start with `--passphrase` shows the new section + explanation + run_init output, then doc templates and AI tool registration without further prompts.
 
     Commit: 0beb20b on main.
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-31T15:20:48.479787953Z
   text: 'State in English for the record (2026-08-31), replacing the German review feedback. The review found two things: in the cold-start flow the passphrase was asked twice, once in auth::run_init for the bootstrap and again later in setup_new_tools through derive_acting_keypair for the member attestation, which must not happen inside one joy ai init; and the output did not say why AI init now needs auth. Both fixed: auth::run_init returns the validated passphrase, ensure_human_auth_initialized hands it on (Some on the cold bootstrap, None on the warm path), and ai_init forwards it to setup_new_tools so the later derive_acting_keypair reuses it and the second prompt is skipped.'
+
+description: When `joy ai init` is run without prior authentication, it fails partway through (after creating doc templates and AI tool configs) with "no registered public key". Auth is a prerequisite for the AI member registration step, so detect missing auth at the start of `joy ai init` and run `joy auth init` inline (no extra y/n confirmation -- the passphrase prompt itself is the natural commitment point). The setup should complete in a single flow.
+

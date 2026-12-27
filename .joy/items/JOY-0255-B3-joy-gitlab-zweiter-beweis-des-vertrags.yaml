@@ -1,20 +1,32 @@
 id: JOY-0255-B3
+
 title: 'joy-gitlab: zweiter Beweis des Vertrags'
+
 type: story
+
 status: closed
+
 priority: medium
+
 parent: JOY-0251-AA
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 2
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-08-09T08:32:49.774741081Z
-updated: 2026-09-01T15:25:19.088438672Z
-updated_by: horst.schwarz@joydev.com
-description: Gleicher Vertrag, GitLab-Aliasform (<id>-<username>@users.noreply.gitlab.com), Fakten aus glab-Konfiguration bzw. Server-Zulieferung. Beweist, dass der Vertrag ohne joy-core-Aenderung traegt.
+
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-20T05:22:19.838184916Z
   text: 'Coverage audit 2026-08-20: now covered by joy/tests/integration/forge_alias.bats, case "a member behind a gitlab alias keeps working via the gitlab plugin", written today and mutation-checked.'
+
+description: Gleicher Vertrag, GitLab-Aliasform (<id>-<username>@users.noreply.gitlab.com), Fakten aus glab-Konfiguration bzw. Server-Zulieferung. Beweist, dass der Vertrag ohne joy-core-Aenderung traegt.
+

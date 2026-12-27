@@ -1,29 +1,43 @@
 id: JOY-025C-A7
+
 title: The forge plugins know only the product domains, not their own instances
+
 type: bug
+
 status: closed
+
 priority: high
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - implement
+
 - review
+
 effort: 2
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-08-19T04:42:25.643514976Z
-updated: 2026-09-01T15:27:28.921902746Z
-updated_by: horst.schwarz@joydev.com
-description: 'Horst''s finding of 2026-08-19: joy-gitea claimed codeberg.org hardcoded, although Codeberg is only ONE Forgejo instance, while joy-github and joy-gitlab could not recognise GitHub Enterprise or self-hosted GitLab instances at all. The rule now, the same for all three: a plugin claims its own product domain plus every host this person''s forge CLI is signed in to (gh hosts.yml, glab config.yml, tea config.yml). Alias forms are no longer bound to a domain but to their shape. Instances with no sign-in still take the project.yaml forge override.'
+
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-19T04:42:42.849383041Z
   text: 'Commit 46ae473: alle drei Plugins umgestellt, Alias-Formen domainfrei, Doku ergaenzt; Workspace-Tests, clippy und die 6 bats-Tests gruen.'
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-19T04:46:37.355519188Z
   text: 'Nachtrag 2026-08-19 nach Hinweis Horst: Gitea hat sehr wohl eine Produkt-Domain (gitea.com, Gitea Cloud und Enterprise); Codeberg ist eine kompatible Alternative auf Forgejo. joy-gitea beansprucht daher gitea.com plus die per tea angemeldeten Hosts, analog zu den beiden anderen. Ausserdem sind die claims-Tests jetzt hermetisch (reine Host-Praedikate statt gesetzter Umgebungsvariablen) - die Variante davor ist in der CI ueber parallel laufende Tests gestolpert. Der Hilfetext zu project.forge nennt jetzt die Plugin-Ids und den Fall selbst gehosteter Instanzen.'
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-20T05:22:20.330035852Z
   text: 'Coverage audit 2026-08-20: now covered by joy/tests/integration/forge_alias.bats, case "an enterprise host from gh''s own config is claimed / a lookalike host is not claimed", written today and mutation-checked.'
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-31T15:38:23.847331703Z
   text: 'State in English for the record (2026-08-31): delivered in commit 46ae473 - all three plugins converted, alias forms domain-free, documentation extended; workspace tests, clippy and the six bats tests green. Added on 2026-08-19 after Horst pointed it out: Gitea does have a product domain (gitea.com, Gitea Cloud and Enterprise) and Codeberg is a compatible alternative on Forgejo, so joy-gitea claims gitea.com plus the hosts signed in through tea, like the other two. The claims tests are hermetic now (pure host predicates instead of set environment variables). Covered by joy/tests/integration/forge_alias.bats, cases for an enterprise host from gh''s own config and a lookalike host that is not claimed.'
+
+description: 'Horst''s finding of 2026-08-19: joy-gitea claimed codeberg.org hardcoded, although Codeberg is only ONE Forgejo instance, while joy-github and joy-gitlab could not recognise GitHub Enterprise or self-hosted GitLab instances at all. The rule now, the same for all three: a plugin claims its own product domain plus every host this person''s forge CLI is signed in to (gh hosts.yml, glab config.yml, tea config.yml). Alias forms are no longer bound to a domain but to their shape. Instances with no sign-in still take the project.yaml forge override.'
+

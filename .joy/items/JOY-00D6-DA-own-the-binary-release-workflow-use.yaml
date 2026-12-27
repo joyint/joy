@@ -1,18 +1,34 @@
 id: JOY-00D6-DA
+
 title: Own the binary release workflow, use cargo-dist only as build lib
+
 type: story
+
 status: closed
+
 priority: high
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 2
+
 created_by: ai:claude@joy
+
 created: 2026-04-13T20:59:10.193782639Z
-updated: 2026-04-13T21:02:30.436680954Z
+
+comments:
+- author: ai:claude@joy
+  date: 2026-04-13T21:02:30.418343827Z
+  text: '[x] cargo-dist''s auto-generated release.yml deleted. [x] Hand-maintained release.yml added: matrix build per target (linux x86_64+aarch64, macos x86_64+aarch64, windows x86_64), dist build as subroutine for both local and global (installer-script) artifacts, gh release upload --clobber on existing release or gh release create if missing. [x] just release-binaries recipe for local equivalent. [x] dist-workspace.toml: ci=[] disables dist generate''s CI output, comment warns against running dist init/generate. Joy''s release.rs and the [y/N] forge-release prompt are untouched.'
+
 description: |-
   ## Goal
 
@@ -36,7 +52,4 @@ description: |-
   4. Add 'just release-binaries' recipe for local equivalent.
   5. joy's release.rs is NOT touched. The '[y/N]' forge-release prompt
      stays exactly as it is.
-comments:
-- author: ai:claude@joy
-  date: 2026-04-13T21:02:30.418343827Z
-  text: '[x] cargo-dist''s auto-generated release.yml deleted. [x] Hand-maintained release.yml added: matrix build per target (linux x86_64+aarch64, macos x86_64+aarch64, windows x86_64), dist build as subroutine for both local and global (installer-script) artifacts, gh release upload --clobber on existing release or gh release create if missing. [x] just release-binaries recipe for local equivalent. [x] dist-workspace.toml: ci=[] disables dist generate''s CI output, comment warns against running dist init/generate. Joy''s release.rs and the [y/N] forge-release prompt are untouched.'
+

@@ -1,22 +1,22 @@
 id: JOY-01E3-6B
+
 title: 'ADR: Pseudonymized member identity for GDPR erasure'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: accepted
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:38:06.051001Z
-updated: 2026-06-15T20:38:58.205788Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:38:06.179888Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:41.398399Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:38:58.205788Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 description: |
   **Status:** Proposed (2026-06). Concept basis: "Pseudonyme Identitäten und Löschrecht (DSGVO)" (Konzepte-Collection). Supersedes the cleartext-identifier portion of JOY-01CD-DA. Builds on JOY-01E2-0B (JOY-01E2-0B, frozen attestation canonical form) and CRYPT-0010-5A (CRYPT-0010-5A, wrapped-seed + encrypted-artifact pattern).
 
@@ -78,3 +78,14 @@ description: |
   - JOY-01CD-DA: cleartext-identifier portion superseded, zero-config retained
   - JOY-01E2-0B: frozen attestation canonical form, preserved
   - CRYPT-0010-5A: wrapped-seed + encrypted-artifact pattern reused by members.yaml
+
+history:
+- date: 2026-06-15T06:38:06.179888Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:33:41.398399Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:38:58.205788Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

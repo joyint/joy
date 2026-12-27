@@ -1,15 +1,24 @@
 id: JOY-0094
+
 title: AI tool commands must run under AI member identity
+
 type: decision
+
 status: closed
+
 priority: high
+
 milestone: JOY-MS-01
+
 capabilities:
 - conceive
+
 effort: 3
+
 created_by: horst.schwarz@joydev.com
+
 created: 2026-03-30T06:51:14.612450620Z
-updated: 2026-03-31T21:19:41.719942662Z
+
 comments:
 - author: horst.schwarz@joydev.com
   date: 2026-03-30T06:51:22.562032038Z
@@ -21,9 +30,11 @@ comments:
     Possible approach: once the first AI member is registered in project.yaml, Joy requires authentication for ALL members (human and AI). This makes identity unambiguous -- no more implicit git-user fallback. Solo projects without AI members remain frictionless.
 
     Open question: should unauthenticated use be allowed at all once AI members exist? Without auth enforcement, nothing prevents an AI tool from acting under a human member's identity -- effectively impersonating them in the audit trail. On the other hand, forcing auth on all members may be too restrictive -- individual members should perhaps decide whether they allow AI tools to act in their name. This needs careful consideration.
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-30T19:41:40.593112270Z
   text: 'Decision: When joy ai setup registers the first AI member, auth becomes mandatory for the project. joy ai setup triggers joy auth init if not yet initialized. Guard rejects unauthenticated commands when AI members exist in project.yaml -- no fallback to git-user identity. This enforces audit trail integrity: every action is attributed to an authenticated member, human or AI. Solo projects without AI members remain frictionless. ADR to be written before implementation.'
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-31T20:41:18.261902215Z
   text: |-
@@ -44,6 +55,7 @@ comments:
     - AI in same terminal: soft block (instructions refuse without token)
     - Forged session variable: hard block (cryptographic validation fails)
     - AI ignores instructions: out of scope (malicious tool threat model)
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-31T20:51:41.101179459Z
   text: |-
@@ -62,6 +74,7 @@ comments:
     AI instruction rule: If JOY_TOKEN is not set, do not execute Joy write commands. Request a delegation token.
 
     Session validation already happens on every command via Context::load() -> resolve_identity() -> check_session(). The TTY check integrates into the existing validation -- no new architecture needed.
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-31T21:19:39.315861585Z
   text: |-
@@ -73,3 +86,4 @@ comments:
     [x] AI instructions updated: no JOY_TOKEN = no write commands, with user-facing message template
     [x] Two new guard tests for auth enforcement with/without AI members
     [x] All 235 tests passing
+

@@ -1,27 +1,25 @@
 id: JOY-00F8-F2
+
 title: Implement joy ai rotate per ADR-033
+
 type: bug
+
 status: closed
+
 priority: high
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - implement
+
 - review
+
 created_by: ai:claude@joy
+
 created: 2026-04-19T20:50:38.907008938Z
-updated: 2026-04-20T06:35:47.588819666Z
-description: |-
-  Implement 'joy ai rotate <ai-member>' per ADR-033: replaces an existing (human, AI) delegation keypair with a fresh one. Updates project.yaml (new delegation_key, rotated timestamp) in a single commit. Any tokens signed by the prior keypair, and any sessions bound to those tokens, are invalidated.
 
-  Preconditions: project.yaml has a delegation entry for this (human, AI) pair. Works regardless of the local private key state (present, missing, or mismatched) - rotation overwrites whatever was there.
-
-  Scope also includes correcting the three desync error messages in auth.rs (lines 534/548/554) so they accurately describe the recovery action for each case and do not misuse 'rotate' semantics for the (None pub, Some priv) case, which is a manual-resolution scenario rather than a rotation.
-
-  Use cases:
-  - Deliberate security rotation (compromise, policy).
-  - Recovery of desync cases where a prior keypair existed (mismatch, or private lost on this machine).
-  - Explicit revocation of prior tokens for a (human, AI) pair without removing the member entirely (for full removal, joy ai reset remains the command).
 comments:
 - author: ai:claude@joy
   date: 2026-04-20T05:47:21.726935224Z
@@ -52,6 +50,7 @@ comments:
     - One write per (human,AI) pair at rotation events only - no new project.yaml write surface.
     - Single commit, stable BTreeMap ordering - no merge conflict surface added.
     - delegation_key, created, rotated fields already exist in AiDelegationEntry, no model change needed.
+
 - author: ai:claude@joy
   date: 2026-04-20T05:56:15.812918869Z
   text: |-
@@ -60,3 +59,16 @@ comments:
     [x] Error-message rework in auth.rs token_add desync arms: Fall 1 (mismatch) and Fall 2 (Some,None) now point at joy ai rotate with accurate 'invalidates prior tokens' semantics. Fall 3 (None,Some) no longer mentions rotate - it's a manual-resolution state with the orphan path printed for the user to remove.
     [x] Five bats integration tests: rotate on working delegation (new key differs, rotated set, old token fails), rotate recovers Some,None desync, rotate rejects without delegation entry, rejects non-AI member, rejects wrong passphrase.
     [x] cargo fmt, full cargo test and bats integration suites pass (242 unit + 171 integration).
+
+description: |-
+  Implement 'joy ai rotate <ai-member>' per ADR-033: replaces an existing (human, AI) delegation keypair with a fresh one. Updates project.yaml (new delegation_key, rotated timestamp) in a single commit. Any tokens signed by the prior keypair, and any sessions bound to those tokens, are invalidated.
+
+  Preconditions: project.yaml has a delegation entry for this (human, AI) pair. Works regardless of the local private key state (present, missing, or mismatched) - rotation overwrites whatever was there.
+
+  Scope also includes correcting the three desync error messages in auth.rs (lines 534/548/554) so they accurately describe the recovery action for each case and do not misuse 'rotate' semantics for the (None pub, Some priv) case, which is a manual-resolution scenario rather than a rotation.
+
+  Use cases:
+  - Deliberate security rotation (compromise, policy).
+  - Recovery of desync cases where a prior keypair existed (mismatch, or private lost on this machine).
+  - Explicit revocation of prior tokens for a (human, AI) pair without removing the member entirely (for full removal, joy ai reset remains the command).
+

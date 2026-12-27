@@ -1,22 +1,22 @@
 id: JOY-01D9-F4
+
 title: 'ADR: Data/templates split for AI file generation'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: accepted
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:38:02.300966Z
-updated: 2026-06-15T20:38:56.751116Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:38:02.430567Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:39.354246Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:38:56.751116Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 description: |
   **Status:** Proposed (2026-03)
 
@@ -211,3 +211,14 @@ description: |
   * Static files (hooks, fortunes, config defaults) stay in `data/` unchanged. The split only affects files that participate in the template rendering pipeline.
   * The `/joy` skill remains a single SKILL.md following the Agent Skills standard. It works in Claude Code, Qwen Code, and Mistral Vibe without modification. GitHub Copilot gets a separate `.prompt.md` wrapper with identical content.
   * Human-editable documents (CONTRIBUTING.md, vision, architecture) are referenced, not inlined. This is intentional and consistent with their role as project-owned, versioned artifacts.
+
+history:
+- date: 2026-06-15T06:38:02.430567Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:33:39.354246Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:38:56.751116Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

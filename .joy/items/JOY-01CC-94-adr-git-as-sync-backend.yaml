@@ -1,24 +1,22 @@
 id: JOY-01CC-94
+
 title: 'ADR: Git as sync backend'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: accepted
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:37:57.494078Z
-updated: 2026-06-15T20:38:55.088668Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:37:57.616423Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T19:13:39.181113Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:36.405390Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:38:55.088668Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 description: |
   **Status:** Accepted (revised 2026-06-15)
 
@@ -43,3 +41,17 @@ description: |
   ## Revision (2026-06-15, JI-0120 joy pass)
 
   Trimmed to the joy-core decision. Removed the server-side description (Git-gateway-plus-cron, REST API, CalDAV bridge, and the bring-your-own-Git wording), which predated the platform's current container and sync model and belongs to the platform, not to joy. Replaced the dead cross-reference (the former JP-002F-B1 is now JP-002F-B1).
+
+history:
+- date: 2026-06-15T06:37:57.616423Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T19:13:39.181113Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:33:36.405390Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:38:55.088668Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

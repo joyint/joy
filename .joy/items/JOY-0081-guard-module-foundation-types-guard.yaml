@@ -1,19 +1,31 @@
 id: JOY-0081
+
 title: 'Guard module foundation: types, Guard struct, Verdict enum'
+
 type: story
+
 status: closed
+
 priority: high
+
 parent: JOY-0080
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 2
+
 created_by: ai:claude@joy
+
 created: 2026-03-28T10:35:36.384327582Z
-updated: 2026-03-28T11:34:26.736987415Z
+
 comments:
 - author: ai:claude@joy
   date: 2026-03-28T11:34:26.707060547Z
@@ -27,3 +39,4 @@ comments:
     - AI member hard block on Manage actions
     - JoyError::GuardDenied variant added
     - 9 unit tests, all passing. 105 total joy-core tests green.
+

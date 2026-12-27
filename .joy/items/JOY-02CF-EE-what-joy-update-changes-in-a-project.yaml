@@ -1,30 +1,27 @@
 id: JOY-02CF-EE
+
 title: What joy update changes in a project is committed as one commit
+
 type: story
+
 status: closed
+
 priority: high
+
 assignees:
 - member: claude
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 created_by: claude delegated-by:horst.schwarz@joydev.com
+
 created: 2026-10-13T05:59:27.100090699Z
-updated: 2026-10-13T13:32:42.559636231Z
-updated_by: horst.schwarz@joydev.com
-description: |-
-  When a newer joy brings a project up to date it rewrites the files it manages: the ignore and attribute blocks, the CI merge file, the hooks, SECURITY.md, the defaults, the project file and, with joy update, the member files. Nobody commits them. They lie in the checkout as changes nobody remembers making, get taken for leftovers and are discarded, and then something stops working with no trace of why.
 
-  Wanted (operator, 2026-10-13):
-  - joy update at a terminal shows what it refreshed, as today, and then asks: Commit Joy project updates? [Y/n]. Yes writes ONE commit with exactly the files the update touched and nothing else that is changed in the checkout.
-  - joy update --force commits without asking. Without a terminal there is nobody to ask, so it commits as well.
-  - The sync joy runs by itself on the first call after a version change commits without asking, and its one line names the commit.
-  - The commit says in general words that the project was brought from joy X to joy Y, and its subject carries [no-item].
-  - With workflow.auto-git off joy touches git for nobody, so nothing is committed there.
-  - The CLI help and the tutorial say it, as briefly as the other entries.
-
-  The platform and the desktop client run the same sync when a project is opened. They commit without asking as well, signed by the person who opened the project; that is an item in each of their projects, built on what this one adds to joy-core.
 comments:
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-10-13T06:03:13.844019771Z
@@ -38,6 +35,7 @@ comments:
     6. joy-chat-store gets the same step beside its sync, so the desktop and the platform call one function when a project is opened; their call sites are items in their own projects.
     7. Tests: unit tests in joy-core for the picture, the scope of the commit, the three messages, the path left alone, auto-git off and the trailer; a scripted answer for the question; bats cases in update_command.bats for --force, for a run without a terminal and for the silent sync after a changed marker.
     8. Help of joy update and the two Tutorial copies say it in a line each, without item ids.
+
 - author: claude delegated-by:horst.schwarz@joydev.com
   date: 2026-10-13T06:28:18.260783719Z
   text: |-
@@ -53,3 +51,17 @@ comments:
     [x] Tests: joy-core two_pictures_name_what_was_written_between_them, what_a_sync_changed_is_told_from_what_lay_there_before, a_syncs_changes_become_one_commit_with_exactly_those_paths, an_ai_members_commit_names_who_delegated, nothing_is_committed_where_joy_may_not_or_cannot, the_message_says_the_version_move_in_general_words; joy-chat-store opening_a_project_commits_what_the_sync_changed; joy-cli three for the question and the lines; six cases in tests/integration/update_command.bats. The question itself tried by hand at a pseudo terminal: n leaves the change, Enter commits.
     [x] just check green (1591 Rust tests), just test-int green (645 bats cases) against this build.
     Still owed, outside this repository: the desktop client and the platform call sync and commit nothing. Each needs an item in its own project (JAPP, JP) that switches its call to sync_and_commit with the person who opened the project; on the platform the sync runs in the fetch lane, which knows the forge credential and not the member, so the opener has to be handed through.
+
+description: |-
+  When a newer joy brings a project up to date it rewrites the files it manages: the ignore and attribute blocks, the CI merge file, the hooks, SECURITY.md, the defaults, the project file and, with joy update, the member files. Nobody commits them. They lie in the checkout as changes nobody remembers making, get taken for leftovers and are discarded, and then something stops working with no trace of why.
+
+  Wanted (operator, 2026-10-13):
+  - joy update at a terminal shows what it refreshed, as today, and then asks: Commit Joy project updates? [Y/n]. Yes writes ONE commit with exactly the files the update touched and nothing else that is changed in the checkout.
+  - joy update --force commits without asking. Without a terminal there is nobody to ask, so it commits as well.
+  - The sync joy runs by itself on the first call after a version change commits without asking, and its one line names the commit.
+  - The commit says in general words that the project was brought from joy X to joy Y, and its subject carries [no-item].
+  - With workflow.auto-git off joy touches git for nobody, so nothing is committed there.
+  - The CLI help and the tutorial say it, as briefly as the other entries.
+
+  The platform and the desktop client run the same sync when a project is opened. They commit without asking as well, signed by the person who opened the project; that is an item in each of their projects, built on what this one adds to joy-core.
+

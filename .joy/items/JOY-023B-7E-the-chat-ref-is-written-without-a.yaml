@@ -1,29 +1,43 @@
 id: JOY-023B-7E
+
 title: The chat ref is written without a compare-and-swap, so concurrent saves orphan each other
+
 type: bug
+
 status: closed
+
 priority: critical
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - implement
+
 - review
+
 effort: 3
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-07-27T16:47:48.975636058Z
-updated: 2026-09-01T15:13:39.291764880Z
-updated_by: horst.schwarz@joydev.com
-description: 'Found while investigating a 39 MB .git in a sandbox project with maybe 200 messages (operator 2026-07-27). chat_ref::commit_root calls repo.commit(Some(CHATS_REF), ...), which makes libgit2 SET the ref, not compare-and-swap it. Two saves that read the same tip therefore both commit a child of it and the last writer silently wins: the loser commit is orphaned AND the events it carried are not in the surviving tree. The desktop saves on every message, every participant add and every read marker, plus the sync worker, so the race is not exotic. Evidence from the operator project: 761 commits total, of which 505 are unreachable, and 22 of the 39 MB are unreachable objects (1804 trees). Fix: build the commit without a ref update and move the ref with a compare-and-swap against the tip that was read (git2 reference_matching), retrying the whole save on mismatch so the loser folds its events onto the winner instead of vanishing.'
+
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-19T03:05:22.255769044Z
   text: 'Verifiziert 2026-08-19: gefixt, Bug besteht nicht mehr. commit_root in crates/joy-chat-store/src/chat_ref.rs committet mit repo.commit(None, ...) und bewegt die Ref danach per reference_matching gegen die erwartete Basis; Ok(None) bedeutet die Ref hat sich bewegt, und save/commit in chat_store.rs wiederholen die ganze Arbeit (REF_MOVE_ATTEMPTS = 8), danach ehrlicher Fehler statt stillem Verlust. Unit-Tests in chat_ref.rs decken den Verlierer ab. Commit f0fd151. Notiz: die Sync-/Merge-Pfade schreiben weiter forced, sind aber durch das Projekt-Lock des Aufrufers serialisiert.'
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-20T05:22:18.844648998Z
   text: 'Coverage audit 2026-08-20: no bats or e2e test yet; customer-facing, planned as bats in joy/tests/integration/chat_concurrent_writes.bats.'
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-20T06:14:18.716695752Z
   text: Now covered by bats (67bdeaf, 2026-08-20); see JOY-0260-1A.
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-08-31T15:20:48.992242156Z
   text: 'State in English for the record (2026-08-31), replacing the German verification note. Verified on 2026-08-19: fixed, the bug is gone. commit_root in crates/joy-chat-store/src/chat_ref.rs commits with repo.commit(None, ...) and then moves the ref with reference_matching against the expected base; Ok(None) means the ref moved, and save and commit in chat_store.rs redo the whole work (REF_MOVE_ATTEMPTS = 8) before failing honestly instead of losing silently. Unit tests in chat_ref.rs cover the loser. Now covered by bats (67bdeaf, 2026-08-20); see JOY-0260-1A.'
+
+description: 'Found while investigating a 39 MB .git in a sandbox project with maybe 200 messages (operator 2026-07-27). chat_ref::commit_root calls repo.commit(Some(CHATS_REF), ...), which makes libgit2 SET the ref, not compare-and-swap it. Two saves that read the same tip therefore both commit a child of it and the last writer silently wins: the loser commit is orphaned AND the events it carried are not in the surviving tree. The desktop saves on every message, every participant add and every read marker, plus the sync worker, so the race is not exotic. Evidence from the operator project: 761 commits total, of which 505 are unreachable, and 22 of the 39 MB are unreachable objects (1804 trees). Fix: build the commit without a ref update and move the ref with a compare-and-swap against the tip that was read (git2 reference_matching), retrying the whole save on mismatch so the loser folds its events onto the winner instead of vanishing.'
+

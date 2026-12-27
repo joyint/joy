@@ -1,15 +1,22 @@
 id: JOY-02D4-5A
+
 title: A forge request is called unreachable when a child process ends while it waits for the answer
+
 type: bug
+
 status: new
+
 priority: high
+
 capabilities:
 - implement
+
 - review
+
 created_by: claude delegated-by:horst.schwarz@joydev.com
+
 created: 2026-10-13T14:46:52.940789918Z
-updated: 2026-10-13T14:46:52.940789918Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+
 description: |-
   Seen in CI on 2026-10-13, run 38405846715 on main (a commit that changed one item and one log line): joy-github, tests/rest_against_fake.rs, release_prepends_the_notes_to_a_release_the_workflow_already_made failed with 'http://127.0.0.1:<port>/repos/acme/demo/releases/tags/v0.1.0 could not be reached: io: Interrupted system call (os error 4)'. The rerun of the same commit was green.
 
@@ -25,3 +32,4 @@ description: |-
   What it means outside the test: any host that starts children while a forge request waits can meet it, and a host that HAS a handler for SIGCHLD meets it on every child that ends. Not looked at: whether the platform's runtime installs one, and how often its forge contacts are hit.
 
   To do: an interrupted read or write of a forge request is carried on inside the same request until its deadline, not answered as unreachable. Repeating the whole request is not the way, since a request that is not a read may already have arrived. A test starts children beside a waiting request and holds that it still gets its answer.
+

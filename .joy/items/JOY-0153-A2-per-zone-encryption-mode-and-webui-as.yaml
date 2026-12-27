@@ -1,13 +1,21 @@
 id: JOY-0153-A2
+
 title: Per-zone encryption mode and WebUI as review surface
+
 type: idea
+
 status: new
+
 priority: high
+
 parent: JOY-0146-87
+
 milestone: JOY-MS-03
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-05-03T00:36:39.681387Z
-updated: 2026-05-03T00:36:39.681387Z
+
 description: |-
   Per-zone setting that selects between two Crypt modes:
 
@@ -22,3 +30,4 @@ description: |-
   - WebUI: client-side decryption pipeline for diff, blame, and inline review on full-mode zones
   - Documentation: Crypt.md updated with the mode dimension; positioning text for marketing
   - Migration story: switching a zone between modes affects only future commits; old history stays in its prior mode.
+

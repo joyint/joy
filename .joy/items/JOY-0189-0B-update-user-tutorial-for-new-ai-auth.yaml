@@ -1,34 +1,25 @@
 id: JOY-0189-0B
+
 title: Update user Tutorial for new AI auth/session/member flow
+
 type: task
+
 status: closed
+
 priority: medium
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - implement
+
 effort: 2
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-05-15T09:26:47.350368436Z
-updated: 2026-05-15T15:29:44.491506941Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-05-15T15:25:25.773321700Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-05-15T15:29:44.212246303Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-05-15T15:29:44.491506941Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-description: |-
-  Bring `docs/user/Tutorial.md` in sync with the AI-side changes shipped under JOY-0180-AA, JOY-0182-17, JOY-0183-04, and JOY-0181-95:
 
-  - New `--session` flag (recommended over `JOY_SESSION` for AI tools, JOY-0182-17).
-  - Inline auth bootstrap in `joy ai init` (JOY-0180-AA): single passphrase for the whole flow.
-  - Generic AI member registration via `joy project member add ai:<name>@joy` for chat-only AIs (JOY-0183-04) with the new next-steps hint.
-  - `joy ai tutorial` command and its role as the canonical AI operational guide (JOY-0181-95).
-  - Token redemption with `--json` returns `member` / `session_env` / `delegated_by`; commit trailers are per-tool `Co-Authored-By:` plus `Delegated-By:`.
-
-  Keep the user tutorial human-facing: short paragraphs explaining the flow from the operator's perspective. The AI side stays in `joy ai tutorial`.
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-15T09:31:54.227289450Z
@@ -54,6 +45,7 @@ comments:
     3. §9.7 AI Delegation Tokens: add `--json` form returning `session_env`/`member`/`delegated_by`, mention `--session` flag and `JOY_SESSION` env, mention generic AI registration for chat-only tools (`joy project member add ai:<name>@joy`).
 
     Out of scope: §8 The Trust Model, AI Identity capabilities table, Keeping Instructions Current. Those are still correct.
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-15T15:29:44.050658227Z
   text: |-
@@ -64,3 +56,25 @@ comments:
     [x] `just check` green except pre-existing JOY-0186-22.
 
     Commit: ab155f8 on main.
+
+description: |-
+  Bring `docs/user/Tutorial.md` in sync with the AI-side changes shipped under JOY-0180-AA, JOY-0182-17, JOY-0183-04, and JOY-0181-95:
+
+  - New `--session` flag (recommended over `JOY_SESSION` for AI tools, JOY-0182-17).
+  - Inline auth bootstrap in `joy ai init` (JOY-0180-AA): single passphrase for the whole flow.
+  - Generic AI member registration via `joy project member add ai:<name>@joy` for chat-only AIs (JOY-0183-04) with the new next-steps hint.
+  - `joy ai tutorial` command and its role as the canonical AI operational guide (JOY-0181-95).
+  - Token redemption with `--json` returns `member` / `session_env` / `delegated_by`; commit trailers are per-tool `Co-Authored-By:` plus `Delegated-By:`.
+
+  Keep the user tutorial human-facing: short paragraphs explaining the flow from the operator's perspective. The AI side stays in `joy ai tutorial`.
+
+history:
+- date: 2026-05-15T15:25:25.773321700Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-05-15T15:29:44.212246303Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-05-15T15:29:44.491506941Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

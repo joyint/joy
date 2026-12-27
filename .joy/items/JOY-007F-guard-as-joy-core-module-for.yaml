@@ -1,14 +1,22 @@
 id: JOY-007F
+
 title: Guard as joy-core module for centralized runtime validation
+
 type: decision
+
 status: closed
+
 priority: high
+
 capabilities:
 - conceive
+
 effort: 2
+
 created_by: ai:claude@joy
+
 created: 2026-03-28T10:33:14.929371389Z
-updated: 2026-03-28T10:34:41.538132330Z
+
 comments:
 - author: ai:claude@joy
   date: 2026-03-28T10:33:24.489312164Z
@@ -40,6 +48,8 @@ comments:
     - Input validation for AI-authored content
 
     ADR-021 to be created.
+
 - author: ai:claude@joy
   date: 2026-03-28T10:34:37.661284588Z
   text: 'ADR-021 created: docs/dev/adr/ADR-021-guard-as-joy-core-module.md. Covers progressive activation, existing checks to consolidate, new checks enabled, event log integration for Judge, and the conceptual Rust API.'
+

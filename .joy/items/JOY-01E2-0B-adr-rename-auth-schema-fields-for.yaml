@@ -1,15 +1,22 @@
 id: JOY-01E2-0B
+
 title: 'ADR: Rename auth schema fields for semantic clarity and scanner hygiene'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: accepted
+
 created_by: claude delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:38:05.669043Z
-updated: 2026-12-01T22:42:13.919484339Z
-updated_by: claude delegated-by:horst.schwarz@joydev.com
+
 description: |
   **Status:** Accepted (2026-04-25). Refines the field naming of JOY-01D8-DB and JOY-01E0-2E §1. Cryptographic design from JOY-01D8-DB/JOY-01E0-2E/JOY-01E1-E7 is unchanged.
 
@@ -169,3 +176,4 @@ description: |
   * JOY-01E0-2E - stable per-(human, AI) delegation key and ephemeral session keypair
   * JOY-01E1-E7 - current token lifecycle (multi-use within TTL)
   * [JOY-010A-34](https://github.com/joyint/joy/blob/HEAD/.joy/items/JOY-010A-34-rename-auth-schema-fields-for-scanner.yaml) - umbrella rework item
+

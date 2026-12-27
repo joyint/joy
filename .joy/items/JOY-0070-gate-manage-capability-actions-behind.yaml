@@ -1,20 +1,32 @@
 id: JOY-0070
+
 title: Gate manage-capability actions behind authentication
+
 type: story
+
 status: closed
+
 priority: medium
+
 parent: JOY-006B
+
 assignees:
 - member: ai:claude@joy
+
 deps:
 - JOY-006E
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 2
+
 created: 2026-03-27T18:25:29.262328001Z
-updated: 2026-03-28T18:41:50.838469877Z
+
 comments:
 - author: ai:claude@joy
   date: 2026-03-28T18:41:50.802405712Z
@@ -40,3 +52,4 @@ comments:
     New EventType: AuthSessionCreated
 
     77 integration tests, all passing.
+

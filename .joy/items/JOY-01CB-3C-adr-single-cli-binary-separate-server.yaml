@@ -1,22 +1,27 @@
 id: JOY-01CB-3C
+
 title: 'ADR: Single CLI binary, separate server binary'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: retired
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:37:57.123013Z
-updated: 2026-06-15T20:33:36.160551Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:37:57.254571Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T19:05:54.301155Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:36.160551Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+comments:
+- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+  date: 2026-06-15T19:05:54.186461Z
+  text: 'Retired 2026-06-15 (JI-0120 joy pass). This ADR records an implementation/packaging detail, not an architecturally significant decision. The joyint-server it describes (a single REST daemon) will not exist in this form: the server is now the platform container model (JP-002D-FF) over gRPC (JP-002C-9B), and the open/commercial licensing boundary lives in the open-core ADR (JI-00FD-EA, umbrella). Nothing joy-specific remains here that other decisions depend on, so it is retired rather than rewritten.'
+
 description: |
   **Status:** Accepted (revised 2026-03)
 
@@ -50,7 +55,14 @@ description: |
   Clean licensing: no commercial code in the MIT-licensed repository. The server binary can include everything a production daemon needs without bloating the CLI. Distribution is two install steps instead of one, but for server operators this is expected. CLI users are unaffected -- they never needed the server flag.
 
   The `joy serve` subcommand is removed from joy-cli. Users who previously expected `joy serve` will use `joyint-server` instead. `joy sync` continues to work against any running server (joyint.com or self-hosted).
-comments:
-- author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-  date: 2026-06-15T19:05:54.186461Z
-  text: 'Retired 2026-06-15 (JI-0120 joy pass). This ADR records an implementation/packaging detail, not an architecturally significant decision. The joyint-server it describes (a single REST daemon) will not exist in this form: the server is now the platform container model (JP-002D-FF) over gRPC (JP-002C-9B), and the open/commercial licensing boundary lives in the open-core ADR (JI-00FD-EA, umbrella). Nothing joy-specific remains here that other decisions depend on, so it is retired rather than rewritten.'
+
+history:
+- date: 2026-06-15T06:37:57.254571Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T19:05:54.301155Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:33:36.160551Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

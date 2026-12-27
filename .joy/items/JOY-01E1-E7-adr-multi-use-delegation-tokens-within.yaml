@@ -1,22 +1,22 @@
 id: JOY-01E1-E7
+
 title: 'ADR: Multi-use delegation tokens within a single TTL'
+
 type: decision
+
 status: closed
+
 priority: medium
+
 capabilities:
 - conceive
+
 validity: accepted
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-06-15T06:38:05.291192Z
-updated: 2026-06-15T20:38:57.806013Z
-updated_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-history:
-- date: 2026-06-15T06:38:05.417131Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:33:40.909725Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
-- date: 2026-06-15T20:38:57.806013Z
-  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 description: |
   **Status:** Accepted (2026-04-19). Supersedes JOY-01E0-2E §3 (single-use tokens + 2h issuance TTL). JOY-01E0-2E §1 (stable per-(human, AI) delegation key) and §2 (ephemeral session keypair bound to `JOY_SESSION`) remain authoritative and unchanged.
 
@@ -96,3 +96,14 @@ description: |
   * [Auth.md §AI authentication](https://docs.int.joydev.com/doc/auth-identity-and-authentication-for-joy-komQW0PZFp): patched in the same release to reflect multi-use tokens and the no-disk-persistence property.
   * JOY-00F6-24 (joy submodule): tracks the implementation of this ADR.
   * JOY-00C5-70: the harness-settings write pattern, reverted as part of this change.
+
+history:
+- date: 2026-06-15T06:38:05.417131Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:33:40.909725Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
+- date: 2026-06-15T20:38:57.806013Z
+  by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+

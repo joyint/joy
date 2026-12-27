@@ -1,17 +1,27 @@
 id: JOY-005D
+
 title: Auto-add and auto-commit for Joy-managed files
+
 type: story
+
 status: closed
+
 priority: medium
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - plan
+
 - implement
+
 - review
+
 effort: 5
+
 created: 2026-03-27T09:59:15.948852096Z
-updated: 2026-03-27T21:18:15.145247275Z
+
 comments:
 - author: horst.schwarz@joydev.com
   date: 2026-03-27T09:59:44.686414121Z
@@ -26,6 +36,7 @@ comments:
     Implementation: joy-core write helpers (write_yaml, ensure_gitignore, etc.) check config and call git add. Auto-commit wraps the CLI command execution -- one commit per joy command, not per file. Message format: 'joy: <command summary> <item-id>'.
 
     Progression: auto-add is safe and low-friction (default on). Auto-commit is opt-in for solo developers who want zero-ceremony. Auto-push is opt-in for teams who want instant sync.
+
 - author: horst.schwarz@joydev.com
   date: 2026-03-27T10:01:53.051624313Z
   text: |-
@@ -35,6 +46,7 @@ comments:
       auto-git: add    # off | add | commit | push
 
     Each level implies the previous: push = add + commit + push. Default: add (safe, low-friction). Off for users who want full manual control.
+
 - author: ai:claude@joy
   date: 2026-03-27T20:59:51.724473915Z
   text: |-
@@ -75,6 +87,7 @@ comments:
     Approach: git add happens per-file in write helpers (decentralized). Commit/push happens once per command in main.rs (centralized). Config is read once per command. Write helpers get root passed already, they just need to additionally call git add.
 
     Key decision: write helpers should not fail the command if git add fails. Use best-effort (eprintln warning, continue). Same for commit/push.
+
 - author: ai:claude@joy
   date: 2026-03-27T21:18:00.064449729Z
   text: |-
@@ -91,3 +104,4 @@ comments:
     5. Commit message format: "joy: <command summary>\n\nCo-Authored-By: <identity>"
 
     6. config.defaults.yaml and snapshot updated. All 96+19 tests pass, clippy clean.
+

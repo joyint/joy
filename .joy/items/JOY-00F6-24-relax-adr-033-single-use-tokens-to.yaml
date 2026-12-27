@@ -1,17 +1,58 @@
 id: JOY-00F6-24
+
 title: Relax ADR-033 single-use tokens to multi-use 24h TTL
+
 type: rework
+
 status: closed
+
 priority: high
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - implement
+
 - review
+
 effort: 3
+
 created_by: ai:claude@joy
+
 created: 2026-04-19T19:28:43.084631490Z
-updated: 2026-04-19T19:48:43.281556745Z
+
+comments:
+- author: ai:claude@joy
+  date: 2026-04-19T19:29:33.933072408Z
+  text: |-
+    Plan:
+    1. Branch rework/auth-trust-model off main.
+    2. Remove crates/joy-core/src/auth/consumed.rs and references (auth/mod.rs pub mod, auth.rs imports and call sites).
+    3. auth.rs run_token_add: default TTL 2h -> 24h.
+    4. auth.rs auth_with_token: remove single-use/consumed check.
+    5. ai.rs: remove set_session_env, write_session_env_for_member, write_json_session_env, write_dotenv_session and the caller in auth.rs. Tidy up related ADR-033 placeholder comments in configure_claude / qwen / copilot / vibe.
+    6. Templates: instructions.md Auth section drop single-use + 2h clauses.
+    7. cargo test --workspace + just test-int green.
+    8. Commit per logical unit, joy submit at the end.
+
+    §1 and §2 untouched.
+
+- author: ai:claude@joy
+  date: 2026-04-19T19:37:17.885882623Z
+  text: |-
+    [x] Done on branch rework/auth-trust-model, commit 26134d3.
+
+    Deletions: 371 lines. Additions: 106 lines. Net -265.
+
+    - consumed module + ledger deleted.
+    - Token default TTL 24h, multi-use within TTL. 'single-use' and '2h' strings gone from CLI output and templates.
+    - JOY_SESSION is no longer written to .claude/.qwen/.github/.vibe config files (JOY-00C5-70 revert). Templates describe the AI tool propagating the stdout export into its own subshells.
+    - §1 (delegation) and §2 (ephemeral session keypair, JOY_SESSION as credential) unchanged.
+    - Test matrix: 231/231 unit, 2/2 trycmd, 163/163 BATS, clippy --workspace clean.
+
+    Companion umbrella work (ADR-034 text, Auth.md amend, ADR-033 header, ADR-023 see-also) tracked separately.
+
 description: |-
   Revert ADR-033 §3 only. §1 (stable per-(human, AI) delegation key) and §2 (ephemeral session keypair bound to JOY_SESSION) remain authoritative.
 
@@ -38,32 +79,4 @@ description: |-
   Tests: cargo test --workspace and bats tests/integration/*.bats must pass. Some BATS tests explicitly exercised single-use behaviour (delegation token is single-use, announces 2h default TTL) -- those tests get updated to reflect the new multi-use 24h model.
 
   Doc companion (tracked separately in JI): ADR-034 text, ADR-033 header update to "Superseded for §3", Auth.md minimal amendment, ADR-023 see-also note.
-comments:
-- author: ai:claude@joy
-  date: 2026-04-19T19:29:33.933072408Z
-  text: |-
-    Plan:
-    1. Branch rework/auth-trust-model off main.
-    2. Remove crates/joy-core/src/auth/consumed.rs and references (auth/mod.rs pub mod, auth.rs imports and call sites).
-    3. auth.rs run_token_add: default TTL 2h -> 24h.
-    4. auth.rs auth_with_token: remove single-use/consumed check.
-    5. ai.rs: remove set_session_env, write_session_env_for_member, write_json_session_env, write_dotenv_session and the caller in auth.rs. Tidy up related ADR-033 placeholder comments in configure_claude / qwen / copilot / vibe.
-    6. Templates: instructions.md Auth section drop single-use + 2h clauses.
-    7. cargo test --workspace + just test-int green.
-    8. Commit per logical unit, joy submit at the end.
 
-    §1 and §2 untouched.
-- author: ai:claude@joy
-  date: 2026-04-19T19:37:17.885882623Z
-  text: |-
-    [x] Done on branch rework/auth-trust-model, commit 26134d3.
-
-    Deletions: 371 lines. Additions: 106 lines. Net -265.
-
-    - consumed module + ledger deleted.
-    - Token default TTL 24h, multi-use within TTL. 'single-use' and '2h' strings gone from CLI output and templates.
-    - JOY_SESSION is no longer written to .claude/.qwen/.github/.vibe config files (JOY-00C5-70 revert). Templates describe the AI tool propagating the stdout export into its own subshells.
-    - §1 (delegation) and §2 (ephemeral session keypair, JOY_SESSION as credential) unchanged.
-    - Test matrix: 231/231 unit, 2/2 trycmd, 163/163 BATS, clippy --workspace clean.
-
-    Companion umbrella work (ADR-034 text, Auth.md amend, ADR-033 header, ADR-023 see-also) tracked separately.

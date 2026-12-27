@@ -1,31 +1,27 @@
 id: JOY-013E-BC
+
 title: Make ai init gitignore block additive only
+
 type: bug
+
 status: closed
+
 priority: medium
+
 assignees:
 - member: ai:claude@joy
+
 capabilities:
 - implement
+
 - review
+
 effort: 2
+
 created_by: ai:claude@joy delegated-by:horst.schwarz@joydev.com
+
 created: 2026-05-01T11:48:40.769347Z
-updated: 2026-05-01T11:52:16.779614Z
-description: |-
-  `joy ai init` rewrites the joy-managed block in `.gitignore` based on the AI tools detected locally. On a machine with only some AI tools installed, this drops the gitignore entries for the others, even though they were committed to the block from another machine where those tools were installed.
 
-  Result: cross-machine drift. After running `joy ai init` on machine B (fewer tools), entries for the missing tools disappear from `.gitignore`. On machine A, files for those tools (e.g. `.qwen/`, `.github/copilot/`, `AGENTS.md`) suddenly appear as untracked and risk being committed.
-
-  Reproduction:
-  1. Machine A has claude, qwen, vibe, copilot installed. `joy ai init` writes a managed block with all four tool dirs.
-  2. Commit and push.
-  3. Pull on machine B, which only has claude installed. Run `joy ai init`.
-  4. The block is rewritten with claude only; qwen/vibe/copilot entries are gone.
-
-  Root cause is in `crates/joy-cli/src/commands/ai.rs`, `update_gitignore()` (around line 1444): it builds the entries list from `configured_tools` only and passes that to `update_gitignore_block()`, which replaces the entire block.
-
-  Constraint: the fix must be minimal. Do not introduce new project-level configuration, do not add init-time questions, and do not change the default ignore policy. Mixed setups (e.g. Claude managed by Joy, Copilot managed by another tool) must continue to work without surprises.
 comments:
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-01T11:48:53.834125Z
@@ -47,6 +43,7 @@ comments:
        - `update_gitignore_does_not_resurrect_unrelated_lines`: only well-known tool entries are preserved; foreign lines inside the block are not.
 
     5. Net effect: drift between machines disappears; mixed setups are unaffected (Joy still only manages entries for tools it knows, and never invents new ones).
+
 - author: ai:claude@joy delegated-by:horst.schwarz@joydev.com
   date: 2026-05-01T11:52:16.728533Z
   text: |-
@@ -68,3 +65,19 @@ comments:
     Verification: `cargo test -p joy-cli` (ai module 23 passed), `cargo test --workspace --lib --features fast-kdf` (297 passed), `cargo clippy -p joy-cli --all-targets -- -D warnings` clean.
 
     Note: the fix prevents future drift but does not recover entries that were already dropped from a working tree before this commit. To restore them on the affected machine, discard the unstaged `.gitignore` change (so the committed version with all tools is back) and re-run `joy ai init`.
+
+description: |-
+  `joy ai init` rewrites the joy-managed block in `.gitignore` based on the AI tools detected locally. On a machine with only some AI tools installed, this drops the gitignore entries for the others, even though they were committed to the block from another machine where those tools were installed.
+
+  Result: cross-machine drift. After running `joy ai init` on machine B (fewer tools), entries for the missing tools disappear from `.gitignore`. On machine A, files for those tools (e.g. `.qwen/`, `.github/copilot/`, `AGENTS.md`) suddenly appear as untracked and risk being committed.
+
+  Reproduction:
+  1. Machine A has claude, qwen, vibe, copilot installed. `joy ai init` writes a managed block with all four tool dirs.
+  2. Commit and push.
+  3. Pull on machine B, which only has claude installed. Run `joy ai init`.
+  4. The block is rewritten with claude only; qwen/vibe/copilot entries are gone.
+
+  Root cause is in `crates/joy-cli/src/commands/ai.rs`, `update_gitignore()` (around line 1444): it builds the entries list from `configured_tools` only and passes that to `update_gitignore_block()`, which replaces the entire block.
+
+  Constraint: the fix must be minimal. Do not introduce new project-level configuration, do not add init-time questions, and do not change the default ignore policy. Mixed setups (e.g. Claude managed by Joy, Copilot managed by another tool) must continue to work without surprises.
+
