@@ -176,6 +176,14 @@ has_crates() { just --show publish-crates >/dev/null 2>&1; }
     ! grep -q "^joy release bump" "$CALLS"
 }
 
+@test "release --empty releases without closed items, for a new version of a dependency" {
+    touch "$FAKE/no-items"
+    run just release --empty
+    [ "$status" -eq 0 ]
+    [ "$(git describe --tags --exact-match HEAD)" = v0.0.2 ]
+    origin_has_tag v0.0.2
+}
+
 @test "a release that is not recorded publishes nothing and puts the checkout back" {
     # the version file as a repository has it, written by the bump
     echo 0.0.1 > .release-test-version

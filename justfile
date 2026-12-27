@@ -222,6 +222,7 @@ _clean-env recipe:
         path+=":$dir"
     done
     env=(HOME="$home" PATH="$path" CARGO_HOME="$cargo" RUSTUP_HOME="$rustup" JOYINT_CLEAN_ENV=1
+        COREPACK_ENABLE_DOWNLOAD_PROMPT=0
         PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}")
     if [ "${OS:-}" = Windows_NT ]; then
         own=$(cygpath -w "$home")
@@ -714,18 +715,19 @@ auto-commit:
         echo "Committed pending changes."
     fi
 
-# Release the branch integration: versions, tag, push, publish (bump: patch, minor, or major; prerelease: e.g. alpha, beta, rc1; --dry-run; --force: no question)
+# Release the branch integration: versions, tag, push, publish (bump: patch, minor, or major; prerelease: e.g. alpha, beta, rc1; --dry-run; --force: no question; --empty: also without closed items, for a new version of a dependency)
 release *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
     stop() { echo "Not releasing: $1"; exit 1; }
-    bump=patch prerelease="" dry="" force=""
+    bump=patch prerelease="" dry="" force="" empty=""
     for arg in {{ARGS}}; do
         case "$arg" in
             --dry-run) dry=--dry-run ;;
             --force) force=--force ;;
+            --empty) empty=1 ;;
             patch|minor|major) bump=$arg ;;
-            -*) stop "unknown flag $arg (--dry-run, --force)." ;;
+            -*) stop "unknown flag $arg (--dry-run, --force, --empty)." ;;
             *) prerelease=$arg ;;
         esac
     done
@@ -765,7 +767,7 @@ release *ARGS:
         echo "No Joy project found. Use joy init to set up."
         exit 1
     fi
-    if ! joy release show >/dev/null 2>&1; then
+    if [ -z "$empty" ] && ! joy release show >/dev/null 2>&1; then
         echo "No items closed since last release."
         exit 0
     fi
