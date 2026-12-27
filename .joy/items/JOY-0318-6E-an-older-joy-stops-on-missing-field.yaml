@@ -1,0 +1,33 @@
+id: JOY-0318-6E
+
+title: An older joy stops on 'missing field updated' instead of naming the update
+
+type: bug
+
+status: in-progress
+
+priority: critical
+
+assignees:
+- member: claude
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-27T17:50:28.196166761Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-27T17:50:28.245847899Z
+  text: 'Plan: store::FORMAT_ITEM_UPDATED = 6; save_item and the 2026-12 migration lift the format before the write; the migration also lifts a project converted without it. Member files without a type (joy 0.23) keep their number until a person has updated them.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-27T17:50:28.430794864Z
+  text: '[x] Done. Unit and end-to-end tests green. Tried with the released joy 0.24.2 on converted copies of joy and app: it now says ''this project needs a newer joy: install the update''.'
+
+description: 'Since 0.25.0 item files are written without updated and updated_by (JOY-02FF-73), but the project''s format stayed. A joy before 0.25 cannot read such a file: every command ends with ''missing field updated'', and joy release show says ''No items closed''. As soon as one of a team updates and pushes, the others stand before that. Wanted: the project says format 6 with the first item written that way and with the migration, also in a project 0.25.0 to 0.25.5 converted already. Every joy from 0.25.0 on reads 6.'
+

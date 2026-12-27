@@ -13,6 +13,11 @@
 //! two fields go out of every plaintext item and job file. An encrypted
 //! file is left for its next save, which writes it without them.
 //!
+//! The project's `format` is lifted first (`store::FORMAT_ITEM_UPDATED`),
+//! so an older joy names the update it needs instead of stopping on
+//! "missing field `updated`". joy 0.25.0 to 0.25.5 took the fields out
+//! without it; a project from them gets the number here too.
+//!
 //! A project that still waits for the person's update (member files,
 //! JOY-02CC-C1) is left as it is: that update is where the person agrees
 //! that everyone needs a newer joy, and nothing changes what an older
@@ -31,6 +36,23 @@ use crate::store;
 
 const KEY: &str = "items: updated, updated_by";
 const MOVED: &str = "read from the log from now on";
+const FORMAT: Reconciled = Reconciled {
+    key: "project.yaml: format",
+    to: "6, everyone needs joy 0.25 or newer",
+};
+
+/// Whether the project has item files and says less than they need.
+fn format_behind(root: &Path) -> bool {
+    crate::migrations::waiting(root).is_none()
+        && store::item_format_missing(root)
+        && [store::ITEMS_DIR, store::JOBS_DIR].iter().any(|sub| {
+            std::fs::read_dir(store::joy_dir(root).join(sub)).is_ok_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|e| e.path().extension().is_some_and(|x| x == "yaml"))
+            })
+        })
+}
 
 /// The plaintext item and job files that still hold either field.
 fn holding(root: &Path) -> Vec<(PathBuf, serde_yaml_ng::Value)> {
@@ -70,16 +92,20 @@ fn holding(root: &Path) -> Vec<(PathBuf, serde_yaml_ng::Value)> {
     out
 }
 
-/// Read-only: whether any item file still holds the fields.
+/// Read-only: whether any item file still holds the fields, and whether
+/// the project says the format its item files need.
 pub fn pending(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
-    Ok(if holding(root).is_empty() {
-        Vec::new()
-    } else {
-        vec![Reconciled {
+    let mut out = Vec::new();
+    if format_behind(root) {
+        out.push(FORMAT);
+    }
+    if !holding(root).is_empty() {
+        out.push(Reconciled {
             key: KEY,
             to: MOVED,
-        }]
-    })
+        });
+    }
+    Ok(out)
 }
 
 fn text(v: &serde_yaml_ng::Value, key: &str) -> Option<String> {
@@ -93,9 +119,14 @@ fn text(v: &serde_yaml_ng::Value, key: &str) -> Option<String> {
 
 /// Keep what the log does not know, then take the fields out.
 pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
+    let mut out = Vec::new();
+    if format_behind(root) {
+        store::raise_format(root, store::FORMAT_ITEM_UPDATED)?;
+        out.push(FORMAT);
+    }
     let files = holding(root);
     if files.is_empty() {
-        return Ok(Vec::new());
+        return Ok(out);
     }
     let last = crate::event_log::last_change_by_target(root)?;
     // day -> (at, id, event, by)
@@ -149,10 +180,11 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
             .replace('\\', "/");
         crate::git_ops::auto_git_add(root, &[&rel]);
     }
-    Ok(vec![Reconciled {
+    out.push(Reconciled {
         key: KEY,
         to: MOVED,
-    }])
+    });
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -214,6 +246,38 @@ mod tests {
             .is_empty());
         // a second run finds nothing to do
         assert!(migrate(dir.path()).unwrap().is_empty());
+    }
+
+    /// An older joy meets the number before it meets a file it cannot
+    /// read, also in a project joy 0.25.0 to 0.25.5 converted without it.
+    #[test]
+    fn the_project_says_the_format_its_items_need() {
+        for updated in ["updated: 2026-06-01T09:30:00Z\n", ""] {
+            let dir = tempdir().unwrap();
+            let root = dir.path();
+            fs::create_dir_all(root.join(".joy/items")).unwrap();
+            let project = root.join(".joy/project.yaml");
+            let before =
+                "format: 4\nname: T\nacronym: T\ncreated: 2026-01-01T00:00:00Z\nmembers: []\n";
+            fs::write(&project, before).unwrap();
+            // no item yet: nothing an older joy could not read
+            assert!(migrate(root).unwrap().is_empty());
+            assert_eq!(fs::read_to_string(&project).unwrap(), before);
+            fs::write(
+                root.join(".joy/items/T-0001-AB-x.yaml"),
+                format!(
+                    "id: T-0001-AB\ntitle: x\ntype: task\nstatus: new\npriority: medium\n\
+                     created: 2026-01-01T00:00:00Z\n{updated}"
+                ),
+            )
+            .unwrap();
+            assert!(!pending(root).unwrap().is_empty());
+            migrate(root).unwrap();
+            let text = fs::read_to_string(&project).unwrap();
+            assert!(text.starts_with("format: 6\n"), "{text}");
+            assert!(pending(root).unwrap().is_empty());
+            assert!(migrate(root).unwrap().is_empty());
+        }
     }
 
     #[test]

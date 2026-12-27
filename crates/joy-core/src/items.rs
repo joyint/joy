@@ -492,6 +492,11 @@ pub fn save_item(root: &Path, item: &Item) -> Result<(), JoyError> {
     if on_a_platform {
         store::raise_format(root, store::FORMAT_JOB_TOKEN)?;
     }
+    // Every item file is written without `updated`, which a joy before
+    // 0.25 cannot read (JOY-02FF-73).
+    if store::item_format_missing(root) {
+        store::raise_format(root, store::FORMAT_ITEM_UPDATED)?;
+    }
     write_item_file(&path, item)?;
     let sub = if item.item_type == ItemType::Job {
         store::JOBS_DIR

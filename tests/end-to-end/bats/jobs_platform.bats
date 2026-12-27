@@ -85,11 +85,11 @@ project_with_a_job() {
     echo "$output" | jq -e '.data.status == "new"' >/dev/null
 }
 
-@test "opening a job issues its token, sealed for the platform, and lifts the format" {
+@test "opening a job issues its token, sealed for the platform" {
     project_with_a_job
     start_platform one
     joy project member add --platform "https://$PLATFORM" --passphrase "$TEST_PASSPHRASE"
-    [ "$(head -1 .joy/project.yaml)" = "format: 4" ]
+    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
     run joy approve "$JOB_ID" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     grep -q "runs_on: $PLATFORM" "$JOB_FILE"
@@ -99,7 +99,7 @@ project_with_a_job() {
     grep -q "expires: " "$JOB_FILE"
     # the token itself is nowhere in clear
     ! grep -q "joy_t_" "$JOB_FILE"
-    [ "$(head -1 .joy/project.yaml)" = "format: 5" ]
+    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
     # the jobs board says where the job runs
     run joy board show jobs --json
     echo "$output" | jq -e --arg p "$PLATFORM" '[.data.groups[].items[].job.runs_on] | index($p) != null' >/dev/null
@@ -116,7 +116,7 @@ project_with_a_job() {
     run joy approve "$JOB_ID"
     [ "$status" -eq 0 ]
     ! grep -qE "runs_on|sealed" "$(find .joy/jobs -name "$JOB_ID-*.yaml")"
-    [ "$(head -1 .joy/project.yaml)" = "format: 4" ]
+    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
 }
 
 @test "with two platforms the one that runs the job is named" {
