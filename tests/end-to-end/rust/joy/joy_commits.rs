@@ -39,6 +39,16 @@ fn text(output: &Output) -> String {
     )
 }
 
+/// A release is made of closed items: give the next one something to hold.
+fn close_an_item(root: &Path, home: &Path) {
+    let added = joy(root, home, &["add", "task", "Done"]);
+    assert!(added.status.success(), "{}", text(&added));
+    let said = text(&added);
+    let id = said.split_whitespace().nth(1).expect("Created <ID> Done");
+    let closed = joy(root, home, &["close", id]);
+    assert!(closed.status.success(), "{}", text(&closed));
+}
+
 fn machine() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project");
@@ -321,7 +331,8 @@ fn a_release_commit_carries_joys_own_paths_only() {
     index.add_path(Path::new("src.rs")).unwrap();
     index.write().unwrap();
 
-    let record = joy(&root, &home, &["release", "record", "patch"]);
+    close_an_item(&root, &home);
+    let record = joy(&root, &home, &["release", "record", "patch", "--force"]);
     assert!(record.status.success(), "{}", text(&record));
 
     let head = repo.head().unwrap().peel_to_commit().unwrap();
@@ -527,8 +538,14 @@ fn a_release_commit_stays_quiet_when_nothing_of_the_persons_was_skipped() {
     std::fs::write(root.join("target/debug/joy"), "a build artefact").unwrap();
     std::fs::write(root.join(".notes.md.swp"), "an editor's scratch file").unwrap();
 
-    let record = joy(&root, &home, &["release", "record", "patch"]);
+    close_an_item(&root, &home);
+    let record = joy(&root, &home, &["release", "record", "patch", "--force"]);
     assert!(record.status.success(), "{}", text(&record));
+    assert!(
+        text(&record).contains("Tag v0.0.1 created"),
+        "{}",
+        text(&record)
+    );
     assert!(
         !text(&record).contains("joy commits only what it wrote"),
         "nothing of the person's was staged, so nothing was skipped: {}",

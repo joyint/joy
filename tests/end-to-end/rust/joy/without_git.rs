@@ -83,7 +83,18 @@ impl Machine {
             .expect("joy runs")
     }
 
-    /// The same, as an agent: under a delegation session, with nothing
+    /// A release is made of closed items: give the next one something to
+    /// hold.
+    fn close_an_item(&self) {
+        let added = self.joy(&["add", "task", "Done"]);
+        assert!(added.status.success(), "{}", text(&added));
+        let said = text(&added);
+        let id = said.split_whitespace().nth(1).expect("Created <ID> Done");
+        let closed = self.joy(&["close", id]);
+        assert!(closed.status.success(), "{}", text(&closed));
+    }
+
+    /// `joy` as an agent: under a delegation session, with nothing
     /// on stdin to read.
     ///
     /// The session has to be a live one. A `JOY_SESSION` that merely
@@ -237,7 +248,8 @@ fn joy_works_end_to_end_on_a_machine_without_git() {
     );
 
     // 4. a release: the commit and the annotated tag, both libgit2's.
-    let record = machine.joy(&["release", "record", "patch"]);
+    machine.close_an_item();
+    let record = machine.joy(&["release", "record", "patch", "--force"]);
     assert!(record.status.success(), "{}", text(&record));
     let tag = repo.revparse_single("v0.0.1").unwrap();
     let tag = tag.as_tag().expect("an annotated tag");
@@ -346,7 +358,8 @@ fn the_json_answer_of_a_refused_publish_is_one_object_and_nothing_else() {
     let nowhere = machine._dir.path().join("no-such-forge.git");
     repo.remote("origin", nowhere.to_str().unwrap()).unwrap();
 
-    let record = machine.joy(&["release", "record", "patch"]);
+    machine.close_an_item();
+    let record = machine.joy(&["release", "record", "patch", "--force"]);
     assert!(record.status.success(), "{}", text(&record));
 
     let published = machine.joy(&["--json", "release", "publish", "--forge", "none"]);

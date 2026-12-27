@@ -466,3 +466,13 @@ lines_after() {
 mtime_of() {
     stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"
 }
+
+# A release is made of closed items: give the next one something to hold.
+close_an_item() {
+    local id
+    id=$(joy add task "Done" --allow-duplicate | sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p')
+    joy status "$id" open >/dev/null
+    joy start "$id" >/dev/null
+    joy submit "$id" >/dev/null
+    joy close "$id" >/dev/null
+}

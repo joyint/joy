@@ -10,6 +10,10 @@
 # * uploads those artifacts to temporary workflow zip
 # * on success, uploads the artifacts to a GitHub Release
 #
+# It ends there. Where a release goes from the GitHub Release (winget,
+# Homebrew, AUR, packages.joyint.com) is distribute.yml, which only
+# `just distribute` starts.
+#
 # Note that the GitHub Release will be created with a generated
 # title/body based on your changelogs.
 
@@ -47,12 +51,11 @@ on:
       - '**[0-9]+.[0-9]+.[0-9]+*'
 
 # The one expression that says which release asset is the Windows
-# package (JOY-029E-9D). It is read twice: the plan job checks it against
-# the dist manifest before anything is built, and the winget job hands it
-# to winget-releaser as `installers-regex`. One source, because two
-# literals drift and the drift is silent: the guard keeps passing while
-# winget-releaser matches nothing and komac fails on an empty --urls
-# list, which is the v0.16.5 incident.
+# package (JOY-029E-9D). The plan job checks it against the dist manifest
+# before anything is built. distribute.yml carries the same string for
+# winget-releaser and checks it against the release before it submits:
+# where it matches nothing, komac fails on an empty --urls list, which is
+# the v0.16.5 incident.
 env:
   WINGET_INSTALLERS_REGEX: 'x86_64-pc-windows-msvc\.zip$'
 
@@ -100,7 +103,7 @@ jobs:
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
       # JOY-029E-9D: the shape the rule asks for, checked before anything
-      # is built. One App, so the winget step below finds exactly one asset;
+      # is built. One App, so winget (distribute.yml) finds exactly one asset;
       # joy and the connector in every archive, so an install has both.
       # A publishable crate that grows a binary would
       # otherwise become an App of its own at the next tag: give it
@@ -126,10 +129,9 @@ jobs:
             echo "$missing" >&2
             exit 1
           fi
-          # The winget job's installers-regex, read from the workflow's
-          # WINGET_INSTALLERS_REGEX so that both places see one string.
-          # A rename of the archive therefore cannot reach winget-releaser
-          # as an empty --urls list: it fails here first.
+          # The installers-regex of the winget job in distribute.yml. A
+          # rename of the archive cannot reach winget-releaser as an empty
+          # --urls list: it fails here first.
           windows=$(jq -r --arg re "$WINGET_INSTALLERS_REGEX" '
             .artifacts | keys[]
             | select(test($re))' plan-dist-manifest.json)
@@ -803,127 +805,13 @@ jobs:
       - name: Clone joyint/crypt sibling
         run: git clone --depth 1 https://github.com/joyint/crypt.git ../crypt
 
-  # Submit the new version to WinGet. `needs: host` is the ordering guarantee:
-  # the host job uploads the signed Windows zip and creates/updates the GitHub
-  # Release, so the asset exists before winget-releaser reads it. Replaces the
-  # old standalone winget-submit.yml, which triggered on `release: [released]`
-  # and could race the asset upload (empty --urls -> komac failure on v0.16.5).
-  winget:
-    needs:
-      - plan
-      - host
-    if: ${{ always() && needs.host.result == 'success' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
-    runs-on: "ubuntu-22.04"
-    permissions:
-      contents: read
-    steps:
-      - name: Submit joy to winget-pkgs
-        uses: vedantmgoyal9/winget-releaser@v2
-        with:
-          identifier: joyint.joy
-          # Read assets from the release this run just published.
-          release-tag: ${{ needs.plan.outputs.tag }}
-          # Match the signed Windows zip produced by the release workflow.
-          # Exactly one asset may match: komac fails on an empty --urls list
-          # and picks the wrong package when a second App ships a Windows zip
-          # of its own. The plan job's "Check the release shape" step runs
-          # this same string over the dist manifest and fails the release
-          # before anything is built when it matches anything but one asset,
-          # which is what `dist = false` on every crate beside joy-cli buys
-          # (JOY-029E-9D).
-          #
-          # Watch the first tag after JOY-029E-9D by hand: that zip now holds
-          # joy.exe and joy-forge.exe where it used to hold
-          # one binary, and the joyint.joy manifest is a zip package whose
-          # NestedInstallerFiles list names joy.exe alone. Whether komac
-          # keeps that list or re-detects the nested files, and what it makes
-          # of a second executable, was not verified. Do a
-          # winget manifest dry run before the submission is merged.
-          installers-regex: ${{ env.WINGET_INSTALLERS_REGEX }}
-          # The fork of microsoft/winget-pkgs lives under the joyint org, not
-          # under the token owner's personal account.
-          fork-user: joyint
-          # Classic PAT with public_repo and workflow scopes. The workflow
-          # scope is needed when komac syncs the fork across upstream workflow
-          # changes before creating the submission branch. The default
-          # GITHUB_TOKEN cannot push to a fork in another org.
-          token: ${{ secrets.WINGET_TOKEN }}
-
-  # Arch Linux: the AUR package follows the published release
-  # (.github/workflows/aur.yml); a prerelease is not pushed.
-  aur:
-    needs:
-      - plan
-      - host
-    if: ${{ always() && needs.host.result == 'success' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
-    uses: ./.github/workflows/aur.yml
-    with:
-      version: ${{ needs.plan.outputs.tag }}
-    secrets: inherit
-
-  # Homebrew: the formula dist built (joy.rb, in artifacts-build-global)
-  # goes into Formula/ of github.com/joyint/homebrew-tap, so that
-  # `brew install joyint/tap/joy` installs this release. `needs: host` is
-  # the ordering guarantee, as for winget: the archives the formula points
-  # at are on the release before the tap names them. Nothing needs this
-  # job, so its failure never holds the release; a missing key fails it
-  # with a sentence that names the secret. A prerelease is not published.
-  homebrew:
-    needs:
-      - plan
-      - host
-    if: ${{ always() && needs.host.result == 'success' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
-    runs-on: "ubuntu-22.04"
-    permissions:
-      contents: read
-    env:
-      # Deploy key with write access on joyint/homebrew-tap and nothing else.
-      HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-      TAG: ${{ needs.plan.outputs.tag }}
-    steps:
-      - name: Refuse without the tap key
-        if: env.HOMEBREW_TAP_DEPLOY_KEY == ''
-        run: |
-          echo "::error::HOMEBREW_TAP_DEPLOY_KEY is not set, the formula for $TAG was not pushed to joyint/homebrew-tap"
-          exit 1
-      - name: Fetch the formula
-        uses: actions/download-artifact@v7
-        with:
-          name: artifacts-build-global
-          path: global
-      # The host key is pinned to GitHub's ed25519 key from
-      # api.github.com/meta
-      # (SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU), never scanned.
-      - name: Push the formula to joyint/homebrew-tap
-        shell: bash
-        run: |
-          test -f global/joy.rb || { echo "::error::the release built no joy.rb"; exit 1; }
-          ssh="$RUNNER_TEMP/ssh"
-          install -d -m 700 "$ssh"
-          printf '%s\n' "$HOMEBREW_TAP_DEPLOY_KEY" > "$ssh/tap"
-          chmod 600 "$ssh/tap"
-          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$ssh/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $ssh/tap -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh/known_hosts"
-          git clone --depth 1 git@github.com:joyint/homebrew-tap.git tap
-          mkdir -p tap/Formula
-          cp global/joy.rb tap/Formula/joy.rb
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/joy.rb
-          if git diff --cached --quiet; then
-            echo "Formula/joy.rb is already the one of $TAG"
-            exit 0
-          fi
-          git commit -m "joy ${TAG#v}"
-          git push origin HEAD:main
-
   # The .deb and .rpm packages (joyint-joy), files on the release beside the
   # archives: nfpm repacks the Linux archive the host job published
   # (packaging/linux/nfpm.yaml) and uploads each package with its .sha256
-  # in the form dist writes. `needs: host` is the ordering guarantee; nothing
-  # needs this job, so a failure shows here and holds nothing else. Not in
-  # the nightly, and not for a prerelease.
+  # in the form dist writes. `needs: host` is the ordering guarantee. A
+  # failure leaves the archives on the release and turns the run red, which
+  # holds `just distribute` back until it is repeated. Not in the nightly,
+  # and not for a prerelease.
   linux-packages:
     needs:
       - plan
@@ -977,43 +865,3 @@ jobs:
           done
           ls -l
           gh release upload "$TAG" ./* --clobber --repo "$GITHUB_REPOSITORY"
-
-  # packages.joyint.com/joy: apt and dnf install and update joyint-joy from
-  # there. `needs: linux-packages` is the ordering guarantee: all four
-  # packages are on the release before the lists name them. Nothing needs
-  # this job, so its failure never holds the release.
-  publish-packages:
-    needs:
-      - plan
-      - linux-packages
-    if: ${{ always() && needs.linux-packages.result == 'success' }}
-    runs-on: "ubuntu-22.04"
-    permissions:
-      contents: read
-    env:
-      PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
-      # rsync destination and its key, which may write to the directory of
-      # joy and nowhere else.
-      PACKAGES_UPLOAD: ${{ secrets.PACKAGES_UPLOAD }}
-      PACKAGES_SSH_KEY: ${{ secrets.PACKAGES_SSH_KEY }}
-      TAG: ${{ needs.plan.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: extractions/setup-just@v3
-      - name: Install the tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends apt-utils createrepo-c gpgv rpm-common rsync
-      # The host key is pinned, never scanned.
-      - name: Publish to packages.joyint.com
-        shell: bash
-        run: |
-          ssh="$RUNNER_TEMP/ssh"
-          install -d -m 700 "$ssh"
-          printf '%s\n' "$PACKAGES_SSH_KEY" > "$ssh/key"
-          chmod 600 "$ssh/key"
-          printf '%s\n' '[packages.joyint.com]:42837 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILLCVHRzNfYBRGSDtx3gcwgoCEgsuezuphIleQtkA54N' > "$ssh/known_hosts"
-          export RSYNC_RSH="ssh -p 42837 -i $ssh/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh/known_hosts"
-          just publish-packages "$TAG"

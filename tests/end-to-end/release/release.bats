@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
 # End-to-end tests of this repository's `just release` (group `release` of
 # `just test-end-to-end`): the recipe as a maintainer runs it, against a
-# local bare repository as origin. joy, cargo and sleep are stand-ins on
-# PATH that do what the real ones do to the checkout (write the version,
-# commit, tag, push) and record every call, so nothing reaches the network,
-# crates.io or a forge, and every run is the same. joy's own release
-# commands are tested in joy; crates.io, the forge release and the tag
-# builds are not reached here.
+# local bare repository as origin. joy and cargo are stand-ins on PATH that
+# do what the real ones do to the checkout (write the version, commit, tag,
+# push) and record every call, so nothing reaches the network, crates.io or
+# a forge, and every run is the same. joy's own release commands are tested
+# in joy; the forge release and the tag builds are not reached here. The
+# same file in every Joyint repository with a `just release`.
 
 setup() {
     SRC="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
@@ -18,55 +18,57 @@ setup() {
     export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
-    cat > "$T/bin/joy" <<'EOF'
+    cat > "$T/bin/joy" <<'STANDIN'
 #!/usr/bin/env bash
 # Stand-in for joy's release commands, as far as the checkout sees them.
 echo "joy $*" >> "$CALLS"
 version_file=.release-test-version
+json=""
+if [ "$1" = --json ]; then json=1; shift; fi
 case "$1 $2" in
     "release show")
+        # joy writes its log and may bring a project up to date on any call
         mkdir -p .joy/logs && echo "show" >> .joy/logs/release-test.log
-        [ ! -e "$FAKE/no-items" ] ;;
+        echo "refreshed" > .joy/refreshed-by-joy
+        [ ! -e "$FAKE/broken" ] || { echo "Error: the project cannot be read" >&2; exit 1; }
+        last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null)
+        ids='["T-0001-AA"]'; [ ! -e "$FAKE/no-items" ] || ids='[]'
+        if [ -n "$json" ]; then echo "{\"version\":1,\"data\":{\"previous_version\":\"$last\",\"closed_item_ids\":$ids}}"; exit 0; fi
+        [ ! -e "$FAKE/no-items" ] || { echo "No items closed since last release."; exit 1; }
+        echo "  T-0001-AA something that was closed" ;;
     "release bump")
-        last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.0.0)
-        IFS=. read -r ma mi pa <<< "${last#v}"
-        case "$3" in major) ma=$((ma+1)) mi=0 pa=0 ;; minor) mi=$((mi+1)) pa=0 ;; *) pa=$((pa+1)) ;; esac
-        echo "$ma.$mi.$pa" > "$version_file" ;;
+        echo "${3#v}" > "$version_file"
+        [ ! -e "$FAKE/fail-bump" ] || { echo "Error: version mismatch" >&2; exit 1; } ;;
     "release record")
         # A joy that knows --force says so in its help.
         if [ "${3:-}" = --help ]; then [ -e "$FAKE/old-joy" ] || echo "  -f, --force  Record without asking"; exit 0; fi
-        # Answered no: joy prints this and records nothing.
-        if [ -e "$FAKE/answer-no" ]; then echo "Aborted."; exit 0; fi
-        v=v$(cat "$version_file")
-        git add "$version_file" && git commit -q -m "release $v [no-item]" && git tag -a "$v" -m "notes of $v" ;;
+        [[ " $* " == *" --force "* ]] || { echo "asks, and nobody answers"; exit 1; }
+        [ ! -e "$FAKE/no-record" ] || { echo "Aborted."; exit 0; }
+        echo "record $3" >> .joy/release-test-records
+        git add "$version_file" .joy && git commit -q -m "release $3 [no-item]" && git tag -a "$3" -m "notes of $3" ;;
     "release publish")
-        if [ -e "$FAKE/fail-publish" ]; then rm "$FAKE/fail-publish"; echo "forge unreachable" >&2; exit 1; fi
+        if [ -e "$FAKE/fail-publish" ]; then echo "forge unreachable" >&2; exit 1; fi
         branch=$(git symbolic-ref --short HEAD) || exit 1
         tag=$(git describe --tags --exact-match HEAD) || exit 1
         git push -q origin "refs/heads/$branch:refs/heads/$branch" && git push -q origin "refs/tags/$tag" \
             && echo "forge release $tag" >> "$CALLS" ;;
     *) exit 0 ;;
 esac
-EOF
-    cat > "$T/bin/cargo" <<'EOF'
+STANDIN
+    cat > "$T/bin/cargo" <<'STANDIN'
 #!/usr/bin/env bash
 echo "cargo $*" >> "$CALLS"
 case "$1" in
-    pkgid) echo "path+file:///x#0.0.1" ;;
-    # The workspace's graph takes sib-crate by path; the sibling's own
-    # workspace has it, one crate the graph does not take, and one that is
-    # never published.
+    # The workspace's graph: a crate of its own, one of a sibling
+    # repository, one of a sibling that is never published, one of the
+    # registry.
     metadata)
-        if [[ " $* " == *" --no-deps "* ]]; then
-            dir=$(dirname "${@: -1}")
-            printf '{"packages":[{"name":"sib-crate","publish":null,"manifest_path":"%s/crates/sib-crate/Cargo.toml"},{"name":"sib-other","publish":null,"manifest_path":"%s/crates/sib-other/Cargo.toml"},{"name":"sib-private","publish":[],"manifest_path":"%s/crates/sib-private/Cargo.toml"}]}\n' "$dir" "$dir" "$dir"
-        else
-            echo '{"packages":[{"name":"sib-crate","source":null},{"name":"sib-private","source":null},{"name":"serde","source":"registry+https://github.com/rust-lang/crates.io-index"}]}'
-        fi ;;
+        root=$(git rev-parse --show-toplevel)
+        printf '{"workspace_root":"%s","packages":[{"name":"own","source":null,"publish":null,"manifest_path":"%s/crates/own/Cargo.toml"},{"name":"sib-crate","source":null,"publish":null,"manifest_path":"%s-sib/crates/sib-crate/Cargo.toml"},{"name":"sib-private","source":null,"publish":[],"manifest_path":"%s-sib/crates/sib-private/Cargo.toml"},{"name":"serde","source":"registry+https://github.com/rust-lang/crates.io-index","publish":null,"manifest_path":"/registry/serde/Cargo.toml"}]}\n' "$root" "$root" "$root" "$root" ;;
+    publish) [ ! -e "$FAKE/fail-package" ] || { echo "error: failed to verify package tarball" >&2; exit 1; } ;;
 esac
 exit 0
-EOF
-    printf '#!/bin/sh\nexit 0\n' > "$T/bin/sleep"
+STANDIN
     chmod +x "$T/bin/"*
     export PATH="$T/bin:$PATH" CARGO_REGISTRY_TOKEN=test-token
 
@@ -79,6 +81,7 @@ EOF
     W="$T/work"
     cd "$W"
     git init -q -b main
+    echo 0.0.1 > .release-test-version
     git add -A && git commit -q -m "the repository under test [no-item]"
     git tag -a v0.0.1 -m "the last release"
     git commit -q --allow-empty -m "validated work [no-item]"
@@ -92,136 +95,230 @@ EOF
 
 teardown() {
     cd /
-    rm -rf "$T"
+    rm -rf "${T:?}"
 }
 
+# Answers the one question of the release from $ANSWER (y).
+release() { just release "$@" <<< "${ANSWER:-y}"; }
 origin_has_tag() { git -C "$T/origin.git" rev-parse -q --verify "refs/tags/$1" >/dev/null; }
-has_crates() { just --show publish-crates >/dev/null 2>&1; }
+# Unlike `! command`, this fails the test wherever it stands.
+never() { if "$@"; then return 1; fi; }
+has_package_check() { just --show _package-check >/dev/null 2>&1; }
+
+# Everything a run could leave behind, here and on origin: branches, tags,
+# the commit, the configuration, every file with its content.
+state() {
+    git for-each-ref
+    git symbolic-ref HEAD
+    git config --local --list
+    git status --porcelain --ignored
+    find . -path ./.git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+    git -C "$T/origin.git" for-each-ref
+}
 
 @test "release refuses a checkout that is not on the branch integration" {
     git checkout -q main
-    run just release
+    run release
     [ "$status" -ne 0 ]
-    [[ "$output" == *"Not releasing: the checkout is on main, not on the branch integration"* ]]
+    [[ "$output" == *"Not releasing: the checkout of origin is on main, not on the branch integration"* ]]
 }
 
 @test "release refuses when origin has no branch integration" {
     git push -q origin :integration
     git fetch -q --prune origin
-    run just release
+    run release
     [ "$status" -ne 0 ]
-    [[ "$output" == *"origin has no branch integration"* ]]
+    [[ "$output" == *"has no branch integration"* ]]
 }
 
 @test "release refuses a local integration behind origin's" {
     git commit -q --allow-empty -m "newer [no-item]"
     git push -q origin integration
     git reset -q --hard HEAD~1
-    run just release
+    run release
     [ "$status" -ne 0 ]
     [[ "$output" == *"behind or apart from origin/integration"* ]]
 }
 
-@test "release writes the version, tags, pushes integration and the tag, publishes" {
-    run just release minor
+@test "release refuses changes that are not joy's own files, before it asks" {
+    echo more >> README.md
+    run release
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"working tree is not clean"*"README.md"* ]]
+    [[ "$output" != *"->"* ]]
+    never grep -q "^joy release bump" "$CALLS"
+}
+
+@test "release shows the overview, writes the version, tags, pushes integration and the tag, uploads no crate" {
+    run release minor
     [ "$status" -eq 0 ]
+    [[ "$output" == *"v0.0.1 -> v0.1.0"* ]]
+    [[ "$output" == *"T-0001-AA something that was closed"* ]]
     [ "$(git describe --tags --exact-match HEAD)" = v0.1.0 ]
     origin_has_tag v0.1.0
     [ "$(git -C "$T/origin.git" rev-parse integration)" = "$(git rev-parse HEAD)" ]
     grep -q "forge release v0.1.0" "$CALLS"
-    if has_crates; then grep -q "^cargo publish -p" "$CALLS"; fi
-    ! grep -q "^cargo update$" "$CALLS"
+    [ -z "$(grep "^cargo publish" "$CALLS" | grep -v -- --dry-run)" ]
+    never grep -q "^cargo update$" "$CALLS"
     [ -z "$(git status --porcelain)" ]
 }
 
-@test "the dry run takes the same steps, pushes nothing and leaves the checkout as it was" {
-    start=$(git rev-parse HEAD)
-    tags=$(git tag -l)
-    run just release --dry-run
+@test "the dry run shows what the release does and changes nothing at all" {
+    # joy's own files with changes, and an origin that moved on: neither is
+    # taken up here
+    echo "# written by joy" >> .joy/project.yaml
+    git clone -q -b main "$T/origin.git" "$T/other"
+    git -C "$T/other" tag -a other -m other
+    git -C "$T/other" push -q origin other
+    before=$(state)
+    run just release minor --dry-run
     [ "$status" -eq 0 ]
-    grep -q "^joy release bump" "$CALLS"
-    grep -q "^joy release record" "$CALLS"
-    ! grep -q "forge release" "$CALLS"
-    if has_crates; then
-        grep -q "^cargo publish --workspace --dry-run" "$CALLS"
-        ! grep -q "^cargo publish -p" "$CALLS"
-    fi
-    ! origin_has_tag v0.0.2
-    [ "$(git -C "$T/origin.git" rev-parse integration)" = "$start" ]
-    [ "$(git rev-parse HEAD)" = "$start" ]
-    [ "$(git tag -l)" = "$tags" ]
-    [ -z "$(git status --porcelain)" ]
-    [[ "$output" == *"Dry run: the checkout is back at"* ]]
+    [[ "$output" == *"Dry run: this is what would be released; nothing was changed."* ]]
+    [ "$(state)" = "$before" ]
+    never grep -q "^joy release bump\|^joy release record v\|forge release\|^cargo" "$CALLS"
+    overview=$(grep -- "->\|T-0001-AA" <<< "$output")
+    [ -n "$overview" ]
+    run release minor
+    [ "$status" -eq 0 ]
+    [ "$(grep -- "->\|T-0001-AA" <<< "$output")" = "$overview" ]
+    [ "$(git describe --tags --exact-match HEAD)" = v0.1.0 ]
+}
+
+@test "the overview asks once, and no releases nothing" {
+    before=$(state)
+    ANSWER=n run release
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Aborted."* ]]
+    [ "$(state)" = "$before" ]
+    run just release < /dev/null
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Aborted."* ]]
+    [ "$(state)" = "$before" ]
+}
+
+@test "the test run takes the same steps, publishes nothing and leaves the checkout as it was" {
+    before=$(state)
+    run release --test-run
+    [ "$status" -eq 0 ]
+    grep -q "^joy release bump v0.0.2" "$CALLS"
+    grep -q "^joy release record v0.0.2 --force" "$CALLS"
+    [[ "$output" == *"Test run: would push integration and v0.0.2"* ]]
+    never grep -q "forge release" "$CALLS"
+    [ "$(state)" = "$before" ]
+}
+
+@test "the test run starts from a clean checkout, and is not a dry run" {
+    echo "# written by joy" >> .joy/project.yaml
+    run release --test-run
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"working tree is not clean"* ]]
+    git checkout -q .joy
+    run release --test-run --dry-run
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"name one of them"* ]]
+}
+
+@test "the crates are packaged before the tag, with the ones of siblings standing in for crates.io" {
+    has_package_check || skip "this repository has no crates on crates.io"
+    run release
+    [ "$status" -eq 0 ]
+    grep -qx "cargo publish --workspace --dry-run --allow-dirty --config patch.crates-io.sib-crate.path=\"$W-sib/crates/sib-crate\"" "$CALLS"
+    [ "$(grep -n '^cargo publish' "$CALLS" | cut -d: -f1)" -lt "$(grep -n '^joy release record v0.0.2' "$CALLS" | cut -d: -f1)" ]
+}
+
+@test "crates that cannot be packaged are not released, and the checkout is put back" {
+    has_package_check || skip "this repository has no crates on crates.io"
+    before=$(state)
+    touch "$FAKE/fail-package"
+    run release
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"cannot be packaged"* ]]
+    [ "$(state)" = "$before" ]
 }
 
 @test "a release that fails while publishing is finished by running it again" {
     touch "$FAKE/fail-publish"
-    run just release
+    run release
     [ "$status" -ne 0 ]
     [ "$(git describe --tags --exact-match HEAD)" = v0.0.2 ]
-    ! origin_has_tag v0.0.2
-    run just release
+    never origin_has_tag v0.0.2
+    rm "${FAKE:?}/fail-publish"
+    : > "$CALLS"
+    run release
     [ "$status" -eq 0 ]
-    [[ "$output" == *"v0.0.2 is recorded already; publishing it."* ]]
+    [[ "$output" == *"v0.0.2 is recorded already, it is only published."* ]]
     origin_has_tag v0.0.2
-    [ "$(grep -c '^joy release bump' "$CALLS")" -eq 1 ]
+    never grep -q "^joy release bump\|^cargo" "$CALLS"
 }
 
 @test "with no closed items nothing is released" {
     touch "$FAKE/no-items"
-    run just release
+    before=$(state)
+    run release
     [ "$status" -eq 0 ]
-    [[ "$output" == *"No items closed since last release."* ]]
-    ! git describe --tags --exact-match HEAD
-    ! grep -q "^joy release bump" "$CALLS"
+    [[ "$output" == *"no items closed since v0.0.1, so there is nothing to release"* ]]
+    [ "$(state)" = "$before" ]
+    run release --empty
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"unknown flag --empty"* ]]
 }
 
-@test "release --empty releases without closed items, for a new version of a dependency" {
-    touch "$FAKE/no-items"
-    run just release --empty
-    [ "$status" -eq 0 ]
-    [ "$(git describe --tags --exact-match HEAD)" = v0.0.2 ]
-    origin_has_tag v0.0.2
+@test "a project joy cannot read is not taken for one without closed items" {
+    touch "$FAKE/broken"
+    run release
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"the project cannot be read"*"joy cannot read the releases"* ]]
+}
+
+@test "a release whose versions cannot be written puts the checkout back" {
+    before=$(state)
+    touch "$FAKE/fail-bump"
+    run release minor
+    [ "$status" -ne 0 ]
+    never grep -q "forge release" "$CALLS"
+    [ "$(state)" = "$before" ]
 }
 
 @test "a release that is not recorded publishes nothing and puts the checkout back" {
-    # the version file as a repository has it, written by the bump
-    echo 0.0.1 > .release-test-version
-    git add .release-test-version && git commit -q -m "version file [no-item]" && git push -q origin integration
-    touch "$FAKE/answer-no"
-    run just release minor
+    before=$(state)
+    touch "$FAKE/no-record"
+    run release minor
     [ "$status" -ne 0 ]
-    [[ "$output" == *"Not releasing: the release was not recorded, so nothing was published."* ]]
-    ! grep -q "^cargo publish" "$CALLS"
-    ! grep -q "forge release" "$CALLS"
-    ! git describe --tags --exact-match HEAD
-    [ "$(cat .release-test-version)" = 0.0.1 ]
-    [ -z "$(git status --porcelain)" ]
+    [[ "$output" == *"joy did not record v0.1.0, so nothing was published"* ]]
+    never grep -q "forge release" "$CALLS"
+    [ "$(state)" = "$before" ]
 }
 
-@test "within a release-all dry run, the crates of siblings released before stand in for crates.io" {
-    run just release --dry-run
-    [ "$status" -eq 0 ]
-    grep -qx "cargo publish --workspace --dry-run" "$CALLS"
-    : > "$CALLS"
-    DRY_RUN_RELEASED="$T/sib" run just release --dry-run
-    [ "$status" -eq 0 ]
-    grep -qx "cargo publish --workspace --dry-run --config patch.crates-io.sib-crate.path=\"$T/sib/crates/sib-crate\"" "$CALLS"
-}
-
-@test "release --force hands joy release record its --force, in the dry run too" {
-    run just release minor --force --dry-run
-    [ "$status" -eq 0 ]
-    grep -q "^joy release record minor .*--force$" "$CALLS"
-    run just release minor --force
+@test "release --force asks nothing" {
+    run just release minor --force < /dev/null
     [ "$status" -eq 0 ]
     [ "$(git describe --tags --exact-match HEAD)" = v0.1.0 ]
 }
 
-@test "release --force with a joy that does not know it stops before it changes anything" {
+@test "release with a joy that cannot record without asking stops before it changes anything" {
     touch "$FAKE/old-joy"
-    run just release --force
+    before=$(state)
+    run release
     [ "$status" -ne 0 ]
     [[ "$output" == *"Not releasing: the installed joy does not know 'joy release record --force' yet"* ]]
-    ! grep -q "^joy release bump" "$CALLS"
+    [ "$(state)" = "$before" ]
+}
+
+@test "the next version follows joy's rule, prereleases included" {
+    while read -r current bump want label; do
+        [ "$(just _next-version "$current" "$bump" "$label")" = "$want" ] || { echo "$current $bump $label: not $want"; return 1; }
+    done <<'TABLE'
+v0.25.6 patch v0.25.7
+v0.25.6 minor v0.26.0
+v0.25.6 major v1.0.0
+v0.25.6 minor v0.26.0-rc1 rc1
+v0.26.0-rc1 minor v0.26.0-rc2 rc2
+v0.26.0-rc minor v0.26.0-rc.1 rc
+v0.26.0-rc.1 minor v0.26.0-rc.2 rc
+v0.26.0-rc1 patch v0.26.0
+v0.26.0-rc1 minor v0.26.0
+v0.26.1-rc1 minor v0.27.0
+v1.0.0-rc1 major v1.0.0
+v0.26.0-rc1 major v1.0.0
+TABLE
 }
