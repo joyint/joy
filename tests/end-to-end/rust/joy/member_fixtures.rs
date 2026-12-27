@@ -346,7 +346,8 @@ fn still_works(fixture: &str, host: Host) {
         members.contains("type: ai\nidentity:\n  claude:"),
         "{ctx}: {members}"
     );
-    assert!(members.contains("format: 4\n"), "{ctx}: {members}");
+    // 6, not 4: the item written above has no `updated` (JOY-02FF-73)
+    assert!(members.contains("format: 6\n"), "{ctx}: {members}");
     assert!(
         !members.contains("seed_wrap_passphrase"),
         "{ctx}: {members}"

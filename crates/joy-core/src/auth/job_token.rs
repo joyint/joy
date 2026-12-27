@@ -764,10 +764,10 @@ pub(crate) mod tests {
         let token = issue(&project, &job, FOUNDER, &FOUNDER_SEED, PLATFORM).unwrap();
         put(&mut job, token);
         crate::items::save_item(root, &job).unwrap();
-        // the first job on a platform lifts the format
+        // the items lifted the format already, above what the job needs
         let said =
             std::fs::read_to_string(crate::store::joy_dir(root).join("project.yaml")).unwrap();
-        assert!(said.starts_with("format: 5\n"), "{said}");
+        assert!(said.starts_with("format: 6\n"), "{said}");
 
         let project = crate::store::load_project(root).unwrap();
         let job = crate::items::load_jobs(root).unwrap().remove(0);

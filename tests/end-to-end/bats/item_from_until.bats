@@ -65,10 +65,12 @@ item_id() {
     [ "$status" -ne 0 ]
 }
 
-@test "the first item that says a date lifts the format to 6, no other does" {
+@test "the first item lifts the format to 6, so an older joy names the update it needs" {
     setup_human_auth
-    joy add task "Plain"
     [ "$(head -1 .joy/project.yaml)" = "format: 4" ]
+    joy add task "Plain"
+    ! grep -q "^updated" .joy/items/*.yaml
+    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
     joy add task "Dated" --until 2026-12-24
     [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
     joy project set name "Renamed"

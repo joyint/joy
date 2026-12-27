@@ -534,7 +534,8 @@ pub fn parse_project(
 /// once its members are in files, 3 from the first job that says
 /// `until` (a job then, any item from 6), 4 once its member files say their type, 5 from the first job
 /// that names its platform or carries a token, 6 from the first item
-/// that says `from` or `until`. So a project is closed to
+/// written without `updated`, which is every item since joy 0.25, and
+/// from the first that says `from` or `until`. So a project is closed to
 /// an older joy exactly when it holds something that joy would get
 /// wrong, and not because a newer joy touched it.
 pub const PROJECT_FORMAT: u32 = 6;
@@ -549,6 +550,12 @@ const FORMAT_MEMBER_IDENTITY: u32 = 4;
 /// `until` (JOY-02E9-C5). Before, only a job said `until`, inside its
 /// window, and a project of that kind needed format 3.
 pub const FORMAT_ITEM_FROM_UNTIL: u32 = 6;
+
+/// The format a project needs from the first item file without `updated`
+/// (JOY-02FF-73): a joy before 0.25 cannot read it and stopped on
+/// "missing field `updated`" instead of naming the update. Every joy from
+/// 0.25.0 on reads 6, so the number shuts out exactly those that fail.
+pub const FORMAT_ITEM_UPDATED: u32 = 6;
 
 /// The format a project needs from the first job that names the platform
 /// it runs on or carries a token (JI-01A7-0F). A joy before would drop
@@ -633,6 +640,24 @@ pub fn raise_format(root: &Path, needed: u32) -> Result<(), crate::error::JoyErr
     })?;
     crate::git_ops::auto_git_add(root, &[&format!("{JOY_DIR}/{PROJECT_FILE}")]);
     Ok(())
+}
+
+/// Whether the project says less than its item files need
+/// ([`FORMAT_ITEM_UPDATED`]). Not asked of member files without a type
+/// (joy 0.23): they are read as such only below format 4, so that project
+/// keeps its number until a person has updated it.
+pub fn item_format_missing(root: &Path) -> bool {
+    std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE))
+        .ok()
+        .and_then(|text| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text).ok())
+        .is_some_and(|value| {
+            let format = format_of(&value);
+            let in_files = matches!(
+                value.get("members"),
+                Some(serde_yaml_ng::Value::Sequence(_))
+            );
+            format < FORMAT_ITEM_UPDATED && !(in_files && format < FORMAT_MEMBER_IDENTITY)
+        })
 }
 
 fn parse_project_and_member_ids(
@@ -930,11 +955,11 @@ mod tests {
     /// JOY-02E9-C5). An item that says `from` or `until` is read wrong by
     /// a joy before (the date is dropped at its next write), so writing
     /// one lifts the number to 6 in the same write, whatever the item's
-    /// type. Nothing else does: an item without either leaves the project
-    /// where it was. And once lifted the number stays, also when the
-    /// project itself is saved.
+    /// type. So does every other item: its file is without `updated`,
+    /// which a joy before 0.25 cannot read (JOY-02FF-73). And once lifted
+    /// the number stays, also when the project itself is saved.
     #[test]
-    fn an_item_that_says_from_or_until_lifts_the_projects_format() {
+    fn an_item_lifts_the_projects_format() {
         use crate::model::item::{ItemType, JobSpec};
         use crate::when::When;
 
@@ -957,11 +982,11 @@ mod tests {
             job
         };
 
-        // a job and a task without either date: nothing new
-        crate::items::save_item(root, &job("NW-JOB-0001-AA")).unwrap();
+        // the first item, a job or a task, without either date
         let task = crate::templates::render_item(&ItemType::Task, "NW-0002-AA", "A task").unwrap();
         crate::items::save_item(root, &task).unwrap();
-        assert_eq!(said_in(root), FORMAT_MEMBER_IDENTITY);
+        assert_eq!(said_in(root), FORMAT_ITEM_UPDATED);
+        crate::items::save_item(root, &job("NW-JOB-0001-AA")).unwrap();
 
         // the first item that says `from`, a task as well as a job
         let mut starts = task.clone();
