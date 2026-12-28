@@ -32,7 +32,7 @@ allow-dirty = ["ci"]
 # Windows that the installer once put in place runs it on `joy update`,
 # as every joy up to 0.24.2 does. Both scripts must stay on every release
 # under these names, or those installs never update again. `homebrew` is the formula
-# the release's homebrew job commits into the tap below; the formula is
+# distribute.yml commits into the tap below; the formula is
 # named `joy` in crates/joy-cli/Cargo.toml, so a customer types
 # `brew install joyint/tap/joy`.
 installers = ["shell", "powershell", "msi", "homebrew"]
@@ -40,8 +40,8 @@ installers = ["shell", "powershell", "msi", "homebrew"]
 # the directory to PATH in the shell profile when it is missing there.
 install-path = "~/.local/bin"
 # The tap the formula goes to (github.com/joyint/homebrew-tap). dist's own
-# publish job is not used: release.yml is hand-maintained and its homebrew
-# job pushes the formula.
+# publish job is not used: the homebrew job of distribute.yml pushes the
+# formula of a release when `just distribute` starts it.
 tap = "joyint/homebrew-tap"
 # Target platforms to build for (Rust target-triple syntax).
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]

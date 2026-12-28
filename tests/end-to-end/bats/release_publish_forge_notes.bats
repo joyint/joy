@@ -27,12 +27,13 @@ setup_publishable_project() {
     BARE="$TEST_DIR/origin.git"
     git init --bare --quiet "$BARE"
     joy init --name "Test" >/dev/null
+    close_an_item
     git add -A
     git commit -m "init [no-item]" --quiet
     git remote add origin "https://github.test/example/demo.git"
     git config remote.origin.pushurl "$BARE"
     git push --quiet -u origin HEAD
-    joy release record patch --description "Fixed the thing" </dev/null >/dev/null
+    joy release record patch --description "Fixed the thing" --force >/dev/null
 }
 
 # The forge boundary: the fake API for the REST calls, gh for the token.

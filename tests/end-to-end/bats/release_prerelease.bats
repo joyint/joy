@@ -65,9 +65,10 @@ load setup
     joy init --name "T" >/dev/null
     git add -A && git commit -m "init [no-item]" --quiet
 
-    printf 'y\n' | joy release record minor alpha >/dev/null
-    printf 'y\n' | joy release record minor beta >/dev/null
-    printf 'y\n' | joy release record minor >/dev/null
+    for label in alpha beta ""; do
+        close_an_item
+        joy release record minor $label --force >/dev/null
+    done
 
     run joy release ls
     [ "$status" -eq 0 ]

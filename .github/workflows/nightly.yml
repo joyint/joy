@@ -10,8 +10,8 @@
 # that did not build.
 #
 # Why this is a workflow of its own and not a mode of release.yml: that
-# file is hand-maintained and carries the signing, winget and forge
-# release logic of a real release. A nightly that lived inside it could
+# file is hand-maintained and carries the signing and forge release logic
+# of a real release. A nightly that lived inside it could
 # break a release; one beside it cannot. The price is that the build
 # steps exist twice. The targets do not: both workflows read them from
 # dist-workspace.toml through `dist plan`.

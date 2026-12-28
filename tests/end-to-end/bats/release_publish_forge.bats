@@ -12,9 +12,10 @@ setup_publish_repo() {
     # the same shape. We only care about the publish-time forge
     # resolution here, not about gating.
     joy init --name "Test" >/dev/null
+    close_an_item
     git add -A
     git commit -m "init [no-item]" --quiet
-    joy release record patch </dev/null >/dev/null
+    joy release record patch --force >/dev/null
 }
 
 @test "publish without forge and without remotes fails with actionable error" {
