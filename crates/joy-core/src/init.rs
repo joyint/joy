@@ -624,28 +624,61 @@ pub fn managed_gitignore_entries() -> Vec<(&'static str, &'static str)> {
     entries
 }
 
-/// The entries the managed block of this project carries: THE one rule,
-/// for every writer of the block. All or nothing, never per tool: with any
-/// AI member the full fixed set, without one the base entries. The signal
-/// is the membership in the project, not the machine-local marker files,
-/// which a fresh checkout does not have (JOY-0264-89).
+/// Whether this project has an AI member, which is the repo-portable sign
+/// that people use AI tools in it: the machine-local marker files are
+/// ignored themselves, so a fresh checkout does not have them
+/// (JOY-0264-89).
 ///
 /// `None` when there is a project that cannot be read (a merge conflict, a
-/// newer format): nobody knows then whether it has an AI member, and an
-/// entry removed by mistake lets personal AI tool files into a commit
-/// (JOY-0319-BF).
-pub fn expected_gitignore_entries(root: &Path) -> Option<Vec<(&'static str, &'static str)>> {
+/// newer format): nobody knows then, and no caller may take that for "no".
+pub fn project_has_ai_member(root: &Path) -> Option<bool> {
     if !store::joy_dir(root).join(store::PROJECT_FILE).exists() {
-        return Some(GITIGNORE_BASE_ENTRIES.to_vec());
+        return Some(false);
     }
     let project = store::load_project(root).ok()?;
-    let has_ai_member = project
+    let any_ai = project
         .member_values()
         .any(|m| m.kind == crate::model::project::MemberKind::Ai);
-    Some(if has_ai_member {
-        managed_gitignore_entries()
+    Some(any_ai)
+}
+
+/// The entries the managed block of this project should carry: THE one
+/// rule for everything that writes the block by itself. All or nothing,
+/// never per tool (JOY-01FE-98): the full fixed set as soon as the project
+/// has an AI member or the block carries any tool entry already, else the
+/// base entries.
+///
+/// So what joy does by itself only ever adds. Tool files outlive the
+/// membership (a member removed, a branch from before `joy ai init`, a
+/// setup that stopped halfway), and an entry removed by mistake lets
+/// personal files into everybody's checkout, while one too many costs
+/// nothing (JOY-0319-BF). Only `joy ai reset`, which deletes the tool
+/// files, takes the entries out.
+///
+/// `None` when the block has no tool entry and the project cannot be read:
+/// the block stays as it is.
+pub fn expected_gitignore_entries(root: &Path) -> Option<Vec<(&'static str, &'static str)>> {
+    if block_has_tool_entry(root) || project_has_ai_member(root)? {
+        Some(managed_gitignore_entries())
     } else {
-        GITIGNORE_BASE_ENTRIES.to_vec()
+        Some(GITIGNORE_BASE_ENTRIES.to_vec())
+    }
+}
+
+/// Whether the managed block carries the entry of any AI tool.
+fn block_has_tool_entry(root: &Path) -> bool {
+    let Ok(content) = std::fs::read_to_string(root.join(".gitignore")) else {
+        return false;
+    };
+    let Some((_, rest)) = content.split_once(GITIGNORE_BLOCK_START) else {
+        return false;
+    };
+    let block = rest.split(GITIGNORE_BLOCK_END).next().unwrap_or(rest);
+    block.lines().any(|line| {
+        TOOL_GITIGNORE_ENTRIES
+            .iter()
+            .flat_map(|(_, entries)| entries.iter())
+            .any(|(path, _)| *path == line.trim())
     })
 }
 
@@ -707,9 +740,8 @@ pub fn update_gitignore_block(root: &Path, entries: &[(&str, &str)]) -> Result<(
     Ok(())
 }
 
-/// Bring the managed `.gitignore` block to what this project carries, see
-/// [`expected_gitignore_entries`]. A project that cannot be read keeps the
-/// block it has.
+/// Bring the managed `.gitignore` block to what this project should carry,
+/// see [`expected_gitignore_entries`]. It never takes a tool entry out.
 pub fn ensure_gitignore(root: &Path) -> Result<(), JoyError> {
     match expected_gitignore_entries(root) {
         Some(entries) => update_gitignore_block(root, &entries),
@@ -1276,12 +1308,56 @@ mod tests {
         );
     }
 
+    /// The tool files are still there when the AI member is gone, or on a
+    /// branch that never had it.
+    #[test]
+    fn activation_keeps_the_ai_tool_entries_without_an_ai_member() {
+        let full = managed_gitignore_entries();
+        let dir = project_with_block(WITHOUT_AI, &full);
+        assert_eq!(block_after_activation(dir.path()), paths(&full));
+    }
+
+    /// The layout of today's projects: every member in a file of its own.
+    #[test]
+    fn an_ai_member_in_a_member_file_counts() {
+        let dir = project_with_block(WITHOUT_AI, GITIGNORE_BASE_ENTRIES);
+        let joy = dir.path().join(".joy");
+        std::fs::create_dir_all(joy.join("members")).unwrap();
+        std::fs::write(
+            joy.join("project.yaml"),
+            "format: 4\nname: Test\nacronym: T\nlanguage: en\n\
+             created: 2026-01-01T00:00:00Z\nmembers:\n- m-aaaaaaaaaa\n",
+        )
+        .unwrap();
+        let member = joy.join("members/m-aaaaaaaaaa.yaml");
+        std::fs::write(
+            &member,
+            "type: ai\nidentity:\n  claude: {}\ncapabilities: all\n\
+             updated: 2026-01-01T00:00:00Z\n",
+        )
+        .unwrap();
+        assert_eq!(project_has_ai_member(dir.path()), Some(true));
+        assert_eq!(
+            block_after_activation(dir.path()),
+            paths(&managed_gitignore_entries())
+        );
+
+        // One member file nobody can read: the answer is unknown, not "no".
+        std::fs::write(&member, "<<<<<<< ours\n").unwrap();
+        assert_eq!(project_has_ai_member(dir.path()), None);
+        assert_eq!(
+            block_after_activation(dir.path()),
+            paths(&managed_gitignore_entries())
+        );
+    }
+
     #[test]
     fn a_project_that_cannot_be_read_keeps_its_block() {
-        let full = managed_gitignore_entries();
-        let dir = project_with_block("<<<<<<< ours\n", &full);
-        assert_eq!(expected_gitignore_entries(dir.path()), None);
-        assert_eq!(block_after_activation(dir.path()), paths(&full));
+        for entries in [managed_gitignore_entries(), GITIGNORE_BASE_ENTRIES.to_vec()] {
+            let dir = project_with_block("<<<<<<< ours\n", &entries);
+            assert_eq!(project_has_ai_member(dir.path()), None);
+            assert_eq!(block_after_activation(dir.path()), paths(&entries));
+        }
     }
 
     #[test]

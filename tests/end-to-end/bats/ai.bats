@@ -53,6 +53,24 @@ load setup
     [ "$status" -eq 0 ]
 }
 
+# --- every other command ---
+
+@test "an ordinary command leaves the tool gitignore entries alone" {
+    # JOY-0319-BF: what runs before every command stripped them, and the
+    # tests only ever looked after joy update, which writes its own.
+    setup_human_auth
+    joy project member add claude --passphrase "$TEST_PASSPHRASE"
+    joy ls
+    grep -q "^\.claude/" .gitignore
+    git add -A && git commit -q --no-verify -m "seed [no-item]"
+    mkdir -p .claude && echo '{}' > .claude/settings.json
+    joy ls
+    joy project
+    grep -q "^\.claude/" .gitignore
+    grep -q "^AGENTS\.md" .gitignore
+    [ -z "$(git status --porcelain)" ]
+}
+
 # --- joy update --check ---
 
 @test "joy update --check detects tampered SKILL.md" {

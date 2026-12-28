@@ -70,9 +70,10 @@ impl UpdateItem for GitignoreBlockItem {
     fn refresh(&self, root: &Path) -> UpdateResult<Vec<RefreshRow>> {
         let before = matches!(self.check(root)?[0].mark, RowMark::Ok);
         init::ensure_gitignore(root)?;
+        let after = matches!(self.check(root)?[0].mark, RowMark::Ok);
         Ok(vec![RefreshRow {
             name: ".gitignore block".into(),
-            action: if before { None } else { Some("registered") },
+            action: (!before && after).then_some("registered"),
         }])
     }
 }

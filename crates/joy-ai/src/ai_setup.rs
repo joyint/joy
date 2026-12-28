@@ -964,20 +964,12 @@ pub fn shared_agents_md_needed(root: &Path, resetting: &[&str]) -> bool {
         .any(|tool| !resetting.contains(tool) && is_tool_active(root, tool))
 }
 
-/// Repo-portable "any AI tool is configured" signal: true when
-/// `.joy/project.yaml` carries any AI member. The marker files
-/// [`is_tool_configured`] tests are git-ignored and thus machine-local, so
-/// they must not decide the content of a committed file like `.gitignore`:
-/// a fresh checkout reads "nothing configured" and strips what the init
-/// machine keeps re-adding (JOY-0264-89). Membership travels with the
-/// repo, so every machine reaches the same verdict.
+/// Whether the project has an AI member, for the reset that cleans up after
+/// the last one: a project that cannot be read counts as having one, so
+/// nothing is taken away on a guess (JOY-0319-BF). See
+/// [`joy_core::init::project_has_ai_member`].
 pub fn has_ai_member(root: &Path) -> bool {
-    joy_core::store::load_project(root)
-        .map(|p| {
-            p.member_values()
-                .any(|m| m.kind == joy_core::model::project::MemberKind::Ai)
-        })
-        .unwrap_or(false)
+    joy_core::init::project_has_ai_member(root).unwrap_or(true)
 }
 
 /// The acting human's identity, unlocked for attestations. No prompt:
@@ -1703,6 +1695,38 @@ mod setup_tests {
     fn has_ai_member_false_without_project() {
         let tmp = tempfile::tempdir().unwrap();
         assert!(!has_ai_member(tmp.path()));
+    }
+
+    /// JOY-0319-BF: a reset in a project nobody can read keeps the ignore
+    /// entries; the other members' tool files are still there.
+    #[test]
+    fn a_reset_in_an_unreadable_project_keeps_the_ignore_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        seed_project_yaml(tmp.path(), "<<<<<<< ours\n");
+        update_gitignore(tmp.path(), &["claude"]).unwrap();
+        let before = fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+
+        let plan = plan_reset(tmp.path(), None).unwrap();
+        apply_reset(tmp.path(), &plan, &mut |_| {}).unwrap();
+
+        let after = fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_reset_without_any_ai_member_left_takes_the_ignore_entries_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        seed_project_yaml(
+            tmp.path(),
+            "members:\n  horst@joy:\n    capabilities: all\n",
+        );
+        update_gitignore(tmp.path(), &["claude"]).unwrap();
+
+        let plan = plan_reset(tmp.path(), None).unwrap();
+        apply_reset(tmp.path(), &plan, &mut |_| {}).unwrap();
+
+        let after = fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+        assert!(!after.contains(".claude/"), "{after}");
     }
 
     #[test]
