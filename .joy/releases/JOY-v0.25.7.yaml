@@ -1,0 +1,14 @@
+version: v0.25.7
+date: 2026-12-28
+previous: v0.25.6
+contributors:
+- id: claude delegated-by:horst.schwarz@joydev.com
+  events: 5
+  items: 1
+- id: horst.schwarz@joydev.com
+  events: 1
+  items: 1
+items:
+  bugs:
+  - id: JOY-0319-BF
+    title: Every joy command strips the AI tool entries from .gitignore
