@@ -7,6 +7,7 @@
 //! calls it directly. `report` receives one line per touched path.
 
 use joy_core::error::JoyError;
+use joy_core::init::{managed_gitignore_entries, TOOL_GITIGNORE_ENTRIES};
 use std::fs;
 use std::path::Path;
 
@@ -42,51 +43,6 @@ pub fn remove_joy_block_or_file(path: &Path) -> Result<(), JoyError> {
     }
     Ok(())
 }
-
-const TOOL_GITIGNORE_ENTRIES: &[(&str, &[(&str, &str)])] = &[
-    ("claude", &[(".claude/", "Claude Code")]),
-    ("qwen", &[(".qwen/", "Qwen Code")]),
-    (
-        "vibe",
-        &[(".vibe/", "Mistral Vibe"), ("AGENTS.md", "Mistral Vibe")],
-    ),
-    (
-        "agy",
-        &[
-            (".agents/skills/joy/SKILL.md", "Google Antigravity"),
-            (".agents/skills/joy/setup.md", "Google Antigravity"),
-            (
-                ".agents/agents/joy-conceiver/agent.md",
-                "Google Antigravity",
-            ),
-            (".agents/agents/joy-planner/agent.md", "Google Antigravity"),
-            (".agents/agents/joy-designer/agent.md", "Google Antigravity"),
-            (
-                ".agents/agents/joy-implementer/agent.md",
-                "Google Antigravity",
-            ),
-            (".agents/agents/joy-tester/agent.md", "Google Antigravity"),
-            (".agents/agents/joy-reviewer/agent.md", "Google Antigravity"),
-            (
-                ".agents/agents/joy-documenter/agent.md",
-                "Google Antigravity",
-            ),
-        ],
-    ),
-    (
-        "copilot",
-        &[
-            (".github/copilot-instructions.md", "GitHub Copilot"),
-            (".github/copilot/", "GitHub Copilot"),
-            (".github/agents/", "GitHub Copilot"),
-            (".github/skills/", "GitHub Copilot"),
-            // joy no longer writes `.github/prompts/`; the entry stays so
-            // a project set up before the skill does not suddenly show
-            // the leftover as untracked before a reset clears it.
-            (".github/prompts/", "GitHub Copilot"),
-        ],
-    ),
-];
 
 fn joy_block_matches(path: &Path, expected_block: &str) -> bool {
     let content = match fs::read_to_string(path) {
@@ -819,20 +775,6 @@ pub fn update_with_joy_block(root: &Path, path: &Path, content: &str) -> Result<
     write_if_changed(root, path, &new_content)
 }
 
-/// The full, fixed set of entries in the joy-managed `.gitignore` block: the
-/// base entries plus the ignore entries for every known AI tool. This is the
-/// single source of truth for the block, shared by the `joy ai init` writer
-/// ([`update_gitignore`]) and the `joy update` registry item that checks and
-/// refreshes it, so the two paths can never drift (JOY-01FE-98).
-pub fn managed_gitignore_entries() -> Vec<(&'static str, &'static str)> {
-    let mut entries: Vec<(&'static str, &'static str)> =
-        joy_core::init::GITIGNORE_BASE_ENTRIES.to_vec();
-    for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
-        entries.extend_from_slice(tool_entries);
-    }
-    entries
-}
-
 pub fn update_gitignore(root: &Path, _configured_tools: &[&str]) -> Result<(), JoyError> {
     // Always write the full, fixed set: base entries plus the ignore entries
     // for every known AI tool, regardless of which tools are configured on
@@ -1022,20 +964,12 @@ pub fn shared_agents_md_needed(root: &Path, resetting: &[&str]) -> bool {
         .any(|tool| !resetting.contains(tool) && is_tool_active(root, tool))
 }
 
-/// Repo-portable "any AI tool is configured" signal: true when
-/// `.joy/project.yaml` carries any AI member. The marker files
-/// [`is_tool_configured`] tests are git-ignored and thus machine-local, so
-/// they must not decide the content of a committed file like `.gitignore`:
-/// a fresh checkout reads "nothing configured" and strips what the init
-/// machine keeps re-adding (JOY-0264-89). Membership travels with the
-/// repo, so every machine reaches the same verdict.
+/// Whether the project has an AI member, for the reset that cleans up after
+/// the last one: a project that cannot be read counts as having one, so
+/// nothing is taken away on a guess (JOY-0319-BF). See
+/// [`joy_core::init::project_has_ai_member`].
 pub fn has_ai_member(root: &Path) -> bool {
-    joy_core::store::load_project(root)
-        .map(|p| {
-            p.member_values()
-                .any(|m| m.kind == joy_core::model::project::MemberKind::Ai)
-        })
-        .unwrap_or(false)
+    joy_core::init::project_has_ai_member(root).unwrap_or(true)
 }
 
 /// The acting human's identity, unlocked for attestations. No prompt:
@@ -1761,6 +1695,38 @@ mod setup_tests {
     fn has_ai_member_false_without_project() {
         let tmp = tempfile::tempdir().unwrap();
         assert!(!has_ai_member(tmp.path()));
+    }
+
+    /// JOY-0319-BF: a reset in a project nobody can read keeps the ignore
+    /// entries; the other members' tool files are still there.
+    #[test]
+    fn a_reset_in_an_unreadable_project_keeps_the_ignore_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        seed_project_yaml(tmp.path(), "<<<<<<< ours\n");
+        update_gitignore(tmp.path(), &["claude"]).unwrap();
+        let before = fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+
+        let plan = plan_reset(tmp.path(), None).unwrap();
+        apply_reset(tmp.path(), &plan, &mut |_| {}).unwrap();
+
+        let after = fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_reset_without_any_ai_member_left_takes_the_ignore_entries_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        seed_project_yaml(
+            tmp.path(),
+            "members:\n  horst@joy:\n    capabilities: all\n",
+        );
+        update_gitignore(tmp.path(), &["claude"]).unwrap();
+
+        let plan = plan_reset(tmp.path(), None).unwrap();
+        apply_reset(tmp.path(), &plan, &mut |_| {}).unwrap();
+
+        let after = fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+        assert!(!after.contains(".claude/"), "{after}");
     }
 
     #[test]

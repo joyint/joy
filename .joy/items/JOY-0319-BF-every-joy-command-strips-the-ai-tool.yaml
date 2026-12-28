@@ -1,0 +1,43 @@
+id: JOY-0319-BF
+
+title: Every joy command strips the AI tool entries from .gitignore
+
+type: bug
+
+status: closed
+
+priority: extreme
+
+assignees:
+- member: claude
+
+capabilities:
+- implement
+
+- review
+
+effort: 2
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-28T07:36:17.120723803Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-28T07:36:44.935201678Z
+  text: 'Plan: the table of tool entries moves from joy-ai to joy-core beside the base entries, with one function that says which entries a project carries. Activation, joy init, onboarding and the joy update item all use it. An unreadable project.yaml leaves the block alone. Tests: activation keeps the full set, completes a stripped block, stays base-only without AI members, and touches nothing when the project cannot be read.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2026-12-28T07:49:34.401481363Z
+  text: |-
+    Result: what joy does by itself (activation, joy init, onboarding, joy update) only ever adds tool entries; joy ai reset alone takes them out, and not in a project it cannot read. A block 0.25.0 to 0.25.6 stripped is complete again after the next command if the project has an AI member. Checked: just check (1604 + 71 tests), bats group (737), the published 0.25.6 against this build in a throwaway project (18 entries, 0 after 0.25.6, 18 again). Reviewed twice by Sonnet, Opus and Fable: ship.
+
+    Not covered: tool files already committed stay tracked until joy ai init; app and server alone do not repair a block; a partial joy ai reset without any AI member left also uncovers another tool's files; installations still on 0.25.x keep stripping until updated.
+
+description: |-
+  Since 0.25.0 (JOY-02FF-73) the activation that runs before every joy command also rewrites the managed .gitignore block, and always with the base entries only. In a project with an AI member that removes the entries for .claude/, .qwen/, .vibe/, AGENTS.md, .agents/ and .github/copilot*, and stages the result. Once committed, the next 'git add -A' of any member checks in their personal AI tool files for everybody; a platform job commits everything not ignored by itself.
+
+  This breaks the rule of JOY-01FE-98 and JOY-0264-89: a project with an AI member carries the full fixed set, decided by project.yaml. joy update and joy ai init follow it; activation and joy init on an existing project do not.
+
+  Expected: one rule in one place for every writer of the block. A project.yaml that cannot be read never removes an entry. A block an affected version already stripped is complete again after the next joy command.
+
