@@ -43,31 +43,14 @@ pub fn all() -> Vec<Box<dyn UpdateItem>> {
 
 struct GitignoreBlockItem;
 
-impl GitignoreBlockItem {
-    /// The entries the managed block should carry for this repo. All or
-    /// nothing, never per-tool: once the project has any AI member the block
-    /// holds the full fixed set (base entries plus every tool's ignore
-    /// entries), so `joy update` stops stripping the per-tool lines
-    /// `joy ai init` writes; with no AI member it stays the base-only set
-    /// `joy init` produces (JOY-01FE-98). The signal is an AI member in
-    /// `.joy/project.yaml`, not the machine-local marker files: those are
-    /// git-ignored, so a fresh checkout would otherwise read "nothing
-    /// configured" and strip the committed tool lines (JOY-0264-89).
-    fn expected_entries(root: &Path) -> Vec<(&'static str, &'static str)> {
-        if joy_ai::ai_setup::has_ai_member(root) {
-            joy_ai::ai_setup::managed_gitignore_entries()
-        } else {
-            init::GITIGNORE_BASE_ENTRIES.to_vec()
-        }
-    }
-}
-
 impl UpdateItem for GitignoreBlockItem {
     fn section(&self) -> &'static str {
         SECTION_GIT
     }
     fn check(&self, root: &Path) -> UpdateResult<Vec<CheckRow>> {
-        let entries = Self::expected_entries(root);
+        // A project that cannot be read answers for the base entries only.
+        let entries = init::expected_gitignore_entries(root)
+            .unwrap_or_else(|| init::GITIGNORE_BASE_ENTRIES.to_vec());
         let paths: Vec<&str> = entries.iter().map(|(p, _)| *p).collect();
         let ok = block_present(
             &root.join(".gitignore"),
@@ -86,7 +69,7 @@ impl UpdateItem for GitignoreBlockItem {
     }
     fn refresh(&self, root: &Path) -> UpdateResult<Vec<RefreshRow>> {
         let before = matches!(self.check(root)?[0].mark, RowMark::Ok);
-        init::update_gitignore_block(root, &Self::expected_entries(root))?;
+        init::ensure_gitignore(root)?;
         Ok(vec![RefreshRow {
             name: ".gitignore block".into(),
             action: if before { None } else { Some("registered") },
@@ -202,8 +185,8 @@ mod tests {
             tmp.path(),
             "members:\n  \"claude\":\n    capabilities: all\n",
         );
-        let entries = GitignoreBlockItem::expected_entries(tmp.path());
-        assert_eq!(entries, joy_ai::ai_setup::managed_gitignore_entries());
+        let entries = init::expected_gitignore_entries(tmp.path()).unwrap();
+        assert_eq!(entries, init::managed_gitignore_entries());
     }
 
     #[test]
@@ -213,7 +196,7 @@ mod tests {
             tmp.path(),
             "members:\n  horst@joy:\n    capabilities: all\n",
         );
-        let entries = GitignoreBlockItem::expected_entries(tmp.path());
+        let entries = init::expected_gitignore_entries(tmp.path()).unwrap();
         assert_eq!(entries, init::GITIGNORE_BASE_ENTRIES.to_vec());
     }
 }

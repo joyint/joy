@@ -565,6 +565,90 @@ pub const GITIGNORE_BASE_ENTRIES: &[(&str, &str)] = &[
     (".joy/logs/*/*.tmp", "a log file being written"),
 ];
 
+/// The entries of each AI tool's files, by tool id. They live here, beside
+/// the base entries, because joy-core writes the block itself (`joy init`
+/// and the activation before every command) and has to know all of it.
+pub const TOOL_GITIGNORE_ENTRIES: &[(&str, &[(&str, &str)])] = &[
+    ("claude", &[(".claude/", "Claude Code")]),
+    ("qwen", &[(".qwen/", "Qwen Code")]),
+    (
+        "vibe",
+        &[(".vibe/", "Mistral Vibe"), ("AGENTS.md", "Mistral Vibe")],
+    ),
+    (
+        "agy",
+        &[
+            (".agents/skills/joy/SKILL.md", "Google Antigravity"),
+            (".agents/skills/joy/setup.md", "Google Antigravity"),
+            (
+                ".agents/agents/joy-conceiver/agent.md",
+                "Google Antigravity",
+            ),
+            (".agents/agents/joy-planner/agent.md", "Google Antigravity"),
+            (".agents/agents/joy-designer/agent.md", "Google Antigravity"),
+            (
+                ".agents/agents/joy-implementer/agent.md",
+                "Google Antigravity",
+            ),
+            (".agents/agents/joy-tester/agent.md", "Google Antigravity"),
+            (".agents/agents/joy-reviewer/agent.md", "Google Antigravity"),
+            (
+                ".agents/agents/joy-documenter/agent.md",
+                "Google Antigravity",
+            ),
+        ],
+    ),
+    (
+        "copilot",
+        &[
+            (".github/copilot-instructions.md", "GitHub Copilot"),
+            (".github/copilot/", "GitHub Copilot"),
+            (".github/agents/", "GitHub Copilot"),
+            (".github/skills/", "GitHub Copilot"),
+            // joy no longer writes `.github/prompts/`; the entry stays so
+            // a project set up before the skill does not suddenly show
+            // the leftover as untracked before a reset clears it.
+            (".github/prompts/", "GitHub Copilot"),
+        ],
+    ),
+];
+
+/// The full, fixed set of entries in the joy-managed `.gitignore` block: the
+/// base entries plus the ignore entries for every known AI tool. What a
+/// project with an AI member carries (JOY-01FE-98).
+pub fn managed_gitignore_entries() -> Vec<(&'static str, &'static str)> {
+    let mut entries = GITIGNORE_BASE_ENTRIES.to_vec();
+    for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
+        entries.extend_from_slice(tool_entries);
+    }
+    entries
+}
+
+/// The entries the managed block of this project carries: THE one rule,
+/// for every writer of the block. All or nothing, never per tool: with any
+/// AI member the full fixed set, without one the base entries. The signal
+/// is the membership in the project, not the machine-local marker files,
+/// which a fresh checkout does not have (JOY-0264-89).
+///
+/// `None` when there is a project that cannot be read (a merge conflict, a
+/// newer format): nobody knows then whether it has an AI member, and an
+/// entry removed by mistake lets personal AI tool files into a commit
+/// (JOY-0319-BF).
+pub fn expected_gitignore_entries(root: &Path) -> Option<Vec<(&'static str, &'static str)>> {
+    if !store::joy_dir(root).join(store::PROJECT_FILE).exists() {
+        return Some(GITIGNORE_BASE_ENTRIES.to_vec());
+    }
+    let project = store::load_project(root).ok()?;
+    let has_ai_member = project
+        .member_values()
+        .any(|m| m.kind == crate::model::project::MemberKind::Ai);
+    Some(if has_ai_member {
+        managed_gitignore_entries()
+    } else {
+        GITIGNORE_BASE_ENTRIES.to_vec()
+    })
+}
+
 /// Update the joy-managed block in .gitignore with the given entries.
 /// Each entry is (path, comment). Replaces the block if it exists, appends otherwise.
 pub fn update_gitignore_block(root: &Path, entries: &[(&str, &str)]) -> Result<(), JoyError> {
@@ -623,8 +707,14 @@ pub fn update_gitignore_block(root: &Path, entries: &[(&str, &str)]) -> Result<(
     Ok(())
 }
 
-fn ensure_gitignore(root: &Path) -> Result<(), JoyError> {
-    update_gitignore_block(root, GITIGNORE_BASE_ENTRIES)
+/// Bring the managed `.gitignore` block to what this project carries, see
+/// [`expected_gitignore_entries`]. A project that cannot be read keeps the
+/// block it has.
+pub fn ensure_gitignore(root: &Path) -> Result<(), JoyError> {
+    match expected_gitignore_entries(root) {
+        Some(entries) => update_gitignore_block(root, &entries),
+        None => Ok(()),
+    }
 }
 
 pub const GITATTRIBUTES_BLOCK_START: &str = "### joy:start -- managed by joy, do not edit manually";
@@ -1104,6 +1194,94 @@ mod tests {
 
         assert_eq!(first, second);
         assert_eq!(second.matches(GITIGNORE_BLOCK_START).count(), 1);
+    }
+
+    /// A git repository holding a joy project with these members and this
+    /// managed block.
+    fn project_with_block(members_yaml: &str, entries: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        git2::Repository::init(dir.path()).unwrap();
+        std::fs::create_dir_all(dir.path().join(".joy")).unwrap();
+        std::fs::write(
+            dir.path().join(".joy/project.yaml"),
+            format!("name: Test\ncreated: 2026-01-01T00:00:00Z\n{members_yaml}"),
+        )
+        .unwrap();
+        update_gitignore_block(dir.path(), entries).unwrap();
+        dir
+    }
+
+    const WITH_AI: &str =
+        "members:\n  dev@example.com:\n    capabilities: all\n  claude:\n    capabilities: all\n";
+    const WITHOUT_AI: &str = "members:\n  dev@example.com:\n    capabilities: all\n";
+
+    /// The lines of the managed block after what runs before every command.
+    fn block_after_activation(root: &Path) -> Vec<String> {
+        let state = clone_state(root).unwrap();
+        ensure_lazy_activation_for(root, &state).unwrap();
+        block_lines(root)
+    }
+
+    fn block_lines(root: &Path) -> Vec<String> {
+        let content = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        let start = content.find(GITIGNORE_BLOCK_START).unwrap() + GITIGNORE_BLOCK_START.len();
+        let end = content.find(GITIGNORE_BLOCK_END).unwrap();
+        content[start..end]
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn paths(entries: &[(&str, &str)]) -> Vec<String> {
+        entries.iter().map(|(p, _)| p.to_string()).collect()
+    }
+
+    /// JOY-0319-BF: the activation before every command removed the AI tool
+    /// entries, and personal tool files were one `git add -A` away from
+    /// everybody's checkout.
+    #[test]
+    fn activation_keeps_the_ai_tool_entries_of_a_project_with_an_ai_member() {
+        let full = managed_gitignore_entries();
+        let dir = project_with_block(WITH_AI, &full);
+        assert_eq!(block_after_activation(dir.path()), paths(&full));
+
+        ensure_lazy_activation(dir.path()).unwrap();
+        assert_eq!(block_lines(dir.path()), paths(&full));
+
+        onboard(dir.path()).unwrap();
+        assert_eq!(block_lines(dir.path()), paths(&full));
+
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        for file in [".claude/settings.json", "AGENTS.md", ".github/copilot/x"] {
+            assert!(repo.is_path_ignored(file).unwrap(), "{file} is not ignored");
+        }
+    }
+
+    #[test]
+    fn activation_completes_a_block_an_affected_joy_has_stripped() {
+        let dir = project_with_block(WITH_AI, GITIGNORE_BASE_ENTRIES);
+        assert_eq!(
+            block_after_activation(dir.path()),
+            paths(&managed_gitignore_entries())
+        );
+    }
+
+    #[test]
+    fn activation_writes_the_base_entries_without_an_ai_member() {
+        let dir = project_with_block(WITHOUT_AI, &[(".joy/config.yaml", "")]);
+        assert_eq!(
+            block_after_activation(dir.path()),
+            paths(GITIGNORE_BASE_ENTRIES)
+        );
+    }
+
+    #[test]
+    fn a_project_that_cannot_be_read_keeps_its_block() {
+        let full = managed_gitignore_entries();
+        let dir = project_with_block("<<<<<<< ours\n", &full);
+        assert_eq!(expected_gitignore_entries(dir.path()), None);
+        assert_eq!(block_after_activation(dir.path()), paths(&full));
     }
 
     #[test]

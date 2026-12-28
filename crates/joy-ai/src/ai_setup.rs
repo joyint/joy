@@ -7,6 +7,7 @@
 //! calls it directly. `report` receives one line per touched path.
 
 use joy_core::error::JoyError;
+use joy_core::init::{managed_gitignore_entries, TOOL_GITIGNORE_ENTRIES};
 use std::fs;
 use std::path::Path;
 
@@ -42,51 +43,6 @@ pub fn remove_joy_block_or_file(path: &Path) -> Result<(), JoyError> {
     }
     Ok(())
 }
-
-const TOOL_GITIGNORE_ENTRIES: &[(&str, &[(&str, &str)])] = &[
-    ("claude", &[(".claude/", "Claude Code")]),
-    ("qwen", &[(".qwen/", "Qwen Code")]),
-    (
-        "vibe",
-        &[(".vibe/", "Mistral Vibe"), ("AGENTS.md", "Mistral Vibe")],
-    ),
-    (
-        "agy",
-        &[
-            (".agents/skills/joy/SKILL.md", "Google Antigravity"),
-            (".agents/skills/joy/setup.md", "Google Antigravity"),
-            (
-                ".agents/agents/joy-conceiver/agent.md",
-                "Google Antigravity",
-            ),
-            (".agents/agents/joy-planner/agent.md", "Google Antigravity"),
-            (".agents/agents/joy-designer/agent.md", "Google Antigravity"),
-            (
-                ".agents/agents/joy-implementer/agent.md",
-                "Google Antigravity",
-            ),
-            (".agents/agents/joy-tester/agent.md", "Google Antigravity"),
-            (".agents/agents/joy-reviewer/agent.md", "Google Antigravity"),
-            (
-                ".agents/agents/joy-documenter/agent.md",
-                "Google Antigravity",
-            ),
-        ],
-    ),
-    (
-        "copilot",
-        &[
-            (".github/copilot-instructions.md", "GitHub Copilot"),
-            (".github/copilot/", "GitHub Copilot"),
-            (".github/agents/", "GitHub Copilot"),
-            (".github/skills/", "GitHub Copilot"),
-            // joy no longer writes `.github/prompts/`; the entry stays so
-            // a project set up before the skill does not suddenly show
-            // the leftover as untracked before a reset clears it.
-            (".github/prompts/", "GitHub Copilot"),
-        ],
-    ),
-];
 
 fn joy_block_matches(path: &Path, expected_block: &str) -> bool {
     let content = match fs::read_to_string(path) {
@@ -817,20 +773,6 @@ pub fn update_with_joy_block(root: &Path, path: &Path, content: &str) -> Result<
     };
 
     write_if_changed(root, path, &new_content)
-}
-
-/// The full, fixed set of entries in the joy-managed `.gitignore` block: the
-/// base entries plus the ignore entries for every known AI tool. This is the
-/// single source of truth for the block, shared by the `joy ai init` writer
-/// ([`update_gitignore`]) and the `joy update` registry item that checks and
-/// refreshes it, so the two paths can never drift (JOY-01FE-98).
-pub fn managed_gitignore_entries() -> Vec<(&'static str, &'static str)> {
-    let mut entries: Vec<(&'static str, &'static str)> =
-        joy_core::init::GITIGNORE_BASE_ENTRIES.to_vec();
-    for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
-        entries.extend_from_slice(tool_entries);
-    }
-    entries
 }
 
 pub fn update_gitignore(root: &Path, _configured_tools: &[&str]) -> Result<(), JoyError> {

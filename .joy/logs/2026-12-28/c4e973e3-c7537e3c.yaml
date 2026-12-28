@@ -1,0 +1,7 @@
+branch: "fix/gitignore-keeps-ai-entries"
+day: 2026-12-28
+checksum: { value: "sha256:7bd4542c19a61993a0fdea439af9b438a87aca3a7787d0eaabbedf5a76913d72", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2026-12-28T07:36:44.995Z", events: 3 }
+events:
+- { at: "2026-12-28T07:36:17.123Z", target: "JOY-0319-BF", event: item.created, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2026-12-28T07:36:44.939Z", target: "JOY-0319-BF", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2026-12-28T07:36:44.995Z", target: "JOY-0319-BF", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "new -> in-progress" }
