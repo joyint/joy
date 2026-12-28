@@ -1,9 +1,10 @@
 branch: "fix/gitignore-keeps-ai-entries"
 day: 2026-12-28
-checksum: { value: "sha256:914df04a63df5c4ec7c50c3ad3f45e7b2a9747bea95341a4fd1831abb65fdffb", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2026-12-28T07:49:34.423Z", events: 5 }
+checksum: { value: "sha256:0d8df5f05b7c3b5c89d198d5a59f04156737b1c01c872f817b7d3774141e25a6", by: "horst.schwarz@joydev.com", at: "2026-12-28T07:52:45.024Z", events: 6 }
 events:
 - { at: "2026-12-28T07:36:17.123Z", target: "JOY-0319-BF", event: item.created, by: "claude delegated-by:horst.schwarz@joydev.com" }
 - { at: "2026-12-28T07:36:44.939Z", target: "JOY-0319-BF", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }
 - { at: "2026-12-28T07:36:44.995Z", target: "JOY-0319-BF", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "new -> in-progress" }
 - { at: "2026-12-28T07:49:34.405Z", target: "JOY-0319-BF", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }
 - { at: "2026-12-28T07:49:34.423Z", target: "JOY-0319-BF", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "in-progress -> review" }
+- { at: "2026-12-28T07:52:45.024Z", target: "JOY-0319-BF", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
