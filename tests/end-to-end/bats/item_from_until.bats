@@ -65,16 +65,22 @@ item_id() {
     [ "$status" -ne 0 ]
 }
 
-@test "the first item lifts the format to 6, so an older joy names the update it needs" {
+# The number itself is joy-core's (store.rs) and tested there; here it only
+# has to rise and stay, whatever the next format is.
+format_number() { sed -n '1s/^format: \([0-9][0-9]*\)$/\1/p' .joy/project.yaml; }
+
+@test "the first item lifts the format, so an older joy names the update it needs" {
     setup_human_auth
-    [ "$(head -1 .joy/project.yaml)" = "format: 4" ]
+    local new lifted
+    new=$(format_number)
     joy add task "Plain"
     ! grep -q "^updated" .joy/items/*.yaml
-    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
+    lifted=$(format_number)
+    [ "$lifted" -gt "$new" ]
     joy add task "Dated" --until 2026-12-24
-    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
+    [ "$(format_number)" -ge "$lifted" ]
     joy project set name "Renamed"
-    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
+    [ "$(format_number)" -ge "$lifted" ]
 }
 
 @test "a job reads its item's until, and a job file with a window reads as from and until" {
@@ -92,7 +98,6 @@ item_id() {
     grep -q "^from: 2026-12-01" "$JOB_FILE"
     grep -q "^until: 2026-12-24" "$JOB_FILE"
     ! grep -qE "window:|not_before|deadline" "$JOB_FILE"
-    [ "$(head -1 .joy/project.yaml)" = "format: 6" ]
 }
 
 @test "a job's priority and effort are set and changed like on any item" {
