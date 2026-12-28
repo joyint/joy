@@ -29,7 +29,7 @@ serde_yaml_ng = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 minijinja = { workspace = true }
-toml_edit = "0.25.7"
+toml_edit = "0.25.5"
 ts-rs = { version = "12", features = ["serde-compat"], optional = true }
 # The lane-and-session machine (JI-017A-85): the ACP runtime stays out of
 # joy-cli — only the hosts (platform, desktop) turn the feature on.

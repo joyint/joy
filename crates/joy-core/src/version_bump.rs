@@ -7,8 +7,10 @@
 //! simple text substitution: every quoted occurrence of the current
 //! version (`"X.Y.Z"`) is replaced by the new one. This captures both
 //! the primary package version and any internal dependency pins that
-//! happen to use the same version string, without parsing the file as
-//! TOML/JSON/YAML. No language-specific knowledge is encoded here.
+//! use the same version string, without parsing the file as
+//! TOML/JSON/YAML. The one exception is a `Cargo.toml`: a dependency
+//! without a `path` is somebody else's crate, and its requirement stays
+//! as it is even when it carries the same number (JOY-031A-06).
 //!
 //! Lockfiles, changelogs, and other derived state are not joy's
 //! concern -- the project orchestrates those between `joy release
@@ -19,6 +21,7 @@
 //! same bump logic as the CLI instead of re-implementing it.
 
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -112,26 +115,32 @@ fn expand_glob(root: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
 /// in the file. Matches `"X.Y.Z"` (double quotes) and `'X.Y.Z'`
 /// (single quotes) so TOML, JSON, and YAML string literals all land.
 /// Unquoted occurrences (comments, plain YAML scalars) are left alone
-/// to avoid catching unrelated mentions of the version string.
+/// to avoid catching unrelated mentions of the version string, and so
+/// are the requirements on foreign crates in a `Cargo.toml`.
 pub fn bump_file(path: &Path, old_version: &str, new_version: &str) -> Result<BumpResult> {
     let content =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
 
-    let needles = [format!("\"{old_version}\""), format!("'{old_version}'")];
+    let foreign = if path.file_name().is_some_and(|name| name == "Cargo.toml") {
+        foreign_requirements(&content)
+    } else {
+        Vec::new()
+    };
+
+    let mut updated = String::with_capacity(content.len());
     let mut replacements = 0usize;
-    let mut updated = content.clone();
-    for needle in &needles {
-        let replacement = if needle.starts_with('"') {
-            format!("\"{new_version}\"")
-        } else {
-            format!("'{new_version}'")
-        };
-        let occurrences = updated.matches(needle).count();
-        if occurrences > 0 {
-            updated = updated.replace(needle, &replacement);
-            replacements += occurrences;
-        }
+    let mut done = 0usize;
+    for range in foreign {
+        replacements += push_bumped(
+            &mut updated,
+            &content[done..range.start],
+            old_version,
+            new_version,
+        );
+        updated.push_str(&content[range.clone()]);
+        done = range.end;
     }
+    replacements += push_bumped(&mut updated, &content[done..], old_version, new_version);
 
     if updated != content {
         fs::write(path, updated).with_context(|| format!("failed to write {}", path.display()))?;
@@ -141,6 +150,162 @@ pub fn bump_file(path: &Path, old_version: &str, new_version: &str) -> Result<Bu
         path: path.to_path_buf(),
         replacements,
     })
+}
+
+/// Append `part` to `out` with every quoted `old` replaced by `new`;
+/// returns how many there were.
+fn push_bumped(out: &mut String, part: &str, old: &str, new: &str) -> usize {
+    let mut part = part.to_string();
+    let mut replacements = 0;
+    for quote in ['"', '\''] {
+        let needle = format!("{quote}{old}{quote}");
+        replacements += part.matches(&needle).count();
+        part = part.replace(&needle, &format!("{quote}{new}{quote}"));
+    }
+    out.push_str(&part);
+    replacements
+}
+
+/// The dependency entries of a `Cargo.toml` that name no `path`, as byte
+/// ranges in ascending order: `name = "1.0"`, `name = { version = "1.0" }`
+/// over one or more lines, and a whole `[dependencies.name]` table.
+fn foreign_requirements(content: &str) -> Vec<Range<usize>> {
+    enum Table {
+        /// Not about dependencies.
+        Other,
+        /// `[dependencies]` and its kind: one entry after the other.
+        Entries,
+        /// `[dependencies.name]`: the table is the entry.
+        Entry { start: usize, own: bool },
+    }
+    let mut foreign = Vec::new();
+    let mut table = Table::Other;
+    // The entry that is still open over several lines: its start, how deep
+    // its brackets stand, and whether it named a path so far.
+    let mut open: Option<(usize, i32, bool)> = None;
+    let mut at = 0usize;
+    for line in content.split_inclusive('\n') {
+        let (start, end) = (at, at + line.len());
+        at = end;
+        let bare = without_strings_and_comment(line);
+        let depth =
+            bare.matches(['{', '[']).count() as i32 - bare.matches(['}', ']']).count() as i32;
+
+        if let Some((entry, level, own)) = open.take() {
+            let (level, own) = (level + depth, own || names_a_path(&bare));
+            if level > 0 {
+                open = Some((entry, level, own));
+            } else if !own {
+                foreign.push(entry..end);
+            }
+            continue;
+        }
+        if bare.trim_start().starts_with('[') {
+            if let Table::Entry { start: entry, own } = table {
+                if !own {
+                    foreign.push(entry..start);
+                }
+            }
+            let segments = header_segments(line);
+            let is_dependencies = |segment: Option<&String>| {
+                segment.is_some_and(|s| {
+                    matches!(
+                        s.as_str(),
+                        "dependencies" | "dev-dependencies" | "build-dependencies"
+                    )
+                })
+            };
+            table = if is_dependencies(segments.last()) {
+                Table::Entries
+            } else if is_dependencies(segments.iter().rev().nth(1)) {
+                Table::Entry {
+                    start: end,
+                    own: false,
+                }
+            } else {
+                Table::Other
+            };
+            continue;
+        }
+        match &mut table {
+            Table::Other => {}
+            Table::Entry { own, .. } => *own |= names_a_path(&bare),
+            Table::Entries => {
+                let Some((key, _)) = bare.split_once('=') else {
+                    continue;
+                };
+                // `name.version = "1.0"` says nothing about a path on its
+                // own line; it stays the way it always was.
+                if key.contains('.') {
+                    continue;
+                }
+                let own = names_a_path(&bare);
+                if depth > 0 {
+                    open = Some((start, depth, own));
+                } else if !own {
+                    foreign.push(start..end);
+                }
+            }
+        }
+    }
+    if let Table::Entry { start, own: false } = table {
+        foreign.push(start..content.len());
+    }
+    foreign
+}
+
+/// The line with the text of its strings blanked and its comment cut, so
+/// brackets and keys can be read off it.
+fn without_strings_and_comment(line: &str) -> String {
+    let mut bare = String::with_capacity(line.len());
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in line.chars() {
+        match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => {
+                quote = None;
+                bare.push(c);
+            }
+            Some(_) => {}
+            None if c == '#' => break,
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                }
+                bare.push(c);
+            }
+        }
+    }
+    bare
+}
+
+/// Whether the key `path` is set in `bare`.
+fn names_a_path(bare: &str) -> bool {
+    bare.split(['{', ',']).any(|field| {
+        field
+            .split_once('=')
+            .is_some_and(|(key, _)| key.trim() == "path")
+    })
+}
+
+/// The dotted parts of a table header, quotes respected:
+/// `[target.'cfg(windows)'.dependencies]`.
+fn header_segments(line: &str) -> Vec<String> {
+    let mut segments = vec![String::new()];
+    let mut quote: Option<char> = None;
+    for c in line.trim().trim_start_matches('[').chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == ']' => break,
+            None if c == '.' => segments.push(String::new()),
+            None if c.is_whitespace() => {}
+            _ => segments.last_mut().expect("never empty").push(c),
+        }
+    }
+    segments
 }
 
 /// Best-effort detection of the version string currently written in
@@ -292,6 +457,67 @@ mod tests {
         assert!(content.contains("joy-ai = { version = \"0.9.0\""));
         assert!(content.contains("version = \"0.9.0\"\n\n[dependencies]"));
         assert!(!content.contains("0.8.4"));
+    }
+
+    /// Bump 0.25.6 to 0.25.7 in a `Cargo.toml` of this content.
+    fn bumped(content: &str) -> (usize, String) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("Cargo.toml");
+        fs::write(&path, content).unwrap();
+        let result = bump_file(&path, "0.25.6", "0.25.7").unwrap();
+        (result.replacements, fs::read_to_string(&path).unwrap())
+    }
+
+    /// JOY-031A-06: toml_edit carried joy's own number and was raised
+    /// with it, release after release.
+    #[test]
+    fn a_foreign_crate_with_the_same_version_stays() {
+        let (replacements, content) = bumped(
+            "[package]\nname = \"joy-ai\"\nversion = \"0.25.6\"\n\n\
+             [dependencies]\n\
+             toml_edit = \"0.25.6\"\n\
+             joy-core = { version = \"0.25.6\", path = \"../joy-core\" }\n\
+             other = { version = \"0.25.6\", features = [\"path\"] } # path = no\n\n\
+             [target.'cfg(windows)'.dev-dependencies]\n\
+             third = '0.25.6'\n\n\
+             [package.metadata.tool]\npin = \"0.25.6\"\n",
+        );
+        assert_eq!(replacements, 3, "package, joy-core, metadata: {content}");
+        assert!(content.contains("version = \"0.25.7\"\n\n[dependencies]"));
+        assert!(content.contains("toml_edit = \"0.25.6\"\n"));
+        assert!(content.contains("joy-core = { version = \"0.25.7\", path"));
+        assert!(content.contains("other = { version = \"0.25.6\", features"));
+        assert!(content.contains("third = '0.25.6'"));
+        assert!(content.contains("pin = \"0.25.7\""));
+    }
+
+    #[test]
+    fn an_entry_over_several_lines_is_read_as_one() {
+        let (replacements, content) = bumped(
+            "[workspace.dependencies]\n\
+             own = { version = \"0.25.6\", features = [\n    \"a\",\n    \"b\",\n], path = \"own\" }\n\
+             foreign = { version = \"0.25.6\", features = [\n    \"path\",\n] }\n\
+             last = { version = \"0.25.6\", path = \"last\" }\n",
+        );
+        assert_eq!(replacements, 2, "{content}");
+        assert!(content.contains("own = { version = \"0.25.7\""));
+        assert!(content.contains("foreign = { version = \"0.25.6\""));
+        assert!(content.contains("last = { version = \"0.25.7\""));
+    }
+
+    #[test]
+    fn a_dependency_with_a_table_of_its_own_is_read_whole() {
+        let (replacements, content) = bumped(
+            "[dependencies.own]\nversion = \"0.25.6\"\npath = \"../own\"\n\n\
+             [dependencies.foreign]\nversion = \"0.25.6\"\nfeatures = [\"x\"]\n\n\
+             [package]\nversion = \"0.25.6\"\n\n\
+             [build-dependencies.tail]\nversion = \"0.25.6\"\n",
+        );
+        assert_eq!(replacements, 2, "{content}");
+        assert!(content.contains("[dependencies.own]\nversion = \"0.25.7\""));
+        assert!(content.contains("[dependencies.foreign]\nversion = \"0.25.6\""));
+        assert!(content.contains("[package]\nversion = \"0.25.7\""));
+        assert!(content.contains("[build-dependencies.tail]\nversion = \"0.25.6\""));
     }
 
     #[test]

@@ -423,7 +423,7 @@ joy release record patch             # Step 2: record + commit + tag (local only
 joy release publish                  # Step 3: push + forge release
 ```
 
-`joy release bump` replaces every quoted occurrence of the current version with the next one across the files listed under `release.version-files` in `project.yaml`. It is a text-level operation, not a TOML/JSON/YAML edit, so it catches any workspace dependency pins that happen to reference the same version.
+`joy release bump` replaces every quoted occurrence of the current version with the next one across the files listed under `release.version-files` in `project.yaml`. It is a text-level operation, not a TOML/JSON/YAML edit, so it catches any workspace dependency pins that happen to reference the same version. In a `Cargo.toml`, a dependency without a `path` is a foreign crate and keeps its requirement, also when it carries the same number.
 
 Both `bump` and `record` take an optional prerelease label (e.g. `alpha`, `beta`, `rc1`) as a second argument or via `--prerelease`/`--pre`: `joy release bump minor alpha` turns `v0.4.0` into `v0.5.0-alpha`, and bumping the same label again turns it into `v0.5.0-alpha.1`. A keyword bump (`patch`/`minor`/`major`) from a prerelease base with no label graduates it to the matching stable version instead of skipping or going backwards (`v0.30.0-beta` + `patch` -> `v0.30.0`). Releases sort by SemVer 2.0 precedence, so a stable version always sorts above its own prereleases, and recording the final stable release rolls up every item closed since the *first* prerelease of that cycle, not just since the last one.
 
