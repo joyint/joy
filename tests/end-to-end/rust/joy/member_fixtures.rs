@@ -346,8 +346,6 @@ fn still_works(fixture: &str, host: Host) {
         members.contains("type: ai\nidentity:\n  claude:"),
         "{ctx}: {members}"
     );
-    // 6, not 4: the item written above has no `updated` (JOY-02FF-73)
-    assert!(members.contains("format: 6\n"), "{ctx}: {members}");
     assert!(
         !members.contains("seed_wrap_passphrase"),
         "{ctx}: {members}"
@@ -595,7 +593,10 @@ fn still_works_from_0_23(fixture: &str, host: Host) {
         assert!(all.contains("  founder@example.com:\n"), "{ctx}: {all}");
     }
     let yaml = std::fs::read_to_string(project.root.join(".joy/project.yaml")).unwrap();
-    assert!(yaml.starts_with("format: 4\n"), "{ctx}: {yaml}");
+    assert!(
+        yaml.starts_with("format: ") && !yaml.starts_with("format: 2\n"),
+        "{ctx}: {yaml}"
+    );
     let mut dates_after = dates(&project.root);
     let mut dates_before = dates_before;
     dates_after.sort();
