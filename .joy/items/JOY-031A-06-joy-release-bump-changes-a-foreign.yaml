@@ -1,0 +1,21 @@
+id: JOY-031A-06
+
+title: joy release bump changes a foreign dependency that carries the same version
+
+type: bug
+
+status: new
+
+priority: high
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-28T16:29:19.086022657Z
+
+description: 'Seen at the releases 0.25.6 and 0.25.7 of joy: in crates/joy-ai/Cargo.toml the requirement of the foreign crate toml_edit went from 0.25.5 to 0.25.6 to 0.25.7, because release bump replaces the old version number everywhere in a listed Cargo.toml. Without effect so far, Cargo.lock holds 0.25.22, but such a version need not exist, and it made the release guard of the project stop the deployment. Wanted: bump writes only the project''s own versions, the package or workspace version and the requirements on crates of the same workspace; every other line stays as it is. The line in joy-ai goes back to 0.25.5, the requirement somebody chose.'
+
