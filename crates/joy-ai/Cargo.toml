@@ -1,6 +1,6 @@
 [package]
 name = "joy-ai"
-version = "0.25.5"
+version = "0.25.6"
 edition = "2021"
 license = "MIT"
 description = "AI integration layer for Joy product management"
@@ -16,20 +16,20 @@ dist = false
 
 [dependencies]
 joy-process = { workspace = true }
-joy-core = { version = "0.25.5", path = "../joy-core" }
+joy-core = { version = "0.25.6", path = "../joy-core" }
 # The lane records its session-mode decisions (JOY-0280-A5); the same
 # subscriber joy-core feeds. Unconditional, so the `acp` feature builds
 # wherever the crate does.
 tracing = "0.1"
-joy-chat = { version = "0.25.5", path = "../joy-chat" }
-joy-chat-store = { version = "0.25.5", path = "../joy-chat-store" }
+joy-chat = { version = "0.25.6", path = "../joy-chat" }
+joy-chat-store = { version = "0.25.6", path = "../joy-chat-store" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 minijinja = { workspace = true }
-toml_edit = "0.25.5"
+toml_edit = "0.25.6"
 ts-rs = { version = "12", features = ["serde-compat"], optional = true }
 # The lane-and-session machine (JI-017A-85): the ACP runtime stays out of
 # joy-cli — only the hosts (platform, desktop) turn the feature on.
