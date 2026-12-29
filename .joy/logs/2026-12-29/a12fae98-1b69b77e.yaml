@@ -1,0 +1,6 @@
+branch: "fix/closed-pipe-on-windows"
+day: 2026-12-29
+checksum: { value: "sha256:07a1cb1032aa746a65d780d8887e351c7dcb071b09de83e2213d56dba8a95de4", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2026-12-29T20:49:12.309Z", events: 2 }
+events:
+- { at: "2026-12-29T20:49:02.376Z", target: "JOY-031B-EA", event: item.created, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2026-12-29T20:49:12.309Z", target: "JOY-031B-EA", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "new -> in-progress" }

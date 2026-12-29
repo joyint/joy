@@ -1,0 +1,29 @@
+id: JOY-031B-EA
+
+title: joy panics on Windows when the reader of its output closes the pipe
+
+type: bug
+
+status: in-progress
+
+priority: medium
+
+assignees:
+- member: claude
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-29T20:49:02.373479646Z
+
+description: |-
+  On Windows 'joy show <ID> | head -1' can end with a panic on stderr: 'failed printing to stdout: The pipe is being closed. (os error 232)'. Seen in CI run 52520059324 on main f05ecd70, job 'End-to-end (bats, windows-latest)', test 'joy show piped to head leaves stderr clean' (broken_pipe.bats, JOY-019A-1E).
+
+  Cause: cli_main relies on sigpipe::reset() to end the process silently when the pipe closes. The sigpipe crate is empty on every system that is not Unix, and Windows has no SIGPIPE, so the next println! panics.
+
+  Expected: on Windows joy ends silently, as on Linux and macOS, when the reader of its output has gone.
+
