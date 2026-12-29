@@ -136,6 +136,18 @@ pub fn enforce_transition(
 }
 
 pub fn run(args: StatusArgs) -> Result<()> {
+    let id = args.id.clone();
+    // the item goes on to a command behind this one (JOY-02E1-10),
+    // unless the person called the change off
+    if change(args)? {
+        crate::chain::pass_on(&id);
+    }
+    Ok(())
+}
+
+/// The status change itself; false where the person called it off.
+/// Closing a job runs it once more for each item of the job's scope.
+fn change(args: StatusArgs) -> Result<bool> {
     let mut ctx = crate::crypt_session::load_context()?;
 
     let new_status: Status = args
@@ -176,8 +188,8 @@ pub fn run(args: StatusArgs) -> Result<()> {
             std::io::stdin().read_line(&mut input)?;
             let trimmed = input.trim();
             if !trimmed.eq_ignore_ascii_case("y") {
-                println!("Aborted.");
-                return Ok(());
+                crate::chain::say!("Aborted.");
+                return Ok(false);
             }
         }
     }
@@ -298,14 +310,15 @@ pub fn run(args: StatusArgs) -> Result<()> {
     // entry, no commit, and nothing more to do.
     if !items::touch_if_changed(&mut item, &before, &log_user) {
         if crate::output::is_json() {
-            return crate::output::emit(&item);
+            crate::output::emit(&item)?;
+            return Ok(true);
         }
-        println!(
+        crate::chain::say!(
             "{} is already {}",
             color::id(&item.id),
             color::status(&new_status)
         );
-        return Ok(());
+        return Ok(true);
     }
     items::update_item(&ctx.root, &item)?;
     joy_core::event_log::log_event_as(
@@ -326,14 +339,14 @@ pub fn run(args: StatusArgs) -> Result<()> {
     );
 
     if !crate::output::is_json() {
-        println!(
+        crate::chain::say!(
             "{} {} -> {}",
             color::id(&item.id),
             color::status(&old_status),
             color::status(&new_status)
         );
         if let Some((was, now)) = validity_followed {
-            println!(
+            crate::chain::say!(
                 "{} {} -> {}",
                 color::id(&item.id),
                 color::validity(&was),
@@ -382,7 +395,8 @@ pub fn run(args: StatusArgs) -> Result<()> {
                 false
             };
             if accepted {
-                if let Err(e) = run(StatusArgs::new(scope_item.id.clone(), "closed".to_string())) {
+                if let Err(e) = change(StatusArgs::new(scope_item.id.clone(), "closed".to_string()))
+                {
                     eprintln!("error: could not close {}: {e}", scope_item.id);
                 }
             }
@@ -403,7 +417,7 @@ pub fn run(args: StatusArgs) -> Result<()> {
         &log_user,
     );
 
-    Ok(())
+    Ok(true)
 }
 
 #[derive(serde::Serialize)]

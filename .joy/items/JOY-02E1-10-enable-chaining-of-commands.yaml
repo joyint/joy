@@ -4,9 +4,12 @@ title: Enable chaining of commands
 
 type: idea
 
-status: new
+status: review
 
 priority: medium
+
+assignees:
+- member: claude
 
 created_by: philipp@joyint.com
 

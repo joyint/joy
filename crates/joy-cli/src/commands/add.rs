@@ -56,9 +56,9 @@ pub struct AddArgs {
     #[arg(short, long)]
     effort: Option<String>,
 
-    /// Description
-    #[arg(short, long)]
-    description: Option<String>,
+    /// Description; without a value the editor opens
+    #[arg(short, long, num_args = 0..=1)]
+    description: Option<Option<String>>,
 
     /// Milestone ID
     #[arg(short, long)]
@@ -250,7 +250,7 @@ pub fn run(args: AddArgs) -> Result<()> {
 
     item.priority = priority;
     item.parent = args.parent;
-    item.description = args.description;
+    item.description = crate::editor::text_option(args.description, "", "description")?;
     item.milestone = args.milestone;
     if args.from.is_some() || args.until.is_some() {
         crate::migrations::needed_for(&ctx.root, "A start or an end on an item")?;
@@ -342,8 +342,10 @@ pub fn run(args: AddArgs) -> Result<()> {
     if crate::output::is_json() {
         crate::output::emit(&item)?;
     } else {
-        println!("Created {} {}", id, title);
+        crate::chain::say!("Created {} {}", id, title);
     }
+    // the new item goes on to a command behind this one (JOY-02E1-10)
+    crate::chain::pass_on(&id);
 
     joy_core::git_ops::auto_git_post_command(
         &ctx.root,

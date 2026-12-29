@@ -470,7 +470,7 @@ mtime_of() {
 # A release is made of closed items: give the next one something to hold.
 close_an_item() {
     local id
-    id=$(joy add task "Done" --allow-duplicate | sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p')
+    id=$(joy add task "Done" --allow-duplicate)
     joy status "$id" open >/dev/null
     joy start "$id" >/dev/null
     joy submit "$id" >/dev/null

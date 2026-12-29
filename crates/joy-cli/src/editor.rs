@@ -3,8 +3,8 @@
 
 //! Spawn the user's text editor on a tempfile and return what they
 //! wrote. Used when a Joy command needs free-form input (`joy comment`
-//! with no TEXT, future `joy edit --description` interactive form,
-//! etc.). See JOY-00A5.
+//! with no TEXT, a text option written without its value such as
+//! `joy edit --description`, see [`text_option`]). See JOY-00A5.
 //!
 //! Editor resolution order:
 //! 1. `editor_flag` argument (passed via --editor on the command line)
@@ -43,6 +43,42 @@ pub fn edit_text(
         return Ok(None);
     }
     Ok(Some(trimmed.to_string()))
+}
+
+/// A text option of a command (JOY-031B-7C): `--description "text"`
+/// gives the text, `--description` alone opens the editor on `current`
+/// and gives what the person saved.
+///
+/// `None` is "leave it as it is": the option was not written, or the
+/// person saved nothing. Without a terminal (CI, an AI member, a pipe)
+/// and with `--json` no editor can be answered, and the missing value is
+/// the error it always was, in clap's words. `option` is the option's
+/// long name.
+pub fn text_option(
+    given: Option<Option<String>>,
+    current: &str,
+    option: &str,
+) -> Result<Option<String>> {
+    let text = match given {
+        None => return Ok(None),
+        Some(Some(text)) => return Ok(Some(text)),
+        Some(None) if !crate::prompt::is_interactive() || crate::output::is_json() => {
+            clap::Error::raw(
+                clap::error::ErrorKind::InvalidValue,
+                format!(
+                    "a value is required for '--{option} <{}>' but none was supplied\n\n\
+                     For more information, try '--help'.\n",
+                    option.to_uppercase()
+                ),
+            )
+            .exit()
+        }
+        Some(None) => edit_text(None, current, &format!("{option}.md"))?,
+    };
+    if text.is_none() {
+        eprintln!("Empty {option}, nothing changed.");
+    }
+    Ok(text)
 }
 
 /// Open `path` in `editor` and wait until the person is done. An editor

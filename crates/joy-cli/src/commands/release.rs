@@ -80,9 +80,9 @@ struct RecordArgs {
     #[arg(long)]
     title: Option<String>,
 
-    /// Release description
-    #[arg(long)]
-    description: Option<String>,
+    /// Release description; without a value the editor opens
+    #[arg(long, num_args = 0..=1)]
+    description: Option<Option<String>>,
 
     /// Record without asking; the release is still shown
     #[arg(short, long)]
@@ -280,7 +280,7 @@ fn record(args: RecordArgs) -> Result<()> {
     let release = Release {
         version: version.clone(),
         title: args.title,
-        description: args.description,
+        description: crate::editor::text_option(args.description, "", "description")?,
         date: Utc::now().date_naive(),
         previous: previous_opt,
         contributors,
