@@ -47,7 +47,9 @@ second" ]
 @test "an empty save changes nothing" {
     an_item
     editor_doing ': > "$1"'
-    run pty_run "joy edit $ID --description"
+    # not under `run`: on Windows pty_run skips the case
+    pty_run "joy edit $ID --description" > "$TEST_DIR/said" 2>&1 || true
+    output=$(cat "$TEST_DIR/said")
     [[ "$output" == *"Empty description, nothing changed."* ]]
     [ -f "$TEST_DIR/editor-started" ]
     [ "$(description_of "$ID")" = "first" ]
@@ -74,7 +76,9 @@ second" ]
 @test "with --json no editor starts either" {
     an_item
     editor_doing 'echo "must not be taken" > "$1"'
-    run pty_run "joy edit $ID --description --json"
+    # not under `run`: on Windows pty_run skips the case
+    pty_run "joy edit $ID --description --json" > "$TEST_DIR/said" 2>&1 || true
+    output=$(cat "$TEST_DIR/said")
     [[ "$output" == *"a value is required for '--description <DESCRIPTION>' but none was supplied"* ]]
     [ ! -f "$TEST_DIR/editor-started" ]
     [ "$(description_of "$ID")" = "first" ]

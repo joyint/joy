@@ -84,7 +84,9 @@ only_id() {
 
 @test "at a terminal a command says what it always said, and no bare ID" {
     joy init --name "T" >/dev/null 2>&1
-    run pty_run "joy add task Typed"
+    # not under `run`: on Windows pty_run skips the case
+    pty_run "joy add task Typed" > "$TEST_DIR/said" 2>&1 || true
+    output=$(cat "$TEST_DIR/said")
     ID=$(only_id)
     [[ "$output" == *"Created $ID Typed"* ]]
     [ "$(echo "$output" | grep -c "$ID")" -eq 1 ]
