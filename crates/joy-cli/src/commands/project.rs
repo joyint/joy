@@ -86,9 +86,9 @@ pub struct ProjectArgs {
     #[arg(long)]
     name: Option<String>,
 
-    /// Set the project description
-    #[arg(long)]
-    description: Option<String>,
+    /// Set the project description; without a value the editor opens on the current one
+    #[arg(long, num_args = 0..=1)]
+    description: Option<Option<String>>,
 
     /// Set the project language (e.g. en, de, fr)
     #[arg(long)]
@@ -284,7 +284,10 @@ pub fn run(args: ProjectArgs) -> Result<()> {
         if let Some(name) = args.name {
             project.name = name;
         }
-        if let Some(description) = args.description {
+        let current = project.description.clone().unwrap_or_default();
+        if let Some(description) =
+            crate::editor::text_option(args.description, &current, "description")?
+        {
             project.description = if description.is_empty() {
                 None
             } else {

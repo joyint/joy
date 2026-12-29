@@ -1,0 +1,26 @@
+id: JOY-031B-7C
+
+title: A text option without its value opens the editor
+
+type: story
+
+status: in-progress
+
+priority: medium
+
+assignees:
+- member: claude
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-29T15:59:17.326156216Z
+
+description: 'Commands that take a text take it as the option''s value, as before. Where the option is written without a value, joy opens the editor on the current text and takes what was saved: the description of joy add, joy edit, joy milestone add, joy milestone edit, joy project and joy release. One central function decides text or editor; joy comment and joy project set use it too. Without a terminal (CI, AI members, --json, a pipe) the missing value stays the error it is today. An empty save changes nothing, as with joy comment. No call that works today changes.'
+

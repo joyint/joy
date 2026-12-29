@@ -9,8 +9,6 @@ load setup
 
 today() { date -u +%F; }
 
-created_id() { sed -n 's/^Created \([A-Z0-9-]*\) .*/\1/p'; }
-
 commit_all() { git add -A && git commit -m "$1 [no-item]" --quiet; }
 
 # A clone in $1 of this checkout, with the same identity, joy's merge
@@ -43,11 +41,11 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     BRANCH=$(git symbolic-ref --short HEAD)
 
     git checkout -q -b branch-a
-    A_ID=$(joy add task "From a" | created_id)
+    A_ID=$(joy add task "From a")
     commit_all a
     git checkout -q "$BRANCH"
     git checkout -q -b branch-b
-    B_ID=$(joy add task "From b" | created_id)
+    B_ID=$(joy add task "From b")
     commit_all b
 
     run git merge --no-edit -q branch-a
@@ -65,7 +63,7 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     BRANCH=$(git symbolic-ref --short HEAD)
     clone_to "$TEST_DIR/second"
 
-    A_ID=$(joy add task "Here" | created_id)
+    A_ID=$(joy add task "Here")
     commit_all here
     (cd "$TEST_DIR/second" && joy add task "There" >/dev/null && commit_all there)
 
@@ -78,7 +76,7 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
 
 @test "flush folds a closed day into one file and leaves today alone" {
     joy init --name "Test" >/dev/null
-    ID=$(joy add task "Old work" | created_id)
+    ID=$(joy add task "Old work")
     age_log_day "$(today)" 2026-01-15
     joy edit "$ID" --priority high >/dev/null
     commit_all work
@@ -128,11 +126,11 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     BRANCH=$(git symbolic-ref --short HEAD)
 
     git checkout -q -b branch-a
-    A_ID=$(joy add task "From a" | created_id)
+    A_ID=$(joy add task "From a")
     age_log_day "$(today)" 2026-01-15 "$(branch_writers)"
     commit_all a
     git checkout -q "$BRANCH"
-    B_ID=$(joy add task "On main" | created_id)
+    B_ID=$(joy add task "On main")
     age_log_day "$(today)" 2026-01-15 "$(branch_writers)"
     joy log flush >/dev/null
     commit_all "flush main"
@@ -246,7 +244,7 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     git merge --squash -q feature
     git commit -q -m "squash [no-item]"
     git checkout -q feature
-    SECOND=$(joy add task "Second" | created_id)
+    SECOND=$(joy add task "Second")
     commit_all second
     git checkout -q "$BRANCH"
 
@@ -278,7 +276,7 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     git checkout -q "$BRANCH"
     git merge --no-edit -q feature
     git checkout -q feature
-    SECOND=$(joy add task "Second" | created_id)
+    SECOND=$(joy add task "Second")
     age_log_day "$(today)" 2026-01-15 "$(branch_writers)"
     commit_all second
     git checkout -q "$BRANCH"
@@ -303,7 +301,7 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
 
 @test "an item file holds no updated and joy shows it from the log" {
     joy init --name "Test" >/dev/null
-    ID=$(joy add task "Shown" | created_id)
+    ID=$(joy add task "Shown")
     FILE=$(ls .joy/items/"$ID"*.yaml)
     ! grep -q '^updated' "$FILE"
     joy edit "$ID" --priority high >/dev/null
@@ -315,7 +313,7 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
 
 @test "two branches change two fields of one item and merge cleanly" {
     joy init --name "Test" >/dev/null
-    ID=$(joy add task "Both" --effort 2 | created_id)
+    ID=$(joy add task "Both" --effort 2)
     commit_all init
     BRANCH=$(git symbolic-ref --short HEAD)
 
@@ -337,7 +335,7 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
 
 @test "both branches change one field: the side with the newer event wins" {
     joy init --name "Test" >/dev/null
-    ID=$(joy add task "Contested" | created_id)
+    ID=$(joy add task "Contested")
     commit_all init
     BRANCH=$(git symbolic-ref --short HEAD)
 

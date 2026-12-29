@@ -290,6 +290,16 @@ joy reopen CB-0005               # Reopen a closed/deferred item
 
 If an item depends on something unfinished, Joy warns you but does not block.
 
+Commands can be chained with a pipe. A command that makes or changes one item hands its ID to the command behind it, which is written without an ID:
+
+```sh
+joy add task "Write the import" | joy start       # create and start
+joy add bug "Typo on the cover" | joy start | joy submit
+joy add story "Tags" | joy edit --priority high
+```
+
+`joy add`, `joy edit`, `joy status` and the shortcuts hand the item on; `joy edit` and the shortcuts take it. Only the ID goes through the pipe: what each command says still appears on the screen. Typed alone, every command prints what it always printed. The same works in a script, where `ID=$(joy add task "...")` gives the new ID.
+
 ### Assignments and Comments
 
 ```sh
@@ -465,9 +475,13 @@ release:
 joy edit CB-0002 --priority critical
 joy edit CB-0002 --title "Add and validate a recipe"
 joy edit CB-0002 --type bug          # Change item type
+joy edit CB-0002 --description "Short text"   # Set the description
+joy edit CB-0002 --description      # No text given: your editor opens on the current one
 joy rm CB-0006                       # Delete (asks for confirmation)
 joy rm CB-0001 -rf                   # Delete epic and all children
 ```
+
+A `--description` written without its text opens your editor, the same one `joy comment` opens: on `joy add`, `joy edit`, `joy milestone add`, `joy milestone edit`, `joy project` and `joy release record`. Saving an empty text changes nothing. Where nobody sits at a terminal (a script, CI, an AI member, `--json`), the text has to stand on the command line.
 
 ---
 

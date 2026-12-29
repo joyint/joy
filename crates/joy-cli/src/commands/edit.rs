@@ -12,9 +12,9 @@ use joy_core::model::item::{
 
 #[derive(Args)]
 pub struct EditArgs {
-    /// Item ID (e.g. IT-0001)
+    /// Item ID (e.g. IT-0001); left out, it is read from the command in front (`joy add ... | joy edit ...`)
     #[arg(add = clap_complete::engine::ArgValueCompleter::new(crate::complete::complete_item_id))]
-    id: String,
+    id: Option<String>,
 
     /// New title
     #[arg(short, long)]
@@ -36,9 +36,9 @@ pub struct EditArgs {
     #[arg(short, long)]
     effort: Option<String>,
 
-    /// New description
-    #[arg(short, long)]
-    description: Option<String>,
+    /// New description; without a value the editor opens on the current one
+    #[arg(short, long, num_args = 0..=1)]
+    description: Option<Option<String>>,
 
     /// Set milestone (use "none" to remove)
     #[arg(short = 'm', long)]
@@ -108,7 +108,8 @@ pub struct EditArgs {
 pub fn run(args: EditArgs) -> Result<()> {
     let mut ctx = crate::crypt_session::load_context()?;
 
-    let mut item = items::load_item(&ctx.root, &args.id)?;
+    let id = crate::chain::item_id(args.id, &["edit"]);
+    let mut item = items::load_item(&ctx.root, &id)?;
     let before = item.clone();
     let mut changed = false;
 
@@ -158,8 +159,11 @@ pub fn run(args: EditArgs) -> Result<()> {
         changed = true;
     }
 
-    if let Some(desc) = args.description {
-        item.description = Some(desc);
+    if args.description.is_some() {
+        let current = item.description.clone().unwrap_or_default();
+        if let Some(desc) = crate::editor::text_option(args.description, &current, "description")? {
+            item.description = Some(desc);
+        }
         changed = true;
     }
 
@@ -364,7 +368,7 @@ pub fn run(args: EditArgs) -> Result<()> {
         if crate::output::is_json() {
             return crate::output::emit(&item);
         }
-        println!("Nothing to change. Use flags like --title, --priority, --parent, etc.");
+        crate::chain::say!("Nothing to change. Use flags like --title, --priority, --parent, etc.");
         return Ok(());
     }
 
@@ -392,7 +396,8 @@ pub fn run(args: EditArgs) -> Result<()> {
         if crate::output::is_json() {
             return crate::output::emit(&item);
         }
-        println!("No effective change to {} {}", item.id, item.title);
+        crate::chain::say!("No effective change to {} {}", item.id, item.title);
+        crate::chain::pass_on(&item.id);
         return Ok(());
     }
     items::update_item(&ctx.root, &item)?;
@@ -416,9 +421,9 @@ pub fn run(args: EditArgs) -> Result<()> {
     if crate::output::is_json() {
         crate::output::emit(&item)?;
     } else {
-        println!("Updated {} {}", item.id, item.title);
+        crate::chain::say!("Updated {} {}", item.id, item.title);
         if let Some((was, now)) = &status_followed {
-            println!(
+            crate::chain::say!(
                 "{} {} -> {}",
                 crate::color::id(&item.id),
                 crate::color::status(was),
@@ -433,6 +438,8 @@ pub fn run(args: EditArgs) -> Result<()> {
         &log_user,
     );
 
+    // the item goes on to a command behind this one (JOY-02E1-10)
+    crate::chain::pass_on(&item.id);
     Ok(())
 }
 

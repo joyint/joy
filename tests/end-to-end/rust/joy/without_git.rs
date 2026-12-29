@@ -88,8 +88,9 @@ impl Machine {
     fn close_an_item(&self) {
         let added = self.joy(&["add", "task", "Done"]);
         assert!(added.status.success(), "{}", text(&added));
-        let said = text(&added);
-        let id = said.split_whitespace().nth(1).expect("Created <ID> Done");
+        // in a pipe `joy add` hands on the new ID, alone (JOY-02E1-10)
+        let said = String::from_utf8_lossy(&added.stdout);
+        let id = said.trim();
         let closed = self.joy(&["close", id]);
         assert!(closed.status.success(), "{}", text(&closed));
     }

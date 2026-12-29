@@ -7,6 +7,7 @@
 joy_test_env::isolate!();
 
 mod auth_gate;
+mod chain;
 /// The joy command as a person types it on this system, for every hint
 /// that names a command line: `joy.exe` on Windows, where a bare `joy` in
 /// PowerShell opens the Windows Game Controllers panel (`joy.cpl`).
@@ -292,16 +293,16 @@ fn rewrite_trailing_help(mut args: Vec<String>, root: &clap::Command) -> Vec<Str
 
 #[derive(clap::Args)]
 struct ShortcutArgs {
-    /// Item ID (e.g. IT-0001)
+    /// Item ID (e.g. IT-0001); left out, it is read from the command in front (`joy add ... | joy start`)
     #[arg(add = clap_complete::engine::ArgValueCompleter::new(complete::complete_item_id))]
-    id: String,
+    id: Option<String>,
 }
 
 #[derive(clap::Args)]
 struct ApproveArgs {
-    /// Item ID (e.g. IT-0001)
+    /// Item ID (e.g. IT-0001); left out, it is read from the command in front (`joy add ... | joy start`)
     #[arg(add = clap_complete::engine::ArgValueCompleter::new(complete::complete_item_id))]
-    id: String,
+    id: Option<String>,
 
     /// For a job: the platform that runs it
     #[arg(long, value_name = "DOMAIN")]
@@ -310,9 +311,9 @@ struct ApproveArgs {
 
 #[derive(clap::Args)]
 struct CloseShortcutArgs {
-    /// Item ID (e.g. IT-0001)
+    /// Item ID (e.g. IT-0001); left out, it is read from the command in front (`joy add ... | joy start`)
     #[arg(add = clap_complete::engine::ArgValueCompleter::new(complete::complete_item_id))]
-    id: String,
+    id: Option<String>,
 
     /// When closing a job: close all scope items without prompting
     #[arg(long)]
@@ -321,6 +322,22 @@ struct CloseShortcutArgs {
     /// When closing a job: leave the scope items untouched
     #[arg(long, conflicts_with = "items")]
     no_items: bool,
+}
+
+/// End the run with the error clap itself gives for a wrong call of the
+/// subcommand at `path`: the same words, usage line and exit code. For
+/// what clap cannot see at parse time (an ID a pipe did not bring, a text
+/// option without its value where no editor can open).
+pub(crate) fn usage_error(path: &[&str], kind: clap::error::ErrorKind, message: &str) -> ! {
+    let mut cmd = Cli::command();
+    cmd.build();
+    let mut sub = &mut cmd;
+    for name in path {
+        sub = sub
+            .find_subcommand_mut(name)
+            .expect("the path names a subcommand of joy");
+    }
+    sub.error(kind, message).exit()
 }
 
 /// What joy says AFTER the command's own output: a hint that must be the
@@ -672,71 +689,78 @@ pub fn cli_main() -> anyhow::Result<()> {
     // mode this is a pass-through.
     member_resolver::install_member_resolver();
 
-    let result =
-        match cli.command {
-            Some(Commands::Init(args)) => commands::init::run(args),
-            Some(Commands::Add(args)) => commands::add::run(args),
-            Some(Commands::Ls(args)) => commands::ls::run(args),
-            Some(Commands::Show(args)) => commands::show::run(args),
-            Some(Commands::Edit(args)) => commands::edit::run(args),
-            Some(Commands::Status(args)) => commands::status::run(args),
-            Some(Commands::Rm(args)) => commands::rm::run(args),
-            Some(Commands::Comment(args)) => commands::comment::run(args),
-            Some(Commands::Deps(args)) => commands::deps::run(args),
-            Some(Commands::Milestone(args)) => commands::milestone::run(args),
-            Some(Commands::Project(args)) => commands::project::run(args),
-            Some(Commands::Assign(args)) => commands::assign::run(args),
-            Some(Commands::Log(args)) => commands::log::run(args),
-            Some(Commands::Completions(args)) => {
-                commands::completions::run(args, &mut Cli::command())
-            }
-            Some(Commands::Tutorial(args)) => commands::tutorial::run(args),
-            Some(Commands::Roadmap(options)) => commands::board::roadmap(&options),
-            Some(Commands::Kanban(options)) => commands::board::kanban(&options),
-            Some(Commands::Approve(args)) => commands::status::run(
-                commands::status::StatusArgs::approve(args.id, args.platform),
-            ),
-            Some(Commands::Start(args)) => commands::status::run(
-                commands::status::StatusArgs::new(args.id, "in-progress".to_string()),
-            ),
-            Some(Commands::Stop(args)) => {
-                commands::status::run(commands::status::StatusArgs::stop(args.id))
-            }
-            Some(Commands::Submit(args)) => commands::status::run(
-                commands::status::StatusArgs::new(args.id, "review".to_string()),
-            ),
-            Some(Commands::Rework(args)) => commands::status::run(
-                commands::status::StatusArgs::new(args.id, "in-progress".to_string()),
-            ),
-            Some(Commands::Close(args)) => commands::status::run(
-                commands::status::StatusArgs::close(args.id, args.items, args.no_items),
-            ),
-            Some(Commands::Reopen(args)) => commands::status::run(
-                commands::status::StatusArgs::new(args.id, "open".to_string()),
-            ),
-            Some(Commands::Defer(args)) => commands::status::run(
-                commands::status::StatusArgs::new(args.id, "deferred".to_string()),
-            ),
-            Some(Commands::Find(args)) => commands::find::run(args),
-            Some(Commands::Release(args)) => commands::release::run(args),
-            Some(Commands::Forge(args)) => commands::forge::run(args),
-            Some(Commands::Board(args)) => commands::board::run(*args),
-            Some(Commands::Config(_)) => unreachable!("handled above"),
-            Some(Commands::Ai(args)) => commands::ai::run(args),
-            Some(Commands::Chat(args)) => commands::chat::run(args),
-            Some(Commands::Job(args)) => commands::job::run(args),
-            Some(Commands::Auth(args)) => commands::auth::run(args),
-            Some(Commands::Deauth(args)) => commands::deauth::run(args),
-            Some(Commands::Crypt(args)) => commands::crypt::run(args),
-            Some(Commands::Merge(args)) => commands::merge::run(args),
-            Some(Commands::PrepareCommitMsg(args)) => commands::prepare_commit_msg::run(args),
-            Some(Commands::Update(args)) => commands::update::run(args),
-            None => commands::board::kanban(&BoardOptions {
-                all: cli.all,
-                reverse: cli.reverse,
-                ..Default::default()
-            }),
-        };
+    let result = match cli.command {
+        Some(Commands::Init(args)) => commands::init::run(args),
+        Some(Commands::Add(args)) => commands::add::run(args),
+        Some(Commands::Ls(args)) => commands::ls::run(args),
+        Some(Commands::Show(args)) => commands::show::run(args),
+        Some(Commands::Edit(args)) => commands::edit::run(args),
+        Some(Commands::Status(args)) => commands::status::run(args),
+        Some(Commands::Rm(args)) => commands::rm::run(args),
+        Some(Commands::Comment(args)) => commands::comment::run(args),
+        Some(Commands::Deps(args)) => commands::deps::run(args),
+        Some(Commands::Milestone(args)) => commands::milestone::run(args),
+        Some(Commands::Project(args)) => commands::project::run(args),
+        Some(Commands::Assign(args)) => commands::assign::run(args),
+        Some(Commands::Log(args)) => commands::log::run(args),
+        Some(Commands::Completions(args)) => commands::completions::run(args, &mut Cli::command()),
+        Some(Commands::Tutorial(args)) => commands::tutorial::run(args),
+        Some(Commands::Roadmap(options)) => commands::board::roadmap(&options),
+        Some(Commands::Kanban(options)) => commands::board::kanban(&options),
+        Some(Commands::Approve(args)) => {
+            commands::status::run(commands::status::StatusArgs::approve(
+                chain::item_id(args.id, &["approve"]),
+                args.platform,
+            ))
+        }
+        Some(Commands::Start(args)) => commands::status::run(commands::status::StatusArgs::new(
+            chain::item_id(args.id, &["start"]),
+            "in-progress".to_string(),
+        )),
+        Some(Commands::Stop(args)) => commands::status::run(commands::status::StatusArgs::stop(
+            chain::item_id(args.id, &["stop"]),
+        )),
+        Some(Commands::Submit(args)) => commands::status::run(commands::status::StatusArgs::new(
+            chain::item_id(args.id, &["submit"]),
+            "review".to_string(),
+        )),
+        Some(Commands::Rework(args)) => commands::status::run(commands::status::StatusArgs::new(
+            chain::item_id(args.id, &["rework"]),
+            "in-progress".to_string(),
+        )),
+        Some(Commands::Close(args)) => commands::status::run(commands::status::StatusArgs::close(
+            chain::item_id(args.id, &["close"]),
+            args.items,
+            args.no_items,
+        )),
+        Some(Commands::Reopen(args)) => commands::status::run(commands::status::StatusArgs::new(
+            chain::item_id(args.id, &["reopen"]),
+            "open".to_string(),
+        )),
+        Some(Commands::Defer(args)) => commands::status::run(commands::status::StatusArgs::new(
+            chain::item_id(args.id, &["defer"]),
+            "deferred".to_string(),
+        )),
+        Some(Commands::Find(args)) => commands::find::run(args),
+        Some(Commands::Release(args)) => commands::release::run(args),
+        Some(Commands::Forge(args)) => commands::forge::run(args),
+        Some(Commands::Board(args)) => commands::board::run(*args),
+        Some(Commands::Config(_)) => unreachable!("handled above"),
+        Some(Commands::Ai(args)) => commands::ai::run(args),
+        Some(Commands::Chat(args)) => commands::chat::run(args),
+        Some(Commands::Job(args)) => commands::job::run(args),
+        Some(Commands::Auth(args)) => commands::auth::run(args),
+        Some(Commands::Deauth(args)) => commands::deauth::run(args),
+        Some(Commands::Crypt(args)) => commands::crypt::run(args),
+        Some(Commands::Merge(args)) => commands::merge::run(args),
+        Some(Commands::PrepareCommitMsg(args)) => commands::prepare_commit_msg::run(args),
+        Some(Commands::Update(args)) => commands::update::run(args),
+        None => commands::board::kanban(&BoardOptions {
+            all: cli.all,
+            reverse: cli.reverse,
+            ..Default::default()
+        }),
+    };
 
     if show_fortune
         && result.is_ok()

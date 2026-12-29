@@ -47,9 +47,9 @@ struct AddArgs {
     #[arg(long)]
     date: Option<String>,
 
-    /// Description
-    #[arg(short, long)]
-    description: Option<String>,
+    /// Description; without a value the editor opens
+    #[arg(short, long, num_args = 0..=1)]
+    description: Option<Option<String>>,
 }
 
 #[derive(Args)]
@@ -66,9 +66,9 @@ struct EditArgs {
     #[arg(long)]
     date: Option<String>,
 
-    /// New description (use "none" to remove)
-    #[arg(short, long)]
-    description: Option<String>,
+    /// New description (use "none" to remove); without a value the editor opens on the current one
+    #[arg(short, long, num_args = 0..=1)]
+    description: Option<Option<String>>,
 }
 
 #[derive(Args)]
@@ -135,7 +135,7 @@ fn run_add(args: AddArgs) -> Result<()> {
         );
     }
 
-    ms.description = args.description;
+    ms.description = crate::editor::text_option(args.description, "", "description")?;
 
     milestones::save_milestone(&ctx.root, &ms)?;
 
@@ -429,12 +429,11 @@ fn run_edit(args: EditArgs) -> Result<()> {
         changed = true;
     }
 
-    if let Some(ref desc) = args.description {
-        ms.description = if desc == "none" {
-            None
-        } else {
-            Some(desc.clone())
-        };
+    if args.description.is_some() {
+        let current = ms.description.clone().unwrap_or_default();
+        if let Some(desc) = crate::editor::text_option(args.description, &current, "description")? {
+            ms.description = if desc == "none" { None } else { Some(desc) };
+        }
         changed = true;
     }
 
