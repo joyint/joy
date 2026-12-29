@@ -268,10 +268,17 @@ sed_inplace() {
 }
 
 # Run a shell command inside a real PTY, portably across BSD (macOS)
-# and util-linux `script` flavours.
+# and util-linux `script` flavours. Windows has no script(1): there
+# pty_run.py gives the command a console through pywinpty.
+PTY_RUN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pty_run.py"
 pty_run() {
-    command -v script >/dev/null || skip "no script(1) on Windows, so no terminal to run in"
     local cmd="export TEST_WANTS_TERMINAL=1; $1"
+    if on_windows; then
+        python -c 'import winpty' 2>/dev/null || skip "no pywinpty on this Windows, so no terminal to run in"
+        python "$PTY_RUN_PY" "$(cygpath -w "$BASH")" "$cmd"
+        return
+    fi
+    command -v script >/dev/null || skip "no script(1), so no terminal to run in"
     if script --version 2>&1 | grep -q util-linux; then
         script -qc "$cmd" /dev/null
     else
