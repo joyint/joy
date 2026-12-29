@@ -542,6 +542,28 @@ fn decide_about_a_host_key(
     prompt::yes_or_no("Trust this host key?", false, input, out).unwrap_or(false)
 }
 
+/// Whether a panic says that stdout is a pipe whose reader has gone.
+/// Windows reports that as error 232 (the pipe is being closed) or 109
+/// (the pipe has been ended); the number is the same in every language
+/// of the system, the words before it are not.
+fn says_closed_pipe(panic_message: &str) -> bool {
+    panic_message.starts_with("failed printing to stdout")
+        && (panic_message.contains("(os error 232)") || panic_message.contains("(os error 109)"))
+}
+
+/// What the signal does on Unix (JOY-031B-EA): when the reader of the
+/// output has gone, joy ends without a word. Every other panic goes to
+/// the hook that was there before.
+fn end_silently_on_a_closed_pipe() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        if panic.payload_as_str().is_some_and(says_closed_pipe) {
+            std::process::exit(0);
+        }
+        before(panic);
+    }));
+}
+
 /// The CLI entry (the bin shim calls this; the lib form exists so the
 /// desktop app can link single-tool setup without a process spawn).
 pub fn cli_main() -> anyhow::Result<()> {
@@ -550,6 +572,10 @@ pub fn cli_main() -> anyhow::Result<()> {
     // the process silently instead of letting Rust's default EPIPE
     // handling turn it into a stderr panic.
     sigpipe::reset();
+    // Windows has no such signal, there the write itself fails
+    if cfg!(windows) {
+        end_silently_on_a_closed_pipe();
+    }
 
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
 
@@ -861,6 +887,24 @@ mod tests {
     /// the forges publish, the published key when a pin knows one, the
     /// fact that this host is known under other key types, and the file
     /// that would change.
+    #[test]
+    fn only_a_closed_output_pipe_ends_joy_silently() {
+        assert!(says_closed_pipe(
+            "failed printing to stdout: The pipe is being closed. (os error 232)"
+        ));
+        assert!(says_closed_pipe(
+            "failed printing to stdout: Die Pipe wurde beendet. (os error 109)"
+        ));
+        // a full disk behind a redirect is an error a person must see
+        assert!(!says_closed_pipe(
+            "failed printing to stdout: There is not enough space on the disk. (os error 112)"
+        ));
+        assert!(!says_closed_pipe(
+            "failed printing to stderr: The pipe is being closed. (os error 232)"
+        ));
+        assert!(!says_closed_pipe("index out of bounds (os error 232)"));
+    }
+
     #[test]
     fn the_host_key_question_says_what_is_being_decided() {
         let request = a_host_key_request();
