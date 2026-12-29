@@ -4,7 +4,7 @@ title: joy panics on Windows when the reader of its output closes the pipe
 
 type: bug
 
-status: in-progress
+status: review
 
 priority: medium
 
