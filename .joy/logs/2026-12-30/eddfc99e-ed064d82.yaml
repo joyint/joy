@@ -1,0 +1,5 @@
+branch: "test/terminal-on-windows"
+day: 2026-12-30
+checksum: { value: "sha256:5125f5cbd99047ada5872d1e2a1c0c4bdf38e912fff0a341bcdeb47400914b95", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2026-12-30T00:03:28.907Z", events: 1 }
+events:
+- { at: "2026-12-30T00:03:28.907Z", target: "JOY-031C-6C", event: item.created, by: "claude delegated-by:horst.schwarz@joydev.com" }

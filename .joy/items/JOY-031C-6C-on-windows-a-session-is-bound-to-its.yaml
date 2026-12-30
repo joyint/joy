@@ -1,0 +1,28 @@
+id: JOY-031C-6C
+
+title: On Windows a session is bound to its terminal only in Windows Terminal
+
+type: bug
+
+status: new
+
+priority: medium
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-30T00:03:28.904184795Z
+
+description: |-
+  joy binds a human session to the terminal it was made in (current_tty in joy-core/src/auth/session.rs). On Unix that is the TTY device. On Windows only Windows Terminal is recognised, by WT_SESSION. In every other console (conhost, a pseudo console, Git Bash) the session is bound to no terminal and counts in every context of the same user.
+
+  Found when the end-to-end cases that want a terminal ran on Windows for the first time (pty_run through pywinpty). Two cases are skipped on Windows for it:
+  - auth_status_consistency.bats: session created via PTY does not show as authenticated outside that PTY
+  - identity.bats: human session with TTY not usable from different context
+
+  Open: whether this is wanted on Windows. If not, a session needs an identifier of the console there.
+
