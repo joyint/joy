@@ -1,0 +1,7 @@
+branch: "chore/close-cli-items"
+day: 2026-12-30
+checksum: { value: "sha256:ed86f5e842c1a8f09badc68a9eef2417023a30536d5722fc07bf1254e6e15853", by: "horst.schwarz@joydev.com", at: "2026-12-30T23:57:22.024Z", events: 3 }
+events:
+- { at: "2026-12-30T23:57:21.899Z", target: "JOY-031B-7C", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:57:21.970Z", target: "JOY-02E1-10", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:57:22.024Z", target: "JOY-031B-EA", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
