@@ -202,6 +202,8 @@ load setup
 # ============================================================
 
 @test "human session with TTY not usable from different context" {
+    # Windows binds a session only in Windows Terminal (JOY-031C-6C)
+    if on_windows; then skip "a session is bound to no console on Windows (JOY-031C-6C)"; fi
     setup_human_auth
     joy project member add testai --passphrase "$TEST_PASSPHRASE"
     joy add task "TTY isolation test"

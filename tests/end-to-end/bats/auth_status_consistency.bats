@@ -6,6 +6,8 @@
 load setup
 
 @test "session created via PTY does not show as authenticated outside that PTY" {
+    # Windows binds a session only in Windows Terminal (JOY-031C-6C)
+    if on_windows; then skip "a session is bound to no console on Windows (JOY-031C-6C)"; fi
     setup_human_auth                    # session created in this shell's TTY
     rm -rf "$XDG_STATE_HOME/joy/sessions"
 
