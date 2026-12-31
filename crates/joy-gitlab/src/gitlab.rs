@@ -325,7 +325,8 @@ fn may_see_private(ctx: &Ctx, host: &str) -> bool {
 }
 
 /// The decision over the answers, pure. Anything but a clear 2xx or 404
-/// leaves the question unanswered.
+/// leaves the question unanswered. The project is only asked for where
+/// the file is missing.
 fn store_verdict(
     file: Option<Answer>,
     project: impl FnOnce() -> Option<Answer>,
@@ -335,43 +336,35 @@ fn store_verdict(
     let Some(file) = file else {
         return unknown_state();
     };
-    let store_body = match file.status {
-        200..=299 => Some(file.body.clone()),
-        404 => None,
+    match file.status {
+        // The file is the whole answer: no second request (JOY-031D-B0).
+        200..=299 => return json!({ "state": "store", "project_yaml": file.body }),
+        404 => {}
         _ => return unknown_state(),
-    };
+    }
     let Some(project) = project() else {
-        return match store_body {
-            Some(body) => json!({ "state": "store", "project_yaml": body }),
-            None => unknown_state(),
-        };
+        return unknown_state();
     };
     match project.status {
         200..=299 => {}
         404 => {
-            return match store_body {
-                Some(body) => json!({ "state": "store", "project_yaml": body }),
-                // Not a verdict about the project unless the caller's
-                // set could have seen a private one.
-                None if may_see_private() => json!({ "state": "gone" }),
-                None => unknown_state(),
+            // Not a verdict about the project unless the caller's set
+            // could have seen a private one.
+            return if may_see_private() {
+                json!({ "state": "gone" })
+            } else {
+                unknown_state()
             };
         }
         _ => return unknown_state(),
     }
     let Ok(body) = serde_json::from_str::<Value>(&project.body) else {
-        return match store_body {
-            Some(body) => json!({ "state": "store", "project_yaml": body }),
-            None => unknown_state(),
-        };
+        return unknown_state();
     };
     // GitLab returns `statistics.repository_size` in BYTES already.
     let size_bytes = body
         .pointer("/statistics/repository_size")
         .and_then(|v| v.as_u64());
-    if let Some(project_yaml) = store_body {
-        return json!({ "state": "store", "project_yaml": project_yaml, "size_bytes": size_bytes });
-    }
     let may_create = may_push(&body, protected);
     // an empty repository's first push goes to the branch the forge
     // names as its default, not to whatever a fresh clone guesses
@@ -1025,36 +1018,36 @@ mod store_tests {
     }
 
     #[test]
-    fn a_readable_project_yaml_is_the_store_and_carries_the_size_in_bytes() {
+    fn a_readable_project_yaml_is_the_store_without_a_second_request() {
         let verdict = store_verdict(
             answer(200, "name: Demo\n"),
-            || answer(200, r#"{"statistics": {"repository_size": 4096}}"#),
+            || panic!("no second request when the store is there"),
             || panic!("no third request when the store is there"),
             || panic!("a store that reads is never a question of scopes"),
         );
-        assert_eq!(verdict["state"], "store");
-        assert_eq!(verdict["project_yaml"], "name: Demo\n");
-        // GitLab counts bytes already
-        assert_eq!(verdict["size_bytes"], 4096);
+        assert_eq!(
+            verdict,
+            json!({ "state": "store", "project_yaml": "name: Demo\n" })
+        );
     }
 
     #[test]
-    fn a_store_stays_a_store_when_the_project_call_is_refused() {
+    fn a_storeless_project_carries_the_size_where_gitlab_names_it() {
+        let size = |body: &'static str| {
+            let verdict = store_verdict(
+                answer(404, "{}"),
+                move || answer(200, body),
+                || None,
+                || true,
+            );
+            assert_eq!(verdict["state"], "missing");
+            verdict["size_bytes"].clone()
+        };
+        // GitLab counts bytes already
+        assert_eq!(size(r#"{"statistics": {"repository_size": 4096}}"#), 4096);
         // a Reporter role is needed for statistics; without it the
         // field is absent and that is not an error
-        let verdict = store_verdict(
-            answer(200, "name: Demo\n"),
-            || answer(200, "{}"),
-            || None,
-            || false,
-        );
-        assert_eq!(verdict["state"], "store");
-        assert_eq!(verdict["size_bytes"], Value::Null);
-        let no_project = store_verdict(answer(200, "name: Demo\n"), || None, || None, || false);
-        assert_eq!(
-            no_project,
-            json!({ "state": "store", "project_yaml": "name: Demo\n" })
-        );
+        assert_eq!(size("{}"), Value::Null);
     }
 
     #[test]

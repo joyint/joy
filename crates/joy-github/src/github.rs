@@ -336,7 +336,8 @@ pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
 }
 
 /// The decision over the two answers, pure. Anything but a clear 2xx or
-/// 404 leaves the question unanswered.
+/// 404 leaves the question unanswered. The repository is only asked for
+/// where the file is missing.
 ///
 /// The 404 rule is the one the rule corrects: GitHub answers 404 rather
 /// than 403 for a private repository the caller may not see, so a 404
@@ -350,18 +351,14 @@ fn store_verdict(
     let Some(file) = file else {
         return unknown_state();
     };
-    let store_body = match file.status {
-        200..=299 => Some(file.body.clone()),
-        404 => None,
+    match file.status {
+        // The file is the whole answer: no second request (JOY-031D-B0).
+        200..=299 => return json!({ "state": "store", "project_yaml": file.body }),
+        404 => {}
         _ => return unknown_state(),
-    };
+    }
     let Some(repo) = repo() else {
-        // The repository call is what carries the size; without it a
-        // readable store is still a store.
-        return match store_body {
-            Some(body) => json!({ "state": "store", "project_yaml": body }),
-            None => unknown_state(),
-        };
+        return unknown_state();
     };
     match repo.status {
         200..=299 => {}
@@ -378,10 +375,7 @@ fn store_verdict(
         _ => return unknown_state(),
     }
     let Ok(body) = serde_json::from_str::<Value>(&repo.body) else {
-        return match store_body {
-            Some(body) => json!({ "state": "store", "project_yaml": body }),
-            None => unknown_state(),
-        };
+        return unknown_state();
     };
     // GitHub's repository `size` is KILOBYTES, and "Size is calculated
     // hourly. When a repository is initially created, the size is 0."
@@ -390,9 +384,6 @@ fn store_verdict(
         .get("size")
         .and_then(|v| v.as_u64())
         .map(|kilobytes| kilobytes * 1024);
-    if let Some(project_yaml) = store_body {
-        return json!({ "state": "store", "project_yaml": project_yaml, "size_bytes": size_bytes });
-    }
     let may_create = body
         .pointer("/permissions/push")
         .and_then(|v| v.as_bool())
@@ -1233,19 +1224,10 @@ mod tests {
     }
 
     #[test]
-    fn a_readable_project_yaml_is_the_store_and_carries_the_size_in_bytes() {
+    fn a_readable_project_yaml_is_the_store_without_a_second_request() {
         let verdict = store_verdict(answer(200, "name: Demo\n"), true, || {
-            answer(200, r#"{"size": 512, "default_branch": "main"}"#)
+            panic!("no second request when the store is there")
         });
-        assert_eq!(verdict["state"], "store");
-        assert_eq!(verdict["project_yaml"], "name: Demo\n");
-        // GitHub counts kilobytes; the protocol carries bytes
-        assert_eq!(verdict["size_bytes"], 512 * 1024);
-    }
-
-    #[test]
-    fn a_store_stays_a_store_when_the_repository_call_fails() {
-        let verdict = store_verdict(answer(200, "name: Demo\n"), true, || None);
         assert_eq!(
             verdict,
             json!({ "state": "store", "project_yaml": "name: Demo\n" })
@@ -1263,6 +1245,7 @@ mod tests {
         });
         assert_eq!(missing["state"], "missing");
         assert_eq!(missing["may_create"], true);
+        // GitHub counts kilobytes; the protocol carries bytes
         assert_eq!(missing["size_bytes"], 4096);
         // an anonymous answer carries no permissions: nothing to create with
         let anonymous = store_verdict(answer(404, "{}"), false, || answer(200, "{}"));

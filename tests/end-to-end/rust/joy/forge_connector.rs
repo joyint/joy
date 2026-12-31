@@ -157,16 +157,13 @@ fn an_internal_host_in_forges_yaml_is_claimed_without_any_forge_cli() {
     .expect("answers"));
 }
 
-/// The store verb over REST, with the size normalised to bytes.
+/// The store verb over REST: a readable store costs one request.
 #[test]
-fn store_answers_over_rest_and_carries_the_size_in_bytes() {
+fn store_answers_over_rest_in_one_request() {
     let dir = setup();
     let fake = FakeForge::start(|call| {
         if call.path.contains("/contents/.joy/project.yaml") {
             return Reply::text(200, "name: Demo\n");
-        }
-        if call.path == "/repos/acme/demo" {
-            return Reply::json(200, r#"{"size":2,"default_branch":"main"}"#);
         }
         Reply::not_found()
     });
@@ -186,9 +183,11 @@ fn store_answers_over_rest_and_carries_the_size_in_bytes() {
         answer,
         forge_plugins::StoreAnswer::Store {
             project_yaml: "name: Demo\n".into(),
-            size_bytes: Some(2 * 1024),
+            size_bytes: None,
         }
     );
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
 }
 
 /// The release verb publishes over REST

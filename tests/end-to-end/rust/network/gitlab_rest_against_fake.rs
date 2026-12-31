@@ -81,12 +81,6 @@ fn the_read_write_set_reads_everything_and_cannot_create() {
         {
             return Reply::text(200, "name: Demo\n");
         }
-        if call.path.starts_with(&format!("{project}?statistics=true")) {
-            return Reply::json(
-                200,
-                r#"{"default_branch":"main","statistics":{"repository_size":8192}}"#,
-            );
-        }
         if call.path.starts_with(&format!("{project}/repository/tree")) {
             return Reply::json(
                 200,
@@ -109,12 +103,12 @@ fn the_read_write_set_reads_everything_and_cannot_create() {
     });
     let ctx = ctx(&fake);
 
-    // store: the file, plus the project record that carries the size
+    // store: the file, and no second request for the project
     let store = joy_gitlab::gitlab::store_answer(&remote(), &ctx);
     assert_eq!(store["state"], "store");
     assert_eq!(store["project_yaml"], "name: Demo\n");
-    // GitLab answers `repository_size` in bytes already
-    assert_eq!(store["size_bytes"], 8192);
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
 
     // files
     let files = joy_gitlab::gitlab::files_answer(&remote(), &ctx);

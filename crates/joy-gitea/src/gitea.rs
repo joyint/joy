@@ -297,37 +297,28 @@ pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
     store_verdict(file, || api_get(ctx, &host, &repo_url))
 }
 
-/// The decision over the two answers, pure.
+/// The decision over the two answers, pure. The repository is only asked
+/// for where the file is missing.
 fn store_verdict(file: Option<Answer>, repo: impl FnOnce() -> Option<Answer>) -> Value {
     let Some(file) = file else {
         return unknown_state();
     };
-    let store_body = match file.status {
-        200..=299 => Some(file.body.clone()),
-        404 => None,
+    match file.status {
+        // The file is the whole answer: no second request (JOY-031D-B0).
+        200..=299 => return json!({ "state": "store", "project_yaml": file.body }),
+        404 => {}
         _ => return unknown_state(),
-    };
+    }
     let Some(repo) = repo() else {
-        return match store_body {
-            Some(body) => json!({ "state": "store", "project_yaml": body }),
-            None => unknown_state(),
-        };
+        return unknown_state();
     };
     match repo.status {
         200..=299 => {}
-        404 => {
-            return match store_body {
-                Some(body) => json!({ "state": "store", "project_yaml": body }),
-                None => json!({ "state": "gone" }),
-            }
-        }
+        404 => return json!({ "state": "gone" }),
         _ => return unknown_state(),
     }
     let Ok(body) = serde_json::from_str::<Value>(&repo.body) else {
-        return match store_body {
-            Some(body) => json!({ "state": "store", "project_yaml": body }),
-            None => unknown_state(),
-        };
+        return unknown_state();
     };
     // Gitea's API `size` is KiB (services/convert/repository.go:205);
     // the protocol carries bytes.
@@ -335,9 +326,6 @@ fn store_verdict(file: Option<Answer>, repo: impl FnOnce() -> Option<Answer>) ->
         .get("size")
         .and_then(|v| v.as_u64())
         .map(|kib| kib * 1024);
-    if let Some(project_yaml) = store_body {
-        return json!({ "state": "store", "project_yaml": project_yaml, "size_bytes": size_bytes });
-    }
     let may_create = body
         .pointer("/permissions/push")
         .and_then(|v| v.as_bool())
@@ -882,14 +870,14 @@ mod store_tests {
     }
 
     #[test]
-    fn a_readable_project_yaml_is_the_store_and_carries_the_size_in_bytes() {
+    fn a_readable_project_yaml_is_the_store_without_a_second_request() {
         let verdict = store_verdict(answer(200, "name: Demo\n"), || {
-            answer(200, r#"{"size": 3}"#)
+            panic!("no second request when the store is there")
         });
-        assert_eq!(verdict["state"], "store");
-        assert_eq!(verdict["project_yaml"], "name: Demo\n");
-        // Gitea counts KiB; the protocol carries bytes
-        assert_eq!(verdict["size_bytes"], 3 * 1024);
+        assert_eq!(
+            verdict,
+            json!({ "state": "store", "project_yaml": "name: Demo\n" })
+        );
     }
 
     #[test]
@@ -901,11 +889,13 @@ mod store_tests {
         let missing = store_verdict(answer(404, "{}"), || {
             answer(
                 200,
-                r#"{"permissions": {"admin": false, "push": true, "pull": true}}"#,
+                r#"{"permissions": {"admin": false, "push": true, "pull": true}, "size": 3}"#,
             )
         });
         assert_eq!(missing["state"], "missing");
         assert_eq!(missing["may_create"], true);
+        // Gitea counts KiB; the protocol carries bytes
+        assert_eq!(missing["size_bytes"], 3 * 1024);
     }
 
     #[test]

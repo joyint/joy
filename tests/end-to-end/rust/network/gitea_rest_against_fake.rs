@@ -32,23 +32,37 @@ fn remote() -> Target {
     Target::Remote(format!("https://{HOST}/acme/demo.git"))
 }
 
-/// Gitea's own scheme is `Authorization: token <t>`, and the size it
-/// reports is KiB, which the protocol carries as bytes.
+/// Gitea's own scheme is `Authorization: token <t>`, and a readable
+/// store is answered with the one request that read it.
 #[test]
-fn store_speaks_giteas_auth_scheme_and_normalises_the_size() {
+fn store_speaks_giteas_auth_scheme_in_one_request() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
         "/repos/acme/demo/raw/.joy/project.yaml" => Reply::text(200, "name: Demo\n"),
-        "/repos/acme/demo" => Reply::json(200, r#"{"size": 5, "default_branch": "main"}"#),
         _ => Reply::not_found(),
     });
     let answer = joy_gitea::gitea::store_answer(&remote(), &ctx(&fake));
     assert_eq!(answer["state"], "store");
-    assert_eq!(answer["size_bytes"], 5 * 1024);
-    let call = &fake.calls()[0];
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
     assert_eq!(
-        call.authorization(),
+        calls[0].authorization(),
         Some(format!("token {TOKEN}").as_str())
     );
+}
+
+/// Without a store the repository itself is asked, after the file, and
+/// the KiB Gitea reports are carried as bytes.
+#[test]
+fn a_storeless_repository_is_asked_for_and_its_size_is_bytes() {
+    let fake = FakeForge::start(|call| match call.path.as_str() {
+        "/repos/acme/demo" => Reply::json(200, r#"{"size": 5, "default_branch": "main"}"#),
+        _ => Reply::not_found(),
+    });
+    let answer = joy_gitea::gitea::store_answer(&remote(), &ctx(&fake));
+    assert_eq!(answer["state"], "missing");
+    assert_eq!(answer["default_branch"], "main");
+    assert_eq!(answer["size_bytes"], 5 * 1024);
+    assert_eq!(fake.calls().len(), 2);
 }
 
 /// The `required=` list of Gitea's own refusal is parsed into

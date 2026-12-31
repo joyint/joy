@@ -88,13 +88,10 @@ fn a_ghes_host_never_asks_api_github_com() {
 }
 
 #[test]
-fn store_reads_the_project_yaml_and_normalises_the_size_to_bytes() {
+fn store_reads_the_project_yaml_in_one_request() {
     let fake = FakeForge::start(|call| {
         if call.path.contains("/contents/.joy/project.yaml") {
             return Reply::text(200, "name: Demo\n");
-        }
-        if call.path == "/repos/acme/demo" {
-            return Reply::json(200, r#"{"size": 12, "default_branch": "main"}"#);
         }
         Reply::not_found()
     });
@@ -102,7 +99,25 @@ fn store_reads_the_project_yaml_and_normalises_the_size_to_bytes() {
     let answer = joy_github::github::store_answer(&remote(host), &ctx(&fake, host, true));
     assert_eq!(answer["state"], "store");
     assert_eq!(answer["project_yaml"], "name: Demo\n");
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
+}
+
+/// Without a store the repository itself is asked, after the file.
+#[test]
+fn a_storeless_repository_is_asked_for_and_its_size_is_bytes() {
+    let fake = FakeForge::start(|call| {
+        if call.path == "/repos/acme/demo" {
+            return Reply::json(200, r#"{"size": 12, "default_branch": "main"}"#);
+        }
+        Reply::not_found()
+    });
+    let host = "ghe.acme.test";
+    let answer = joy_github::github::store_answer(&remote(host), &ctx(&fake, host, true));
+    assert_eq!(answer["state"], "missing");
+    assert_eq!(answer["default_branch"], "main");
     assert_eq!(answer["size_bytes"], 12 * 1024);
+    assert_eq!(fake.calls().len(), 2);
 }
 
 #[test]
