@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "joy-ai"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -2156,7 +2156,7 @@ dependencies = [
 
 [[package]]
 name = "joy-bi"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2169,7 +2169,7 @@ dependencies = [
 
 [[package]]
 name = "joy-chat"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "base64ct",
  "chrono",
@@ -2193,7 +2193,7 @@ dependencies = [
 
 [[package]]
 name = "joy-chat-store"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "chrono",
  "filetime",
@@ -2217,7 +2217,7 @@ dependencies = [
 
 [[package]]
 name = "joy-cli"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "axoupdater",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "joy-core"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "base64ct",
@@ -2294,7 +2294,7 @@ dependencies = [
 
 [[package]]
 name = "joy-crypt"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "joy-end-to-end"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "base64ct",
  "chrono",
@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "joy-forge-fake"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "joy-forge-net",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "joy-forge-net"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "base64ct",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "joy-gitea"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "joy-forge-net",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "joy-github"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "joy-forge-net",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "joy-gitlab"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "anyhow",
  "joy-forge-net",
@@ -2405,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "joy-model"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "joy-test-env",
  "serde",
@@ -2415,7 +2415,7 @@ dependencies = [
 
 [[package]]
 name = "joy-passphrase"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "thiserror",
  "zxcvbn",
@@ -2423,14 +2423,14 @@ dependencies = [
 
 [[package]]
 name = "joy-process"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "joy-telemetry"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "chrono",
  "joy-core",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "joy-test-env"
-version = "0.25.7"
+version = "0.25.8"
 dependencies = [
  "joy-process",
  "keyring",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "joy-token"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "base64ct",
  "chrono",
