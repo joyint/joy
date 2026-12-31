@@ -1,0 +1,60 @@
+version: v0.25.8
+date: 2026-12-31
+previous: v0.25.7
+contributors:
+- id: claude delegated-by:horst.schwarz@joydev.com
+  events: 77
+  items: 20
+- id: horst.schwarz@joydev.com
+  events: 21
+  items: 20
+- id: philipp@joyint.com
+  events: 1
+  items: 1
+items:
+  stories:
+  - id: JOY-031B-7C
+    title: A text option without its value opens the editor
+  - id: JOY-02F0-B6
+    title: A new member reads the team chats right after setting a passphrase
+  - id: JOY-02F0-CE
+    title: 'No General chat: team chats exist only when someone creates one'
+  tasks:
+  - id: JOY-0300-09
+    title: Creating a job needs the jobs capability
+  - id: JOY-0302-D4
+    title: One member listing for every host
+  bugs:
+  - id: JOY-031B-EA
+    title: joy panics on Windows when the reader of its output closes the pipe
+  - id: JOY-02FE-EF
+    title: Secrets reach logs, child processes and loose file modes
+  - id: JOY-030C-96
+    title: Sign-in re-lock follows zone paths out of the project
+  - id: JOY-030D-45
+    title: Create the session directory private (0700)
+  - id: JOY-030E-DD
+    title: State the real limit of joy crypt revoke in its hint
+  - id: JOY-030F-FA
+    title: Panic on huge relative dates such as +999999999d
+  - id: JOY-0310-13
+    title: NO_PROXY suffix match panics on a multibyte host
+  - id: JOY-0311-BD
+    title: crypt add --all and rm --all swallow read errors
+  - id: JOY-0312-99
+    title: Repository maintenance sweeps reachable objects when a ref, reflog or index cannot be read
+  - id: JOY-0313-A8
+    title: Privacy switch replaces a member address inside a longer one
+  - id: JOY-0314-62
+    title: A panic in a detached chat delivery no longer leaves the root busy for ever
+  - id: JOY-031A-06
+    title: joy release bump changes a foreign dependency that carries the same version
+  reworks:
+  - id: JOY-02FE-67
+    title: 'Tests follow the three levels: units, components, end-to-end'
+  decisions:
+  - id: JOY-02FF-73
+    title: Log files per UTC day directory and writer, updated derived from the log
+  ideas:
+  - id: JOY-02E1-10
+    title: Enable chaining of commands
