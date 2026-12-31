@@ -103,7 +103,6 @@ fn the_read_write_set_reads_everything_and_cannot_create() {
     });
     let ctx = ctx(&fake);
 
-    // store: the file, and no second request for the project
     let store = joy_gitlab::gitlab::store_answer(&remote(), &ctx);
     assert_eq!(store["state"], "store");
     assert_eq!(store["project_yaml"], "name: Demo\n");

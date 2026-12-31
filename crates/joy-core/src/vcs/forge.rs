@@ -1971,12 +1971,8 @@ pub fn clone(
     clone_and(url, auth, dest, depth, &[], progress)
 }
 
-/// [`clone`] with more refs in the SAME contact (JOY-031D-B0), the way
-/// [`fetch_branch_and`] takes them along in a fetch: every pair of
-/// `extra` (`src` on the forge, `dst` here) lands beside the branches. A
-/// ref the forge has not got is no fault, its `dst` is simply not there.
-/// The clone's configuration is the one [`clone`] leaves: a later fetch
-/// knows nothing of `extra`. A `depth` cuts these refs too.
+/// [`clone`] with more refs in the same contact: every pair of `extra`
+/// (`src` on the forge, `dst` here). A ref the forge has not got is no fault.
 pub fn clone_and(
     url: &str,
     auth: &Auth,
@@ -2077,8 +2073,7 @@ fn clone_raw(
     let dialled = super::ssh_config::effective_url(url);
     let cloned = git2::build::RepoBuilder::new()
         .fetch_options(fetch)
-        // libgit2 clones what the new remote's refspecs name, and reads
-        // them from the configuration alone.
+        // libgit2 reads the refspecs from the configuration alone
         .remote_create(|repo, name, url| {
             let remote = repo.remote(name, url)?;
             if refspecs.is_empty() {
@@ -2098,7 +2093,6 @@ fn clone_raw(
         cloned.remote_set_url("origin", url).map_err(err)?;
     }
     if !refspecs.is_empty() {
-        // They belong to this one contact, like the dialled address.
         let mut config = cloned.config().map_err(err)?;
         for refspec in refspecs {
             let exactly = format!("^{}$", refspec.replace('+', "\\+").replace('.', "\\."));
@@ -8397,10 +8391,6 @@ mod one_contact_fetch_tests {
         );
     }
 
-    /// A clone takes another ref along (JOY-031D-B0) and is otherwise the
-    /// clone it always was: same refs, same configuration. A forge without
-    /// that ref is no fault, and one that cannot be reached is the fault
-    /// it was.
     #[test]
     fn a_clone_takes_the_chats_ref_along_and_changes_nothing_else() {
         let tmp = tempfile::tempdir().unwrap();
@@ -8445,14 +8435,12 @@ mod one_contact_fetch_tests {
         };
         let config = |dir: &Path| std::fs::read_to_string(dir.join(".git/config")).unwrap();
 
-        // no chats ref on the forge: the plain clone, to the last ref
         let (plain, without) = (tmp.path().join("plain"), tmp.path().join("without"));
         clone_full(origin.to_str().unwrap(), &auth, &plain).unwrap();
         with_chats(&without).unwrap();
         assert_eq!(refs(&without), refs(&plain));
         assert_eq!(config(&without), config(&plain));
 
-        // the forge has chats, on a commit no branch reaches
         std::fs::write(seed.join("chat"), "hello").unwrap();
         sh(&["checkout", "-q", "--orphan", "chats"], &seed);
         sh(&["add", "."], &seed);
@@ -8471,7 +8459,6 @@ mod one_contact_fetch_tests {
         repo.find_commit(git2::Oid::from_str(&tip).unwrap())
             .expect("the chats' objects came along");
 
-        // no forge there: the same words as the plain clone
         let nowhere = tmp.path().join("nowhere.git");
         let failure = |extra: &[(&str, &str)]| {
             clone_and(

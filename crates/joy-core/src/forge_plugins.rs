@@ -2154,18 +2154,19 @@ pub enum StoreAnswer {
     /// The forge does not show the caller the repository: deleted, or no
     /// access. Forges answer both the same way on purpose.
     Gone,
-    /// The forge could not be asked (network, a refused token, an answer
-    /// the connector did not expect). Never a verdict on the repository.
+    /// The forge refuses the caller's token (401).
+    Refused,
+    /// The forge could not be asked. Never a verdict on the repository.
     Unknown,
 }
 
 /// Does the repository at `target` hold a joy store, and may the caller
-/// create one? `None` on every connector failure and on `unknown`: the
-/// question stayed unanswered.
+/// create one? `None` on every connector failure, on `unknown` and on
+/// `refused`: the question stayed unanswered.
 pub fn store(spec: &ForgePluginSpec, target: &Target, ctx: &CallContext) -> Option<StoreAnswer> {
     store_full(spec, target, ctx)
         .ok()
-        .filter(|answer| *answer != StoreAnswer::Unknown)
+        .filter(|answer| !matches!(answer, StoreAnswer::Unknown | StoreAnswer::Refused))
 }
 
 /// [`store`] with the reason. The repository-facing verbs are what the
@@ -2701,6 +2702,7 @@ mod tests {
             }
         );
         assert_eq!(parse(r#"{"state":"gone"}"#), StoreAnswer::Gone);
+        assert_eq!(parse(r#"{"state":"refused"}"#), StoreAnswer::Refused);
         assert_eq!(parse(r#"{"state":"unknown"}"#), StoreAnswer::Unknown);
     }
 

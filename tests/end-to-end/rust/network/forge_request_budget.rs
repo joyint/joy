@@ -339,8 +339,6 @@ fn one_fetch_of_a_private_remote_costs_three_requests() {
     resolver::set_state_file(None);
 }
 
-/// A clone that takes the chats ref along costs what a clone without it
-/// costs (JOY-031D-B0): one advertisement and one upload-pack.
 #[test]
 fn a_clone_with_the_chats_ref_costs_no_request_more() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

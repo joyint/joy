@@ -103,7 +103,6 @@ fn store_reads_the_project_yaml_in_one_request() {
     assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
 }
 
-/// Without a store the repository itself is asked, after the file.
 #[test]
 fn a_storeless_repository_is_asked_for_and_its_size_is_bytes() {
     let fake = FakeForge::start(|call| {

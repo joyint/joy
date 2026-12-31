@@ -32,8 +32,6 @@ fn remote() -> Target {
     Target::Remote(format!("https://{HOST}/acme/demo.git"))
 }
 
-/// Gitea's own scheme is `Authorization: token <t>`, and a readable
-/// store is answered with the one request that read it.
 #[test]
 fn store_speaks_giteas_auth_scheme_in_one_request() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -50,8 +48,6 @@ fn store_speaks_giteas_auth_scheme_in_one_request() {
     );
 }
 
-/// Without a store the repository itself is asked, after the file, and
-/// the KiB Gitea reports are carried as bytes.
 #[test]
 fn a_storeless_repository_is_asked_for_and_its_size_is_bytes() {
     let fake = FakeForge::start(|call| match call.path.as_str() {

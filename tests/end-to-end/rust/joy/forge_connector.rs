@@ -157,7 +157,6 @@ fn an_internal_host_in_forges_yaml_is_claimed_without_any_forge_cli() {
     .expect("answers"));
 }
 
-/// The store verb over REST: a readable store costs one request.
 #[test]
 fn store_answers_over_rest_in_one_request() {
     let dir = setup();

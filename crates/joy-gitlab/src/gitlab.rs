@@ -337,8 +337,8 @@ fn store_verdict(
         return unknown_state();
     };
     match file.status {
-        // The file is the whole answer: no second request (JOY-031D-B0).
         200..=299 => return json!({ "state": "store", "project_yaml": file.body }),
+        401 => return json!({ "state": "refused" }),
         404 => {}
         _ => return unknown_state(),
     }
@@ -1105,7 +1105,7 @@ mod store_tests {
         assert_eq!(store_verdict(None, || None, || None, || true), unknown);
         assert_eq!(
             store_verdict(answer(401, ""), || None, || None, || true),
-            unknown
+            json!({ "state": "refused" })
         );
         assert_eq!(
             store_verdict(answer(404, ""), || answer(500, ""), || None, || true),
