@@ -49,6 +49,8 @@ The repository documents are README.md, VISION.md, ARCHITECTURE.md, and this fil
 
 **Fix root causes, not symptoms.** Do not add workarounds, feature flags, or conditional logic for temporary problems. If something is missing, create it; if something is broken, fix it. The codebase should reflect the intended state, not the current gaps.
 
+**Comments explain function.** A comment says what the code does where the code does not show it, as briefly as possible. History, reasons for decisions, dates, names and Joy item ids do not belong there; `git blame` leads to the item.
+
 ### Rust
 
 - **Edition:** 2021 (or latest stable).

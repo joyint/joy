@@ -757,3 +757,25 @@ jobs:
           done
           ls -l
           gh release upload "$TAG" ./* --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Keeps the packages of the newest green round only: a run that got here
+  # is green and deletes those of the finished older runs of this workflow.
+  # A red run deletes nothing. The same job in every Joyint repository that
+  # stores packages; what hangs on a release is not touched.
+  tidy:
+    needs: [announce, linux-packages]
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: "ubuntu-22.04"
+    continue-on-error: true
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Delete the packages of older runs
+        shell: bash
+        run: |
+          old=$(gh run list -w "$GITHUB_WORKFLOW" -L 1000 --json databaseId,number,status -q ".[] | select(.status == \"completed\" and .number < $GITHUB_RUN_NUMBER).databaseId")
+          stored=$(gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" -q '.artifacts[] | "\(.workflow_run.id) \(.id)"')
+          awk 'NR == FNR { old[$1]; next } $1 in old && n++ < 400 { print $2 }' <(echo "$old") <(echo "$stored") | xargs -rI{} gh api -X DELETE "repos/$GH_REPO/actions/artifacts/{}"
