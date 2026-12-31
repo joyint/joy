@@ -1,0 +1,5 @@
+branch: "integration"
+day: 2026-12-31
+checksum: { value: "sha256:597dc8a09bc2d603e81debbbc0d3e7eb2e476b6ca1e7444746d8d6a7486e0e46", by: "horst.schwarz@joydev.com", at: "2026-12-31T00:37:46.894Z", events: 1 }
+events:
+- { at: "2026-12-31T00:37:46.894Z", target: "v0.25.8", event: release.created, by: "horst.schwarz@joydev.com" }
