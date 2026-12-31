@@ -4,7 +4,7 @@ title: Panic on huge relative dates such as +999999999d
 
 type: bug
 
-status: review
+status: closed
 
 priority: medium
 

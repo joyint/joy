@@ -4,7 +4,7 @@ title: Repository maintenance sweeps reachable objects when a ref, reflog or ind
 
 type: bug
 
-status: review
+status: closed
 
 priority: medium
 

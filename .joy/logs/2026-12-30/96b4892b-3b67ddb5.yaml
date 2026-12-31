@@ -1,0 +1,25 @@
+branch: "chore/close-cli-items"
+day: 2026-12-30
+checksum: { value: "sha256:d786599784eb90ede93fbf8258e6d516f692221edb9d3185264d98ffa618bda6", by: "horst.schwarz@joydev.com", at: "2026-12-30T23:59:51.742Z", events: 21 }
+events:
+- { at: "2026-12-30T23:57:21.899Z", target: "JOY-031B-7C", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:57:21.970Z", target: "JOY-02E1-10", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:57:22.024Z", target: "JOY-031B-EA", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:50.809Z", target: "JOY-02F0-B6", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:50.865Z", target: "JOY-02F0-CE", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:50.925Z", target: "JOY-02FE-67", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:50.982Z", target: "JOY-02FE-EF", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.041Z", target: "JOY-02FF-73", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.044Z", target: "JOY-02FF-73", event: item.updated, by: "horst.schwarz@joydev.com" }
+- { at: "2026-12-30T23:59:51.102Z", target: "JOY-0300-09", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.159Z", target: "JOY-0302-D4", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.217Z", target: "JOY-030C-96", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.277Z", target: "JOY-030D-45", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.340Z", target: "JOY-030E-DD", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.397Z", target: "JOY-030F-FA", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.455Z", target: "JOY-0310-13", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.511Z", target: "JOY-0311-BD", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.569Z", target: "JOY-0312-99", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.626Z", target: "JOY-0313-A8", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.684Z", target: "JOY-0314-62", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }
+- { at: "2026-12-30T23:59:51.742Z", target: "JOY-031A-06", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "review -> closed" }

@@ -4,7 +4,7 @@ title: NO_PROXY suffix match panics on a multibyte host
 
 type: bug
 
-status: review
+status: closed
 
 priority: medium
 

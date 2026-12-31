@@ -4,7 +4,7 @@ title: A panic in a detached chat delivery no longer leaves the root busy for ev
 
 type: bug
 
-status: review
+status: closed
 
 priority: medium
 
