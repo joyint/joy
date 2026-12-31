@@ -1,0 +1,6 @@
+branch: "chore/close-items"
+day: 2026-12-31
+checksum: { value: "sha256:49a1d1a86492950f54a0db212e2db57f5e685321db836bdb672dcdbd22e4a987", by: "horst.schwarz@joydev.com", at: "2026-12-31T14:32:00.828Z", events: 2 }
+events:
+- { at: "2026-12-31T14:32:00.763Z", target: "JOY-031D-B0", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "in-progress -> closed" }
+- { at: "2026-12-31T14:32:00.828Z", target: "JOY-031E-E8", event: item.status_changed, by: "horst.schwarz@joydev.com", details: "in-progress -> closed" }
