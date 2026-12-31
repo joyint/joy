@@ -1,0 +1,11 @@
+type: platform
+identity:
+  app.int.joyint.com:
+    verify_key: 679d286a4505f46475809666a10910b3df4ebddc0d0771cf57d317fed5f1ae3e
+capabilities:
+- jobs
+granted:
+  by: horst.schwarz@joydev.com
+  at: 2026-12-31T16:20:30.271272494Z
+  signature: f87188e6d2806ac55a988edf8fec4291e3325f3be972822f7e5ed55f186467814452895c061be8d7d995b86b11133b016314e52dc35f1e1cfd137ec2a309d900
+updated: 2026-12-31T16:20:30.271644444Z
