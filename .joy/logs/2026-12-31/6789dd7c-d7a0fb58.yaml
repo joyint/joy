@@ -1,0 +1,8 @@
+branch: "perf/external-calls"
+day: 2026-12-31
+checksum: { value: "sha256:862a46163b8498923535f6b253ca5e60a8fa212967f7fd88f2152e51d452dd4b", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2026-12-31T08:52:41.872Z", events: 4 }
+events:
+- { at: "2026-12-31T08:52:41.734Z", target: "auth", event: auth.session_created, by: "claude delegated-by:horst.schwarz@joydev.com", details: "session created for claude via delegation token" }
+- { at: "2026-12-31T08:52:41.789Z", target: "JOY-031D-B0", event: item.created, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2026-12-31T08:52:41.816Z", target: "JOY-031D-B0", event: item.updated, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2026-12-31T08:52:41.872Z", target: "JOY-031D-B0", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "new -> in-progress" }

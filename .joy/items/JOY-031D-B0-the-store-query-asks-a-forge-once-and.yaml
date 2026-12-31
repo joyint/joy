@@ -1,0 +1,27 @@
+id: JOY-031D-B0
+
+title: The store query asks a forge once and a clone brings its chats
+
+type: task
+
+status: in-progress
+
+priority: high
+
+assignees:
+- member: claude
+
+capabilities:
+- implement
+
+effort: 3
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-31T08:52:41.786755422Z
+
+description: |-
+  The store query of every connector asked for the repository after it had found the store, only for a size nobody reads, and a failure of that second call spoilt a good answer. A clone left the chats' ref to a second contact.
+
+  Acceptance: a store found is one request on GitHub, GitLab and Gitea; a store missing still says gone, missing or unknown as before; one contact can clone with the chats' ref.
+
