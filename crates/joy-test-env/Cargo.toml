@@ -1,8 +1,7 @@
 [package]
 name = "joy-test-env"
-# Inherited from [workspace.package], like every crate of the workspace
-# (JOY-02A4-89). Never published: it exists for the tests of this
-# workspace alone, and the crates that use it name it as a path only
+# Inherited from [workspace.package]. Never published: it exists for the tests
+# of this workspace, and the crates that use it name it as a path-only
 # dev-dependency, which a publish drops.
 version.workspace = true
 edition = "2021"
@@ -11,8 +10,8 @@ description = "What a joy test never inherits from the person's shell and sessio
 repository = "https://github.com/joyint/joy"
 publish = false
 
-# Not a cargo-dist App: only joy-cli is (design D2.1), see the
-# "Check the release shape" step of .github/workflows/release.yml.
+# Only joy-cli is a cargo-dist App, see the "Check the release shape" step of
+# .github/workflows/release.yml.
 [package.metadata.dist]
 dist = false
 
@@ -20,6 +19,6 @@ dist = false
 joy-process = { workspace = true }
 # ClosedPort: a port bound and never listening, which std cannot make.
 socket2 = "0.6"
-# NoStore: the credential store a test binary meets, installed as the
-# default builder of the same keyring joy-core's door uses.
+# NoStore: the credential store a test binary meets, installed as the default
+# builder of the same keyring joy-core's door uses.
 keyring = { version = "3.6", default-features = false }

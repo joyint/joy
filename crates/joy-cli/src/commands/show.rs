@@ -30,8 +30,8 @@ pub fn run(args: ShowArgs) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
 
-    // ADR-040: install zone keys upfront if the active member has any
-    // Crypt wraps. No-op for plain projects.
+    // Install zone keys upfront if the active member has any Crypt wraps. No-op
+    // for plain projects.
     crate::crypt_session::ensure_zone_keys()?;
 
     let item = items::load_item(&root, &args.id)?;
@@ -51,8 +51,8 @@ pub fn run(args: ShowArgs) -> Result<()> {
     println!("{} {}", color::label("Type:    "), type_display);
     println!("{} {}", color::label("Status:  "), status_display);
     println!("{} {}", color::label("Priority:"), priority_display);
-    // Decisions always show their validity; an unset value reads as proposed
-    // (the decision is still being decided). Other types show it only if set.
+    // Decisions always show their validity; an unset value reads as proposed.
+    // Other types show it only if set.
     if matches!(item.item_type, ItemType::Decision) {
         let (_, disp) = color::validity_display(&item.validity.unwrap_or(Validity::Proposed));
         println!("{} {}", color::label("Validity:"), disp);
@@ -142,7 +142,6 @@ pub fn run(args: ShowArgs) -> Result<()> {
         }
     }
 
-    // Job payload: scope, limits, and the activity record.
     if let Some(ref job) = item.job {
         println!("\n{}:", color::label("Scope"));
         for scope_id in &job.scope {
@@ -242,11 +241,9 @@ pub fn run(args: ShowArgs) -> Result<()> {
                 color::label(&date_str),
                 color::user(&comment.author),
             );
-            // Body indented two spaces so the comment block reads as a
-            // visual unit and stays separate from item-level content
-            // (description above, footer below). Markdown wrap-width is
-            // reduced by the indent so a long line never spills back to
-            // column zero on a wrap.
+            // Body indented two spaces so the comment block reads as a unit;
+            // markdown wrap-width is reduced by the indent so lines never spill
+            // to column zero.
             println!();
             let indent = "  ";
             let inner_width = w.saturating_sub(indent.len());
@@ -259,8 +256,8 @@ pub fn run(args: ShowArgs) -> Result<()> {
                 }
             }
             // Per-comment edit audit. Each entry: `Updated: <date> by
-            // <editor>`. Indented to align with the body. Skipped when
-            // the comment has never been edited.
+            // <editor>`, indented to align with the body. Skipped when the
+            // comment has never been edited.
             if !comment.edits.is_empty() {
                 println!();
                 for edit in &comment.edits {
@@ -276,7 +273,6 @@ pub fn run(args: ShowArgs) -> Result<()> {
         }
     }
 
-    // Blank line separates the footer block from the last comment body.
     println!();
     println!("{}", color::label(&"-".repeat(w)));
     let created_date = crate::output::local_minute(&item.created);
@@ -294,14 +290,13 @@ pub fn run(args: ShowArgs) -> Result<()> {
         ),
     };
     println!("{created_line}");
-    // The "Updated" trail is DERIVED from the event log at lookup time
-    // (decision JOY-0175-9B): the log is the one audit record, so every
-    // item has its full history without storing a byte of it twice.
+    // The "Updated" trail is DERIVED from the event log at lookup time: the log
+    // is the one audit record, so no history is stored twice.
     for entry in joy_core::event_log::item_attribute_history(&root, &item.id)? {
         // local time like every time joy prints; the log holds UTC
         let date = crate::output::local_minute_of(&entry.timestamp);
-        // a status step says its statuses, and the reason where the
-        // platform had one; every other entry stays the line it was
+        // a status step says its statuses, and the reason where the platform
+        // had one; every other entry is shown as logged
         let what = entry
             .details
             .as_deref()

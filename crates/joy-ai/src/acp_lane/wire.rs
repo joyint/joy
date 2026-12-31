@@ -1,18 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What went over the wire between the lane and its agent (JP-0166-48).
+//! What went over the wire between the lane and its agent: every line of the
+//! three streams kept as ONE short fact (which request, answer, update, stderr
+//! line), handed to whoever explains a turn's ending.
 //!
-//! A turn that ends without an answer used to leave nothing behind: the
-//! lane knew that the agent was silent, not what had been said before the
-//! silence, and the agent's own last words on stderr went nowhere. This
-//! record keeps every line of the three streams as ONE short fact each
-//! (which request, which answer, which update, which stderr line) and
-//! hands the facts of a turn to whoever has to explain its ending.
-//!
-//! No content travels here: a request is its method, an update its kind,
-//! an error its code and message. A stderr line is the agent's own text
-//! and is kept, cut, with anything that looks like a credential masked.
+//! No content: a request is its method, an update its kind, an error its code
+//! and message. A stderr line is the agent's own text, kept cut with anything
+//! credential-like masked.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -206,14 +201,10 @@ fn cut(text: &str) -> String {
     out
 }
 
-/// What a protocol error SAYS, for a person: the agent's own words.
-///
-/// The transport wraps the end of an agent process as an internal error
-/// whose text is a JSON object with the place in the library that
-/// spawned the task, and only then, under `data`, what happened ("No
-/// such container", the provider's refusal). Printed as it stands, the
-/// reason reached the person as a line of library path, cut before the
-/// cause (JP-0166-48).
+/// What a protocol error SAYS, for a person: the agent's own words. The
+/// transport wraps the end of an agent process as an internal error whose text
+/// is a JSON object naming the library place that spawned the task, with what
+/// happened ("No such container", the provider's refusal) only under `data`.
 pub(super) fn said(error: &agent_client_protocol::Error) -> String {
     let words = match &error.data {
         Some(serde_json::Value::String(text)) => Some(text.clone()),

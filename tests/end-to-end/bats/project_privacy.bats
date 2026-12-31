@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# JOY-01BA-7D: privacy mode setting via `joy project get/set privacy` (ADR-042).
-# Foundation task: the field + CLI plumbing. `anonymous` is rejected until the
-# mode-transition task (JOY-01BF-2E) lands the atomic migration.
 
 load setup
 
@@ -63,7 +60,6 @@ load setup
     [ "$status" -ne 0 ]
     [[ "$output" == *"has no identity"* ]]
 
-    # Nothing was written; the project stays at the default.
     run joy project get privacy
     [ "$output" = "none" ]
 }
@@ -94,7 +90,6 @@ load setup
     run joy project
     [ "$status" -eq 0 ]
     [[ "$output" == *"Privacy:"* ]]
-    # Effective default is open when unset.
     [[ "$output" == *"open"* ]]
 }
 
@@ -107,7 +102,6 @@ load setup
     [ "$status" -ne 0 ]
     [[ "$output" == *"cannot perform manage"* ]]
 
-    # And the change must not have happened.
     switch_to_human
     run joy project get privacy
     [ "$output" = "none" ]

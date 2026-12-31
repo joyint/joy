@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `token`, `token-store`, `login`, `logout` and `web-url`, with the
-//! shapes as amended.
+//! `token`, `token-store`, `login`, `logout` and `web-url`.
 //!
-//! Every answer that names a token carries `login` and `chose_by`,
-//! because the promise of "one row per host, each naming the login
-//! it holds" cannot be kept otherwise, and because `logout`,
-//! `joy forge status` and the Device host row all read them.
+//! Every answer that names a token carries `login` and `chose_by`; `logout`,
+//! `joy forge status` and the Device host row read them.
 //!
-//! The secret itself never leaves this file except in the one place it
-//! belongs: the `token` answer, which is what the engine asked for. It
-//! is never an argument, never a log line and never part of an error.
+//! The secret leaves this file only in the `token` answer, which is what the
+//! engine asked for. It is never an argument, never a log line and never part
+//! of an error.
 
 use serde_json::{json, Value};
 
@@ -20,7 +17,6 @@ use super::store::Record;
 use super::{choose, lock, pin, ChoseBy, Purpose, Resolved, Source};
 use crate::forge::{AccountAnswer, Ctx, Forge, HostKind, Target};
 
-/// What the connector's own entry had to say.
 pub enum Own {
     /// A usable token, refreshed if it needed to be.
     Found(Box<Resolved>),
@@ -28,29 +24,28 @@ pub enum Own {
     /// without a probe.
     Nothing,
     /// Another process holds the refresh lock and the entry is past its
-    /// lifetime: The rule says report busy, never refresh anyway.
+    /// lifetime: report busy, never refresh anyway.
     Busy,
     /// The entry is past its lifetime and this call may not renew it,
     /// because a delegated session reads the person's credential and
     /// changes nothing of it. The sentence names who has
     /// to sign in.
     Expired(String),
-    /// A refresh was tried and the forge itself named a refusal (R3,
-    /// operator rule 2026-09-30): `invalid_grant`, `bad_refresh_token`,
-    /// `unauthorized_client` for a refresh token already spent. The
-    /// record is marked and the refresh token is spent no further until
-    /// a new sign-in replaces it; the sentence names who has to sign in.
+    /// A refresh was tried and the forge itself named a refusal:
+    /// `invalid_grant`, `bad_refresh_token`, `unauthorized_client` for a
+    /// refresh token already spent. The record is marked and the refresh token
+    /// is spent no further until a new sign-in replaces it; the sentence names
+    /// who has to sign in.
     Refused(String),
-    /// `renew` asked for a REAL refresh attempt and joy's own side or
-    /// the wire's failed it: a transport failure, the lock still
-    /// busy after the one extra wait, or the connector could not be
-    /// asked at all. R3: never the person's turn to sign in for a
-    /// failure that was never theirs.
+    /// `renew` asked for a REAL refresh attempt and joy's own side or the
+    /// wire's failed it: a transport failure, the lock still busy after the one
+    /// extra wait, or the connector could not be asked at all. Never the
+    /// person's turn to sign in.
     Unreachable,
 }
 
-/// The connector's own credential for this host, chosen by the steps of
-/// The rule that spend no request (pin, memory, only login).
+/// The connector's own credential for this host, chosen by the steps that spend
+/// no request (pin, memory, only login).
 pub fn own_token(ctx: &Ctx, host: &str) -> Option<Resolved> {
     match own_token_full(ctx, host, false) {
         Own::Found(resolved) => Some(*resolved),
@@ -58,11 +53,10 @@ pub fn own_token(ctx: &Ctx, host: &str) -> Option<Resolved> {
     }
 }
 
-/// [`own_token`] with the fuller answer: `busy`, `expired`, `refused`,
-/// and `renew`, R2's flag that tells [`fresh`] to attempt a refresh
-/// whatever the record's own local expiry says (operator rule
-/// 2026-09-30). Every caller other than the `token` verb's own `--renew`
-/// passes `false`, which is the engine exactly as it was.
+/// [`own_token`] with the fuller answer: `busy`, `expired`, `refused`, and
+/// `renew`, which tells [`fresh`] to attempt a refresh whatever the record's
+/// own local expiry says. Every caller other than the `token` verb's own
+/// `--renew` passes `false`.
 pub fn own_token_full(ctx: &Ctx, host: &str, renew: bool) -> Own {
     let vault = ctx.vault();
     if vault.is_none() {
@@ -98,15 +92,12 @@ pub fn own_token_full(ctx: &Ctx, host: &str, renew: bool) -> Own {
     }
 }
 
-/// Why [`fresh`] gave no usable record back.
 enum Stale {
-    /// Another process holds the refresh lock.
     Busy,
     /// A refresh was needed and this call may not run one.
     Expired(String),
-    /// A refresh was tried and the forge named a specific refusal (R3).
     Refused(String),
-    /// `renew` asked for a real attempt and it could not be made (R2/R3).
+    /// `renew` asked for a real attempt and it could not be made.
     Unreachable,
 }
 
@@ -128,29 +119,24 @@ fn expired_answer(message: String) -> Value {
     json!({ "known": false, "reason": "expired", "message": message })
 }
 
-/// The sentence R3 gives, word for word, for a refresh the forge itself
-/// refused: it names the host and carries the forge's own code, so the
-/// detail is never invented.
+/// The sentence for a refresh the forge itself refused: it names the host and
+/// carries the forge's own code, so the detail is never invented.
 fn refused_message(host: &str, reason: &str) -> String {
     format!("Your sign-in with {host} has expired. ({reason})")
 }
 
-/// The answer of R3 for a credential whose refresh the forge named a
-/// refusal for: `needs_sign_in`, because a refresh token the forge has
-/// already refused once is not a stale token waiting for its next use,
-/// it is one the door will not spend again until a new sign-in replaces
-/// it.
+/// The answer for a credential whose refresh the forge named a refusal for:
+/// `needs_sign_in`, because a refresh token the forge already refused is not a
+/// stale token waiting for its next use, it is one the door will not spend
+/// again until a new sign-in replaces it.
 fn refused_answer(message: String) -> Value {
     json!({ "known": false, "reason": "needs_sign_in", "message": message })
 }
 
-/// The answer of R2/R3 for `--renew` when the attempt itself could not
-/// be made: `offline`, because this is joy's own failure or the wire's,
-/// never the person's turn to sign in. The engine reads this reason to
-/// tell "the forge refused" from "joy could not even ask" (operator rule
-/// 2026-09-30): a transport failure during a renewal must read as the
-/// forge being unreachable, and nothing else may say `needs_sign_in`
-/// because of it.
+/// The answer for `--renew` when the attempt itself could not be made:
+/// `offline`, because this is joy's own failure or the wire's. The engine reads
+/// this reason to tell "the forge refused" from "joy could not even ask"; a
+/// transport failure must never say `needs_sign_in`.
 fn renewal_unreachable_answer(host: &str) -> Value {
     json!({
         "known": false,
@@ -159,27 +145,22 @@ fn renewal_unreachable_answer(host: &str) -> Value {
     })
 }
 
-/// Now, as the RFC 3339 text [`Record::refused_at`] keeps.
+/// The current time as RFC 3339, the form [`Record::refused_at`] keeps.
 fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// The record, refreshed under the lock where it is past its
-/// lifetime (or `renew` says to try anyway, R2) and the forge gave joy a
-/// refresh token.
+/// The record, refreshed under the lock where it is past its lifetime (or
+/// `renew` says to try anyway) and the forge gave a refresh token.
 ///
-/// `renew` is the `--renew` flag, honoured HERE regardless of the
-/// local expiry check: the engine's one retry after a 401 for a token
-/// that worked before (operator rule 2026-09-30, R2) has evidence the
-/// forge already refused this access token, which the record's own
-/// `expires_at` may not know yet. It still runs under the same lock and
-/// spends at most one refresh per lock holder, exactly as an ordinary
-/// expiry does.
+/// `renew` is the `--renew` flag, honoured regardless of the local expiry: the
+/// engine's one retry after a 401 has evidence the forge refused this access
+/// token, which `expires_at` may not know. It spends at most one refresh per
+/// lock holder.
 ///
-/// The order matters: gh, glab and tea are read
-/// BEFORE the lock is taken and never while it is held, because flock
-/// belongs to the open file description and a child that unlocks takes
-/// the parent's lock with it. Nothing here spawns anything.
+/// gh, glab and tea are read BEFORE the lock and never while it is held (flock
+/// belongs to the open file description; a child that unlocks takes the
+/// parent's lock). Nothing here spawns.
 fn fresh(
     ctx: &Ctx,
     host: &str,
@@ -190,27 +171,25 @@ fn fresh(
     if !renew && !record.is_expired() {
         return Ok((record, source));
     }
-    // A delegated session may READ what the person stored and may
-    // never change it (G2). A refresh is a change, and at a forge
-    // that rotates refresh tokens it is the change that signs the
-    // person out of their own machine, so this call stops here and says
-    // who has to sign in (it never asks anybody itself).
+    // A delegated session may READ what the person stored and may never change
+    // it. A refresh is a change, and at a forge that rotates refresh tokens it
+    // is the change that signs the person out of their own machine, so this
+    // call stops here and says who has to sign in (it never asks anybody
+    // itself).
     if ctx.vault().is_read_only() {
         return Err(Stale::Expired(delegated_expired(host)));
     }
     if !record.can_refresh() {
-        // An expired token with no way to renew it is still what this
-        // machine has. The forge answers 401 and the classifier of
-        // The rule turns that into `needs_sign_in`, which is the honest
-        // end; refusing here would only lose the one attempt that
-        // tells the person why.
+        // An expired token with no way to renew it is still what this machine
+        // has. The forge answers 401 and the classifier turns that into
+        // `needs_sign_in`; refusing here would lose the one attempt that tells
+        // the person why.
         return Ok((record, source));
     }
-    // R3: a refresh token the forge has already named a refusal for is
-    // never spent again by a LATER process. The record still carries the
-    // refresh token itself (nothing here throws it away), but nothing
-    // below this line asks the forge with it until a new sign-in writes
-    // a whole new record.
+    // A refresh token the forge already named a refusal for is never spent
+    // again by a LATER process. The record still carries it, but nothing below
+    // this line asks the forge with it until a new sign-in writes a whole new
+    // record.
     if let Some(reason) = record.refused_reason.clone() {
         return Err(Stale::Refused(refused_message(host, &reason)));
     }
@@ -219,11 +198,10 @@ fn fresh(
     let guard = match lock::take(ctx.state_dir(), host, login.as_deref()) {
         Ok(guard) => guard,
         Err(_) => {
-            // Re read once: another process may have finished the
-            // refresh (or the refusal, R3) while this one waited. Either
-            // is real evidence, whatever `renew` asked for: this call
-            // never took the lock, so it never gets to spend one of its
-            // own.
+            // Re read once: another process may have finished the refresh (or
+            // the refusal) while this one waited. Either is real evidence,
+            // whatever `renew` asked for: this call never took the lock, so it
+            // never gets to spend a refresh of its own.
             let again = ctx.vault().get(host, login.as_deref());
             return match again {
                 Some((record, _)) if record.refused_reason.is_some() => Err(Stale::Refused(
@@ -234,29 +212,25 @@ fn fresh(
             };
         }
     };
-    // Under the lock: re read, and refresh only if the entry is still
-    // the one this process saw (a fingerprint that moved means another
-    // holder already refreshed it: this call spends no second refresh
-    // on top of that one, the "at most one per lock holder") and is
-    // still expired, or `renew` was asked for.
+    // Under the lock: re read, and refresh only if the entry is still the one
+    // this process saw (a fingerprint that moved means another holder already
+    // refreshed it: no second refresh on top of that one, at most one per lock
+    // holder) and is still expired, or `renew` was asked for.
     let (current, source) = ctx
         .vault()
         .get(host, login.as_deref())
         .unwrap_or((record, source));
-    // A named refusal is checked on its own, BEFORE the fingerprint
-    // compare below: a refusal write only sets refused_reason/refused_at
-    // and never touches the token, so it never moves the fingerprint.
-    // Without this the second of two racing holders would see the same
-    // fingerprint it started with, fall through as if nothing happened,
-    // and spend a live request with the very refresh token the forge
-    // just named a refusal for.
+    // A named refusal is checked BEFORE the fingerprint compare: a refusal
+    // write only sets refused_reason/refused_at, so the fingerprint does not
+    // move. Otherwise the second of two racing holders would fall through and
+    // spend a live request with the refresh token the forge just refused.
     if let Some(reason) = current.refused_reason.clone() {
         drop(guard);
         return Err(Stale::Refused(refused_message(host, &reason)));
     }
     if current.fingerprint() != before {
-        // The refusal case is already handled above; a fingerprint that
-        // moved here means another holder refreshed it clean.
+        // A fingerprint that moved here means another holder refreshed it
+        // cleanly (a refusal is handled above).
         drop(guard);
         return Ok((current, source));
     }
@@ -282,16 +256,15 @@ fn fresh(
             let mut next = current.clone();
             next.expires_at = grant.expires_at();
             next.token = grant.access_token;
-            // Rotation safety: Forgejo issues a NEW refresh token on
-            // every use and retires the old one, so the whole answer is
-            // written back and never merged with what was there.
+            // Forgejo issues a NEW refresh token on every use and retires the
+            // old one, so the whole answer is written back and never merged
+            // with what was there.
             next.refresh_token = grant.refresh_token.or(next.refresh_token);
             if let Some(scope) = grant.scope {
                 next.scopes = crate::scope::parse_granted(&scope).join(" ");
             }
-            // A fresh grant is proof the mark, if this record carried
-            // one from an earlier call, no longer applies: the forge
-            // just accepted the very refresh token it stood over.
+            // A fresh grant clears any refusal mark the record carried: the
+            // forge just accepted the refresh token it stood over.
             next.refused_reason = None;
             next.refused_at = None;
             let stored = ctx.vault().put(host, &next).unwrap_or(source);
@@ -299,12 +272,12 @@ fn fresh(
             Ok((next, stored))
         }
         ref failed if oauth::is_named_refusal(failed) => {
-            // The forge NAMED this refusal (R3): the record is marked so
-            // a later process never spends this refresh token again, and
-            // the refresh token itself stays exactly where it was. The
-            // write is best effort - a state directory that could not be
-            // written still answers the true refusal for THIS call, it
-            // just cannot promise the next one skips asking too.
+            // The forge NAMED this refusal: the record is marked so a later
+            // process never spends this refresh token again, and the refresh
+            // token itself stays where it was. The write is best effort: a
+            // state directory that could not be written still answers the true
+            // refusal for THIS call, it just cannot promise the next one skips
+            // asking too.
             let reason = oauth::failed_code(failed)
                 .unwrap_or("invalid_grant")
                 .to_string();
@@ -315,24 +288,14 @@ fn fresh(
             drop(guard);
             Err(Stale::Refused(refused_message(host, &reason)))
         }
-        // A failure on joy's own side or the wire's - a transport
-        // failure, or an answer that was not OAuth at all (a 5xx error
-        // page) - is not a reason to try again in a loop, and NEVER a
-        // reason to mark the record: ten thousand attempts against one
-        // dead refresh token got a whole OAuth app throttled once,
-        // and R3 says our own failure must never read as the
-        // person's turn to sign in.
+        // A failure on joy's side or the wire's (a transport failure, a non
+        // OAuth answer such as a 5xx page) is not retried in a loop and never
+        // marks the record: it must not read as the person's turn to sign in.
         //
-        // Under `renew` specifically, that failure is answered rather
-        // than papered over: R2's caller explicitly asked for a REAL
-        // attempt, is about to retry the SAME leg with whatever this
-        // call hands back, and handing back the very token a 401 was
-        // just seen for would only reproduce that 401 and read as the
-        // person's turn to sign in, when the honest story is that this
-        // machine could not reach the forge just now. An ordinary
-        // expiry-triggered refresh (`renew` false) never asked for that
-        // distinction and keeps the old answer exactly as the rule always
-        // has.
+        // Under `renew` it is answered, not papered over: handing back the
+        // token a 401 was just seen for would reproduce that 401 and read as a
+        // sign-in problem. An ordinary expiry refresh keeps its ordinary
+        // answer.
         _ if renew => {
             drop(guard);
             Err(Stale::Unreachable)
@@ -355,32 +318,25 @@ fn resolved_of(record: Record, source: Source, chose_by: Option<ChoseBy>) -> Res
     }
 }
 
-// -- the token verb ---------------------------------------------
-
 /// `token --remote <url> | --host <h> [--for read|write|create|release]
 /// [--login <name>]`.
 ///
-/// The whole login order runs here, over the whole candidate
-/// set: the connector's own logins AND the ones the forge CLI holds.
-/// [`own_token_full`] cannot do it, because the candidate list is forge
-/// knowledge and that function has none; what it knows is the entry,
-/// which is what every other verb needs from it.
+/// The whole login order runs here over every candidate: the connector's own
+/// logins AND the forge CLI's. [`own_token_full`] cannot, because the candidate
+/// list is forge knowledge.
 ///
-/// `--for` is the direction of the step 4, "the first that answers
-/// 200, and for a push direction reports write, wins". Without it the
-/// probe prefers a login that can push and still accepts one that can
-/// only read, because a caller that stated no direction must not be
-/// refused a credential that would have worked.
+/// `--for` is the direction of step 4 ("the first that answers 200, and for a
+/// push direction reports write, wins"). Without it the probe prefers a login
+/// that can push and still accepts one that can only read.
 pub fn token(forge: &dyn Forge, target: &Target, purpose: Option<Purpose>, ctx: &Ctx) -> Value {
     token_with(forge, target, purpose, ctx, false)
 }
 
-/// [`token`] with the `--renew` flag (R2, operator rule 2026-09-30):
-/// the engine's one retry after a 401 for a token that worked before,
-/// asking [`fresh`] to attempt a refresh whatever the record's own local
-/// expiry says. An older connector never sees this flag at all and
-/// answers exactly as [`token`] always has, which is what keeps the
-/// plugin protocol backward compatible.
+/// [`token`] with the `--renew` flag: the engine's one retry after a 401 for a
+/// token that worked before, asking [`fresh`] to attempt a refresh whatever the
+/// record's own local expiry says. An older connector never sees this flag and
+/// answers as [`token`] does, which keeps the plugin protocol backward
+/// compatible.
 pub fn token_with(
     forge: &dyn Forge,
     target: &Target,
@@ -404,15 +360,15 @@ pub fn token_with(
         memory.as_deref(),
         &candidates,
     );
-    // A credential this call found, cannot use and may not renew: the
-    // sentence is held rather than answered with, because the sources
-    // BELOW this one may still have a usable token, and the variable
-    // the caller named (`--token-env`) is one of them. It becomes the
-    // answer only where nothing else answers at all.
+    // A credential this call found, cannot use and may not renew: the sentence
+    // is held rather than answered with, because the sources below this one may
+    // still have a usable token, and the variable the caller named
+    // (`--token-env`) is one of them. It becomes the answer only where nothing
+    // else answers at all.
     let mut expired: Option<String> = None;
-    // The same holding pattern for R3's refusal (gap 2): a connector
-    // entry the forge has already refused to renew does not stop a
-    // `--token-env` or a foreign CLI's login from answering below it.
+    // The same holding pattern for a refusal the forge already named: a
+    // connector entry the forge refused to renew does not stop a `--token-env`
+    // or a foreign CLI's login from answering below it.
     let mut refused: Option<String> = None;
     match chosen {
         Some((login, chose_by)) => match named_login(forge, &host, &login, chose_by, ctx, renew) {
@@ -420,18 +376,15 @@ pub fn token_with(
             Own::Busy => return lock::busy_answer(),
             Own::Expired(message) => expired = Some(message),
             Own::Refused(message) => refused = Some(message),
-            // R2/R3: `--renew` could not really be attempted. This is
-            // answered AT ONCE and not held like `expired` or `refused`:
-            // the sources below this one (`--token-env`, a foreign CLI)
-            // are read through `Ctx::resolved_token`, which tries the
-            // CONNECTOR'S OWN ENTRY again first (the own order) - the
-            // very entry this call just could not renew, this time with
-            // no renewal asked for at all, which would answer with the
-            // same not-locally-expired-yet token `--renew` exists to
-            // look past and silently defeat the whole point of asking.
+            // `--renew` could not really be attempted. This is answered AT ONCE
+            // and not held like `expired` or `refused`: the sources below are
+            // read through `Ctx::resolved_token`, which tries the connector's
+            // own entry again first with no renewal asked, and that would
+            // answer with the not-yet-expired token `--renew` exists to look
+            // past.
             Own::Unreachable => return renewal_unreachable_answer(&host),
-            // A login this machine no longer holds: fall through and
-            // let the probe and the remaining sources decide.
+            // A login this machine does not hold: fall through and let the
+            // probe and the remaining sources decide.
             Own::Nothing => {}
         },
         // Nobody is named and no login is known by name either: the
@@ -466,21 +419,18 @@ pub fn token_with(
                 return choose::needs_org_approval(&owner, &path, url.as_deref())
             }
             Probed::NoneReach(tried) => {
-                // Whatever the memory said, it is wrong: no login this
-                // machine holds reaches the repository. The
-                // forge answered every question, so this is knowledge
-                // and the stale memory goes.
+                // Whatever the memory said, it is wrong: no login this machine
+                // holds reaches the repository. The forge answered every
+                // question, so this is knowledge and the stale memory goes.
                 if let Some(remote) = ctx.remote.as_deref() {
                     pin::forget_remote(ctx.state_dir(), remote);
                 }
                 return choose::no_login_for_repo(forge.display(), &tried, &path, need.pushes());
             }
-            // The forge could not be asked at all: this machine is
-            // offline, a proxy refused, the instance is down. Nothing
-            // was learned, so nothing is concluded and NOTHING is
-            // thrown away: the rule is that joy reads the evidence
-            // and does not destroy it, and the login memory of this
-            // remote is the answer the next online call gets for free.
+            // The forge could not be asked at all: this machine is offline, a
+            // proxy refused, the instance is down. Nothing was learned, so
+            // nothing is concluded and NOTHING is thrown away: the login memory
+            // of this remote is the answer the next online call gets for free.
             Probed::Unreachable => unreachable = true,
             Probed::NotAsked => {}
         }
@@ -489,9 +439,8 @@ pub fn token_with(
     // the forge CLI, spawned.
     match ctx.resolved_token(forge.id(), &host) {
         Some(resolved) => answer(forge, &host, &resolved),
-        // Nothing below the entry answered either, so the credential
-        // this call did find, and the forge itself refused to renew, is
-        // the whole story (R3).
+        // Nothing below the entry answered either, so the credential this call
+        // did find, and the forge refused to renew, is the whole story.
         None if refused.is_some() => refused_answer(refused.expect("the sentence was held")),
         // Nothing below the entry answered either, so the credential
         // this call did find, and may not renew, is the whole story.
@@ -499,9 +448,8 @@ pub fn token_with(
         None if ctx.vault().is_none() => json!({ "known": false, "reason": "no-keychain" }),
         None => {
             let mut answer = json!({ "known": false, "reason": "no-login" });
-            // A host that holds several logins and nothing that names
-            // one has an answer a person can act on, and "no-login"
-            // alone is not it.
+            // A host that holds several logins and nothing that names one gets
+            // an answer a person can act on; "no-login" alone is not it.
             if unreachable {
                 answer["message"] = json!(format!(
                     "joy could not ask {} which of your logins ({}) reaches {}. \
@@ -524,16 +472,11 @@ pub fn token_with(
     }
 }
 
-/// The credential for a remote the way every verb OTHER than `token`
-/// asks for it: the steps that spend no request first, and
-/// then the probe, which is the step `Ctx` cannot run on its own
-/// because the candidate list and the reach call are forge knowledge
-/// (and the `store`, `files`, `release`, `repositories` and
-/// `create-repository` verbs that all reach a credential through
-/// `Ctx::token`).
-///
-/// No direction is stated here, so the probe prefers a login that can
-/// push and accepts one that can only read.
+/// The credential for a remote for every verb other than `token`: the steps
+/// that spend no request, then the probe, which `Ctx` cannot run itself because
+/// the candidate list and the reach call are forge knowledge. No direction is
+/// stated, so the probe prefers a login that can push and accepts one that can
+/// only read.
 pub fn token_for_remote(forge: &dyn Forge, host: &str, ctx: &Ctx) -> Option<Resolved> {
     let remote = ctx.remote.as_deref()?;
     let path = crate::url::repo_path_of(remote)?;
@@ -547,14 +490,13 @@ pub fn token_for_remote(forge: &dyn Forge, host: &str, ctx: &Ctx) -> Option<Reso
             Some(login)
         }
         Probed::NoneReach(_) => {
-            // The forge answered, so this is knowledge: the memory of
-            // this remote is stale and goes.
+            // The forge answered, so this is knowledge: the memory of this
+            // remote is stale and goes.
             pin::forget_remote(ctx.state_dir(), remote);
             None
         }
-        // A wall is not a wrong login, so nothing is thrown away: the
-        // memory of this remote is still the right answer once an owner
-        // has approved Joy.
+        // A wall is not a wrong login, so nothing is thrown away: the memory of
+        // this remote is still the right answer once an owner has approved Joy.
         Probed::Walled { .. } | Probed::Unreachable | Probed::NotAsked => None,
     }
 }
@@ -586,7 +528,7 @@ fn named_login(
     }
 }
 
-/// The one object, with the two fields the rule adds.
+/// The answer object, with the `login` and `chose_by` fields.
 fn answer(forge: &dyn Forge, host: &str, resolved: &Resolved) -> Value {
     json!({
         "known": true,
@@ -601,17 +543,13 @@ fn answer(forge: &dyn Forge, host: &str, resolved: &Resolved) -> Value {
     })
 }
 
-/// What the probe must find: "the first that answers 200, and
-/// for a push direction reports write, wins".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Need {
     /// Reading is enough (`--for read`).
     Read,
-    /// The login has to be able to push (`--for write|create|release`).
-    /// This is the case the section's "This is not academic" paragraph
-    /// is about: a login with Reporter rights answers 200 for a private
-    /// repository and then fails the push with 403, under the wrong
-    /// account.
+    /// The login has to be able to push (`--for write|create|release`). A login
+    /// with Reporter rights answers 200 for a private repository and then fails
+    /// the push with 403, under the wrong account.
     Push,
     /// No direction was stated. A login that can push outranks one that
     /// can only read, and a reader still beats nothing: a caller that
@@ -629,7 +567,6 @@ impl Need {
         }
     }
 
-    /// Whether this need refuses a login that can only read.
     fn pushes(self) -> bool {
         matches!(self, Need::Push)
     }
@@ -640,12 +577,10 @@ enum Probed {
     /// reason: the application is not approved for it. The
     /// owner and the page an owner acts on travel with it.
     Walled { owner: String, url: Option<String> },
-    /// The login that won, and whether it may push. the memory is
-    /// "the login the transport memory recorded as the LAST ONE THAT
-    /// PUSHED SUCCESSFULLY to this remote", so a login that only reads
-    /// is never written into it: a later push would take it from the
-    /// memory, spend no request finding out, and fail 403 under an
-    /// account that was never going to work.
+    /// The login that won, and whether it may push. The memory records the LAST
+    /// login that PUSHED SUCCESSFULLY to this remote, so a login that only
+    /// reads is never written into it: a later push would take it without a
+    /// request and fail 403.
     Found { login: Resolved, pushes: bool },
     /// Every candidate was asked, the forge answered every time, and
     /// none of them reaches the repository the way this call needs it.
@@ -670,9 +605,8 @@ fn probe(
         // One candidate is step 3, not step 4, and zero is nothing.
         return Probed::NotAsked;
     }
-    // One probe per remote for the life of this call, whichever verb
-    // asks for it: The rule allows one request per candidate per remote,
-    // and never one per contact.
+    // One probe per remote for the life of this call, whichever verb asks for
+    // it: one request per candidate per remote, never one per contact.
     if !ctx.first_probe(host, repo_path) {
         return Probed::NotAsked;
     }
@@ -681,11 +615,10 @@ fn probe(
     let mut reader: Option<Resolved> = None;
     let mut silent = false;
     let mut walled = false;
-    // The token of the first candidate the forge really answered for.
-    // Where no login reaches the repository, it is what the second
-    // question is asked with: whose organisations the token's
-    // user belongs to is a fact about the person, not about the login
-    // that lost the race.
+    // The token of the first candidate the forge really answered for. Where no
+    // login reaches the repository, the second question (whose organisations
+    // the token's user belongs to) is asked with it: that is a fact about the
+    // person, not about the login that lost.
     let mut answered_with: Option<String> = None;
     for login in candidates {
         let candidate = match named_login(forge, host, login, ChoseBy::Probe, ctx, false) {
@@ -729,10 +662,9 @@ fn probe(
     if silent {
         return Probed::Unreachable;
     }
-    // Nothing reached it. Before joy says "sign in with the login that
-    // can", it asks the one question that decides whether ANY login
-    // could: is the owner organisation walling this application out
-    //? One request, and only here.
+    // Nothing reached it. Before saying "sign in with the login that can", ask
+    // the one question that decides whether ANY login could: is the owner
+    // organisation walling this application out? One request, and only here.
     if let Some((owner, url)) = walled_repo(
         forge,
         host,
@@ -765,19 +697,10 @@ fn walled_repo(
     walled.then(|| (owner.to_string(), Some(url)))
 }
 
-/// The `token` answer, unless the forge says the OWNER
-/// organisation walls this repository off.
-///
-/// This is the step that makes the answer independent of `chose_by`: a
-/// pin and a memory choose the LOGIN without spending a request, which
-/// is what the rule asks of them, and neither of them knows anything about
-/// reachability. Without this, whether a person was told about the wall
-/// depended on a memory row, and the same machine answered
-/// `no-login-for-repo` one minute and `needs_org_approval` the next
-/// (JOY-02A9-48).
-///
-/// It costs the one request the rule already allows per remote, and the
-/// call's own `first_probe` gate keeps it at one.
+/// The `token` answer, unless the forge says the OWNER organisation walls this
+/// repository off. This makes the answer independent of `chose_by`: a pin and a
+/// memory choose the LOGIN without a request. It costs the one request allowed
+/// per remote; `first_probe` keeps it at one.
 fn answer_or_wall(
     forge: &dyn Forge,
     host: &str,
@@ -800,8 +723,8 @@ fn wall_for(
 ) -> Option<Value> {
     let path = target.repo_path()?;
     let owner = choose::owner_of(&path).to_string();
-    // A forge with no approval page has no such wall and is not asked:
-    // the Gitea family would be charged a request for nothing.
+    // A forge with no approval page has no such wall and is not asked: the
+    // Gitea family would be charged a request for nothing.
     forge.org_approval_url(host, &owner)?;
     if !ctx.first_probe(host, &path) {
         return None;
@@ -839,16 +762,11 @@ fn foreign_token(
     })
 }
 
-// -- the token-store verb ----------------------------------------------
-
-/// `token-store --host <h> [--login <name>]`: one token from STDIN,
-/// validated with `identity`, stored, and then the same answer `token`
-/// gives.
-///
-/// The token is never an argument, in either direction. This is the
-/// headless door: a Linux server, a CI runner, a Windows host with no
-/// browser, and every Gitea family instance whose operator registered
-/// no OAuth client.
+/// `token-store --host <h> [--login <name>]`: one token from STDIN, validated
+/// with `identity`, stored, then the same answer `token` gives. The token is
+/// never an argument. The headless door: a Linux server, a CI runner, a Windows
+/// host without a browser, a Gitea family instance without a registered OAuth
+/// client.
 pub fn token_store(forge: &dyn Forge, target: &Target, ctx: &Ctx) -> Value {
     let raw = match read_stdin() {
         Some(raw) => raw,
@@ -867,11 +785,11 @@ pub fn store_token(forge: &dyn Forge, target: &Target, ctx: &Ctx, raw: &str) -> 
     let Some(host) = target.host() else {
         return json!({ "known": false, "reason": "unsupported-host" });
     };
-    // A delegated session reads what the person stored and writes
-    // nothing (G2). It is refused here and not by the vault, so
-    // that the answer names the reason instead of reading as a broken
-    // credential store, and refused BEFORE the token is validated, so
-    // that a token nobody may keep is never spent on a request.
+    // A delegated session reads what the person stored and writes nothing. It
+    // is refused here and not by the vault, so that the answer names the reason
+    // instead of reading as a broken credential store, and refused BEFORE the
+    // token is validated, so that a token nobody may keep is never spent on a
+    // request.
     if ctx.vault().is_read_only() {
         return json!({ "known": false, "reason": "unsupported", "message": NO_STORE_HERE });
     }
@@ -880,19 +798,15 @@ pub fn store_token(forge: &dyn Forge, target: &Target, ctx: &Ctx, raw: &str) -> 
         eprintln!("joy: no token arrived on stdin");
         return json!({ "known": false, "reason": "no-login" });
     }
-    // The validation the rule asks for: the token names an account on THIS
-    // instance, or it is not stored at all. A forge that could not be
-    // reached is a THIRD answer and gets its own reason and its own
-    // sentence: telling somebody on a train that their token was
-    // rejected sends them to revoke a credential that is fine, and the
-    // state `needs_sign_in` points them at a door that cannot open
-    // either (JOY-02A8-F4).
+    // The token names an account on THIS instance, or it is not stored. A forge
+    // that could not be reached is a THIRD answer with its own reason and
+    // sentence: telling an offline person their token was rejected sends them
+    // to revoke a fine credential.
     let account = match forge.account(&host, token, ctx) {
         AccountAnswer::Known(account) => account,
-        // Neither sentence is ALSO printed on stderr: it travels in
-        // `message`, the caller renders it, and a connector that prints
-        // what it returns makes the person read the same failure twice
-        // (JOY-02A8-F4).
+        // Neither sentence is ALSO printed on stderr: it travels in `message`,
+        // the caller renders it, and a connector that prints what it returns
+        // makes the person read the same failure twice.
         AccountAnswer::Unreachable(detail) => {
             let message = unreachable_sentence(forge, &host, &detail);
             return json!({ "known": false, "reason": "offline", "message": message });
@@ -930,7 +844,6 @@ pub fn store_token(forge: &dyn Forge, target: &Target, ctx: &Ctx, raw: &str) -> 
     answer(forge, &host, &resolved)
 }
 
-/// Which step would choose this login now that it is stored.
 fn chose_by_now(ctx: &Ctx, host: &str, login: &str) -> Option<ChoseBy> {
     let known = ctx.vault().logins(host);
     match choose::without_probe(
@@ -956,14 +869,11 @@ fn read_stdin() -> Option<String> {
     Some(raw)
 }
 
-// -- the login verb ---------------------------------------
-
 /// The sentence for a forge that did not answer at all.
 ///
-/// It names the host, says that nothing was checked and nothing was
-/// stored, and carries the client's own detail. It never says "did not
-/// accept", because nothing accepted or refused anything: the request
-/// did not arrive (JOY-02A8-F4).
+/// It names the host, says that nothing was checked and nothing was stored, and
+/// carries the client's own detail. It never says "did not accept", because
+/// nothing accepted or refused anything: the request did not arrive.
 pub(crate) fn unreachable_sentence(forge: &dyn Forge, host: &str, detail: &str) -> String {
     let detail = detail.trim();
     let tail = if detail.is_empty() {
@@ -998,13 +908,10 @@ pub const NO_PERSON_HERE: &str =
      session. Sign in on the machine that owns the session, or store a token there with \
      joy forge login --token-stdin";
 
-/// `login --remote <url> | --host <h> [--for ...] [--login <name>]`,
-/// newline delimited JSON on stdout, one object per line, each flushed.
-///
-/// The connector never opens a browser and never prints the token. The
-/// host decides: the desktop opens the URL, the CLI prints it, a
-/// delegated session never opens anything and the verb is refused
-/// before it starts.
+/// `login --remote <url> | --host <h> [--for ...] [--login <name>]`, newline
+/// delimited JSON on stdout, one object per line, each flushed. The connector
+/// never opens a browser and never prints the token: the desktop opens the URL,
+/// the CLI prints it, a delegated session is refused before the verb starts.
 pub fn login(
     forge: &dyn Forge,
     target: &Target,
@@ -1013,9 +920,8 @@ pub fn login(
     events: &mut dyn Events,
     clock: &dyn Clock,
 ) -> i32 {
-    // Layer 3: the agent image builds joy-cli from source, so
-    // a delegated agent has this verb on its PATH. The refusal is
-    // instant, not a fifteen minute wait.
+    // Refused at once: a delegated agent has this verb on its PATH and would
+    // otherwise wait out the fifteen minute grant.
     if matches!(ctx.host_kind, HostKind::Background | HostKind::Delegated) {
         events.emit(oauth::error_event("unsupported", NO_PERSON_HERE));
         return 0;
@@ -1071,20 +977,13 @@ pub fn login(
 
 /// The device grant's poll loop.
 ///
-/// Two rules the first version did not keep, both paid for by a person
-/// who was standing at GitHub's page while joy gave up (JOY-02A9-48):
-///
-/// - **A transport failure is a wait, not an end.** A DNS hiccup, a
-///   refused connection or a timeout says nothing about the code or
-///   about the person: the forge was not reached, so it refused
-///   nothing. The poll is tried again until the code expires, each
-///   attempt saying what it is waiting out, and `network` is reported
+/// - **A transport failure is a wait, not an end.** DNS, a refused connection
+///   or a timeout says nothing about the code: the poll is retried until the
+///   code expires, each attempt saying what it waits out. `network` is reported
 ///   only where the code ran out without ONE answer from the forge.
-/// - **The countdown is real time.** Subtracting the interval per
-///   iteration assumes a poll costs nothing; a poll that waits fifteen
-///   seconds for a name that does not resolve costs four intervals. The
-///   clock decides, so the seconds the events carry are the seconds the
-///   code really has, and the host's own bound agrees with them.
+/// - **The countdown is real time.** The clock decides, not the interval count,
+///   because a poll waiting on an unresolvable name costs several intervals;
+///   the events carry the seconds the code really has.
 fn device_login(
     http: &crate::http::Http,
     config: &oauth::OAuth,
@@ -1123,8 +1022,8 @@ fn device_login(
                 events.emit(oauth::waiting_event(left, None));
             }
             Poll::SlowDown => {
-                // Plus five seconds, and the new interval is
-                // announced so the host can say what it is waiting for.
+                // Five seconds longer, and the new interval is announced so the
+                // host can say what it is waiting for.
                 answered = true;
                 interval += 5;
                 events.emit(json!({ "event": "slow_down", "interval": interval }));
@@ -1138,8 +1037,8 @@ fn device_login(
         }
     }
     match (answered, unreachable) {
-        // The forge was never reached, so nothing is known about the
-        // code: this machine's connection is the story.
+        // The forge was never reached, so nothing is known about the code: this
+        // machine's connection is the story.
         (false, Some(reason)) => Err(Poll::Failed {
             code: "network".to_string(),
             message: format!(
@@ -1169,12 +1068,11 @@ fn message_of(poll: &Poll) -> String {
 /// How long joy waits between two attempts at the same exchange.
 const EXCHANGE_RETRY_GAP: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The room one more attempt needs: the gap before it plus what the
-/// attempt itself may cost. An exchange against a black hole runs to
-/// the per request bound of [`crate::http::DEFAULT_TIMEOUT`], so a
-/// retry started with six seconds left overran its own deadline by
-/// fifteen and the host stopped the connector before it could say how
-/// the sign in ended (JOY-02A9-48).
+/// The room one more attempt needs: the gap before it plus what the attempt
+/// itself may cost. An exchange against a black hole runs to the per request
+/// bound of [`crate::http::DEFAULT_TIMEOUT`], so a retry started with too
+/// little room overruns its own deadline and the host stops the connector
+/// before it can say how the sign in ended.
 const ONE_MORE_EXCHANGE: std::time::Duration = std::time::Duration::from_secs(
     EXCHANGE_RETRY_GAP.as_secs() + crate::http::DEFAULT_TIMEOUT.as_secs(),
 );
@@ -1201,21 +1099,19 @@ fn pkce_login(
         PKCE_WAIT.as_secs() as i64,
         1,
     ));
-    // Each tick is emitted AS IT HAPPENS. The rule asks for "one object per
-    // line, each flushed" precisely so the host can follow a running
-    // sign in; collecting them and replaying the lot afterwards would
-    // leave a Gitea, Forgejo or Codeberg login silent for up to fifteen
-    // minutes and then print nine hundred stale lines at once.
+    // Each tick is emitted AS IT HAPPENS, one object per line, each flushed, so
+    // the host can follow a running sign in. Collecting the ticks and replaying
+    // them afterwards would leave a Gitea, Forgejo or Codeberg login silent for
+    // up to fifteen minutes and then print nine hundred stale lines at once.
     let began = clock.now();
     let deadline = began + PKCE_WAIT;
     let code = pkce.wait(PKCE_WAIT, |seconds_left| {
         events.emit(oauth::waiting_event(seconds_left, None));
     })?;
-    // The same rule the device poll follows: a transport failure at the
-    // exchange is a wait, not an end. The person has already approved
-    // joy in their browser at this point, and throwing the code away
-    // for a DNS hiccup makes them do the whole flow again
-    // (JOY-02A9-48).
+    // The same rule as the device poll: a transport failure at the exchange is
+    // a wait, not an end. The person has already approved joy in their browser
+    // at this point, and throwing the code away for a DNS hiccup makes them do
+    // the whole flow again.
     loop {
         let poll = oauth::exchange_code(http, config, &code, pkce.verifier(), &pkce.redirect_uri());
         if let Poll::Granted(grant) = poll {
@@ -1226,8 +1122,8 @@ fn pkce_login(
         }
         let left = seconds_left(clock, deadline);
         if left <= ONE_MORE_EXCHANGE.as_secs() as i64 {
-            // No room for an attempt that could finish: starting one
-            // here would spend the deadline and then some.
+            // No room for an attempt that could finish: starting one would
+            // spend the deadline and then some.
             return Err(poll);
         }
         events.emit(oauth::waiting_event(left, Some(&message_of(&poll))));
@@ -1235,8 +1131,8 @@ fn pkce_login(
     }
 }
 
-/// The cap on a loopback sign in: the same fifteen minutes the rule gives
-/// the whole `login` call.
+/// The cap on a loopback sign in: the same fifteen minutes as the whole `login`
+/// call.
 const PKCE_WAIT: std::time::Duration = std::time::Duration::from_secs(900);
 
 fn finish(
@@ -1249,10 +1145,9 @@ fn finish(
 ) -> i32 {
     let account = match forge.account(host, &grant.access_token, ctx) {
         AccountAnswer::Known(account) => account,
-        // The grant arrived, so the forge was reachable a moment ago.
-        // Saying "it refused its own token" for a contact that broke
-        // between the two requests is the same collapse the rule forbids
-        // (JOY-02A8-F4).
+        // The grant arrived, so the forge was reachable a moment ago. Saying
+        // "it refused its own token" for a contact that broke between the two
+        // requests collapses a refusal and an unreachable forge into one.
         AccountAnswer::Unreachable(detail) => {
             events.emit(oauth::error_event(
                 "network",
@@ -1268,10 +1163,9 @@ fn finish(
             return 0;
         }
     };
-    // Gitea's AccessTokenResponse has no scope field, so for the Gitea
-    // family the set stored is the set requested. Whichever
-    // source names it, it is stored SPACE separated: GitHub writes its
-    // sets with commas and the rule asks for one spelling.
+    // Gitea's AccessTokenResponse has no scope field, so for the Gitea family
+    // the set stored is the set requested. Whichever source names it, it is
+    // stored SPACE separated: GitHub writes its sets with commas.
     let scopes = grant
         .scope
         .clone()
@@ -1287,8 +1181,8 @@ fn finish(
         refresh_token: grant.refresh_token.clone(),
         token_endpoint: Some(config.token_endpoint.clone()),
         client_id: Some(config.client_id.clone()),
-        // A sign in is a whole new record: whatever an earlier one was
-        // marked with (R3) is exactly what a new sign-in clears.
+        // A sign in is a whole new record: it clears any refusal mark an
+        // earlier one carried.
         refused_reason: None,
         refused_at: None,
     };
@@ -1324,32 +1218,23 @@ fn finish(
     0
 }
 
-// -- the logout verb ---------------------------------------------------
-
 /// `logout --host <h> [--login <name>]`.
 ///
-/// This call WRITES, so it takes the refresh lock: "the lock
-/// lives in the plugin and is taken by every `token`, `login`,
-/// `token-store` and `logout` call that may write". Without it a
-/// refresh running beside this one re reads the entry under its own
-/// lock, sees the record this call is about to delete, renews it and
-/// writes it back, and the credential the person just revoked is alive
-/// again.
+/// This call WRITES, so it takes the refresh lock: otherwise a refresh beside
+/// it re reads the record about to be deleted, renews it and writes it back,
+/// reviving the revoked credential.
 ///
-/// Where the credential came from a foreign CLI the connector removes
-/// nothing and names the foreign command: joy never refreshes, writes
-/// or revokes what gh, glab and tea own. That branch SPAWNS, so
-/// it runs with no lock held: flock belongs to the open file
-/// description, and a child that unlocks takes the parent's lock away
-/// with it.
+/// A credential from a foreign CLI is not removed; the connector names the
+/// foreign command (joy never writes or revokes what gh, glab and tea own).
+/// That branch SPAWNS, so it runs with no lock held (flock belongs to the open
+/// file description).
 pub fn logout(forge: &dyn Forge, target: &Target, ctx: &Ctx) -> Value {
     let Some(host) = target.host() else {
         return json!({ "removed": false, "revoked": false, "source": null });
     };
-    // The same rule as `token-store`, and here it is the one that
-    // matters most: this verb REVOKES at the forge before it removes
-    // anything locally, so a delegated session that reached it would
-    // sign the person out of their own machine (G2).
+    // The same rule as `token-store`, and here it matters most: this verb
+    // REVOKES at the forge before it removes anything locally, so a delegated
+    // session that reached it would sign the person out of their own machine.
     if ctx.vault().is_read_only() {
         return json!({
             "removed": false,
@@ -1374,10 +1259,9 @@ pub fn logout(forge: &dyn Forge, target: &Target, ctx: &Ctx) -> Value {
             )
             .map(|(login, _)| login)
         });
-    // Several of joy's OWN logins and nothing that names one. Naming
-    // gh's command here would be a lie twice over: joy holds these
-    // credentials, and removing "the one" is not a thing this call may
-    // guess at.
+    // Several of joy's OWN logins and nothing that names one. Naming gh's
+    // command here would be wrong twice over: joy holds these credentials, and
+    // removing "the one" is not something this call may guess at.
     if login.is_none() && known.len() > 1 {
         return json!({
             "removed": false,
@@ -1392,9 +1276,8 @@ pub fn logout(forge: &dyn Forge, target: &Target, ctx: &Ctx) -> Value {
             ),
         });
     }
-    // The lock first, the entry after it: the re read under the lock is
-    // what puts this delete and a refresh beside it into one order
-    // instead of two.
+    // The lock first, the entry after it: the re read under the lock puts this
+    // delete and a refresh beside it into one order instead of two.
     let guard = match lock::take(ctx.state_dir(), &host, login.as_deref()) {
         Ok(guard) => guard,
         Err(busy) => {
@@ -1421,9 +1304,8 @@ pub fn logout(forge: &dyn Forge, target: &Target, ctx: &Ctx) -> Value {
                 "source": source.as_str(),
                 "login": record.login,
             }),
-            // The entry is still there. The acceptance is "`logout`
-            // removes the entry", so a state directory that could not
-            // be written is a refusal and never a reported success.
+            // The entry is still there, so a state directory that could not be
+            // written is a refusal and never a reported success.
             Err(message) => {
                 eprintln!("joy: {message}");
                 json!({
@@ -1467,8 +1349,6 @@ fn foreign_source(forge: &dyn Forge) -> &'static str {
     }
 }
 
-// -- the web-url verb --------------------------------------------
-
 /// `web-url --remote <url>`: the https twin of a remote, which only the
 /// forge can compute for a self hosted instance.
 pub fn web_url(forge: &dyn Forge, target: &Target, ctx: &Ctx) -> Value {
@@ -1489,15 +1369,10 @@ pub fn https_twin(target: &Target, ctx: &Ctx) -> Value {
     json!({ "known": true, "https_url": format!("{}/{path}.git", base.trim_end_matches('/')) })
 }
 
-/// The local `scope_missing` pre check, against the set the
-/// connector stored beside the token.
-///
-/// This is the cheap half: the set was written down when the
-/// token was granted, so a verb the set cannot carry is refused without
-/// spending a request, and the forge's own refusal is never reported as
-/// `denied`. An UNKNOWN set (a fine grained token, a variable somebody
-/// exported) is never reported as a missing one: this answers `None`
-/// and the verb is attempted.
+/// The local `scope_missing` pre check against the set stored beside the token:
+/// a verb the set cannot carry is refused without a request and never reported
+/// as `denied`. An UNKNOWN set (a fine grained token, an exported variable) is
+/// never reported as missing: this answers `None` and the verb is attempted.
 pub fn stored_scope_gate(
     ctx: &Ctx,
     forge_id: &str,
@@ -1553,8 +1428,6 @@ mod tests {
         );
     }
 
-    /// The pre check answers locally from the set stored beside
-    /// the token, and an UNKNOWN set is never reported as a missing one.
     #[test]
     fn the_scope_gate_answers_from_the_stored_set_and_stays_quiet_without_one() {
         let dir = tempfile::tempdir().unwrap();
@@ -1587,8 +1460,6 @@ mod tests {
             .is_none(),
             "the set covers reading, so nothing is refused"
         );
-        // A credential with no set recorded beside it: not known, so
-        // the verb is attempted and the forge decides.
         let quiet = Ctx::bare(dir.path()).with_state_dir(dir.path());
         assert!(stored_create_gate(&quiet, "gitlab", "gitlab.com", false).is_none());
     }

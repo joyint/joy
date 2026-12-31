@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Drop the stored `history` list.
-//!
-//! The audit trail lives in the event log alone — (timestamp, id,
-//! action, actor), append-only, value-free (decision JOY-0175-9B); every
-//! display derives the "Updated" trail from it at lookup time. Items
-//! written while a stored list existed shed the key here on read, and
-//! the file sheds it whenever the item is next saved.
+//! Drop the stored `history` list: the audit trail lives only in the
+//! append-only, value-free event log (timestamp, id, action, actor), and
+//! displays derive the "Updated" trail from it. The key is shed on read and
+//! from the file when the item is next saved.
 
 use serde_yaml_ng::Value;
 

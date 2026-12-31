@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# joy project (no subcommand) renders every project metadata field that
-# `joy project get` / `joy config` can read, so operators don't have to
-# guess what's wired in `project.yaml`.
+# joy project (no subcommand) renders every project metadata field that `joy
+# project get` / `joy config` can read.
 
 load setup
 

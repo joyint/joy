@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# JOY-0303-47: `joy release record` asks before it records a release with
-# closed items; `--force` records without asking and still shows the release.
+# `joy release record` asks before it records a release with closed items;
+# `--force` records without asking and still shows the release.
 
 load setup
 

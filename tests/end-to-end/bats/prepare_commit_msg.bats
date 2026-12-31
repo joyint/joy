@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
-# prepare-commit-msg hook: pre-fills the commit message with the matching
-# Joy item id, without ever leaving a placeholder to delete (JOY-01B1-FF).
+# prepare-commit-msg hook: pre-fills the commit message with the matching Joy
+# item id, without ever leaving a placeholder to delete.
 
 load setup
 
-# The hook shims out to `joy prepare-commit-msg`; make sure the binary under
-# test is the one on PATH (setup.bash already prepends the release build).
+# The hook shims out to `joy prepare-commit-msg`; the binary under test must be
+# the one on PATH (setup.bash prepends the release build).
 
 @test "prepares a complete subject from a staged item file" {
     setup_human_auth
@@ -19,12 +19,9 @@ load setup
     run joy prepare-commit-msg "$msgfile" ""
     [ "$status" -eq 0 ]
 
-    # First line is a complete conventional subject ending in the id.
     head -1 "$msgfile" | grep -qE "^(feat|fix|rework|docs).*\[$ID\]$"
-    # No placeholder text the user would have to delete.
     ! grep -q "<type>" "$msgfile"
     ! grep -q "<describe" "$msgfile"
-    # git's own comment block is preserved.
     grep -q "# git help line" "$msgfile"
 }
 
@@ -33,10 +30,8 @@ load setup
     joy add task "lonely task" >/dev/null
     ID=$(joy ls 2>/dev/null | grep "lonely task" | awk '{print $1}')
     joy start "$ID" >/dev/null
-    # commit the item file so it is no longer staged; item stays in-progress
     git add -A
     git commit -q --no-verify -m "setup [no-item]"
-    # a fresh code-only change, nothing from .joy/ staged
     mkdir -p crates/joy-cli/src
     echo "// x" >> crates/joy-cli/src/x.rs
     git add crates/joy-cli/src/x.rs
@@ -65,9 +60,7 @@ load setup
     printf '\n# c\n' > "$msgfile"
     run joy prepare-commit-msg "$msgfile" ""
     [ "$status" -eq 0 ]
-    # subject line empty
     [ -z "$(head -1 "$msgfile")" ]
-    # both candidates present as commented lines
     grep -q "^# .*\[$A\]" "$msgfile"
     grep -q "^# .*\[$B\]" "$msgfile"
 }
@@ -83,7 +76,6 @@ load setup
     printf 'my own message\n' > "$msgfile"
     run joy prepare-commit-msg "$msgfile" "message"
     [ "$status" -eq 0 ]
-    # untouched
     [ "$(cat "$msgfile")" = "my own message" ]
 }
 

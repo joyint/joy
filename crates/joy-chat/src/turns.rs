@@ -1,16 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Turn rules for AI members in chats (JOY-01F9). One implementation for
-//! every host (desktop, platform). ONE rule decides who a message is for
-//! (operator 2026-07-27, JOY-0239-02), the same in a 1:1 and in a room of
-//! six: a message that STARTS with @names is for those members; a message
-//! that does not is for whoever spoke last, and for nobody else. On top of
-//! that, since the last human message each AI may post at most
-//! [`MAX_AI_TURNS_SINCE_HUMAN`] messages — an address beyond that yields
-//! the moderation notice instead of another AI turn. Whether the SENDER
-//! is allowed to address the AI (local adapter installed, API key set) is
-//! host-specific and checked by the caller.
+//! Turn rules for AI members in chats, one implementation for every host. ONE
+//! rule decides who a message is for: a message that STARTS with @names is for
+//! those members; otherwise it is for whoever spoke last, and nobody else.
+//! Since the last human message each AI may post at most
+//! [`MAX_AI_TURNS_SINCE_HUMAN`] messages; an address beyond that yields the
+//! moderation notice. Whether the SENDER may address the AI (local adapter, API
+//! key) is host-specific and checked by the caller.
 
 use crate::model::chat::{Chat, ChatMessage, MessageKind};
 
@@ -18,9 +15,8 @@ use crate::model::chat::{Chat, ChatMessage, MessageKind};
 /// a human has to moderate on ("ask, then react to the answer").
 pub const MAX_AI_TURNS_SINCE_HUMAN: usize = 2;
 
-/// The system line posted when the chain guard trips (notice format).
-/// This chain guard is the only home of the rule: the app shell's own
-/// bound went with its conversation surface (JAPP-026C-DC).
+/// The system line posted when the chain guard trips (notice format). The chain
+/// guard is the only home of the rule.
 pub const MODERATION_NOTICE: &str = "the AIs paused. A human has to moderate on.";
 
 /// What a host should do for one AI member after a new message landed.
@@ -41,25 +37,21 @@ fn is_ai(id: &str) -> bool {
 
 pub use crate::mentions::{leading_mentions, leads_with_mention, mentions, unknown_mentions};
 
-/// Decide what `ai_member` should do about the newest message.
-///
-/// The rule, in full: leading @names address exactly those members; no
-/// leading @name addresses the last other speaker. Consequence worth
-/// knowing: the FIRST message of a fresh chat has no last speaker, so it
-/// needs an @name — which is also what pulls the AI into the room.
+/// Decide what `ai_member` does about the newest message. Leading @names
+/// address exactly those members; with none, the last other speaker is
+/// addressed. The FIRST message of a fresh chat has no last speaker, so it
+/// needs an @name, which also pulls the AI into the room.
 pub fn decide(chat: &Chat, newest: &ChatMessage, ai_member: &str) -> TurnDecision {
-    // Only a CONVERSATIONAL text can address an AI (App-Konzept 5.1/5.2:
-    // `/` addresses a tool, `@` addresses an actor). Notices, tool results,
-    // and persisted errors are never an address — a tool's own answer
-    // (kind=Tool, authored by the human who ran it) once slipped through
-    // the solo rule and triggered a turn per command result.
+    // Only a CONVERSATIONAL text can address an AI (`/` addresses a tool, `@`
+    // addresses an actor). Notices, tool results, and persisted errors are
+    // never an address: a tool's own answer (kind=Tool) is authored by the
+    // human who ran it and must not trigger a turn.
     if newest.kind != MessageKind::Text || newest.author.id() == ai_member {
         return TurnDecision::Silent;
     }
-    // A slash line addresses a TOOL, not the room's AI: no implicit turn
-    // (solo/follow-up), and no turn for an @ref used as a command ARGUMENT
-    // either (`/joy edit X -A @vibe`). Operator find 2026-07-19: `/joy ls`
-    // in a 1:1 chat made the AI answer "not configured" per command.
+    // A slash line addresses a TOOL, not the room's AI: no implicit turn, and
+    // no turn for an @ref used as a command ARGUMENT either (`/joy edit X -A
+    // @vibe`).
     if newest.text.trim_start().starts_with('/') {
         return TurnDecision::Silent;
     }
@@ -68,20 +60,16 @@ pub fn decide(chat: &Chat, newest: &ChatMessage, ai_member: &str) -> TurnDecisio
         .iter()
         .map(|p| p.id().to_string())
         .collect();
-    // A message that STARTS with an @name is for exactly those names
-    // (Horst 2026-09-14, JAPP-02C4-E6): the sender takes them into the
-    // chat, and an AI outside that list stays silent even when it spoke
-    // last. A name the chat does not hold is still an address, never a
-    // fall-through to the last speaker: "@alex are you there?" answered by
-    // the AI that spoke before was the bug.
+    // A message that STARTS with an @name is for exactly those names: the
+    // sender takes them into the chat, and an AI outside that list stays silent
+    // even when it spoke last. A name the chat does not hold is still an
+    // address, never a fall-through to the last speaker.
     let addressed = if !leads_with_mention(&newest.text) {
-        // No leading mention: the message belongs to whoever spoke last
-        // (operator rule 2026-07-27, JOY-0239-02) — and to nobody else.
-        // "Last" means the latest conversational text by someone ELSE:
-        // two messages in a row from the same person are one turn, you
-        // cannot address yourself. An AI's own message never addresses
-        // implicitly: two AIs would answer each other forever, and the
-        // chain guard below only bounds the EXPLICIT ai-to-ai case.
+        // No leading mention: the message belongs to whoever spoke last, and
+        // nobody else. "Last" is the latest conversational text by someone ELSE
+        // (you cannot address yourself). An AI's own message never addresses
+        // implicitly, or two AIs would answer each other forever; the chain
+        // guard below only bounds the explicit ai-to-ai case.
         if is_ai(newest.author.id()) {
             return TurnDecision::Silent;
         }
@@ -126,12 +114,10 @@ pub fn decide(chat: &Chat, newest: &ChatMessage, ai_member: &str) -> TurnDecisio
         TurnDecision::Respond
     }
 }
-/// Take the members a message opens with into the chat (Horst 2026-09-14,
-/// JAPP-02C4-E6): an @name at the START of a line makes that project
-/// member a participant, human or AI, so they can read the chat and find
-/// the line among their mentions. An @name inside the sentence takes
-/// nobody along. A chat for everyone (no participant list) already holds
-/// them. Returns who joined.
+/// Take the members a message opens with into the chat: a leading @name makes
+/// that project member a participant (human or AI), so they can read the chat
+/// and find the line among their mentions. An @name inside the sentence takes
+/// nobody along; a chat for everyone already holds them. Returns who joined.
 pub fn take_along(chat: &mut Chat, text: &str, members: &[String]) -> Vec<String> {
     if chat.participants.is_empty() {
         return Vec::new();
@@ -166,11 +152,9 @@ pub fn moderation_already_posted(chat: &Chat) -> bool {
         .any(|m| m.kind == MessageKind::Notice && m.text == MODERATION_NOTICE)
 }
 
-/// The closing line of every prompt: the LAST thing a model reads weighs
-/// most, and the small vibe models read a change request as a question
-/// unless the instruction to act stands right behind the request itself
-/// (WEB-KI-06: devstral-small described the tasks it was asked to create
-/// in two of three runs with the rule only in the preamble).
+/// The closing line of every prompt: the LAST thing a model reads weighs most,
+/// and the small vibe models read a change request as a question unless the
+/// instruction to act stands right behind the request itself.
 const CLOSING: &str = "--- end ---\n\
 Your turn. If the last request asks to create, split, assign or change\n\
 items, run the joy commands NOW with your shell tool (`joy add ...`,\n\
@@ -178,13 +162,13 @@ items, run the joy commands NOW with your shell tool (`joy add ...`,\n\
 next chat message only.\n";
 
 /// The prompt for one agent turn: the attributed transcript plus the role
-/// instruction. The chat itself IS the context — a fresh session with this
+/// instruction. The chat itself IS the context: a fresh session with this
 /// prompt has everything either AI has said.
 pub fn context_prompt(chat: &Chat, ai_member: &str) -> String {
     let title = chat.title.as_deref().unwrap_or("Team chat");
-    // The roster is rebuilt every turn from the chat's live participants
-    // (the host resolves team/General to the full project membership first),
-    // so members added over time appear automatically, no stale list.
+    // The roster is rebuilt every turn from the chat's live participants (the
+    // host resolves team/General to the full project membership first), so
+    // members added over time appear automatically.
     let roster: Vec<String> = chat
         .participants
         .iter()
@@ -223,7 +207,7 @@ pub fn context_prompt(chat: &Chat, ai_member: &str) -> String {
          --- conversation ---\n",
     );
     for message in &chat.messages {
-        // a running-turn marker is not a line anyone said (JP-0134-48)
+        // a running-turn marker is not a line anyone said
         if message.kind == MessageKind::Turn {
             continue;
         }
@@ -237,14 +221,14 @@ pub fn context_prompt(chat: &Chat, ai_member: &str) -> String {
     prompt
 }
 
-/// The DELTA prompt for a LIVE session (JP-0085-F4): only what happened
-/// since the member's own last message; the session already carries
-/// everything before it. None when the member has not spoken yet (the
-/// caller replays the full transcript into a fresh session instead).
+/// The DELTA prompt for a LIVE session: only what happened since the member's
+/// own last message; the session already carries everything before it. None
+/// when the member has not spoken yet (the caller replays the full transcript
+/// into a fresh session instead).
 pub fn delta_prompt(chat: &Chat, ai_member: &str) -> Option<String> {
-    // The member's last own LINE. Its own running-turn marker is not one
-    // (JP-0134-48): the client writes the marker after the human's line,
-    // and counting it here would hand the agent an empty delta.
+    // The member's last own LINE. Its own running-turn marker is not one: the
+    // client writes the marker after the human's line, and counting it here
+    // would hand the agent an empty delta.
     let last_own = chat
         .messages
         .iter()
@@ -264,22 +248,11 @@ pub fn delta_prompt(chat: &Chat, ai_member: &str) -> Option<String> {
     Some(prompt)
 }
 
-// ---------------------------------------------------------------------------
-// The reply a turn is allowed to say
-// ---------------------------------------------------------------------------
-
-/// Strip tool-call blobs a model may emit as chat text (JAPP-010D-B0:
-/// nothing tool-shaped surfaces as a message). A blob is an identifier run
-/// glued directly to a JSON object — the shape an ACP tool call takes when
-/// a model mistakenly prints it as its answer (observed live from vibe:
-/// `write_file…{"file_path": …}`). Text that merely CONTAINS an object
-/// after whitespace stays untouched. Returns `None` when nothing readable
-/// remains.
-///
-/// Lives HERE, not in one host, because every host runs turns: the
-/// platform for a server-side turn, the desktop for a local one. It was
-/// fixed on the platform alone once, and the desktop then printed exactly
-/// the blob this removes into the operator's chat (2026-07-26).
+/// Strip tool-call blobs a model may emit as chat text: an identifier run glued
+/// directly to a JSON object (`write_file…{"file_path": …}`), the shape of an
+/// ACP tool call printed as an answer. Text with an object after whitespace
+/// stays. `None` when nothing readable remains. Lives here because every host
+/// runs turns.
 pub fn sanitize_reply(reply: &str) -> Option<String> {
     let chars: Vec<char> = reply.chars().collect();
     let mut kept = String::new();
@@ -361,7 +334,7 @@ mod tests {
 
     #[test]
     fn a_pure_tool_call_blob_is_withheld() {
-        // the live vibe leak: identifier + garbled run glued to JSON args
+        // identifier + garbled run glued to JSON args
         let leak = r##"write_fileাব্দ{"file_path": "/Users/x/plan.md", "content": "# Plan\n"}"##;
         assert_eq!(sanitize_reply(leak), None);
     }
@@ -426,8 +399,8 @@ mod tests {
         chat
     }
 
-    /// Horst's case (JAPP-02C4-E6): a 1:1 with vibe, vibe answered, then a
-    /// line to a person who is not in the chat.
+    /// A 1:1 with vibe, vibe answered, then a line to a person who is not in
+    /// the chat.
     fn one_to_one_after_vibe_answered(line: &str) -> (Chat, ChatMessage) {
         let mut chat = chat_with(vec![
             (
@@ -480,9 +453,7 @@ mod tests {
             .participants
             .iter()
             .any(|p| p.id() == "alex@werklust.com"));
-        // already in: nobody joins twice
         assert!(take_along(&mut chat, "@alex@werklust.com noch da?", &members).is_empty());
-        // a chat for everyone holds them already
         let mut everyone = chat_with(Vec::new());
         everyone.participants.clear();
         assert!(take_along(&mut everyone, "@alex@werklust.com hi", &members).is_empty());
@@ -500,10 +471,8 @@ mod tests {
 
     #[test]
     fn a_slash_command_never_triggers_a_turn() {
-        // operator find 2026-07-19: `/joy ls` in a 1:1 chat with vibe made
-        // it answer "not configured" for every command. A slash line talks
-        // to a TOOL: silent even in a solo chat, even right after the AI's
-        // reply, and even with an @ref as a command ARGUMENT.
+        // A slash line talks to a TOOL: silent even in a solo chat, even right
+        // after the AI's reply, and even with an @ref as a command ARGUMENT.
         let mut solo = chat_with(vec![(
             "horst@example.com",
             "/joy ls --tree",
@@ -532,9 +501,8 @@ mod tests {
 
     #[test]
     fn only_conversational_text_can_address_an_ai() {
-        // A tool's persisted RESULT (kind=Tool, authored by the human who
-        // ran the command) and a persisted error are never an address —
-        // the result of `/joy ls` once triggered a turn via the solo rule.
+        // A tool's persisted RESULT (kind=Tool, authored by the human who ran
+        // the command) and a persisted error are never an address.
         for kind in [MessageKind::Tool, MessageKind::Error] {
             let mut solo = chat_with(vec![("horst@example.com", "[tree result]", kind)]);
             solo.participants = vec![MemberRef::new("horst@example.com"), MemberRef::new("vibe")];
@@ -547,9 +515,9 @@ mod tests {
         }
     }
 
-    /// A running-turn marker (JP-0134-48) is the AI's own, non-text line:
-    /// it triggers nothing, it is not the member's last own line for the
-    /// delta, and it never enters a prompt.
+    /// A running-turn marker is the AI's own, non-text line: it triggers
+    /// nothing, it is not the member's last own line for the delta, and it
+    /// never enters a prompt.
     #[test]
     fn a_running_turn_marker_is_silent_and_invisible_to_prompts() {
         let chat = chat_with(vec![
@@ -569,8 +537,6 @@ mod tests {
 
     #[test]
     fn a_follow_up_after_the_ais_reply_needs_no_mention() {
-        // operator 2026-07-18: "Kannst du mir das ins README.md
-        // schreiben?" right after vibe's answer got NO reply
         let chat = chat_with(vec![
             ("horst@example.com", "@vibe which model?", MessageKind::Text),
             ("vibe", "mistral-medium-3.5.", MessageKind::Text),
@@ -621,10 +587,9 @@ mod tests {
 
     #[test]
     fn the_first_message_of_a_chat_needs_a_mention_even_in_a_1_to_1() {
-        // The 1:1 special case is GONE (operator 2026-07-27): one rule for
-        // every chat size. Nobody spoke before, so nobody is addressed —
-        // and the @name that starts the conversation is also what pulls the
-        // AI into the room (`add_mentioned_ais`).
+        // One rule for every chat size. Nobody spoke before, so nobody is
+        // addressed, and the @name that starts the conversation is also what
+        // pulls the AI into the room (`add_mentioned_ais`).
         let now = Utc.with_ymd_and_hms(2026, 7, 4, 12, 0, 0).unwrap();
         let mut chat = Chat::new(
             "solo",
@@ -660,8 +625,6 @@ mod tests {
 
     #[test]
     fn a_leading_mention_of_someone_else_silences_the_last_speaker() {
-        // Operator validation 2026-07-26 (JOY-0239-02): vibe had answered
-        // last, the next message went to @claude, and vibe answered it too.
         let chat = chat_with(vec![
             ("horst@example.com", "@vibe which model?", MessageKind::Text),
             ("vibe", "mistral-medium-3.5.", MessageKind::Text),
@@ -678,9 +641,9 @@ mod tests {
 
     #[test]
     fn a_mention_in_mid_sentence_refers_and_does_not_address() {
-        // Position, not spelling: "I already asked @claude" is about
-        // claude, it is not a question TO claude — it continues the
-        // exchange with whoever spoke last.
+        // Position, not spelling: "I already asked @claude" is about claude, it
+        // is not a question TO claude. It continues the exchange with whoever
+        // spoke last.
         let chat = chat_with(vec![
             ("horst@example.com", "@vibe which model?", MessageKind::Text),
             ("vibe", "mistral-medium-3.5.", MessageKind::Text),
@@ -720,16 +683,15 @@ mod tests {
         assert!(prompt.contains("@horst@example.com"));
         assert!(prompt.contains("@claude"));
         assert!(prompt.contains("@vibe"));
-        // the sharpened rule: @mention is the only way in, no direct call
         assert!(prompt.contains("the only way"));
         assert!(prompt.contains("no direct call"));
     }
 
     #[test]
     fn ai_chain_is_bounded_and_human_resets() {
-        // claude asked vibe, vibe answered, claude reacted, vibe answered:
-        // each has 2 turns since the human — the next AI address must
-        // moderate, a human message resets.
+        // claude asked vibe, vibe answered, claude reacted, vibe answered: each
+        // has 2 turns since the human, so the next AI address must moderate; a
+        // human message resets.
         let chat = chat_with(vec![
             (
                 "horst@example.com",
@@ -755,7 +717,6 @@ mod tests {
         ]);
         let newest2 = chat2.messages.last().unwrap();
         assert_eq!(decide(&chat2, newest2, "vibe"), TurnDecision::Respond);
-        // a human speaking resets the chain
         let chat3 = chat_with(vec![
             ("claude", "@vibe q", MessageKind::Text),
             ("vibe", "@claude a", MessageKind::Text),
@@ -768,10 +729,8 @@ mod tests {
     #[test]
     fn unknown_mentions_surface_and_known_ones_do_not() {
         let candidates = vec!["claude".to_string(), "horst@example.com".to_string()];
-        // known by alias and by full ref: no error
         assert!(unknown_mentions("@claude please check", &candidates).is_empty());
         assert!(unknown_mentions("cc @horst@example.com", &candidates).is_empty());
-        // an @name nobody carries answers with the unknown token
         assert_eq!(
             unknown_mentions("@nobody take a look", &candidates),
             vec!["nobody".to_string()]
@@ -781,7 +740,6 @@ mod tests {
             unknown_mentions("@ghost: hi, @claude and @phantom.", &candidates),
             vec!["ghost".to_string(), "phantom".to_string()]
         );
-        // a bare @ is noise, not a mention
         assert!(unknown_mentions("meet @ 5pm", &candidates).is_empty());
     }
 
@@ -833,7 +791,6 @@ mod tests {
         assert!(delta.contains("vibe here"));
         assert!(!delta.contains("hi claude"), "already in the session");
         assert!(!delta.contains("hello!"), "own message never repeats");
-        // a member who never spoke gets NO delta: full replay instead
         let chat2 = chat_with(vec![("horst@example.com", "hi", MessageKind::Text)]);
         assert!(delta_prompt(&chat2, "claude").is_none());
     }

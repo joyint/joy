@@ -1,21 +1,19 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Where a sealed chat lives on `refs/joy/chats` (ADR JAPP-002A-30).
+//! Where a sealed chat lives on `refs/joy/chats`.
 //!
-//! Each chat is an opaque-id subtree of two content-addressed, grow-only
-//! sets:
+//! Each chat is an opaque-id subtree of two content-addressed, grow-only sets:
 //!
 //! ```text
 //! <cid>/keys/<slot_id>   anonymous 108-byte content-key wraps
 //! <cid>/log/<rid>        sealed events, one per fact
 //! ```
 //!
-//! Nothing here opens or seals anything. This file reads those two sets
-//! into a [`Sealed`] and writes back the bytes a save produced; the
-//! opening, the epochs, the coverage and the delta live in
-//! [`joy_chat::sealed`], which is why the app can run them in its webview
-//! (JAPP-0135-FD). Merge stays a keyless union of both sets
+//! Nothing here opens or seals anything. This file reads those two sets into a
+//! [`Sealed`] and writes back the bytes a save produced; the opening, the
+//! epochs, the coverage and the delta live in [`joy_chat::sealed`], so the app
+//! can run them in its webview. Merge is a keyless union of both sets
 //! ([`crate::chat_ref`]).
 //!
 //! Nothing about a chat is plaintext except the opaque tree names.
@@ -31,10 +29,9 @@ use joy_chat::model::chat::Chat;
 use joy_chat::sealed::{self, Sealed};
 use joy_core::error::JoyError;
 
-/// A chat-crypto failure in the store's own error language. The pure crate
-/// knows nothing of joy-core, so the mapping lives on this side: an auth
-/// failure stays one (a wrong seed, a slot for someone else), everything
-/// else is a plain error.
+/// Maps a chat-crypto failure to a `JoyError`. The pure crate knows nothing of
+/// joy-core: an auth failure stays an auth failure (a wrong seed, a slot for
+/// someone else), everything else is a plain error.
 fn from_chat(e: joy_chat::ChatError) -> JoyError {
     match e {
         joy_chat::ChatError::Auth(message) => JoyError::AuthFailed(message),
@@ -47,24 +44,17 @@ fn git(e: git2::Error) -> JoyError {
     JoyError::Git(e.to_string())
 }
 
-// ---- recipient resolution -------------------------------------------------
-
-/// The project's members that can hold a key, in the shape
-/// [`joy_chat::sealed`] wants. Who among them a given chat is for is the
-/// pure crate's rule ([`sealed::recipients`]), not this file's.
-/// The members a chat can be sealed for: everybody with a key who
-/// reads chats. A platform member has a key and is none of them
-/// (JI-01A7-0F): it runs jobs, and "everyone" in a team chat never
-/// meant the machine.
+/// The members a chat can be sealed for: everybody with a key who reads chats.
+/// A platform member has a key but reads no chat, so it is excluded. Who among
+/// them a given chat is for is the rule of [`sealed::recipients`].
 fn sealing_members(project: &Project) -> Vec<sealed::Member> {
     project
         .members()
         .filter(|(_, m)| m.kind != joy_core::model::project::MemberKind::Platform)
         .filter_map(|(id, m)| {
-            // An invited member has no key of their own yet. Their
-            // invitation names one that only the holder of the one-time
-            // password can rebuild, and a chat is sealed for that until
-            // they redeem (JOY-02F0-B6). The browser asks the same rule.
+            // An invited member has no key of their own yet. Their invitation
+            // names one that only the holder of the one-time password can
+            // rebuild, and a chat is sealed for that until they redeem.
             let key = joy_chat::invitation::sealing_key(
                 m.verify_key.as_deref(),
                 m.enrollment_verifier.as_deref(),
@@ -82,16 +72,14 @@ fn recipients(project: &Project, chat: &Chat) -> Vec<(String, joy_core::auth::Pu
     sealed::recipients(chat, &sealing_members(project))
 }
 
-/// Whether this chat can be sealed here: a Joy project with at least one
-/// wrap recipient, that is a participant with a verify_key. When false, the chat has no identity to encrypt for and
-/// the caller keeps it plaintext / ephemeral per the ADR.
+/// Whether this chat can be sealed here: a Joy project with at least one wrap
+/// recipient, that is a participant with a verify_key. When false, the chat has
+/// no identity to encrypt for and the caller keeps it plaintext / ephemeral.
 pub fn can_seal(root: &std::path::Path, chat: &Chat) -> bool {
     joy_core::store::load_project(root)
         .map(|p| !recipients(&p, chat).is_empty())
         .unwrap_or(false)
 }
-
-// ---- reading a stored chat ------------------------------------------------
 
 /// The bytes of one chat plus the names already stored, so a save writes
 /// only what is new.
@@ -113,8 +101,7 @@ fn is_new_format(_repo: &Repository, chat_tree: &Tree) -> bool {
     chat_tree.get_name(KEYS_DIR).is_some() || chat_tree.get_name(LOG_DIR).is_some()
 }
 
-/// Read a chat subtree as bytes. No key is involved: this is the whole
-/// point of the split.
+/// Read a chat subtree as bytes. No key is involved.
 fn read_subtree(repo: &Repository, chat_tree: &Tree) -> Held {
     let mut held = Held {
         sealed: Sealed::default(),
@@ -146,9 +133,9 @@ fn read_subtree(repo: &Repository, chat_tree: &Tree) -> Held {
     held
 }
 
-/// What storage holds for one chat, as bytes. This is what a transport
-/// hands to a client that owns the keys (JAPP-0135-FD): no seed is needed
-/// to produce it, and it reveals nothing without one.
+/// What storage holds for one chat, as bytes. This is what a transport hands to
+/// a client that owns the keys: no seed is needed to produce it, and it reveals
+/// nothing without one.
 pub fn snapshot(root: &std::path::Path, cid: &str) -> Result<Option<Sealed>, JoyError> {
     let repo = chat_ref::open_repo(root)?;
     let Some(commit) = chat_ref::ref_commit(&repo)? else {
@@ -185,16 +172,13 @@ pub fn snapshot_all(root: &std::path::Path) -> Result<Vec<(String, Sealed)>, Joy
     Ok(out)
 }
 
-/// Persist `chat` sealed. `seed` is the writer's identity seed; it must
-/// open the chat's existing keys to read the baseline and maintain
-/// coverage. Idempotent: re-saving an unchanged chat writes no new
-/// objects.
+/// Persist `chat` sealed. `seed` is the writer's identity seed; it must open
+/// the chat's existing keys to read the baseline and maintain coverage.
+/// Idempotent: an unchanged chat writes no new objects.
 pub fn save(root: &std::path::Path, chat: &Chat, seed: &[u8; 32]) -> Result<(), JoyError> {
-    // Under the store's write lock (JOY-02AB-F3): read tip, build, move
-    // ref, with no neighbour in between. The loop is the safety net for
-    // a writer that did not take the lock: if the ref moved anyway, do
-    // the whole thing again on the new tip (JOY-023B-7E), because folding
-    // onto the winner is the only way the loser's messages survive.
+    // Under the store's write lock: read tip, build, move ref. The loop covers
+    // a writer that did not take the lock: if the ref moved, redo everything on
+    // the new tip, so the loser's messages survive.
     let _lock = chat_ref::write_lock(&chat_ref::open_repo(root)?)?;
     for _ in 0..chat_ref::REF_MOVE_ATTEMPTS {
         if save_once(root, chat, seed)? {
@@ -206,17 +190,10 @@ pub fn save(root: &std::path::Path, chat: &Chat, seed: &[u8; 32]) -> Result<(), 
     ))
 }
 
-/// Seal every chat `seed` opens for the members it is for RIGHT NOW,
-/// without changing a word in it (JOY-02F0-B6).
-///
-/// Two moments need it, and both are the same act. When a member is
-/// invited, the inviting member runs it, and every team chat gets a key
-/// slot for the invitation. When the invited member redeems, they run
-/// it with the invitation's seed, which opens those slots, and every
-/// chat gets a slot for the key they hold from now on. So a new member
-/// reads the team chats right after redeeming, and nobody else has to
-/// write first. A chat whose recipients all hold their slot already
-/// gets no new object.
+/// Seal every chat `seed` opens for the members it is for right now, without
+/// changing a word. Run on invitation (a key slot for the invitation) and on
+/// redemption with the invitation's seed (a slot for the member's own key). A
+/// chat whose recipients all hold a slot gets no new object.
 pub fn seal_for_current_members(root: &std::path::Path, seed: &[u8; 32]) -> Result<(), JoyError> {
     let project = joy_core::store::load_project(root)
         .map_err(|_| JoyError::AuthFailed("sealed chats need a Joy project".into()))?;
@@ -229,18 +206,9 @@ pub fn seal_for_current_members(root: &std::path::Path, seed: &[u8; 32]) -> Resu
     Ok(())
 }
 
-/// Store the bytes a client produced for one chat, without a key.
-///
-/// This is the write half of the transport (JAPP-0135-FD): the webview
-/// opened the chat, sealed the change and handed back named bytes; here
-/// they are unioned into the tree and the ref moves. Whether the bytes
-/// make sense is not decidable here, and does not have to be: a blob
-/// nobody can open is a blob nobody can open, and the log is a
-/// content-addressed set either way.
-/// One sealed attachment blob of a chat, by its content-addressed name
-/// (JOY-024C-97). The bytes are SEALED; opening them takes the reader's
-/// epoch keys ([`joy_chat::sealed::open_attachment`]). `None` when the
-/// chat or the attachment does not exist here.
+/// One sealed attachment blob of a chat, by content-addressed name. Opening it
+/// takes the reader's epoch keys ([`joy_chat::sealed::open_attachment`]).
+/// `None` when the chat or the attachment does not exist.
 pub fn attachment(
     root: &std::path::Path,
     cid: &str,
@@ -264,8 +232,8 @@ pub fn attachment(
     Ok(Some(blob.content().to_vec()))
 }
 
-/// Store sealed attachment blobs for a chat (JOY-024C-97): the write half
-/// for a host that sealed them itself ([`joy_chat::sealed::seal_attachment`]).
+/// Store sealed attachment blobs for a chat: the write half for a host that
+/// sealed them itself ([`joy_chat::sealed::seal_attachment`]).
 pub fn put_attachments(
     root: &std::path::Path,
     cid: &str,
@@ -332,16 +300,15 @@ fn save_once(root: &std::path::Path, chat: &Chat, seed: &[u8; 32]) -> Result<boo
         .map_err(|_| JoyError::AuthFailed("sealed chats need a Joy project".into()))?;
     let cid = chat.id.clone();
 
-    // What is stored right now for this chat.
     let parent = chat_ref::ref_commit(&repo)?;
     let root_tree = match &parent {
         Some(c) => Some(c.tree().map_err(git)?),
         None => None,
     };
     let chat_tree = root_tree.as_ref().and_then(|t| subtree(&repo, t, &cid));
-    // A legacy subtree is not read: the caller passes the already-opened
-    // chat, the baseline starts empty, and the fresh <cid>/ tree carries
-    // only keys/ + log/, so the old shape is dropped in the same commit.
+    // A legacy subtree is not read: the baseline starts empty, and the fresh
+    // <cid>/ tree carries only keys/ + log/, so the old shape is dropped in the
+    // same commit.
     let held = match &chat_tree {
         Some(t) if is_new_format(&repo, t) => read_subtree(&repo, t),
         _ => Held {
@@ -350,10 +317,9 @@ fn save_once(root: &std::path::Path, chat: &Chat, seed: &[u8; 32]) -> Result<boo
             log_rids: BTreeSet::new(),
         },
     };
-    // never inherit a legacy subtree's blobs when building the new tree.
+    // Never inherit a legacy subtree's blobs when building the new tree.
     let base_tree = chat_tree.as_ref().filter(|t| is_new_format(&repo, t));
 
-    // The two acts that need a key, both next door.
     let opened = sealed::open(&cid, &held.sealed, seed);
     let write =
         sealed::seal(&cid, &opened, chat, &recipients(&project, chat), seed).map_err(from_chat)?;
@@ -441,7 +407,6 @@ fn write_tree(
     }
     let chat_oid = chat_b.write().map_err(git)?;
 
-    // root tree with this chat spliced in.
     let mut root_b = match root_tree {
         Some(t) => repo.treebuilder(Some(t)).map_err(git)?,
         None => repo.treebuilder(None).map_err(git)?,
@@ -450,11 +415,9 @@ fn write_tree(
         .insert(cid, chat_oid, i32::from(FileMode::Tree))
         .map_err(git)?;
     let root_oid = root_b.write().map_err(git)?;
-    // Nothing changed: the tree is the parent's, so there is nothing to
-    // commit (JOY-02AB-F3). A commit over the identical tree was what
-    // every loser of a creation race built on its retry, byte for byte
-    // the same across writers, and the twins' discard and publish then
-    // raced each other.
+    // Nothing changed: the tree is the parent's, so there is nothing to commit.
+    // A commit over the identical tree would be byte for byte the same across
+    // racing writers, and their discard and publish would race each other.
     if root_tree.map(|t| t.id()) == Some(root_oid) {
         return Ok(true);
     }
@@ -462,8 +425,6 @@ fn write_tree(
     let moved = chat_ref::commit_root(repo, parent, &new_root, &format!("chat {cid} [no-item]"))?;
     Ok(moved.is_some())
 }
-
-// ---- load -----------------------------------------------------------------
 
 /// Load one new-format chat by id with a reader seed, folded. `None` if
 /// absent or if the reader opens no key (not a participant). Legacy chats
@@ -483,10 +444,9 @@ pub fn load(root: &std::path::Path, id: &str, seed: &[u8; 32]) -> Result<Option<
     Ok(fold_subtree(&repo, id, &chat_tree, seed))
 }
 
-/// Every new-format chat the reader can open, folded (unsorted).
-/// Whether the store holds any sealed chat at all, asked WITHOUT a key:
-/// a listing uses it to decide whether there is anything a passphrase
-/// could open before it asks a person for one.
+/// Whether the store holds any sealed chat at all, asked WITHOUT a key: a
+/// listing uses it to decide whether there is anything a passphrase could open
+/// before it asks a person for one.
 pub fn any_sealed(root: &std::path::Path) -> bool {
     let Ok(repo) = chat_ref::open_repo(root) else {
         return false;
@@ -527,13 +487,10 @@ pub fn load_all(root: &std::path::Path, seed: &[u8; 32]) -> Result<Vec<Chat>, Jo
     Ok(out)
 }
 
-/// The content key of one chat epoch, resolved from the reader's seed
-/// against the chat's key slots on `refs/joy/chats`. `None` if the chat is
-/// absent or the reader holds no slot for that epoch (not a participant).
-///
-/// This is the key source `joy crypt` uses for a chat blob: the blob's own
-/// zone header is `chat:<cid>#<epoch_id>`, so crypt follows that header to
-/// the key here, exactly as a zone file follows its header to project.yaml.
+/// The content key of one chat epoch, resolved from the reader's seed against
+/// the chat's key slots on `refs/joy/chats`. `None` if the chat is absent or
+/// the reader holds no slot for that epoch. `joy crypt` follows a blob's zone
+/// header `chat:<cid>#<epoch_id>` to this key.
 pub fn epoch_content_key(
     root: &std::path::Path,
     cid: &str,
@@ -570,8 +527,8 @@ mod tests {
     use joy_core::member_ref::MemberRef;
     use joy_core::model::project::{Member, MemberCapabilities};
 
-    /// A platform member has a key and reads no chat (JI-01A7-0F): the
-    /// "everyone" of a team chat is the persons and the AI members.
+    /// A platform member has a key and reads no chat: the "everyone" of a team
+    /// chat is the persons and the AI members.
     #[test]
     fn a_platform_member_is_nobody_a_chat_is_sealed_for() {
         use joy_core::auth::IdentityKeypair;
@@ -622,9 +579,9 @@ mod tests {
         }
     }
 
-    /// A project with two members that hold identity keys; returns
-    /// (root, horst_seed, anna_seed). There is no third party: whoever
-    /// writes a chat holds a slot in it, like every other reader.
+    /// A project with two members that hold identity keys; returns (root,
+    /// horst_seed, anna_seed). There is no third party: whoever writes a chat
+    /// holds a slot in it.
     fn project() -> (tempfile::TempDir, [u8; 32], [u8; 32]) {
         let dir = tempfile::tempdir().unwrap();
         joy_core::init::init(joy_core::init::InitOptions {
@@ -664,20 +621,16 @@ mod tests {
         chat.messages
             .push(msg("m1", 1, "horst@example.com", "secret plan"));
 
-        // the custodian (platform) seals the chat
         save(dir.path(), &chat, &horst).unwrap();
 
-        // the participant reads it back with their OWN seed
         let got = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         assert_eq!(got.title.as_deref(), Some("Standup"));
         assert_eq!(got.messages.len(), 1);
         assert_eq!(got.messages[0].text, "secret plan");
 
-        // the custodian reads it too
         let cust = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         assert_eq!(cust.title.as_deref(), Some("Standup"));
 
-        // no plaintext in the packed tree bytes
         assert_no_plaintext(dir.path(), &["Standup", "secret plan", "horst@example.com"]);
     }
 
@@ -705,7 +658,6 @@ mod tests {
 
         let repo = Repository::open(dir.path()).unwrap();
         let tip1 = repo.refname_to_id(chat_ref::CHATS_REF).unwrap();
-        // reload (as the custodian would) and save the unchanged chat
         let reloaded = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         save(dir.path(), &reloaded, &horst).unwrap();
         let tree1 = repo.find_commit(tip1).unwrap().tree().unwrap().id();
@@ -715,10 +667,10 @@ mod tests {
         assert_eq!(tip1, tip2, "and no commit for it (JOY-02AB-F3)");
     }
 
-    /// JOY-02AB-F3: writers on one store queue behind the write lock
-    /// instead of racing the ref, so every one of them lands and none is
-    /// told to try again. In-process handles contend exactly like
-    /// processes do (flock keys on the open file description).
+    /// Writers on one store queue behind the write lock instead of racing the
+    /// ref, so every one of them lands and none is told to try again.
+    /// In-process handles contend exactly like processes do (flock keys on the
+    /// open file description).
     #[test]
     fn parallel_writers_all_land_and_none_is_refused() {
         let (dir, horst, _a) = project();
@@ -762,13 +714,11 @@ mod tests {
         chat.messages.push(msg("m1", 1, "horst@example.com", "one"));
         save(dir.path(), &chat, &horst).unwrap();
 
-        // add anna + a second message
         let mut next = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         next.participants.push(MemberRef::new("anna@example.com"));
         next.messages.push(msg("m2", 2, "anna@example.com", "two"));
         save(dir.path(), &next, &horst).unwrap();
 
-        // both read the full chat now
         let h = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         assert_eq!(h.messages.len(), 2);
         let a = load(dir.path(), &chat.id, &anna).unwrap().unwrap();
@@ -776,9 +726,8 @@ mod tests {
         assert_eq!(a.participants.len(), 2);
     }
 
-    /// The whole way of an invitation (JOY-02F0-B6): the chat is there
-    /// first, then somebody is invited, redeems, and reads it. Between
-    /// the invitation and the read nobody writes a word.
+    /// A chat exists, then somebody is invited, redeems, and reads it. Between
+    /// the invitation and the read nobody writes.
     #[test]
     fn an_invited_member_reads_the_team_chat_right_after_redeeming() {
         use joy_chat::model::chat::ChatKind;
@@ -792,9 +741,6 @@ mod tests {
             .push(msg("m1", 1, "horst@example.com", "before the invitation"));
         save(dir.path(), &chat, &horst).unwrap();
 
-        // The invitation: a member with no key of their own, and what is
-        // stored of their one-time password. The inviting member seals
-        // the chats they hold for it.
         let password = otp::generate_otp();
         let invitation = otp::hash_otp(&password).unwrap();
         let mut project = joy_core::store::load_project(dir.path()).unwrap();
@@ -804,8 +750,6 @@ mod tests {
         joy_core::store::write_yaml(&project_file, &project).unwrap();
         seal_for_current_members(dir.path(), &horst).unwrap();
 
-        // Redeeming: the member gets a key of their own and the
-        // invitation is spent. Their new key opens nothing yet.
         let own = [9u8; 32];
         let mut project = joy_core::store::load_project(dir.path()).unwrap();
         let member = project.member_by_key_mut("new@example.com").unwrap();
@@ -819,8 +763,6 @@ mod tests {
             "the new key holds no slot before the invitation is taken over"
         );
 
-        // The password rebuilds the invitation's seed, and that seals
-        // the chats for the key the member holds now.
         let from_password = otp::invitation_seed(&password, &invitation).unwrap();
         seal_for_current_members(dir.path(), &from_password).unwrap();
 
@@ -828,8 +770,8 @@ mod tests {
         assert_eq!(read.messages.len(), 1);
         assert_eq!(read.messages[0].text, "before the invitation");
 
-        // The invitation's key is retired with that: what is written
-        // from now on, the one-time password does not open.
+        // The invitation's key is retired with that: what is written from now
+        // on, the one-time password does not open.
         let mut next = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         next.messages
             .push(msg("m2", 2, "horst@example.com", "after the redemption"));
@@ -845,7 +787,6 @@ mod tests {
             "the one-time password opens what was there until the redemption, and nothing after"
         );
 
-        // Somebody who guesses a password opens nothing.
         let guessed = otp::invitation_seed("WRONG-CODE-1234", &invitation);
         assert!(guessed.is_none());
     }
@@ -861,7 +802,6 @@ mod tests {
         chat.messages
             .push(msg("m1", 1, "horst@example.com", "before"));
         save(dir.path(), &chat, &horst).unwrap();
-        // anna reads the pre-removal message
         assert_eq!(
             load(dir.path(), &chat.id, &anna)
                 .unwrap()
@@ -871,18 +811,15 @@ mod tests {
             1
         );
 
-        // remove anna, add a post-removal message
         let mut next = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         next.participants.retain(|p| p.id() != "anna@example.com");
         next.messages
             .push(msg("m2", 2, "horst@example.com", "after anna left"));
         save(dir.path(), &next, &horst).unwrap();
 
-        // horst (remaining) reads BOTH messages
         let h = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         assert_eq!(h.messages.len(), 2);
 
-        // anna still reads her pre-removal history, NOT the new message
         let a = load(dir.path(), &chat.id, &anna).unwrap().unwrap();
         assert!(a.messages.iter().any(|m| m.text == "before"));
         assert!(
@@ -891,14 +828,12 @@ mod tests {
         );
     }
 
-    /// Demo reproduction (JP-00E4-B3): horst creates a chat and its FIRST
-    /// message mentions the AI. The chat must stay readable to horst, its
-    /// creator. If it ends up sealed only to the AI, horst loses it: it
+    /// A chat whose FIRST message mentions the AI must stay readable to its
+    /// creator. If it ends up sealed only to the AI, the creator loses it: it
     /// hides, rename fails to decrypt, and the AI never answers.
     #[test]
     fn a_chat_whose_first_message_mentions_an_ai_stays_readable_to_its_creator() {
         let (dir, horst, _anna) = project();
-        // add an AI member with its own key (like vibe)
         let ai_seed = [9u8; 32];
         let mut project = joy_core::store::load_project(dir.path()).unwrap();
         let mut vibe = joy_core::model::project::Member::ai(
@@ -912,7 +847,6 @@ mod tests {
         )
         .unwrap();
 
-        // horst opens a fresh direct chat (participants = himself)
         let mut chat = Chat::new("cccc1111cccc1111cccc1111cccc1111", vec![], ts(0));
         chat.participants = vec![MemberRef::new("horst@example.com")];
         save(dir.path(), &chat, &horst).unwrap();
@@ -921,9 +855,9 @@ mod tests {
             "own chat readable at create"
         );
 
-        // his first line mentions the AI; the app adds the AI as a
-        // participant (chat_turns::add_mentioned_ais), then seals. horst
-        // is the writer for both.
+        // The app adds the mentioned AI as a participant
+        // (chat_turns::add_mentioned_ais), then seals. horst is the writer for
+        // both.
         crate::writer::set_thread_seed(Some(Some(horst)));
         let mut reloaded = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         crate::chats::append_message(
@@ -943,13 +877,11 @@ mod tests {
         )
         .unwrap();
 
-        // horst must STILL read his own chat
         let got = load(dir.path(), &chat.id, &horst).unwrap();
         assert!(
             got.is_some(),
             "creator lost read access after the AI joined"
         );
-        // and the AI can read it too
         assert!(
             load(dir.path(), &chat.id, &ai_seed).unwrap().is_some(),
             "AI cannot read"
@@ -965,7 +897,6 @@ mod tests {
         save(dir.path(), &chat, &horst_old).unwrap();
         assert!(load(dir.path(), &chat.id, &horst_old).unwrap().is_some());
 
-        // horst rotates his identity key in project.yaml
         let horst_new = [77u8; 32];
         let mut project = joy_core::store::load_project(dir.path()).unwrap();
         project
@@ -978,12 +909,10 @@ mod tests {
         )
         .unwrap();
 
-        // the new key opens NOTHING yet (no slot for it)
         assert!(load(dir.path(), &chat.id, &horst_new).unwrap().is_none());
         // a save by the holder of the OLD key detects the change and re-wraps
         let reloaded = load(dir.path(), &chat.id, &horst_old).unwrap().unwrap();
         save(dir.path(), &reloaded, &horst_old).unwrap();
-        // now the NEW key reads the full history
         let got = load(dir.path(), &chat.id, &horst_new).unwrap().unwrap();
         assert_eq!(got.messages.len(), 1);
         assert_eq!(got.messages[0].text, "hi");
@@ -1000,13 +929,11 @@ mod tests {
         let repo = Repository::open(dir.path()).unwrap();
         let base_tip = repo.refname_to_id(chat_ref::CHATS_REF).unwrap();
 
-        // lane A: add m2
         let mut a = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         a.messages.push(msg("m2", 2, "horst@example.com", "from A"));
         save(dir.path(), &a, &horst).unwrap();
         let a_tip = repo.refname_to_id(chat_ref::CHATS_REF).unwrap();
 
-        // reset to base and diverge on lane B: add m3
         repo.reference(chat_ref::CHATS_REF, base_tip, true, "reset")
             .unwrap();
         let mut b = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
@@ -1014,7 +941,6 @@ mod tests {
         save(dir.path(), &b, &horst).unwrap();
         let b_tip = repo.refname_to_id(chat_ref::CHATS_REF).unwrap();
 
-        // keyless union of the two lanes
         chat_ref::merge_refs(dir.path(), a_tip, b_tip).unwrap();
         let merged = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         let texts: Vec<&str> = merged.messages.iter().map(|m| m.text.as_str()).collect();
@@ -1027,8 +953,8 @@ mod tests {
     fn a_tool_result_enrichment_survives_the_second_save() {
         // append_tool_result / append_ai_reply persist TWICE: first the bare
         // message, then the enriched copy (tool+payload / attribution). The
-        // event log must carry the enrichment — a diff that only emits NEW
-        // message ids silently dropped it ("[tree result]" fallback bug).
+        // event log must carry the enrichment: a diff that only emits NEW
+        // message ids silently drops it.
         let (dir, horst, _anna) = project();
         let mut chat = Chat::new("5555cccc5555cccc5555cccc5555cccc", vec![], ts(0));
         chat.participants = vec![MemberRef::new("horst@example.com")];
@@ -1037,7 +963,6 @@ mod tests {
         chat.messages.push(m);
         save(dir.path(), &chat, &horst).unwrap();
 
-        // the enrichment save: same id, now with the frozen snapshot
         let mut next = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         next.messages[0].tool = Some("/joy".into());
         next.messages[0].payload = Some("{\"v\":1,\"result\":{\"kind\":\"tree\"}}".into());
@@ -1061,13 +986,10 @@ mod tests {
         chat.messages.push(msg("m1", 1, "horst@example.com", "hi"));
         save(dir.path(), &chat, &horst).unwrap();
 
-        // horst reads it back and advances his read marker, then re-saves
         let mut h = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         h.read_markers.insert("horst@example.com".into(), ts(9));
         save(dir.path(), &h, &horst).unwrap();
 
-        // the custodian reloads and sees horst's sealed watermark; nothing
-        // about the marker is in plaintext
         let reloaded = load(dir.path(), &chat.id, &horst).unwrap().unwrap();
         assert_eq!(
             reloaded
@@ -1081,11 +1003,10 @@ mod tests {
 
     #[test]
     fn a_chat_event_blob_decrypts_with_the_key_from_the_ref() {
-        // Proves the `joy crypt` key source: a chat log blob is a standard
-        // Crypt blob whose zone header is `chat:<cid>#<epoch>`; a participant
-        // resolves the key from refs/joy/chats (not project.yaml) and
-        // decrypt_blob yields the raw event YAML. A non-participant gets no
-        // key. This is exactly what crypt's unlock_for_file does.
+        // `joy crypt` key source: a log blob's zone header is
+        // `chat:<cid>#<epoch>`; a participant resolves the key from
+        // refs/joy/chats and decrypt_blob yields the raw event YAML; a
+        // non-participant gets no key.
         let (dir, horst, anna) = project();
         let mut chat = Chat::new("7777aaaa7777aaaa7777aaaa7777aaaa", vec![], ts(0));
         chat.title = Some("Ops".into());
@@ -1100,7 +1021,6 @@ mod tests {
             .unwrap();
         let chat_tree = subtree(&repo, &commit.tree().unwrap(), &chat.id).unwrap();
         let log_tree = subtree(&repo, &chat_tree, LOG_DIR).unwrap();
-        // any sealed blob names the chat+epoch in its Crypt header
         let sample = log_tree
             .iter()
             .next()
@@ -1121,7 +1041,6 @@ mod tests {
             .unwrap();
         assert_eq!(cid, chat.id);
 
-        // a participant resolves the key FROM THE REF and reads raw YAML
         let ck = epoch_content_key(dir.path(), cid, epoch, &horst)
             .unwrap()
             .unwrap();
@@ -1146,7 +1065,6 @@ mod tests {
             "raw event YAML via ref key: {all}"
         );
 
-        // a non-participant holds no slot: no key from the ref
         assert!(epoch_content_key(dir.path(), cid, epoch, &anna)
             .unwrap()
             .is_none());
@@ -1198,9 +1116,9 @@ mod attachment_tests {
         dir
     }
 
-    /// JOY-024C-97 end to end on the store: seal an attachment, store it
-    /// next to the message, read it back sealed, open it with the
-    /// reader's keys — and a foreign seed opens nothing.
+    /// End to end on the store: seal an attachment, store it next to the
+    /// message, read it back sealed, open it with the reader's keys, and a
+    /// foreign seed opens nothing.
     #[test]
     fn an_attachment_seals_stores_and_opens_only_for_a_recipient() {
         let dir = repo();
@@ -1214,7 +1132,6 @@ mod attachment_tests {
             verify_key: joy_core::auth::PublicKey::from_hex(&vk).unwrap(),
         }];
 
-        // a chat with one message whose part references the attachment
         let mut chat = Chat::new(
             "c-att",
             vec![joy_model::MemberRef::new("alice@example.com")],
@@ -1254,13 +1171,11 @@ mod attachment_tests {
         let write = sealed::seal("c-att", &opened, &chat, &recipients, &seed).unwrap();
         commit(root, "c-att", &write).unwrap();
 
-        // the message and its part survive the round trip
         let loaded = load(root, "c-att", &seed).unwrap().unwrap();
         assert_eq!(loaded.messages.len(), 1);
         assert_eq!(loaded.messages[0].parts.len(), 1);
         assert_eq!(loaded.messages[0].parts[0].attachment(), Some(aid.as_str()));
 
-        // the stored blob is sealed; the recipient opens it, a stranger not
         let stored = attachment(root, "c-att", &aid).unwrap().unwrap();
         assert_ne!(stored.as_slice(), payload);
         let sealed_now = snapshot(root, "c-att").unwrap().unwrap();
@@ -1272,7 +1187,6 @@ mod attachment_tests {
         let stranger = sealed::open("c-att", &sealed_now, &[9u8; 32]);
         assert!(sealed::open_attachment(&stranger, &stored).is_none());
 
-        // an unknown name is None, not an error
         assert!(attachment(root, "c-att", "feedbeef").unwrap().is_none());
     }
 
@@ -1283,7 +1197,6 @@ mod attachment_tests {
         let root = dir.path();
         let _ = root;
         let opened = {
-            // an opened chat with one held epoch key
             let mut epoch_keys = std::collections::BTreeMap::new();
             epoch_keys.insert("e1".to_string(), joy_chat::chat_wrap::new_content_key());
             sealed::Opened {

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The .deb and .rpm of joy from a local release build, made exactly as
-# the linux-packages job of release.yml makes them from the release
-# archive: the archive's files in packaging/linux/pkg/, then nfpm with
-# packaging/linux/nfpm.yaml from the repository root.
+# The .deb and .rpm of joy from a local release build, made as the
+# linux-packages job of release.yml makes them: the archive's files in
+# packaging/linux/pkg/, then nfpm with packaging/linux/nfpm.yaml from the
+# repository root.
 #
 #   packaging/linux/package.sh <output directory>
 set -euo pipefail

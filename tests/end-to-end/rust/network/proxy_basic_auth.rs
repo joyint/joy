@@ -1,32 +1,22 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! With a proxy variable set and a
-//! proxy that requires Basic, a fetch succeeds, and no proxy password
-//! appears in any log line or error text.
+//! With a proxy variable set and a proxy that requires Basic, a fetch succeeds,
+//! and no proxy password appears in any log line or error text.
 //!
-//! The proxy is in this process: a minimal HTTP proxy on the loopback
-//! interface that answers `407 Proxy Authentication Required` until it
-//! is given `Proxy-Authorization: Basic ...`, counts every request it
-//! answers, and then serves the git smart-HTTP conversation itself, as
-//! a proxy that forwards to an origin would. It needs no network.
+//! The proxy runs in this process on loopback: it answers `407 Proxy
+//! Authentication Required` until given `Proxy-Authorization: Basic ...`,
+//! counts every request, then serves the git smart-HTTP conversation itself. No
+//! network needed. The remote `http://forge.invalid/forge.git` resolves nowhere
+//! (RFC 2606), so only a contact really going through the proxy returns
+//! objects.
 //!
-//! The remote it is asked for is `http://forge.invalid/forge.git`.
-//! `.invalid` is reserved and resolves nowhere (RFC 2606), so this test
-//! cannot pass by accident: a joy that ignored the proxy would fail to
-//! resolve the host, and only a contact that really went through the
-//! proxy can return objects.
-//!
-//! Two notes on how literally to read it. The first test's remote
-//! speaks plain http, as in forge_request_budget.rs, so the
-//! variable that decides there is `HTTP_PROXY`. `HTTPS_PROXY` is the
-//! second test's: an https remote tunnels through the same proxy with
-//! `CONNECT`, and the credential joy injected into the proxy URL
-//! arrives on the wire there, which is the acceptance sentence as it is
-//! written. That one stops at the TLS handshake, because a certificate
-//! authority is the one thing this test cannot install. And the file
-//! owns its process: the proxy variables and the tracing subscriber are
-//! process state.
+//! The first test uses plain http, so `HTTP_PROXY` decides. `HTTPS_PROXY` is
+//! the second test's: an https remote tunnels with `CONNECT`, where the
+//! credential joy injected into the proxy URL arrives; it stops at the TLS
+//! handshake, since no certificate authority can be installed. The file owns
+//! its process: the proxy variables and the tracing subscriber are process
+//! state.
 
 #![cfg(unix)]
 
@@ -47,7 +37,6 @@ const PROXY_USER: &str = "picard";
 /// The one string that must never leave this process.
 const PROXY_PASSWORD: &str = "tea-earl-grey-hot";
 
-/// One request the proxy answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Seen {
     verb: String,
@@ -106,9 +95,8 @@ fn respond(stream: &mut TcpStream, status: u16, reason: &str, headers: &str, bod
     let _ = stream.flush();
 }
 
-/// Base64 of `user:password`, which is all Basic is (RFC 7617). Written
-/// here rather than taken from a crate, because the test has to know
-/// the exact bytes it demands.
+/// Base64 of `user:password`, which is all Basic is (RFC 7617). Written here
+/// because the test has to know the exact bytes it demands.
 fn basic(user: &str, password: &str) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let raw = format!("{user}:{password}");
@@ -271,14 +259,11 @@ fn forge_repository(dir: &std::path::Path) -> (Vec<(String, git2::Oid)>, git2::O
     )
 }
 
-// ---- every tracing line this process wrote ----------------------------
-
-/// The subscriber is installed GLOBALLY, once, and not with the thread
-/// local `with_default`: "no proxy password in any log line" is a
-/// promise about the whole process, and joy's credential helper runner
-/// writes on threads of its own (it reads the helper's two pipes on two
-/// spawned threads), which a thread local subscriber would never see.
-/// This binary owns its process, so it may take the global slot.
+/// The subscriber is installed GLOBALLY, once, not with the thread local
+/// `with_default`: "no proxy password in any log line" covers the whole
+/// process, and joy's credential helper runner logs from threads of its own (it
+/// reads the helper's two pipes on spawned threads). This binary owns its
+/// process, so it may take the global slot.
 static RECORDER: std::sync::OnceLock<Recorder> = std::sync::OnceLock::new();
 
 /// The global recorder, emptied for the test that is about to run. The
@@ -346,21 +331,18 @@ fn helper_script(path: &std::path::Path) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// The acceptance sentence, run: a proxy that requires Basic, a fetch
-/// that succeeds, and no password in any log line or error text.
+/// A proxy that requires Basic, a fetch that succeeds, and no password in any
+/// log line or error text.
 ///
-/// One listener plays both parts, because that is what libgit2 does
-/// with a plain http remote: `use_connect_proxy` is
-/// `client->proxy.url.host && !strcmp(client->server.url.scheme,
-/// "https")` (httpclient.c:704-706), so for an `http://` remote it
-/// opens no proxy connection at all and `server_connect` dials the
-/// origin (httpclient.c:1032-1045), while `generate_request` still
-/// writes the ABSOLUTE form and the `Proxy-Authorization` header
-/// (httpclient.c:727-729, :696). The proxy protocol is therefore
-/// exactly what goes over this socket, and the assertions below read
-/// it: an absolute request target, one 407, and the replay that
-/// carries Basic. An `https://` remote takes the CONNECT path instead,
-/// which the next test drives.
+/// One listener plays both parts, as libgit2 does for a plain http remote:
+/// `use_connect_proxy` is `client->proxy.url.host &&
+/// !strcmp(client->server.url.scheme, "https")` (httpclient.c:704-706), so an
+/// `http://` remote opens no proxy connection and dials the origin
+/// (httpclient.c:1032-1045), while `generate_request` still writes the ABSOLUTE
+/// form and `Proxy-Authorization` (httpclient.c:727-729, :696). So the proxy
+/// protocol is what crosses this socket: an absolute target, one 407, the
+/// replay with Basic. An `https://` remote takes CONNECT, driven by the next
+/// test.
 #[test]
 fn a_fetch_through_a_proxy_that_requires_basic_succeeds_and_leaks_nothing() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -410,7 +392,6 @@ fn a_fetch_through_a_proxy_that_requires_basic_succeeds_and_leaks_nothing() {
     .expect("the fetch went through the proxy");
     assert!(fetched, "the ref was advertised through the proxy");
 
-    // The objects really arrived.
     let repo = git2::Repository::open(&checkout).expect("open");
     assert_eq!(
         repo.find_reference("refs/joy/chats-tracking")
@@ -420,8 +401,6 @@ fn a_fetch_through_a_proxy_that_requires_basic_succeeds_and_leaks_nothing() {
     );
     assert!(repo.find_commit(tip).is_ok(), "the commit was downloaded");
 
-    // The proxy was really asked, and it really demanded a login: the
-    // first request carried no credential and was refused.
     let seen = proxy.seen.lock().unwrap().clone();
     let counted = proxy.requests.load(Ordering::SeqCst);
     assert!(
@@ -444,7 +423,6 @@ fn a_fetch_through_a_proxy_that_requires_basic_succeeds_and_leaks_nothing() {
          ProxyOptions reached libgit2: {seen:#?}"
     );
 
-    // And not one line joy wrote carries the password.
     let lines = recorder.lines.lock().unwrap().clone();
     assert!(!lines.is_empty(), "the run logged something at all");
     for line in &lines {
@@ -459,8 +437,8 @@ fn a_fetch_through_a_proxy_that_requires_basic_succeeds_and_leaks_nothing() {
         "the proxy is named in the log: {lines:#?}"
     );
 
-    // `HTTPS_PROXY` is the variable the acceptance sentence names: it
-    // is read, and it is the one that decides for an https remote.
+    // `HTTPS_PROXY` is read, and it is the variable that decides for an https
+    // remote.
     let env = Environment::of_this_process();
     assert_eq!(env.https_proxy.as_deref(), Some(address.as_str()));
     let decided = proxy::options_for("https://github.com/o/r.git", None)
@@ -476,24 +454,14 @@ fn a_fetch_through_a_proxy_that_requires_basic_succeeds_and_leaks_nothing() {
     joy_core::vcs::contact::set_gaps("");
 }
 
-/// The https half: an `https://` remote goes through `CONNECT`
-/// (httpclient.c:978-1020), and that is where the credential joy
-/// injected into the proxy URL has to arrive, because git2 hardwires
-/// `credentials: None` in `ProxyOptions::raw` and there is no callback
-/// to answer a 407 with.
-///
-/// The tunnel is opened and nothing comes through it: a TLS handshake
-/// would need a certificate authority this test cannot install, so the
-/// fetch fails after the proxy said 200. What is asserted is the whole
-/// proxy conversation up to that point, and that the failure text
-/// carries no password.
-///
-/// It needs no network and no TLS backend, so it runs in the default
-/// suite with the rest: the proxy is on the loopback interface and
-/// `forge.invalid` is never resolved by anything, because libgit2 dials
-/// the PROXY and asks it for `CONNECT forge.invalid:443`. This is the
-/// test that proves the acceptance sentence as it is written, with
-/// `HTTPS_PROXY` set, so it must not be one that nobody runs.
+/// An `https://` remote goes through `CONNECT` (httpclient.c:978-1020), where
+/// the credential joy injected into the proxy URL has to arrive: git2 hardwires
+/// `credentials: None` in `ProxyOptions::raw`, so there is no callback to
+/// answer a 407. The tunnel opens and nothing comes through (a TLS handshake
+/// needs a certificate authority this test cannot install), so the fetch fails
+/// after the 200; asserted is the proxy conversation up to there and that the
+/// failure text carries no password. No network or TLS backend is needed:
+/// libgit2 dials the PROXY and asks it for `CONNECT forge.invalid:443`.
 #[test]
 fn an_https_remote_reaches_the_proxy_through_connect_with_its_credential() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -572,17 +540,12 @@ fn an_https_remote_reaches_the_proxy_through_connect_with_its_credential() {
     joy_core::vcs::contact::set_gaps("");
 }
 
-/// The other half of the acceptance sentence: with
-/// `NO_PROXY="a.com, b.com"` the contact to the second host bypasses
-/// the proxy. The entry after the comma is the one libgit2 loses,
-/// because `git_net_url_matches_pattern_list` compares the bytes
-/// between two commas as they stand (net.c:1126-1141).
-///
-/// The proof is on the wire: a contact that bypassed the proxy asks
-/// for a PATH and sends no `Proxy-Authorization`, where the test above
-/// saw an absolute target and a 407. The same listener serves both,
-/// and it demands the proxy login only from a request that was
-/// addressed to a proxy.
+/// With `NO_PROXY="a.com, b.com"` the contact to the second host bypasses the
+/// proxy. libgit2 loses the entry after the comma, because
+/// `git_net_url_matches_pattern_list` compares the bytes between two commas as
+/// they stand (net.c:1126-1141). The proof is on the wire: a bypassing contact
+/// asks for a PATH and sends no `Proxy-Authorization`; the listener demands the
+/// proxy login only from a request addressed to a proxy.
 #[test]
 fn no_proxy_keeps_a_named_host_away_from_the_proxy() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -629,7 +592,6 @@ fn no_proxy_keeps_a_named_host_away_from_the_proxy() {
     joy_core::vcs::contact::set_gaps("");
 }
 
-/// A SOCKS proxy is refused by name before anything is dialled.
 #[test]
 fn a_socks_proxy_is_refused_before_the_contact() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

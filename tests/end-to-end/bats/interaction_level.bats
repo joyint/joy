@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# End-to-end tests for what a member may do: an AI member's capabilities
-# and its one interaction level (JI-019D-46), and the defaults joy writes.
+# What a member may do: an AI member's capabilities and its one interaction
+# level, and the defaults joy writes.
 
 load setup
 
@@ -10,7 +10,6 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     joy init --name "Test Project"
     [ -f ".joy/project.defaults.yaml" ]
     grep -q "ai-defaults:" .joy/project.defaults.yaml
-    # no level hangs on a capability any more
     ! grep -q "interaction-level" .joy/project.defaults.yaml
 }
 
@@ -32,11 +31,9 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     [ "$status" -ne 0 ]
 }
 
-# ---------------------------------------------------------------
-# What an AI member may do: capabilities and one level, on two sides
-# (JI-019D-46). The project's side is what a manager signed, mine is
-# what I signed for my own delegation, within the project's.
-# ---------------------------------------------------------------
+# What an AI member may do: capabilities and one level, on two sides. The
+# project's side is what a manager signed, mine is what I signed for my own
+# delegation, within the project's.
 
 @test "a new AI member may act autonomously in what the project gives it" {
     setup_human_auth
@@ -46,7 +43,6 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     [[ "$output" == *"project"*"mine"*"effective"* ]]
     [[ "$output" == *"implement"*"x"* ]]
     [[ "$output" == *"level"*"autonomous"*"autonomous"* ]]
-    # neither manage nor delete unless somebody says so
     [[ "$output" != *"manage"* ]]
     [[ "$output" != *"delete"* ]]
 }
@@ -72,14 +68,13 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     grep -q "^level: confirmed" "$file"
     grep -q "^- review" "$file"
     ! grep -q "^- implement" "$file"
-    # the model the project sets holds for everybody
     run joy project member show reviewer
     [[ "$output" == *"claude"* ]]
     [[ "$output" =~ model[[:space:]]+opus[[:space:]]+opus ]]
 }
 
-# The model (JI-019D-46): the project's for everybody, set by a manager,
-# or else each person's own, or else what the tool takes by itself.
+# The model: the project's for everybody, set by a manager, or else each
+# person's own, or else what the tool takes by itself.
 @test "while the project names no model each person picks their own, without a passphrase" {
     setup_human_auth
     joy project member add claude --capabilities implement create --passphrase "$TEST_PASSPHRASE"
@@ -92,10 +87,8 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     [[ "$output" == *"claude runs on sonnet for you"* ]]
     run joy project member show claude
     [[ "$output" =~ model[[:space:]]+user\ choice[[:space:]]+sonnet[[:space:]]+sonnet ]]
-    # it is in my own entry, not on the member
     ! grep -q "^model:" "$(member_file claude)"
 
-    # handed back to the tool
     run joy project member edit claude --model ""
     [ "$status" -eq 0 ]
     run joy project member show claude
@@ -116,7 +109,6 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     [ "$status" -ne 0 ]
     [[ "$output" == *"the project sets the model of claude to opus for everybody"* ]]
 
-    # the project leaves the choice again: my pick is back
     joy project member edit claude --project --model "" --passphrase "$TEST_PASSPHRASE"
     run joy project member show claude
     [[ "$output" =~ model[[:space:]]+user\ choice[[:space:]]+sonnet[[:space:]]+sonnet ]]
@@ -177,7 +169,6 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     [[ "$output" != *"implement"* ]]
     [[ "$output" == *"level"*"confirmed"* ]]
 
-    # and the AI acts within it: the new signature holds
     setup_ai_session claude
     run joy add task "Written under the new maximum"
     [ "$status" -eq 0 ]
@@ -191,7 +182,6 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     run joy project member edit claude --capabilities review create --level proposing \
         --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
-    # the project's side is untouched, mine is narrower, and that is what counts for me
     run joy project member show claude
     [[ "$output" == *"implement"*"x"*"-"*"-"* ]]
     [[ "$output" == *"level"*"autonomous"*"proposing"*"proposing"* ]]
@@ -276,7 +266,7 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     joy add task "Test task"
     ITEM_ID=$(joy ls 2>/dev/null | grep "Test task" | awk '{print $1}')
 
-    # Add the interaction-level field to the item YAML (awk for BSD/GNU portability).
+    # awk for BSD/GNU portability.
     for f in ".joy/items/${ITEM_ID}-"*.yaml; do
         awk '/^status:/ { print; print "interaction-level: proposing"; next } { print }' "$f" > "${f}.tmp" \
             && mv "${f}.tmp" "$f"
@@ -320,8 +310,8 @@ EOF
     run joy update
     [ "$status" -eq 0 ]
 
-    # the personal section is renamed with the rest; nothing reads it any
-    # more (JI-019D-46), and a config that carries it still parses
+    # the personal section is renamed with the rest; nothing reads it, and a
+    # config that carries it still parses
     ! grep -q "^interaction:" .joy/config.yaml
     members_grep -q "interaction-level:"
     members_grep -q "implement: confirmed"
@@ -330,7 +320,6 @@ EOF
         ! grep -q "^mode:" "$f"
     done
 
-    # And the migrated repo reads cleanly.
     run joy config
     [ "$status" -eq 0 ]
     run joy ls
@@ -341,7 +330,6 @@ EOF
     joy init --name "Test Project"
     rm .joy/project.defaults.yaml
     [ ! -f ".joy/project.defaults.yaml" ]
-    # ai init should recreate it (even without tools installed)
     joy ai init </dev/null 2>/dev/null || true
     [ -f ".joy/project.defaults.yaml" ]
 }
@@ -377,12 +365,11 @@ EOF
     run joy add task "With the first token" --session "$SESSION"
     [ "$status" -eq 0 ]
 
-    # what I allow it for myself narrows what it is told; the token that
-    # names my grant is the one issued after it
+    # what I allow it for myself narrows what it is told; the token that names
+    # my grant is the one issued after it
     run joy project member edit helper --capabilities review --level proposing \
         --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
-    # the token from before is not good any more, and the answer says so
     [[ "$output" == *"Issue a new one: joy auth token add helper"* ]]
     run joy add task "With the old token" --session "$SESSION"
     [ "$status" -ne 0 ]

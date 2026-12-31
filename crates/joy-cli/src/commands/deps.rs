@@ -48,7 +48,6 @@ pub fn run(args: DepsArgs) -> Result<()> {
         return rm_dep(&mut ctx, &args.id, dep_id);
     }
 
-    // Show dependencies
     let item = items::load_item(&ctx.root, &args.id)?;
     let all_items = items::load_items(&ctx.root)?;
 
@@ -99,7 +98,6 @@ pub fn run(args: DepsArgs) -> Result<()> {
 fn add_dep(ctx: &mut Context, item_id: &str, dep_id: &str) -> Result<()> {
     crate::auth_gate::enforce(ctx, &Action::UpdateItem, item_id)?;
 
-    // Verify dep exists
     let _ = items::load_item(&ctx.root, dep_id)?;
 
     let mut item = items::load_item(&ctx.root, item_id)?;
@@ -116,7 +114,6 @@ fn add_dep(ctx: &mut Context, item_id: &str, dep_id: &str) -> Result<()> {
         return Ok(());
     }
 
-    // Check for cycles
     if let Some(cycle) = items::detect_cycle(&ctx.root, item_id, dep_id)? {
         let path: Vec<String> = cycle.iter().map(|id| color::id(id)).collect();
         anyhow::bail!("circular dependency detected: {}", path.join(" -> "));

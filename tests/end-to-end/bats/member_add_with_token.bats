@@ -1,6 +1,4 @@
 #!/usr/bin/env bats
-# joy project member add --with-token: combined registration + delegation
-# token issuance for AI members (JOY-0185-66).
 
 load setup
 
@@ -12,14 +10,12 @@ load setup
     [ "$status" -eq 0 ]
     [[ "$output" == *"Added member claude"* ]]
 
-    # Token printed on its own line, wrapped in double quotes, so the
-    # operator can copy/paste it intact.
+    # Token printed on its own line, wrapped in double quotes, so the operator
+    # can copy/paste it intact.
     local token
     token=$(echo "$output" | grep -o 'joy_t_[A-Za-z0-9+/=]*' | head -n 1)
     [[ "$token" == joy_t_* ]]
 
-    # No second `auth token add` step is needed: the AI can redeem the
-    # token directly.
     local redeem
     redeem=$(joy auth --token "$token" --json)
     local member session
@@ -52,7 +48,6 @@ load setup
     [ "$status" -eq 0 ]
     [[ "$output" == *"Added member dev@example.com"* ]]
     [[ "$output" != *"joy_t_"* ]]
-    # Human flow still surfaces the OTP.
     [[ "$output" == *"One-time password:"* ]]
 }
 

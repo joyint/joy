@@ -1,23 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The telemetry core of joy's Rust components (JOY-0266-CA, the Rust
-//! half of the app's JAPP-01AD-85; rules in the observability ADR,
-//! JP-00ED-EE): a `tracing` layer turns every event into an OTel-shaped
-//! log record and every span into an OTel-shaped span, both carrying the
-//! same resource (service, version, build, session id, project) and
-//! both redacted before a sink sees them. The records are the SAME
-//! shape the TypeScript core writes, so one incident reads the same in
-//! every component.
+//! The telemetry core of joy's Rust components: a `tracing` layer turns events
+//! into OTel-shaped log records and spans into OTel-shaped spans, with a shared
+//! resource (service, version, build, session id, project), redacted before any
+//! sink sees them. Same shape as the TypeScript core writes.
 //!
-//! Where records go is a sink's business: the rolling file sink under
-//! the personal state directory is the default, so the CLI and the
-//! desktop backend keep their last records on the device whatever the
-//! telemetry switch says. Exporting them is the frontend's job on the
-//! desktop; a CLI has no platform session to export with.
+//! The default rolling file sink under the personal state directory keeps the
+//! last records on the device whatever the telemetry switch says; exporting is
+//! the desktop frontend's job.
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
 #[cfg(test)]
 joy_test_env::isolate!();
 
@@ -34,7 +26,6 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
 
-/// The resource every record of this process shares.
 #[derive(Clone, Debug, Serialize)]
 pub struct Resource {
     #[serde(rename = "service.name")]
@@ -62,7 +53,6 @@ impl Resource {
     }
 }
 
-/// A log record: why something happened (ADR rule 3).
 #[derive(Clone, Debug, Serialize)]
 pub struct LogRecord {
     pub kind: &'static str,
@@ -79,7 +69,6 @@ pub struct LogRecord {
     pub span_id: Option<String>,
 }
 
-/// A span: what ran, and how long (ADR rule 2).
 #[derive(Clone, Debug, Serialize)]
 pub struct Span {
     pub kind: &'static str,
@@ -99,13 +88,10 @@ pub struct Span {
     pub error: Option<String>,
 }
 
-/// Where finished records go.
 pub trait Sink: Send + Sync {
     fn log(&self, record: &LogRecord);
     fn span(&self, span: &Span);
 }
-
-// ---- redaction (ADR rule 5) -------------------------------------------
 
 const SECRET_KEYS: &[&str] = &[
     "passphrase",
@@ -119,8 +105,8 @@ const SECRET_KEYS: &[&str] = &[
     "api-key",
     "apikey",
 ];
-/// The redaction by shape lives in joy-core, which every host and
-/// joy-core itself reaches; this is its public path for the hosts.
+/// The redaction by shape lives in joy-core; this is its public path for the
+/// hosts.
 pub use joy_core::redact::{redact_text, REDACTED};
 
 fn secret_key(key: &str) -> bool {
@@ -137,8 +123,6 @@ fn redact_value(key: &str, value: Value) -> Value {
         other => other,
     }
 }
-
-// ---- the tracing layer -----------------------------------------------
 
 fn random_hex(bytes: usize) -> String {
     let raw = uuid::Uuid::new_v4();
@@ -217,7 +201,6 @@ impl Visit for Fields {
     }
 }
 
-/// What the layer remembers per open span.
 struct OpenSpan {
     trace_id: String,
     span_id: String,
@@ -228,8 +211,8 @@ struct OpenSpan {
     error: Option<String>,
 }
 
-/// The layer: events become log records, closed spans become spans, both
-/// go to every sink. Filtering by level happens here, from `level()`.
+/// The layer: events become log records, closed spans become spans, both go to
+/// every sink. Filters by level from `level()`.
 pub struct TelemetryLayer {
     resource: Arc<Mutex<Resource>>,
     sinks: Vec<Arc<dyn Sink>>,
@@ -245,8 +228,7 @@ impl TelemetryLayer {
         }
     }
 
-    /// The shared resource handle: the host sets the project once it
-    /// knows it.
+    /// The shared resource handle: the host sets the project once it knows it.
     pub fn resource(&self) -> Arc<Mutex<Resource>> {
         self.resource.clone()
     }
@@ -286,8 +268,7 @@ where
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let mut fields = Fields::default();
         event.record(&mut fields);
-        // Redacted once, for the record and for the span it may fail: an
-        // error text is as free as any message.
+        // Redacted once, for the record and for the span it may fail.
         let message = redact_text(&fields.message);
         let (level, severity_number) = severity(event.metadata().level());
         let current = ctx.event_span(event).and_then(|span| {
@@ -340,11 +321,8 @@ where
     }
 }
 
-// ---- sinks -------------------------------------------------------------
-
-/// JSON lines into a rolling file: past `roll_bytes` the current file
-/// becomes `.1` and a fresh one starts, so the history spans roughly two
-/// files and never grows without bound.
+/// JSON lines into a rolling file: past `roll_bytes` the current file becomes
+/// `.1` and a fresh one starts, so the history spans roughly two files.
 pub struct FileSink {
     path: PathBuf,
     roll_bytes: u64,
@@ -364,15 +342,13 @@ impl FileSink {
         &self.path
     }
 
-    /// One finished JSON line into the file - the sink's own records, or a
-    /// line another process handed over (the desktop frontend's records
-    /// arrive this way, JAPP-01AE-E5). A handed-over line is redacted here
-    /// too: this file is the last place a secret could still be stopped.
+    /// One finished JSON line into the file: the sink's own, or one another
+    /// process handed over (the desktop frontend's), redacted here too since
+    /// this is the last place a secret can be stopped.
     ///
-    /// The file is the person's alone (0600 on unix) from its first byte:
-    /// it is created with that mode, and one found wider is narrowed when
-    /// it is opened. Windows protects it by the inherited ACL of the
-    /// person's state directory.
+    /// The file is the person's alone (0600 on unix) from its first byte; one
+    /// found wider is narrowed on open. Windows relies on the inherited ACL of
+    /// the state directory.
     pub fn append_line(&self, line: &str) {
         let line = redact_text(line);
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -393,8 +369,8 @@ impl FileSink {
             .and_then(|_| file.write_all(b"\n"));
     }
 
-    /// The last `max` lines of the current file, newest last: what a
-    /// feedback report attaches while telemetry is off.
+    /// The last `max` lines of the current file, newest last: what a feedback
+    /// report attaches while telemetry is off.
     pub fn tail(&self, max: usize) -> Vec<String> {
         let Ok(text) = std::fs::read_to_string(&self.path) else {
             return Vec::new();
@@ -418,8 +394,8 @@ impl Sink for FileSink {
     }
 }
 
-/// Open `path` for appending, created 0600 on unix and narrowed to 0600
-/// if it already exists with more.
+/// Open `path` for appending, created 0600 on unix and narrowed to 0600 if it
+/// already exists with more.
 #[cfg(unix)]
 fn open_private_append(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -465,11 +441,9 @@ impl Sink for MemorySink {
     }
 }
 
-// ---- level and paths ---------------------------------------------------
-
 /// The level records are kept at: `JOY_LOG` in the environment, else
-/// `telemetry.level` in the personal config (`~/.config/joy/config.yaml`,
-/// JAPP-01B2-35: a file only, no UI - pros only), else `info`.
+/// `telemetry.level` in the personal config (`~/.config/joy/config.yaml`, file
+/// only, no UI), else `info`.
 pub fn level() -> Level {
     let from_env = std::env::var("JOY_LOG")
         .ok()
@@ -504,17 +478,14 @@ pub fn default_file() -> PathBuf {
         .join("telemetry.jsonl")
 }
 
-/// What `init` hands back: the resource handle (set the project when it
-/// is known) and the file the records go to.
 pub struct Telemetry {
     pub resource: Arc<Mutex<Resource>>,
     pub file: PathBuf,
 }
 
-/// Install the layer as the process's tracing subscriber with the file
-/// sink. A subscriber already installed (a host with its own) wins, and
-/// the returned handle then only names the file that would have been
-/// written.
+/// Install the layer as the process's tracing subscriber with the file sink. A
+/// subscriber already installed (a host with its own) wins, and the returned
+/// handle then only names the file that would have been written.
 pub fn init(service: &str, version: &str) -> Telemetry {
     use tracing_subscriber::layer::SubscriberExt;
     let file = default_file();
@@ -592,8 +563,6 @@ mod tests {
         assert_eq!(redact_text("no secrets here"), "no secrets here");
     }
 
-    /// An error event's text marks its span as failed, and that error
-    /// text is redacted like every other field (it was not).
     #[test]
     fn a_span_error_is_redacted() {
         let sink = Arc::new(MemorySink::default());
@@ -609,8 +578,6 @@ mod tests {
         );
     }
 
-    /// The telemetry file is the person's alone from its first byte,
-    /// whatever the umask, and an older wider file is narrowed.
     #[cfg(unix)]
     #[test]
     fn the_telemetry_file_is_private_from_the_first_byte() {
@@ -620,10 +587,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("telemetry.jsonl");
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        // The widest umask there is: whatever the file gets, it got
-        // from joy. umask is per process, and nextest runs each test in
-        // its own.
-        // SAFETY: umask has no preconditions.
+        // The widest umask, so whatever mode the file gets comes from joy.
+        // umask is per process; nextest runs each test in its own. SAFETY:
+        // umask has no preconditions.
         let old = unsafe { libc::umask(0) };
         FileSink::new(path.clone()).append_line("{}");
         unsafe { libc::umask(old) };
@@ -634,7 +600,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A line another process hands over is redacted on its way in.
     #[test]
     fn a_handed_over_line_is_redacted() {
         let dir = std::env::temp_dir().join(format!("joy-telemetry-line-{}", std::process::id()));

@@ -1,18 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A configured proxy really carries the connector's contacts, and
-//! `NO_PROXY` really takes a host out again.
-//!
-//! Its own process, because it sets environment variables and a
-//! process has only one environment.
-//!
-//! The "proxy" is the in process fake, and what it records is the
-//! `CONNECT` the client sends it. That is the whole of what a test can
-//! see without building a real tunnel, and it is the right thing to
-//! look at: an HTTP proxy always gets `CONNECT` here, exactly as
-//! libgit2 does it for the engine (it "always speaks HTTP CONNECT",
-//! httpclient.c:686-700), so both halves of joy behave alike.
+//! A configured proxy carries the connector's contacts, and `NO_PROXY` takes a
+//! host out again. Own process, since it sets environment variables. The
+//! "proxy" is the in process fake and records the `CONNECT` the client sends;
+//! an HTTP proxy always gets `CONNECT` here, as libgit2 does for the engine (it
+//! "always speaks HTTP CONNECT", httpclient.c:686-700).
 
 use joy_forge_fake::{FakeForge, Reply};
 use joy_forge_net::gitconfig::GitConfig;
@@ -34,10 +27,10 @@ fn a_configured_proxy_carries_the_contact_and_no_proxy_takes_a_host_out() {
     assert_eq!(seen[0].method, "CONNECT");
     assert_eq!(seen[0].path, "forge.example:80");
 
-    // A host NO_PROXY names is contacted directly, so the proxy sees
-    // nothing more. The entries are trimmed, which is the correction
-    // The rule makes against libgit2: without it `b.com` in
-    // "a.com, b.com" is silently lost and would go through the proxy.
+    // A host NO_PROXY names is contacted directly, so the proxy sees nothing
+    // more. The entries are trimmed, a correction against libgit2: without it
+    // `b.com` in "a.com, b.com" is silently lost and would go through the
+    // proxy.
     let direct = http.get("http://direct.example/api/v3/user").call();
     assert!(direct.is_err(), "the contact went direct and found nothing");
     assert_eq!(

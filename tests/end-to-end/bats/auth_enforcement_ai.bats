@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JOY-00BD-9E: focused negative-test suite for AI write enforcement.
 # Every way an AI member must be denied a write must be covered here.
 
 load setup
@@ -12,10 +11,9 @@ load setup
     setup_ai_session testai
     unset JOY_SESSION
 
-    # The human session may still be valid. The point of this test
-    # is the negative one for the AI: without JOY_SESSION the actor
-    # is NOT recognised as the AI, so any comment that does land
-    # must not be attributed to testai.
+    # The human session may still be valid. Without JOY_SESSION the actor is NOT
+    # recognised as the AI, so any comment that does land must not be attributed
+    # to testai.
     joy comment "$ITEM" "should not write" 2>/dev/null || true
     ! grep -q "author: testai" .joy/items/${ITEM}-*.yaml
 }
@@ -26,7 +24,6 @@ load setup
     ITEM=$(joy ls 2>/dev/null | grep Target | awk '{print $1}')
 
     setup_ai_session testai
-    # Replace JOY_SESSION with a syntactically valid but unknown id.
     bogus="joy_s_$(printf 'A%.0s' {1..64})"
     JOY_SESSION="$bogus" joy comment "$ITEM" "should not be ai" 2>/dev/null || true
     ! grep -q "author: testai" .joy/items/${ITEM}-*.yaml
@@ -38,16 +35,13 @@ load setup
     ITEM=$(joy ls 2>/dev/null | grep Target | awk '{print $1}')
 
     setup_ai_session testai
-    # Save the AI session so we can re-export it after the human
-    # rotates the delegation.
     AI_SESSION="$JOY_SESSION"
     unset JOY_SESSION
 
-    # Rotate the delegation as the human (manage capability).
     joy ai rotate testai --passphrase "$TEST_PASSPHRASE" >/dev/null
 
-    # Re-export the OLD AI session: it is bound to the previous
-    # delegation key and must no longer authenticate the AI.
+    # The OLD AI session is bound to the previous delegation key and must not
+    # authenticate the AI.
     export JOY_SESSION="$AI_SESSION"
     joy comment "$ITEM" "post-rotation write" 2>/dev/null || true
     ! grep -q "author: testai" .joy/items/${ITEM}-*.yaml
@@ -61,7 +55,6 @@ load setup
     OTHER_TOKEN=$(joy auth token add testai --passphrase "$TEST_PASSPHRASE" \
         | tr -d '"')
 
-    # Move to a fresh project and issue a session there.
     SECOND_DIR="$(mktemp -d)"
     cd "$SECOND_DIR"
     git init --quiet
@@ -70,7 +63,6 @@ load setup
     setup_human_auth                       # different project, same OS user
     joy project member add testai --passphrase "$TEST_PASSPHRASE" >/dev/null
 
-    # Try to redeem the FIRST project's token in this second project.
     run joy auth --token "$OTHER_TOKEN"
     [ "$status" -ne 0 ]
     cd "$TEST_DIR"
@@ -82,16 +74,14 @@ load setup
     ITEM=$(joy ls 2>/dev/null | grep Target | awk '{print $1}')
 
     setup_ai_session testai
-    # Save the env var and clear the local one to simulate a sibling shell.
     SAVED="$JOY_SESSION"
     unset JOY_SESSION
 
-    # Sibling shell: write may succeed as the human, but must not be
+    # Sibling shell: the write may succeed as the human, but must not be
     # attributed to the AI.
     joy comment "$ITEM" "sibling shell" 2>/dev/null || true
     ! grep -q "author: testai" .joy/items/${ITEM}-*.yaml
 
-    # Restoring JOY_SESSION must let the same AI act again.
     export JOY_SESSION="$SAVED"
     run joy comment "$ITEM" "original shell"
     [ "$status" -eq 0 ]

@@ -1,6 +1,4 @@
 #!/usr/bin/env bats
-# joy config get: wildcard listings and --describe semantic context
-# (JOY-0187-D0).
 
 load setup
 
@@ -38,7 +36,6 @@ load setup
     echo "$output" | jq -e '.data.key == "output.*"' >/dev/null
     echo "$output" | jq -e '.data.entries | type == "array"' >/dev/null
     echo "$output" | jq -e '.data.entries | map(.key) | contains(["output.color"])' >/dev/null
-    # output.color value `auto` has a known description.
     echo "$output" | jq -e '.data.entries[] | select(.key == "output.color") | .description != null' >/dev/null
 }
 
@@ -52,12 +49,10 @@ load setup
 
 @test "joy config get <prefix> (no wildcard) keeps the legacy object payload" {
     joy init --name "T" >/dev/null
-    # The bare prefix returns the whole section as before -- no API break.
     run joy config get output --json
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.data.key == "output"' >/dev/null
     echo "$output" | jq -e '.data.value | type == "object"' >/dev/null
-    # Wildcard form is opt-in.
     [ "$(echo "$output" | jq 'has("entries")')" = "false" ]
 }
 

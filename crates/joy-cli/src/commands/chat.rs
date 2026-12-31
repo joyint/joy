@@ -1,23 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `joy chat` -- the git-native chats on `refs/joy/chats` in the
-//! terminal (JOY-01F3, JOY-0227-5E). Authors resolve through MemberRef
-//! display (no-raw-ID rule). Every verb syncs the chat ref itself
-//! (ADR JAPP-00DC-FC): reads fetch first so platform/app replies are
-//! visible, writes persist locally first (truth in the repo) and then
-//! fetch/merge/push in the same invocation -- no manual
-//! `git push refs/joy/...` ever.
+//! `joy chat`: the git-native chats on `refs/joy/chats`. Authors resolve
+//! through MemberRef display (no-raw-ID rule). Every verb syncs the chat ref
+//! itself: reads fetch first so platform/app replies show; writes persist
+//! locally first and then deliver in the same invocation.
 
 use anyhow::Result;
 
 use crate::color;
 use clap::{Args, Subcommand};
-
-// No `Vcs` and no `contact::Failure` import is left here: this
-// file's own stderr classifier went in favour of `contact::as_joy_error`, and
-// the last `user_email()` call is off the `Vcs` trait. The
-// test module below imports the `Failure` words it names itself.
 
 #[derive(Args)]
 pub struct ChatArgs {
@@ -82,11 +74,10 @@ enum ChatCommand {
     Info { id: String },
 }
 
-/// Who acts: the ONE identity resolution of joy-core, the same every
-/// command uses (JOY-026E-0F). With a session (`--session`, JOY_SESSION)
-/// that is the session's member, an AI delegated by a person; without
-/// one it is the person at the terminal (git e-mail). Reading the git
-/// e-mail directly here made a delegated AI post as the machine's owner.
+/// Who acts: joy-core's one identity resolution. With a session (`--session`,
+/// JOY_SESSION) it is the session's member, an AI delegated by a person;
+/// without, the person at the terminal (git e-mail). The git e-mail alone would
+/// make a delegated AI post as the machine's owner.
 fn acting_identity(root: &std::path::Path) -> Result<joy_core::identity::Identity> {
     joy_core::identity::resolve_identity(root)
         .map_err(|e| anyhow::anyhow!("cannot determine your identity: {e}"))
@@ -96,23 +87,8 @@ fn acting_member(root: &std::path::Path) -> Result<joy_core::member_ref::MemberR
     Ok(acting_identity(root)?.member)
 }
 
-/// Sync `refs/joy/chats` with the project's remote (JOY-0227-5E): fetch
-/// into the tracking ref, reconcile locally through joy-chat (adopt /
-/// fast-forward / message-union merge), push when the local ref is
-/// ahead.
-///
-/// The transfer runs through the git2 engine, like every other host's:
-/// the CLI used to spawn `git fetch` and `git push` here, which
-/// was the last git process on the chat write path and the one thing a
-/// machine without a git binary could not do. The chat SEMANTICS were
-/// never this file's - they live in `joy_chat_store::chat_ref` and every
-/// host composes the same ones now.
-///
-/// NEVER fatal: a chat is committed locally before any network I/O, so a
-/// failed sync only delays visibility. What the failure MEANS comes from
-/// the engine's classifier and is said in the one vocabulary;
-/// the four substring rules that used to read git's stderr here
-/// are gone with the git process that wrote it.
+/// The credentials a chat sync uses. A failed sync is never fatal: the chat is
+/// committed locally before any network I/O.
 fn chat_auth() -> joy_core::vcs::forge::Auth {
     // The machine's own credentials, for the host kind `cli_main`
     // decided. An agent under JOY_SESSION is `Delegated`, so
@@ -120,31 +96,19 @@ fn chat_auth() -> joy_core::vcs::forge::Auth {
     joy_core::vcs::forge::Auth::LocalAs(joy_core::host::process_host())
 }
 
-/// Whether this project has a forge a chat sync can reach at all. A
-/// project without one is local only: chats stay local and nothing is
-/// said about a forge that is not there.
-///
-/// The probe asks the question the transfer that follows really asks.
+/// Whether this project has a forge a chat sync can reach. Without one chats
+/// stay local and nothing is said. The probe asks what the transfer asks:
 /// `chat_ref::sync_with_forge` and `forge::push_ref` contact the remote
-/// `origin_or_first` picks, which is what
-/// `forge::default_remote_name` names. This used to read
-/// `sync.remote` (default `origin`) instead, the only reader of that key
-/// in the product, and the two questions disagreed in both directions:
-/// a project with `sync: {remote: upstream}` and both remotes
-/// configured passed the probe and then pushed `refs/joy/chats` to
-/// `origin`, a host the person never nominated, while a project whose
-/// only remote is `upstream` skipped chat sync entirely although the
-/// engine would have used `upstream`. The key is not honoured anywhere
-/// now, and `model::config::SyncConfig` says so.
+/// `origin_or_first` picks (`forge::default_remote_name`). The `sync.remote`
+/// key is not honoured anywhere (see `model::config::SyncConfig`).
 fn has_chat_remote(root: &std::path::Path) -> bool {
     joy_core::vcs::forge::default_remote_name(root).is_some()
 }
 
-/// Push-first delivery after a write (JOY-026C-34): the local chats ref
-/// goes up as it is; a refusal (someone else pushed first) is the one
-/// case that fetches, unites and pushes again. That whole decision is
-/// `chat_ref::sync_with_forge`, which is what the desktop and the
-/// platform run too.
+/// Push-first delivery after a write: the local chats ref goes up as it is; a
+/// refusal (someone else pushed first) is the one case that fetches, unites and
+/// pushes again. That whole decision is `chat_ref::sync_with_forge`, which is
+/// what the desktop and the platform run too.
 fn deliver_ref(root: &std::path::Path) {
     if !has_chat_remote(root) {
         return;
@@ -154,8 +118,8 @@ fn deliver_ref(root: &std::path::Path) {
     }
 }
 
-/// Fetch, reconcile, and push back what the forge still lacks: what a
-/// READ does before it shows anything (JOY-022A-4D).
+/// Fetch, reconcile, and push back what the forge still lacks: what a READ does
+/// before it shows anything.
 fn sync_ref(root: &std::path::Path) {
     if !has_chat_remote(root) {
         return;
@@ -183,10 +147,9 @@ fn sync_ref(root: &std::path::Path) {
     }
 }
 
-/// Which way the refused transfer went. It no longer decides what the
-/// failure MEANS - the engine's classifier reads the direction itself,
-/// so the same HTTP status can mean two things there - it
-/// decides only what this command says did not happen.
+/// Which way the refused transfer went. It decides only what this command says
+/// did not happen; the engine's classifier reads the direction itself, so the
+/// same HTTP status can mean two things there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Way {
     Fetch,
@@ -194,8 +157,8 @@ enum Way {
 }
 
 impl Way {
-    /// What did not happen, and what happens next; the two halves of
-    /// the line this file has always printed.
+    /// What did not happen, and what happens next; the two halves of the line
+    /// this file prints.
     fn headline(self) -> &'static str {
         match self {
             Way::Fetch => "chats not fetched",
@@ -211,20 +174,17 @@ impl Way {
     }
 }
 
-/// What a refused chat sync says, in the one vocabulary: the
-/// state's sentence, the state WORD an agent reads, the ONE next step
-/// (for `needs_sign_in` the door this CLI now has), and the
-/// engine's detail line.
-///
-/// A sync is never this command's answer, so it never writes to stdout
-/// and never changes the exit code.
+/// What a refused chat sync says, in the one vocabulary: the state's sentence,
+/// the state WORD an agent reads, the next step (for `needs_sign_in` the door
+/// this CLI has), and the engine's detail line. A sync is never this command's
+/// answer: it never writes to stdout and never changes the exit code.
 fn report_refusal(root: &std::path::Path, way: Way, error: &joy_core::error::JoyError) {
     let host = crate::contact_report::host_of_checkout(root);
     crate::contact_report::Refusal::of(&host, error).say_aside(way.headline(), way.tail());
 }
 
-/// The @mention view of one chat for `me` (JOY-0226-27): when the newest
-/// mention happened, computed once per row.
+/// The @mention view of one chat for `me`: when the newest mention happened,
+/// computed once per row.
 struct MentionInbox {
     last: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -269,12 +229,11 @@ fn parse_age(age: &str) -> Result<chrono::Duration> {
     })
 }
 
-/// The chat a person means (JOY-026B-E7): the opaque id, the joy id in
-/// any spelling (`1`, `0001`, `1-AB`, `MPS-CHAT-0001`, full), or the
-/// chat's name. A counter two chats share needs the suffix; a name two
-/// chats share needs the id - both are said, never guessed. No chat is
-/// conjured here: team chats exist only when someone creates one
-/// (JOY-02F0-CE).
+/// The chat a person means: the opaque id, the joy id in any spelling (`1`,
+/// `0001`, `1-AB`, `MPS-CHAT-0001`, full), or the chat's name. A counter two
+/// chats share needs the suffix; a name two chats share needs the id; both are
+/// said, never guessed. No chat is conjured: team chats exist only when someone
+/// creates one.
 fn find_chat(root: &std::path::Path, id: &str) -> Result<joy_chat::model::chat::Chat> {
     use joy_core::short_id::{matches, parse_input};
     if let Some(chat) = joy_chat_store::chats::load_chat(root, id)? {
@@ -334,14 +293,10 @@ fn find_chat(root: &std::path::Path, id: &str) -> Result<joy_chat::model::chat::
     }
 }
 
-/// The chat key this SESSION carries.
-///
-/// An AI acts with a token and never with a passphrase: its delegation
-/// key rides in the session, and that key IS its identity, for chats as
-/// for zones. Zone keys already worked this way; chats did not, so an AI
-/// saw "No chats" in rooms it is a member of (JOY-023E-68). `--session`
-/// is copied into the environment before any command runs, so reading it
-/// here covers both ways of passing one.
+/// The chat key this SESSION carries. An AI acts with a token, never a
+/// passphrase: its delegation key rides in the session and IS its identity, for
+/// chats as for zones. `--session` is copied into the environment before any
+/// command runs, so reading it here covers both ways of passing one.
 fn session_chat_seed() -> Option<[u8; 32]> {
     let env_value = std::env::var("JOY_SESSION").ok()?;
     let (_sid, _ephemeral, delegation) =
@@ -349,14 +304,11 @@ fn session_chat_seed() -> Option<[u8; 32]> {
     delegation
 }
 
-/// Reading or writing a sealed chat needs the caller's identity seed.
-///
-/// An AI brings its own in the delegation session. A person goes
-/// through the auth gate like every other command: the session of this
-/// terminal, else the passphrase (asked at a terminal, and the session
-/// is made). A script with no passphrase and no terminal stays on the
-/// quiet path, so a bare `joy init` project (no identity at all) keeps
-/// working with no prompt, and `joy chat ls` in CI shows what it can.
+/// Reading or writing a sealed chat needs the caller's identity seed. An AI
+/// brings its own in the delegation session. A person goes through the auth
+/// gate: session of this terminal, else the passphrase. A script with no
+/// passphrase and no terminal stays quiet, so a project without identities
+/// keeps working and `joy chat ls` in CI shows what it can.
 fn establish_reader_seed(root: &std::path::Path) -> Result<()> {
     if let Some(seed) = session_chat_seed() {
         joy_chat_store::writer::set_seed(Some(seed));
@@ -388,32 +340,22 @@ fn establish_reader_seed(root: &std::path::Path) -> Result<()> {
 pub fn run(args: ChatArgs) -> Result<()> {
     let root = joy_core::store::find_project_root(&std::env::current_dir()?)
         .ok_or_else(|| anyhow::anyhow!("not inside a Joy project"))?;
-    // The listing asks for nothing it cannot use: it fetches first, and
-    // only when a sealed chat is there does it go through the gate. A
-    // project with no chat at all answered "Passphrase:" before it could
-    // say "No chats.". Every other verb opens or writes a chat and needs
-    // the seed at the door.
+    // The listing asks for nothing it cannot use: it fetches first, and only
+    // when a sealed chat is there does it go through the gate. Every other verb
+    // opens or writes a chat and needs the seed at the door.
     let is_ls = matches!(args.command, ChatCommand::Ls { .. });
     if !is_ls {
         establish_reader_seed(&root)?;
     }
-    // EVERY verb pulls first (JOY-022A-4D): reads see replies from the
-    // platform and other members, and writes append on the ADOPTED
-    // remote state — sealing under the chat's existing crypt epoch. A
-    // write on an unmerged local ref would build the chat from scratch
-    // and mint a parallel epoch other holders (notably the platform
-    // custodian) have no slot for. Writes sync again after the persist
-    // to push the appended ref (JOY-0227-5E).
     let is_read = matches!(
         args.command,
         ChatCommand::Ls { .. } | ChatCommand::Show { .. } | ChatCommand::Info { .. }
     );
     let started = std::time::Instant::now();
     let is_send = matches!(args.command, ChatCommand::Send { .. });
-    // A read fetches first, so it shows the forge's state. A write does
-    // NOT (JOY-026C-34): it appends locally and pushes; only a refused
-    // push fetches, unites and pushes again - one contact per message in
-    // the common case instead of three.
+    // A read fetches first, so it shows the forge's state. A write does NOT: it
+    // appends locally and pushes; only a refused push fetches, unites and
+    // pushes again, one contact per message in the common case.
     if is_read {
         sync_ref(&root);
     }
@@ -427,9 +369,8 @@ pub fn run(args: ChatArgs) -> Result<()> {
         deliver_ref(&root);
     }
     if result.is_ok() && is_send {
-        // what the person did, and how long the WHOLE of it took, the
-        // push to the forge included - never the chat's title, which
-        // read like a technology (JOY-026A-F2)
+        // What the person did, and how long the WHOLE of it took, the push to
+        // the forge included.
         println!("message sent ({} ms)", started.elapsed().as_millis());
     }
     result
@@ -483,9 +424,9 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                 println!("{}", if mine { "No mentions." } else { "No chats." });
                 return Ok(());
             }
-            // The short form first (JOY-0274-A8): what people type and what
-            // the apps' sidebar shows - the number, the suffix only where
-            // two chats share it - then the full id.
+            // The short form first: what people type and what the apps' sidebar
+            // shows (the number, the suffix only where two chats share it),
+            // then the full id.
             let prefix = joy_chat_store::chats::joy_id_prefix(root)?;
             let full_ids: Vec<&str> = rows
                 .iter()
@@ -502,9 +443,9 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                     }
                 })
                 .collect();
-            // The same table as `joy ls` (JOY-0275-63): separator, labelled
-            // header, separator, rows with widths from the data and the
-            // title cut to the terminal, separator, count.
+            // The same table as `joy ls`: separator, labelled header,
+            // separator, rows with widths from the data and the title cut to
+            // the terminal, separator, count.
             use crate::commands::ls::{display_width, pad_colored, truncate_title};
             let term_width = color::terminal_width();
             struct Row {
@@ -526,7 +467,7 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                         .map(|me| !joy_chat_store::chats::visible_to(&c, me))
                         .unwrap_or(false);
                     // UNREAD: with --mine only the unread mentions at me, else
-                    // every message after my effective watermark (JOY-0226-27).
+                    // every message after my effective watermark.
                     let unread = match (&me, &inbox) {
                         (Some(me), Some(inbox)) if mine => inbox.unread_mentions(&c, me.id()),
                         (Some(me), _) => c.unread_count(me.id()),
@@ -648,12 +589,10 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             if text.trim().is_empty() {
                 anyhow::bail!("nothing to send");
             }
-            // An AI turn is started by the client that SENDS the message,
-            // under the sender's delegation (the app: web on the platform
-            // host, desktop on the local host). This command has no chat
-            // session and no turn host, so an AI it addresses would never
-            // answer - and the sender would never learn why (JOY-0270-40,
-            // Horst 2026-08-30: refuse, do not send into the void).
+            // An AI turn is started by the client that SENDS the message, under
+            // the sender's delegation. This command has no chat session and no
+            // turn host, so an addressed AI would never answer: refuse instead
+            // of sending into the void.
             let project = joy_core::store::load_project(root)?;
             let members: Vec<String> = project.member_keys().cloned().collect();
             let addressed = joy_chat::mentions::leading_mentions(&text, &members);
@@ -663,10 +602,9 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                     ai, ai
                 );
             }
-            // An @name at the START takes that member into the chat (Horst
-            // 2026-09-14, JAPP-02C4-E6), the same rule the app's write
-            // follows: they can read the chat and find the line in
-            // `joy chat ls --mine`.
+            // An @name at the START takes that member into the chat, the same
+            // rule the app's write follows: they can read the chat and find the
+            // line in `joy chat ls --mine`.
             joy_chat::turns::take_along(&mut chat, &text, &members);
             match identity.delegated_by {
                 // an AI acting for a person says so on the message, the
@@ -695,8 +633,8 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                     )?;
                 }
             }
-            // the confirmation is printed by run() AFTER the push to the
-            // forge, with the honest time (JOY-026A-F2)
+            // The confirmation is printed by run() AFTER the push to the forge,
+            // with the measured time.
         }
         ChatCommand::Add { id, member } => {
             let me = acting_member(root)?;
@@ -735,8 +673,7 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
         ChatCommand::Info { id } => {
             let me = acting_member(root)?;
             let chat = find_chat(root, &id)?;
-            // team chats carry no explicit list: everyone in the project
-            // is in (JOY-026E-0F: "0 participant(s)" for a team chat)
+            // team chats carry no explicit list: everyone in the project is in
             let participants = joy_chat_store::chats::effective_participants(root, &chat)?;
             println!(
                 "{} — {} participant(s), {} message(s)",
@@ -781,8 +718,8 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             last,
             since,
         } => {
-            // The same resolver as every other chat command (JOY-0271-34):
-            // number, MPS-CHAT-0010 or name.
+            // The same resolver as every other chat command: number,
+            // MPS-CHAT-0010 or name.
             let me = acting_member(root)?;
             let mut chat = find_chat(root, &id)?;
             let participants = joy_chat_store::chats::effective_participants(root, &chat)?;
@@ -830,9 +767,8 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
                     by,
                     joy_core::member_ref::resolve_mentions(&m.text)
                 );
-                // Non-text parts are named, never dropped (JOY-024C-97):
-                // the CLI cannot show an image, but it must say one is
-                // there.
+                // Non-text parts are named, never dropped: the CLI cannot show
+                // an image, but it must say one is there.
                 for part in &m.parts {
                     use joy_chat::model::chat::MessagePart;
                     let label = match part {
@@ -877,9 +813,8 @@ mod sync_tests {
         }))
     }
 
-    /// The vocabulary is the classifier's, and this file only decides
-    /// what did not happen. The four substring rules that used to read
-    /// git's stderr here are gone with the git process.
+    /// The vocabulary is the classifier's, and this file only decides what did
+    /// not happen.
     #[test]
     fn the_words_of_the_classifier_are_the_words_of_this_file() {
         let error = refused(Failure::NoPushRights, "You can read this repository.");
@@ -892,8 +827,7 @@ mod sync_tests {
         );
     }
 
-    /// The two halves of the line this file has always printed: a chat
-    /// is committed before any contact, so a failed delivery says the
+    /// A chat is committed before any contact, so a failed delivery says the
     /// chat is safe and a failed fetch says what is on the screen.
     #[test]
     fn each_direction_says_what_did_not_happen_and_what_comes_next() {
@@ -921,10 +855,9 @@ mod sync_tests {
         deliver_ref(dir.path());
     }
 
-    /// The probe and the contact ask ONE question. A checkout whose only
-    /// remote is not called `origin` syncs chats, because that is the
-    /// remote `origin_or_first` contacts; the old probe asked
-    /// `sync.remote` (default `origin`) and skipped it.
+    /// The probe and the contact ask ONE question. A checkout whose only remote
+    /// is not called `origin` syncs chats, because that is the remote
+    /// `origin_or_first` contacts.
     #[test]
     fn a_checkout_whose_only_remote_is_not_origin_still_syncs() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,9 +1,8 @@
 #!/usr/bin/env bats
-# JOY-01BC-A9 / ADR-042: NO Joy output, terminal or --json, ever shows a raw
-# opaque member id (m-<short>). These cover the identity / session / attestation
-# display paths that do not flow through the item/log MemberRef fields:
-# joy auth status, joy project member show, joy deauth, joy project member
-# add/rm/erase. They resolve to the e-mail (or pass an ai: id through) instead.
+# No Joy output, terminal or --json, shows a raw opaque member id (m-<short>).
+# Covers display paths outside the item/log MemberRef fields: joy auth status,
+# project member show, deauth, project member add/rm/erase. They resolve to the
+# e-mail (or pass an ai: id through).
 
 load setup
 
@@ -13,7 +12,6 @@ _anon() {
     JOY_PASSPHRASE="$TEST_PASSPHRASE" joy init --anonymous --name "Secret" >/dev/null
 }
 
-# The founder's opaque id, read straight from project.yaml.
 _member_id() {
     members_grep -oE 'm-[a-z2-7]{10}' | head -1
 }
@@ -59,8 +57,8 @@ _member_id() {
     _anon
     id=$(joy add task "work" | grep -oiE '[A-Z]+-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{2}' | head -1)
 
-    # Self-assign resolves the acting identity to an opaque id; that shape must be
-    # accepted (no "invalid member format") and the confirmation resolves it.
+    # Self-assign resolves the acting identity to an opaque id; that shape must
+    # be accepted (no "invalid member format") and the confirmation resolves it.
     run joy assign "$id"
     [ "$status" -eq 0 ]
     [[ "$output" == *"$TEST_EMAIL"* ]]
@@ -76,7 +74,6 @@ _member_id() {
     id=$(joy add task "work" | grep -oiE '[A-Z]+-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{2}' | head -1)
     joy assign "$id" >/dev/null
 
-    # The assignee recorded in the event details (not just the actor) resolves.
     run joy log "$id"
     [ "$status" -eq 0 ]
     [[ "$output" == *"item.assigned"* ]]
@@ -91,8 +88,8 @@ _member_id() {
     _anon
     joy add task "work" >/dev/null
 
-    # Counter-check: the audit trail at rest stays anonymous (opaque id, no PII);
-    # resolution is an output-only concern.
+    # Counter-check: the audit trail at rest stays anonymous (opaque id, no
+    # PII); resolution is an output-only concern.
     run grep -rlE "$TEST_EMAIL" .joy/logs .joy/items
     [ "$status" -ne 0 ]
     run grep -rlE 'm-[a-z2-7]{10}' .joy/logs

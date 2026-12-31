@@ -1,41 +1,31 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Crypt zone-key domain glue (ADR-038, ADR-040, Crypt.md).
+//! Crypt zone-key domain glue. Primitive zone/blob crypto lives in `joy-crypt`
+//! (`joy_crypt::zone`); callers use it directly. Here stays what the leaf crate
+//! must not know:
 //!
-//! The primitive zone/blob crypto (blob encrypt/decrypt, seed/pubkey
-//! wrap/unwrap, `ZoneKey`) lives in the leaf crate `joy-crypt`
-//! (`joy_crypt::zone`); callers use it directly from there. What stays
-//! here is the joy-core-specific glue that the leaf crate must not know
-//! about:
-//!
-//! - the ADR-040 thread-local active-zone-key session context, and
-//! - [`platform_zone_keys`], which reads the [`crate::model::Project`]
-//!   crypt config.
+//! - the thread-local active-zone-key session context, and
+//! - [`platform_zone_keys`], which reads the [`crate::model::Project`] crypt
+//!   config.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use joy_crypt::zone::ZoneKey;
 
-// =====================================================================
-// Active-session zone-key context (ADR-040)
-//
-// Joy CLI commands that authenticate up front (passphrase prompt or
-// JOY_PASSPHRASE) populate a thread-local map of decrypted zone keys
-// before reading items. joy-core's read paths consult this map when
-// they encounter a JOYCRYPT blob; when the relevant zone is absent,
-// the call returns JoyError::ZoneAccessDenied. Secrets are wiped on
-// `clear_active_zone_keys` (typically a Drop guard at end of command).
-// =====================================================================
+// Active zone keys: commands that authenticate up front fill a thread-local map
+// of decrypted zone keys; read paths consult it for JOYCRYPT blobs and return
+// JoyError::ZoneAccessDenied for an absent zone. `clear_active_zone_keys` wipes
+// it.
 
 thread_local! {
     static ACTIVE_ZONE_KEYS: RefCell<BTreeMap<String, [u8; 32]>> =
         const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Replace the thread-local active zone-keys with the given map.
-/// Typically called once per joy command after passphrase verification.
+/// Replace the thread-local active zone-keys with the given map. Called once
+/// per joy command after passphrase verification.
 pub fn set_active_zone_keys(keys: BTreeMap<String, [u8; 32]>) {
     ACTIVE_ZONE_KEYS.with(|c| *c.borrow_mut() = keys);
 }

@@ -1,33 +1,27 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Interaction-level resolution for chat overrides (JI-0166-D8 §5,
-//! JOY-0228-8C) and the read-compat for pre-2.0 chat state.
+//! Interaction-level resolution for chat overrides, and read-compat for pre-2.0
+//! chat state.
 //!
-//! The persisted per-(chat, AI, delegator) override is an
-//! [`InteractionLevel`]; the [`AgentMode`](super::agent_mode::AgentMode)
-//! a turn runs under is derived one-way from the effective level at the
+//! The persisted per-(chat, AI, delegator) override is an [`InteractionLevel`];
+//! the [`AgentMode`](super::agent_mode::AgentMode) is derived one-way at the
 //! ACP boundary and never stored.
 //!
-//! Read-compat: sealed chat blobs are encrypted and replicated, so they
-//! cannot be batch-rewritten by a `joy update` reconcile the way repo
-//! YAML is. Instead, deserialization of persisted chat state accepts the
-//! pre-2.0 agent-mode names (`plan` -> `proposing`, `accept-edits` ->
-//! `confirmed`; `autonomous` already parses as a level) and the next
-//! persist writes only level names. This leniency exists ONLY on the
-//! chat-state read path; everything else uses the strict joy-core parse.
+//! Sealed chat blobs are replicated and encrypted, so a `joy update` cannot
+//! rewrite them. Deserialization of chat state therefore accepts the pre-2.0
+//! agent-mode names (`plan` -> `proposing`, `accept-edits` -> `confirmed`;
+//! `autonomous` already parses as a level) and the next persist writes level
+//! names. This leniency exists only on the chat-state read path.
 
 use joy_model::InteractionLevel;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// Resolve the level a turn actually runs under (JI-0166-D8 §5): the
-/// per-chat, per-delegator override when one is stored (else the
-/// member's default level), clamped by the project floor when one is
-/// set.
-///
-/// Pure lattice math on [`InteractionLevel`]'s `Ord` (greater = more
-/// human oversight): `max(override or default, floor or Autonomous)`.
+/// Resolve the level a turn runs under: the per-chat, per-delegator override
+/// (else the member's default), clamped by the project floor. Lattice math on
+/// [`InteractionLevel`]'s `Ord` (greater = more oversight): `max(override or
+/// default, floor or Autonomous)`.
 pub fn effective_level(
     floor: Option<InteractionLevel>,
     override_level: Option<InteractionLevel>,
@@ -47,7 +41,6 @@ pub fn parse_level_compat(s: &str) -> Option<InteractionLevel> {
     }
 }
 
-/// `deserialize_with` helper for a single persisted level value.
 pub(crate) fn de_level_compat<'de, D>(deserializer: D) -> Result<InteractionLevel, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -92,7 +85,6 @@ mod tests {
 
     #[test]
     fn lattice_ordering_matches_oversight() {
-        // Greater = more oversight; a floor raises toward Proposing.
         assert!(Autonomous < Confirmed);
         assert!(Confirmed < Proposing);
     }
@@ -130,8 +122,8 @@ mod tests {
         assert_eq!(parse_level_compat("proposing"), Some(Proposing));
         assert_eq!(parse_level_compat("confirmed"), Some(Confirmed));
         assert_eq!(parse_level_compat("yolo"), None);
-        // Pre-2.0 five-level names never existed in chat overrides and
-        // stay rejected.
+        // Older five-level names never existed in chat overrides and stay
+        // rejected.
         assert_eq!(parse_level_compat("pairing"), None);
     }
 }

@@ -1,23 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The person's ssh config, read by joy.
+//! The person's ssh config, read by joy. libgit2 reads none of it (host and
+//! port come from the URL, the socket is opened by libgit2), so alias target,
+//! port, user, key, agent and known-hosts files are invisible unless joy reads
+//! them.
 //!
-//! libgit2 reads NONE of it. There is not one hit for `ssh_config`,
-//! `IdentityFile` or `SSH_AUTH_SOCK` in its sources: it takes the host
-//! and port from the URL, opens the socket itself and hands libssh2 an
-//! already connected one. So everything a person wrote in
-//! `~/.ssh/config` - the real host name behind an alias, a port, a
-//! user, which key to offer, which agent to ask, which known-hosts
-//! files count - is invisible to a joy contact unless joy reads it,
-//! which is what this module does.
-//!
-//! Two directives are REFUSED rather than ignored: `ProxyCommand` and
-//! `ProxyJump`. libssh2 never opens a socket (the string "proxy" does
-//! not occur anywhere in its sources), and libgit2 opens a plain TCP
-//! connection to the host in the URL, so a host that is only reachable
-//! through a jump would fail with a DNS or connect error that names
-//! the wrong cause. joy says the cause instead.
+//! `ProxyCommand` and `ProxyJump` are REFUSED, not ignored: libssh2 never opens
+//! a socket and libgit2 opens plain TCP to the URL's host, so a jump-only host
+//! would fail with a DNS or connect error naming the wrong cause.
 
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -32,9 +23,8 @@ use ssh2_config::{ParseRule, SshConfig};
 pub enum StrictHostKeys {
     /// Refuse an unknown host without asking.
     Yes,
-    /// Add an unknown host without asking. `no` and `off` land here
-    /// too: joy never silently skips the check, it only skips the
-    /// question.
+    /// Add an unknown host without asking. `no` and `off` land here too: joy
+    /// never skips the check, only the question.
     AcceptNew,
     /// Ask an interactive host, refuse every other one.
     #[default]
@@ -50,7 +40,6 @@ pub enum ProxyRule {
 }
 
 impl ProxyRule {
-    /// The directive's name, as written in the config.
     pub fn directive(&self) -> &'static str {
         match self {
             ProxyRule::Command(_) => "ProxyCommand",
@@ -68,14 +57,11 @@ impl ProxyRule {
     }
 }
 
-/// Everything joy takes from the ssh config for one host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostSettings {
     /// `HostName`: the name to contact instead of the alias.
     pub host_name: Option<String>,
-    /// `Port`.
     pub port: Option<u16>,
-    /// `User`.
     pub user: Option<String>,
     /// `IdentityFile`, in the order the config lists them.
     pub identity_files: Vec<PathBuf>,
@@ -87,7 +73,6 @@ pub struct HostSettings {
     pub user_known_hosts: Vec<PathBuf>,
     /// `GlobalKnownHostsFile`, defaulted to ssh's own two files.
     pub global_known_hosts: Vec<PathBuf>,
-    /// `StrictHostKeyChecking`.
     pub strict_host_keys: StrictHostKeys,
     /// `HashKnownHosts`. Ubuntu ships `yes` in `/etc/ssh/ssh_config`,
     /// so a hashed entry is the normal case, not the exception.
@@ -102,7 +87,6 @@ impl HostSettings {
         self.host_name.as_deref().unwrap_or(asked)
     }
 
-    /// The refusal sentence, when there is one.
     pub fn refusal(&self) -> Option<String> {
         self.proxy.as_ref().map(|p| p.sentence())
     }
@@ -114,11 +98,9 @@ pub struct SshConfigFile {
 }
 
 impl SshConfigFile {
-    /// Parse config text. The parser is told to keep going on a
-    /// directive it does not model, because joy reads several of those
-    /// (`IdentityAgent`, the known-hosts settings) out of the leftovers
-    /// itself, and because a person's config must never fail a fetch
-    /// just for holding a directive this crate has not learned.
+    /// Parse config text. The parser keeps going on directives it does not
+    /// model: joy reads some of them (`IdentityAgent`, known-hosts settings)
+    /// from the leftovers, and a config must never fail a fetch.
     pub fn parse(text: &str) -> SshConfigFile {
         let rules = ParseRule::ALLOW_UNKNOWN_FIELDS | ParseRule::ALLOW_UNSUPPORTED_FIELDS;
         let scoped = scope_match_blocks(text);
@@ -146,25 +128,17 @@ impl SshConfigFile {
         if let Ok(system) =
             std::fs::read_to_string(system).map(|text| splice_includes(&text, &system_base, 0))
         {
-            // A `Host *` line between the two files. Without it, every
-            // directive the machine's file writes BEFORE its first
-            // `Host` line would be parsed inside the LAST `Host` block
-            // of the person's file, which is how Fedora's leading
-            // `Include /etc/ssh/ssh_config.d/*.conf` and Ubuntu's
-            // leading `HashKnownHosts yes` would end up scoped to
-            // whatever host the person happened to name last. `Host *`
-            // is also what those lines mean: a directive before the
-            // first `Host` line applies to every host. The person's
-            // file still wins every field, because the query merges
-            // top down and only fills what is still unset, which is
-            // ssh's own "first obtained value" rule.
+            // A `Host *` line between the two files. Without it, directives the
+            // machine's file writes before its first `Host` line (Fedora's
+            // `Include`, Ubuntu's `HashKnownHosts yes`) would land in the LAST
+            // `Host` block of the person's file. The person's file still wins
+            // every field (ssh's "first obtained value" rule).
             text.push_str("\n\nHost *\n");
             text.push_str(&system);
         }
         SshConfigFile::parse(&text)
     }
 
-    /// What the config says about `host`.
     pub fn settings(&self, host: &str) -> HostSettings {
         let params = self.config.query(host);
         let leftovers = Leftovers::of(&params);
@@ -243,26 +217,12 @@ impl<'p> Leftovers<'p> {
     }
 }
 
-/// Splice every `Include` into the text, where it stands.
-///
-/// ssh2-config knows the keyword no better than it knows `Match`, so
-/// without this a config.d fragment is simply invisible, and Ubuntu,
-/// Fedora and macOS all ship an `Include` line in
-/// /etc/ssh/ssh_config while 1Password, Docker and corporate setups
-/// write one into ~/.ssh/config. The per host `IdentityFile` and the
-/// `ProxyJump` rules that live in those fragments are exactly what
-/// this module exists to read, and a `ProxyJump` joy does not see is a
-/// host refused by DNS error instead of by name.
-///
-/// Splicing the text in at the directive's own place is what ssh does:
-/// "a Host or Match directive in an included file affects the rest of
-/// the parent file" (ssh_config(5)). A relative path is resolved
-/// against `base`, which stays ~/.ssh for everything the person's file
-/// pulls in and /etc/ssh for everything the machine's file pulls in,
-/// whatever directory the including file sits in, because that is how
-/// ssh resolves it. A file that cannot be read is skipped with a debug
-/// line, never with a failed fetch, and the depth is bounded so an
-/// include that names its own file stops.
+/// Splice every `Include` into the text where it stands, as ssh does
+/// (ssh_config(5)). ssh2-config does not know the keyword, so a config.d
+/// fragment and its `IdentityFile` and `ProxyJump` rules would be invisible. A
+/// relative path resolves against `base`: ~/.ssh for the person's file,
+/// /etc/ssh for the machine's. An unreadable file is skipped with a debug line;
+/// the depth is bounded so a self including file stops.
 fn splice_includes(text: &str, base: &Path, depth: u32) -> String {
     /// Deeper than any real config, shallow enough to stop a cycle.
     const MAX_DEPTH: u32 = 8;
@@ -296,18 +256,10 @@ fn splice_includes(text: &str, base: &Path, depth: u32) -> String {
     out
 }
 
-/// A leading `~` in a directive that names a file, expanded with the
-/// home JOY reads, before ssh2-config expands it with the home the
-/// `dirs` crate reads.
-///
-/// `None` when there is nothing to change, which is the normal line.
-///
-/// The two homes are the same on unix, where both read `HOME`. On
-/// Windows they are not: joy reads `USERPROFILE` everywhere (store.rs,
-/// [`home_dir`]), and `dirs::home_dir` asks the shell for the profile
-/// folder and reads no environment variable at all, so an
-/// `IdentityFile ~/.ssh/id_ed25519` came back under a different home
-/// than every other path in the same run. One run reads one home.
+/// A leading `~` in a file directive, expanded with joy's home before
+/// ssh2-config expands it with the `dirs` crate's. `None` when nothing changes.
+/// They differ on Windows: joy reads `USERPROFILE`, `dirs::home_dir` asks the
+/// shell.
 fn with_joys_own_home(keyword: &str, args: &str) -> Option<String> {
     const NAMES_A_FILE: [&str; 5] = [
         "identityfile",
@@ -367,10 +319,9 @@ fn include_paths(args: &str, base: &Path) -> Vec<PathBuf> {
 
 /// Keep a `Match` block out of the `Host` block above it.
 ///
-/// ssh2-config 0.8 does not know the `Match` keyword at all: it is not
-/// in its field list, so the line lands in the ignored fields and
-/// EVERY directive under it stays in the scope of the PRECEDING `Host`
-/// block. A config that ends with
+/// ssh2-config 0.8 does not know the `Match` keyword: the line lands in the
+/// ignored fields and EVERY directive under it stays in the scope of the
+/// PRECEDING `Host` block. A config that ends with
 ///
 /// ```text
 /// Host *
@@ -380,25 +331,22 @@ fn include_paths(args: &str, base: &Path) -> Vec<PathBuf> {
 ///   ProxyJump gateway.corp.example
 /// ```
 ///
-/// would then carry a `ProxyJump` for `Host *`, and joy would refuse
-/// every ssh remote on the machine instead of the one host that
-/// carries the rule. `Match` blocks are ordinary:
-/// 1Password writes one, corporate configs detect a VPN with
-/// `Match exec`.
+/// would carry a `ProxyJump` for `Host *`, and joy would refuse every ssh
+/// remote on the machine instead of the one host that carries the rule. `Match`
+/// blocks are ordinary: 1Password writes one, corporate configs detect a VPN
+/// with `Match exec`.
 ///
 /// joy therefore rewrites the text before the parser sees it:
 ///
-/// - `Match host <patterns>`, the one criterion that is itself a host
-///   pattern list, becomes `Host <patterns>`; ssh separates those
-///   patterns with commas and `Host` separates them with spaces, so
-///   the commas become spaces;
-/// - every other `Match` block (`exec`, `user`, `canonical`, `all`,
-///   or several criteria at once) is dropped up to the next `Host` or
-///   `Match` line. joy cannot evaluate those criteria, and applying
-///   their directives to a host that may not match them would refuse
-///   or reroute the wrong host. A `ProxyCommand` inside such a block
-///   is therefore not seen, which costs the named sentence for that
-///   one host and never costs a wrong refusal for another.
+/// - `Match host <patterns>`, the one criterion that is itself a host pattern
+///   list, becomes `Host <patterns>`; ssh separates those patterns with commas
+///   and `Host` separates them with spaces, so the commas become spaces;
+/// - every other `Match` block (`exec`, `user`, `canonical`, `all`, or several
+///   criteria at once) is dropped up to the next `Host` or `Match` line. joy
+///   cannot evaluate those criteria, and applying their directives to a host
+///   that may not match them would refuse or reroute the wrong host. A
+///   `ProxyCommand` inside such a block is therefore not seen, which costs the
+///   named sentence for that one host and never a wrong refusal for another.
 fn scope_match_blocks(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut dropping = false;
@@ -426,9 +374,8 @@ fn scope_match_blocks(text: &str) -> String {
     out
 }
 
-/// The keyword and the rest of one config line, split the way
-/// ssh2-config splits it: on the first `=` or the first space,
-/// whichever comes first (parser.rs:623-643). A comment line has no
+/// The keyword and the rest of one config line, split as ssh2-config splits it:
+/// at the first `=` or space (parser.rs:623-643). A comment line has no
 /// keyword.
 fn split_directive(line: &str) -> (&str, &str) {
     let trimmed = line.trim();
@@ -453,8 +400,8 @@ fn match_host_patterns(args: &str) -> Option<String> {
         return None;
     }
     let patterns = words.next()?;
-    // A second criterion (`Match host x user y`) is not a host pattern
-    // list any more, and joy does not evaluate the other criteria.
+    // A second criterion (`Match host x user y`) is not a host pattern list,
+    // and joy does not evaluate the other criteria.
     if words.next().is_some() {
         return None;
     }
@@ -532,8 +479,8 @@ pub fn user_config_path() -> Option<PathBuf> {
     Some(home_dir()?.join(".ssh").join("config"))
 }
 
-/// The machine's config file. Ubuntu's ships `HashKnownHosts yes`,
-/// which is why joy reads it at all.
+/// The machine's config file. joy reads it because Ubuntu's ships
+/// `HashKnownHosts yes`.
 pub fn system_config_path() -> PathBuf {
     #[cfg(windows)]
     {
@@ -548,10 +495,8 @@ pub fn system_config_path() -> PathBuf {
     }
 }
 
-/// Parsed configs, keyed by the file and its modification time: one
-/// stat per contact is nothing beside the round trip, and a person who
-/// edits the config while the desktop runs is not told to restart it.
-/// The config file and the state it was in when joy read it.
+/// Parsed configs, keyed by the file and its modification time, so an edit to
+/// the config is read without a restart.
 type ConfigStamp = (PathBuf, Option<std::time::SystemTime>);
 
 static PARSED: Mutex<Option<HashMap<ConfigStamp, Arc<SshConfigFile>>>> = Mutex::new(None);
@@ -573,26 +518,16 @@ fn parsed_config() -> Arc<SshConfigFile> {
     parsed
 }
 
-/// What the machine's ssh config says about `host`.
 pub fn for_host(host: &str) -> HostSettings {
     parsed_config().settings(host)
 }
 
-/// What the config says about the host of ONE contact, found through
-/// the remote as the person configured it.
-///
-/// Normally the same as [`for_host`]. It differs when the config
-/// renames the host: joy then dials the `HostName` ([`effective_url`])
-/// and libgit2 hands its callbacks THAT address, so the `Host work`
-/// block that produced the rewrite, and with it the `IdentityFile`,
-/// the `IdentityAgent` and the `User` the person wrote under it, would
-/// be invisible. `ssh git.example.com` would not read the `Host work`
-/// block either, but joy is not answering `ssh git.example.com`, it is
-/// answering `git fetch work`.
-///
-/// The alias is used only when it really resolves to the host being
-/// dialled, so a remote that names a host of its own keeps its own
-/// block.
+/// What the config says about the host of ONE contact, found through the remote
+/// as configured. Differs from [`for_host`] when the config renames the host:
+/// joy dials the `HostName` and libgit2 hands its callbacks that address, so
+/// the `Host work` block with its `IdentityFile`, `IdentityAgent` and `User`
+/// would be invisible. The alias is used only when it resolves to the host
+/// being dialled.
 pub fn for_contact(dialled: &str, configured: Option<&str>) -> HostSettings {
     let alias = (|| {
         let parsed = super::remote_url::RemoteUrl::parse(configured?)?;
@@ -608,25 +543,13 @@ pub fn for_contact(dialled: &str, configured: Option<&str>) -> HostSettings {
     alias.unwrap_or_else(|| for_host(dialled))
 }
 
-/// The address joy really dials for a remote URL, with the person's
-/// ssh config applied: `HostName` in place of the alias, and `Port`.
-///
-/// libgit2 reads no ssh config and opens the socket itself from the
-/// URL, so `git@work:owner/repo.git` with `Host work / HostName
-/// git.example.com / Port 2222` in the config is otherwise looked up
-/// as the literal name `work` on port 22 and fails with a DNS error,
-/// which names the wrong cause. The configured remote is
-/// never rewritten on disk; this is the URL of ONE contact.
-///
-/// `None` when the config changes neither, so a remote that needs no
-/// rewrite keeps the exact string the person wrote.
-///
-/// The form is kept: an scp-like remote stays scp-like, in the
-/// bracketed form `[git@host:2222]:owner/repo.git` when a port has to
-/// go in. The two forms do not mean the same path: the scp form yields
-/// a path without a leading slash and the `ssh://` form yields one
-/// with (net.c:522-530, :661-806), and libgit2 sends that
-/// path to the server as it stands.
+/// The address joy really dials: `HostName` for the alias, plus `Port`. libgit2
+/// reads no ssh config, so `git@work:owner/repo.git` would be looked up as host
+/// `work` on port 22. The configured remote is never rewritten; this is the URL
+/// of ONE contact. `None` when nothing changes. The form is kept (scp-like
+/// stays scp-like, bracketed `[git@host:2222]:path` for a port), because scp
+/// yields a path without a leading slash and `ssh://` one with it
+/// (net.c:522-530, :661-806).
 pub fn effective_url(url: &str) -> Option<String> {
     let parsed = super::remote_url::RemoteUrl::parse(url)?;
     if parsed.transport != super::remote_url::Transport::Ssh {
@@ -638,8 +561,7 @@ pub fn effective_url(url: &str) -> Option<String> {
         // A port in the URL is ssh's command line, which beats the
         // config.
         Some(port) => Some(port),
-        // ssh's own default; writing it in would only make the URL
-        // longer than the person's.
+        // 22 is ssh's own default and is left out.
         None => settings.port.filter(|port| *port != 22),
     };
     if host == parsed.host && port == parsed.port {
@@ -675,18 +597,16 @@ pub fn effective_url(url: &str) -> Option<String> {
     Some(dialled)
 }
 
-/// The remote as joy dials it: [`effective_url`] where the ssh config
-/// renames the host or sets a port, and the string as written
-/// everywhere else. For every place that names a HOST to a person or to
-/// a connector, so the alias, a name on this machine alone, never
-/// stands in for the forge behind it.
+/// The remote as joy dials it: [`effective_url`] where the config renames the
+/// host or sets a port, else the string as written. For every place that names
+/// a HOST to a person or connector, so the alias never stands in for the forge.
 pub fn dialled_url(url: &str) -> String {
     effective_url(url).unwrap_or_else(|| url.to_string())
 }
 
-/// The sentence for a remote joy refuses to contact over ssh, `None`
-/// when there is nothing in the way. Read before the socket opens, so
-/// that a jump host fails by name instead of by DNS.
+/// The sentence for a remote joy refuses to contact over ssh, `None` when
+/// nothing is in the way. Read before the socket opens, so that a jump host
+/// fails by name instead of by DNS.
 pub fn refusal_for_url(url: &str) -> Option<String> {
     let parsed = super::remote_url::RemoteUrl::parse(url)?;
     if parsed.transport != super::remote_url::Transport::Ssh {
@@ -695,21 +615,12 @@ pub fn refusal_for_url(url: &str) -> Option<String> {
     for_host(&parsed.host).refusal()
 }
 
-/// `SSH_AUTH_SOCK` pointed at the agent the config names for one host,
-/// and put back when the contact is over.
-///
-/// The variable in joy's own environment is the ONLY way to reach
-/// 1Password, Secretive or KeePassXC: libgit2 passes libssh2 no agent
-/// path, and libssh2 reads the variable itself. It is process-wide by
-/// nature, which is why this is a scope and not a setter: a per host
-/// `IdentityAgent` that is never put back would make every later host
-/// in the same process offer that agent, so one contact to a `Host
-/// work` that names the 1Password socket would send every github.com
-/// contact of a desktop session to 1Password as well.
-///
-/// The variable is touched at all only when the config names an agent
-/// for this host and names a different one than the environment
-/// already holds.
+/// `SSH_AUTH_SOCK` pointed at the agent the config names for one host, put back
+/// when the contact ends. The variable is the ONLY way to reach 1Password,
+/// Secretive or KeePassXC (libssh2 reads it itself). It is process-wide, hence
+/// a scope: an agent never put back would be offered to every later host.
+/// Touched only when the config names an agent differing from the
+/// environment's.
 #[must_use = "the agent socket is put back when this scope is dropped"]
 pub struct AgentScope {
     previous: Option<std::ffi::OsString>,
@@ -741,10 +652,9 @@ impl AgentScope {
         if previous.as_deref() == Some(std::ffi::OsStr::new(agent)) {
             return AgentScope::none();
         }
-        // SAFETY (as far as edition 2021 allows): libssh2 reads this
-        // variable itself and takes no agent path from libgit2, so
-        // there is no other way to reach a per host agent. See the
-        // open question in the package report.
+        // SAFETY (as far as edition 2021 allows): libssh2 reads this variable
+        // itself and takes no agent path from libgit2, so there is no other way
+        // to reach a per host agent.
         std::env::set_var("SSH_AUTH_SOCK", agent);
         tracing::debug!(agent, "ssh agent socket taken from IdentityAgent");
         AgentScope {
@@ -753,7 +663,6 @@ impl AgentScope {
         }
     }
 
-    /// The socket this scope points at, for a sentence about it.
     pub fn socket(&self) -> Option<String> {
         self.applied
             .then(|| std::env::var("SSH_AUTH_SOCK").ok())
@@ -894,11 +803,10 @@ Host *
         assert!(config.settings("h").proxy.is_none());
     }
 
-    /// The regression this guards: ssh2-config does not know `Match`,
-    /// so without joy's own scoping every directive under a `Match`
-    /// line stays inside the PRECEDING `Host` block. One
-    /// `Match host bastion` with a `ProxyJump` under it would then
-    /// refuse every ssh remote on the machine.
+    /// ssh2-config does not know `Match`, so every directive under a `Match`
+    /// line would stay inside the PRECEDING `Host` block: one `Match host
+    /// bastion` with a `ProxyJump` under it would refuse every ssh remote on
+    /// the machine.
     #[test]
     fn a_match_block_never_reaches_the_host_block_above_it() {
         let config = SshConfigFile::parse(
@@ -911,7 +819,6 @@ Host *
         );
         assert_eq!(config.settings("github.com").user, None);
         assert!(config.settings("vpn.corp.example").proxy.is_none());
-        // And the blocks after it are read again as they stand.
         let after = SshConfigFile::parse(
             "Match canonical\n  User nobody\n\nHost git.example.com\n  Port 2222\n",
         );
@@ -935,8 +842,8 @@ Host *
             );
         }
         assert!(config.settings("github.com").refusal().is_none());
-        // `Match host x user y` is a criterion joy does not evaluate,
-        // so the block is dropped rather than applied to host x.
+        // `Match host x user y` is a criterion joy does not evaluate, so the
+        // block is dropped rather than applied to host x.
         let mixed =
             SshConfigFile::parse("Match host bastion.corp.example user deploy\n  ProxyJump g\n");
         assert!(mixed.settings("bastion.corp.example").proxy.is_none());
@@ -967,10 +874,8 @@ Host *
         assert_eq!(work.port, Some(2222));
     }
 
-    /// The regression this guards: ssh2-config knows `Include` no
-    /// better than it knows `Match`, and Ubuntu, Fedora and macOS all
-    /// ship an `Include` line, so a config.d fragment carrying a per
-    /// host `IdentityFile` or a `ProxyJump` would simply not be there.
+    /// ssh2-config does not know `Include`, so a config.d fragment carrying a
+    /// per host `IdentityFile` or a `ProxyJump` would not be read.
     #[test]
     fn an_include_is_read_where_it_stands_and_relative_to_the_right_directory() {
         let dir = tempfile::tempdir().unwrap();
@@ -1002,8 +907,8 @@ Include nested.conf
 ",
         )
         .unwrap();
-        // A file whose own directives continue the block above it,
-        // which is what ssh's textual splice does.
+        // A file whose own directives continue the block above it, as ssh's
+        // textual splice does.
         std::fs::write(
             dir.path().join("nested.conf"),
             "  User deploy
@@ -1018,11 +923,9 @@ Include nested.conf
             .settings("bastion")
             .refusal()
             .is_some_and(|s| s.contains("ProxyJump")));
-        // The block after the include is still read as its own.
         assert_eq!(config.settings("after").port, Some(2200));
         assert_eq!(config.settings("after").user.as_deref(), Some("deploy"));
         assert_eq!(config.settings("work").user, None);
-        // A file that is not there is skipped, never fatal.
         let missing = dir.path().join("only-missing");
         std::fs::write(
             &missing,
@@ -1040,8 +943,6 @@ Host h
         );
     }
 
-    /// An include that names its own file must stop, not recurse for
-    /// ever.
     #[test]
     fn an_include_cycle_stops() {
         let dir = tempfile::tempdir().unwrap();
@@ -1083,8 +984,6 @@ Host h
             Ok("/run/the-usual-agent"),
             "the next host must not inherit this host's agent"
         );
-        // A host that names none, or names the variable itself, or
-        // names `none`, touches nothing at all.
         for settings in [
             HostSettings::default(),
             HostSettings {
@@ -1119,12 +1018,9 @@ Host h
     }
 
     /// The home joy reads is the home a `~` in the config expands with.
-    ///
-    /// ssh2-config expands it with the `dirs` crate, which on Windows
-    /// reads no environment variable, so the path came back under the
-    /// machine's profile while every other path in the same run
-    /// followed `USERPROFILE` (JOY-02A7-A2, found on the Windows
-    /// runner).
+    /// ssh2-config's `dirs` crate reads no environment variable on Windows, so
+    /// the path would differ from every other path, which follows
+    /// `USERPROFILE`.
     #[test]
     fn a_tilde_is_expanded_with_the_home_joy_reads() {
         let home = home_dir().expect("a home");
@@ -1136,7 +1032,6 @@ Host h
             with_joys_own_home("identityfile", "\"~/my keys/id\""),
             Some(format!("\"{}/my keys/id\"", home.display()))
         );
-        // Not every directive, and not a path that names no home.
         assert_eq!(with_joys_own_home("HostName", "~/nonsense"), None);
         assert_eq!(with_joys_own_home("IdentityFile", "/etc/ssh/id"), None);
         assert_eq!(with_joys_own_home("IdentityFile", "~someone/id"), None);

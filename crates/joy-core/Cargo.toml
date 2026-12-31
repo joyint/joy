@@ -8,25 +8,23 @@ repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 readme = "README.md"
 
-# Not a cargo-dist App: only joy-cli is. Why every
-# publishable crate beside it carries this key is written once, in the
-# "Check the release shape" step of .github/workflows/release.yml, which
-# is also what fails when a crate loses it.
+# Not a cargo-dist App (only joy-cli is). Why every other publishable crate
+# carries this key is explained in the "Check the release shape" step of
+# .github/workflows/release.yml, which fails when a crate loses it.
 [package.metadata.dist]
 dist = false
 
 [dependencies]
 joy-process = { workspace = true }
 joy-model = { workspace = true }
-# What is stored of an invitation and the key it names (JOY-02F0-B6):
-# joy-chat keeps that rule because the browser derives the same key.
+# What is stored of an invitation and the key it names: joy-chat keeps that rule
+# because the browser derives the same key.
 joy-chat = { version = "0.25.8", path = "../joy-chat" }
 joy-crypt = { workspace = true }
 joy-token = { workspace = true }
 joy-passphrase = { workspace = true }
-# The helpers moved in from joy-cli (version_bump, version_files,
-# project_meta) keep their anyhow-based error contract so the CLI's
-# error output stays byte-identical; new joy-core modules should still
+# version_bump, version_files and project_meta keep an anyhow-based error
+# contract so the CLI's error output stays byte-identical; new joy-core modules
 # prefer JoyError / plain std error types.
 anyhow = { workspace = true }
 semver = { workspace = true }
@@ -40,55 +38,44 @@ chrono = { workspace = true }
 sha2 = "0.10.9"
 rand = "0.8"
 hex = "0.4"
-# vcs::maintenance asks whether it may set an object's mtime before it
-# removes an unreferenced neighbour of it: libgit2 protects an
-# object it reuses with `utimes`, so where that call is refused joy must
-# not sweep. filetime is the one portable `utimes`: on Windows it opens
-# with FILE_WRITE_ATTRIBUTES exactly like libgit2 does, which std's
-# File::set_modified cannot (a loose object carries the read only
-# attribute there).
+# vcs::maintenance checks it may set an object's mtime before removing an
+# unreferenced neighbour: libgit2 protects reused objects with `utimes`, so
+# where that is refused joy must not sweep. filetime opens with
+# FILE_WRITE_ATTRIBUTES on Windows like libgit2; std's File::set_modified cannot
+# (loose objects are read only there).
 filetime = "0.2"
 base64ct = { version = "1", features = ["alloc"] }
 minijinja = { workspace = true }
-# The vcs::forge engine (JOY-0265-D7) is the ONE headless git layer for
-# every consumer; local plumbing needs no transport, so the lean default
-# stays. Network transports are opt-in via the `forge-net` feature below:
-# the platform, the desktop app and the CLI enable it (before the
-# git2 only move the CLI's user-facing verbs ran the git binary).
-# `vendored-libgit2` compiles the bundled libgit2 from source and links it
-# statically: nothing external is expected on the system, so the single
-# binary/library stays self-contained and cross-compiles cleanly.
-# git2's `cred` feature is NOT asked for: its only content is
-# `Cred::credential_helper` and `CredentialHelper`, the API the rule
-# forbids because it spawns `git credential-<name>` through `sh -c`
-# (cred.rs:310-316, :395). joy runs helpers itself in
-# vcs::credential_helper. The lean build therefore cannot call it at
-# all; under `forge-net` git2 pulls `cred` in behind `https` and `ssh`
-# (git2 0.21 Cargo.toml), so there the rule stays a convention that
-# this comment and the module doc carry.
+# The vcs::forge engine is the ONE headless git layer for every consumer; local
+# plumbing needs no transport, so the default stays lean. Network transports are
+# opt-in via `forge-net` (platform, desktop app and CLI enable it).
+# `vendored-libgit2` links the bundled libgit2 statically, so the binary is
+# self-contained and cross-compiles. git2's `cred` feature is NOT requested: it
+# only offers `Cred::credential_helper` and `CredentialHelper`, which spawn `git
+# credential-<name>` through `sh -c` (cred.rs:310-316, :395). joy runs helpers
+# itself in vcs::credential_helper. The lean build cannot call it; under
+# `forge-net` git2 enables `cred` behind `https` and `ssh` (git2 0.21), so there
+# only this convention holds.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 tracing = "0.1"
-# The person's ssh config, parsed by joy: libgit2 reads none of it (no
-# hit for ssh_config, IdentityFile or SSH_AUTH_SOCK in its sources), so
-# HostName, Port, User, IdentityFile and the known-hosts settings would
-# otherwise be invisible to every joy contact.
+# The person's ssh config, parsed by joy: libgit2 reads none of it, so HostName,
+# Port, User, IdentityFile and known-hosts settings would be invisible to every
+# joy contact.
 ssh2-config = "0.8"
-# A hashed known_hosts entry is `HMAC-SHA1(salt, host)` and nothing
-# else (knownhost.c:416-441), and Ubuntu ships `HashKnownHosts yes`, so
-# joy cannot answer "do I know this host" without it.
-# SHA-1 is used here exactly as ssh uses it, to look a name up in a
-# file joy did not write, and for nothing joy signs or trusts.
+# A hashed known_hosts entry is `HMAC-SHA1(salt, host)` (knownhost.c:416-441)
+# and Ubuntu ships `HashKnownHosts yes`, so joy needs it to answer "do I know
+# this host". SHA-1 is used only as ssh does, to look up a name in a file joy
+# did not write, never for anything joy signs or trusts.
 hmac = "0.12"
 sha1 = "0.10"
-# The one cross-process advisory file lock: flock on
-# unix, LockFileEx on Windows, no libc of its own. It lands here once so
-# that no later package grows a lock dependency beside it.
+# The one cross-process advisory file lock: flock on unix, LockFileEx on
+# Windows, no libc of its own.
 fs4 = "1.1"
 
-# TypeScript binding generation for the canonical wire types the desktop
-# consumes (e.g. AgentMode). Optional so library consumers stay lean; the
-# app enables the `ts` feature and ts-rs writes the bindings during ITS
-# `cargo test` run (TS_RS_EXPORT_DIR lives in the app repo).
+# TypeScript binding generation for the wire types the desktop consumes (e.g.
+# AgentMode). Optional so library consumers stay lean; the app enables `ts` and
+# ts-rs writes the bindings in ITS `cargo test` (TS_RS_EXPORT_DIR is in the app
+# repo).
 ts-rs = { version = "12", features = ["serde-compat"], optional = true }
 
 # Terminal rendering for the optional `tutorial` module. Kept optional so
@@ -97,16 +84,12 @@ termimad = { version = "0.31", optional = true }
 inquire = { version = "0.7", default-features = false, features = ["crossterm"], optional = true }
 terminal_size = { version = "0.4", optional = true }
 
-# The operating system credential store, reached through `keychain` and
-# nowhere else (JOY-02DB-25). Optional: the platform keeps no secret of a
-# person's and carries no keyring. The feature set is the corrected
-# one: `linux-native` alone is the kernel keyutils store, which is in
-# memory and "will not persist across reboots" (keyring 3.6.3,
-# src/keyutils.rs), so the persistent Secret Service collection is asked
-# for beside it, which keeps keyutils as the fast in memory cache and
-# writes the entry into the login keyring as well. `crypto-rust` keeps
-# the Secret Service session encryption off OpenSSL. One set for every
-# consumer, so one machine has one answer about where a secret lives.
+# The OS credential store, reached only through `keychain`. Optional: the
+# platform keeps no person's secret. `linux-native` alone is the in-memory
+# kernel keyutils store ("will not persist across reboots", keyring 3.6.3), so
+# the persistent Secret Service is added: keyutils stays the fast cache and the
+# entry also goes to the login keyring. `crypto-rust` keeps Secret Service
+# session encryption off OpenSSL. One feature set for all consumers.
 keyring = { version = "3.6", default-features = false, optional = true, features = [
     "apple-native",
     "windows-native",
@@ -123,15 +106,13 @@ libc = "0.2"
 libc = "0.2"
 
 # Git for Windows writes its install path into its own registry keys
-# (install.iss:157-162), and that is where a credential helper binary
-# lives on Windows. Bindings only, the same crate joy-process already
-# uses there.
+# (install.iss:157-162), which is where a credential helper lives on Windows;
+# bindings only, same crate as joy-process.
 #
-# The job object is the second reason: Windows has no
-# process group joy could signal, so the connector runner puts every
-# child into a job object and ends the job. `Win32_Security` and
-# `Win32_System_Threading` come along because the job object's own
-# signatures name `SECURITY_ATTRIBUTES` and `IO_COUNTERS`.
+# Also the job object: Windows has no process group to signal, so the connector
+# runner puts every child into a job object and ends it. `Win32_Security` and
+# `Win32_System_Threading` are needed because its signatures name
+# `SECURITY_ATTRIBUTES` and `IO_COUNTERS`.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
@@ -149,68 +130,47 @@ tutorial = ["dep:termimad", "dep:inquire", "dep:terminal_size"]
 # ts-rs derives on canonical wire types (AgentMode), so the generated TS
 # unions come from the single Rust definition. Off by default.
 ts = ["dep:ts-rs", "joy-model/ts"]
-# Network transports for vcs::forge (https for token auth, ssh for the
-# desktop's agent auth). Off by default so a library consumer that never
-# contacts a forge stays lean; a lean build still compiles the engine, it
-# just cannot reach an https/ssh remote at runtime. Every host that DOES
-# contact a forge asks for it: the platform, the desktop, and since the rule
-# joy-cli too, whose forge contacts used to be git processes.
+# Network transports for vcs::forge (https for token auth, ssh for the desktop's
+# agent auth). Off by default so library consumers stay lean; a lean build
+# compiles the engine but cannot reach an https/ssh remote. The platform,
+# desktop and joy-cli enable it.
 #
-# `vendored-openssl` for the same reason libgit2 is vendored above: the
-# ssh transport needs OpenSSL as libssh2's crypto backend (and, off
-# Apple, libgit2's https does too), and without vendoring openssl-sys
-# links whatever OpenSSL the BUILD machine has. On the operator's Mac
-# that was Homebrew's libssl.3.dylib, which a Developer-ID-signed app
-# under the hardened runtime refuses to load (different Team ID) - the
-# first signed build died in dyld before main (JOY-027C-14). On a Mac
-# without that exact Homebrew path it would have died unsigned as well.
-# TLS trust is unaffected: on Apple libgit2 speaks https through
-# SecureTransport, elsewhere git2's openssl-probe finds the system CA
-# bundle at runtime. On Windows openssl-sys is not a dependency at all
-# (WinHTTP / WinCNG), so the feature is inert there.
+# `vendored-openssl`: the ssh transport needs OpenSSL as libssh2's crypto
+# backend (off Apple also libgit2's https), and unvendored openssl-sys links the
+# BUILD machine's OpenSSL. Homebrew's libssl.3.dylib is refused by a
+# Developer-ID-signed app under the hardened runtime (different Team ID). TLS
+# trust is unaffected: SecureTransport on Apple, openssl-probe's system CA
+# bundle elsewhere. Inert on Windows (WinHTTP / WinCNG).
 forge-net = ["git2/https", "git2/ssh", "git2/vendored-openssl"]
-# The three connector verbs that need a person at the machine:
-# `login`, `logout` and the token paste. OFF by default,
-# so a build that must never sign in does not carry them at all: the
-# module `forge_plugins::interactive` is compiled only with this
-# feature, and the platform asks for `forge-net` alone. joy-cli turns it
-# on, and the desktop is to turn it on in its own manifest with its
-# first call site (app/apps/desktop/src-tauri/Cargo.toml);
-# `just guard-interactive` keeps the platform's manifest from drifting
-# back.
+# The three connector verbs that need a person at the machine (`login`,
+# `logout`, token paste). OFF by default so a build that must never sign in does
+# not carry them: `forge_plugins::interactive` compiles only with it, and the
+# platform asks for `forge-net` alone. joy-cli enables it; `just
+# guard-interactive` keeps the platform manifest from doing so.
 interactive = []
-# `keychain`: the one door to the operating system's credential store
-# (JOY-02DB-25). The connector and the desktop turn it on, the platform
-# does not.
+# `keychain`: the one door to the operating system's credential store. The
+# connector and the desktop turn it on, the platform does not.
 keychain = ["dep:keyring"]
-# The same door, with libdbus compiled in. `vendored` is not a fifth
-# store, it is how the Linux one links: `linux-native-sync-persistent`
-# reaches the Secret Service through libdbus, and without this the
-# connector needs libdbus-1-dev to build and libdbus-1.so at run time.
-# The agent image builds joy-cli from source, and a minimal container
-# would then carry a binary that cannot start at all, which is worse
-# than the 0600 fallback it would otherwise take. joy vendors libgit2
-# and OpenSSL for exactly this reason (above), and this is the same rule
-# applied to the same kind of dependency. Inert off Linux, where no dbus
-# dependency exists. The connector asks for this one; the desktop asks
-# for `keychain` alone, because it is a GTK and WebKit application that
-# already links `libdbus-1.so.3` on every Linux it can run on at all.
+# The same door with libdbus compiled in. `vendored` is how the Linux store
+# links: `linux-native-sync-persistent` reaches the Secret Service through
+# libdbus, and without it the connector needs libdbus-1-dev to build and
+# libdbus-1.so at run time, so a minimal container would carry a binary that
+# cannot start. Inert off Linux. The connector asks for this; the desktop asks
+# for `keychain` alone because GTK/WebKit already links `libdbus-1.so.3`.
 keychain-vendored = ["keychain", "keyring?/vendored"]
 
 [dev-dependencies]
-# What a test never inherits from the person's shell, said once
-# (JOY-02BB-C7). Path only, so a publish drops it.
+# What a test never inherits from the person's shell, said once. Path only, so a
+# publish drops it.
 joy-test-env = { path = "../joy-test-env" }
 insta = { version = "1.41", features = ["yaml"] }
 tempfile = "3"
-# A component test sees only the dev-dependencies, so the two crates
-# the connector runner's tests read answers and log lines with are named
-# again here. Same versions as above, so cargo unifies them and nothing
-# extra is compiled.
+# A component test sees only dev-dependencies, so the two crates the connector
+# runner's tests use are named again here, at the same versions so cargo unifies
+# them.
 serde_json = { workspace = true }
 tracing = "0.1"
-# The credential helper runner takes a `git2::Config`, so the test that
-# proves "a credential on a machine with no git on
-# PATH" has to build one. Same version and features as above, so cargo
-# unifies it and nothing extra is compiled.
+# The credential helper runner takes a `git2::Config`, so the test "a credential
+# on a machine with no git on PATH" has to build one. Same version and features
+# as above, so cargo unifies it.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }

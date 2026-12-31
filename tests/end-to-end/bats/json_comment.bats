@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy comment (JOY-0131-D9, ADR-036 §1).
 
 load setup
 

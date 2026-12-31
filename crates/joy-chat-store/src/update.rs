@@ -1,26 +1,19 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What the chat store contributes to joy's update path, and the list a
-//! host runs when it opens a project.
-//!
-//! The framework and the repo artefacts live in `joy_core::update`; this
-//! adds the one item that belongs to this crate and hands back the whole
-//! set, so a host does not have to know which layer owns what. The CLI
-//! adds its own tool files on top.
+//! What the chat store adds to joy's update path, and the list a host runs when
+//! it opens a project. The framework and repo artefacts live in
+//! `joy_core::update`; the CLI adds its own tool files on top.
 
 use joy_core::update::{
     CheckRow, Reach, RefreshRow, RowMark, UpdateItem, UpdateResult, SECTION_AUTH,
 };
 use std::path::Path;
 
-/// Chat-store migrations (see `joy_chat_store::migrations`): an older
-/// storage shape is brought into the sealed one.
-///
-/// No key is involved. Sealing wraps for the members' PUBLIC keys, so
-/// this runs at the version sync like every other reconcile, and whoever
-/// ran it still cannot read the chats afterwards. A chat that cannot be
-/// converted is named, never half-converted.
+/// Chat-store migrations (see `joy_chat_store::migrations`): an older storage
+/// shape becomes the sealed one. No key involved: sealing wraps for the
+/// members' public keys, so whoever runs it cannot read the chats. A chat that
+/// cannot be converted is named, never half-converted.
 struct ChatStoreMigrationItem;
 
 impl UpdateItem for ChatStoreMigrationItem {
@@ -100,23 +93,16 @@ pub fn sync(root: &Path, reach: Reach) -> Vec<(&'static str, RefreshRow)> {
     out
 }
 
-/// What [`sync_and_commit`] did.
 pub struct Synced {
-    /// The rows of [`sync`].
     pub rows: Vec<(&'static str, RefreshRow)>,
-    /// What the sync changed in the checkout.
     pub changed: joy_core::update::Changed,
-    /// What became of those changes.
     pub commit: joy_core::git_ops::UpdateCommit,
 }
 
-/// [`sync`], and what it changed goes into one commit (JOY-02CF-EE).
-///
-/// For a host that opens a project for a person and has nobody to ask,
-/// the desktop and the platform: `identity` names the person who opened
-/// it, in the event-log form, and the commit is signed for them. What a
-/// sync leaves uncommitted in a checkout is taken for a leftover, and on
-/// a server it rides out in the commit of whatever a person does next.
+/// [`sync`], and what it changed goes into one commit. For hosts that open a
+/// project for a person with nobody to ask (desktop, platform): `identity`
+/// names that person in event-log form and signs the commit. Uncommitted sync
+/// leftovers would otherwise ride out in the next person's commit on a server.
 pub fn sync_and_commit(root: &Path, reach: Reach, identity: &str) -> Synced {
     let before = joy_core::update::before(root);
     let rows = sync(root, reach);
@@ -152,9 +138,8 @@ mod tests {
         dir
     }
 
-    /// The host that opens a project gets the sync's changes as one
-    /// commit, signed for the person who opened it, and their own files
-    /// stay out of it (JOY-02CF-EE).
+    /// The host that opens a project gets the sync's changes as one commit,
+    /// signed for the person who opened it, and their own files stay out of it.
     #[test]
     fn opening_a_project_commits_what_the_sync_changed() {
         let dir = a_committed_project();
@@ -188,15 +173,14 @@ mod tests {
             "nothing of the sync is left in the checkout"
         );
 
-        // opened again: nothing changed, nothing committed
         let again = sync_and_commit(root, Reach::Checkout, "horst@example.com");
         assert_eq!(again.commit, UpdateCommit::Nothing);
     }
 
-    /// A server's clone gets joy's bookkeeping about the data, SECURITY.md
-    /// and the `.gitattributes` block, in the commit of the person who
-    /// opened it, and still none of the checkout hygiene: no hooks, no
-    /// merge driver, no version marker (JOY-02DF-6E).
+    /// A server's clone gets joy's bookkeeping about the data, SECURITY.md and
+    /// the `.gitattributes` block, in the commit of the person who opened it,
+    /// and still none of the checkout hygiene: no hooks, no merge driver, no
+    /// version marker.
     #[test]
     fn a_server_clone_gets_the_bookkeeping_and_no_hooks() {
         let dir = a_committed_project();

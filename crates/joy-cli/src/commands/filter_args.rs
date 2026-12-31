@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Shared filter flags for listing views (ls, board, roadmap).
-//!
-//! Defined once and embedded into each view's argument struct via
-//! `#[command(flatten)]`. The CLI-side struct here is the only place
-//! that knows about clap; the options are handed to joy-core in words
-//! ([`FilterWords`]) and read there, as the platform and the desktop read
-//! theirs.
+//! Shared filter flags for listing views (ls, board, roadmap), embedded via
+//! `#[command(flatten)]`. Only this struct knows clap; the options go to
+//! joy-core as words ([`FilterWords`]).
 
 use std::path::Path;
 
@@ -84,7 +80,6 @@ pub struct FilterArgs {
 }
 
 impl FilterArgs {
-    /// True if no filter option was given.
     pub fn is_empty(&self) -> bool {
         self.parent.is_none()
             && self.item_type.is_empty()
@@ -127,10 +122,9 @@ impl FilterArgs {
         }
     }
 
-    /// The options as the shared filter, read by joy-core. `include_closed`
-    /// controls the FilterSpec.all field: views with different "show closed
-    /// by default" policies pass it themselves. `root` is needed only when
-    /// `--mine` or `me` asks who the caller is.
+    /// The options as the shared filter read by joy-core. `include_closed` sets
+    /// FilterSpec.all, since views differ in showing closed items by default.
+    /// `root` is needed only when `--mine` or `me` asks who the caller is.
     pub fn to_spec(&self, root: &Path, include_closed: bool) -> Result<FilterSpec> {
         let words = self.words();
         let project = store::load_project(root)?;

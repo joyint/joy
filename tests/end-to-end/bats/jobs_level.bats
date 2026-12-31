@@ -1,19 +1,16 @@
 #!/usr/bin/env bats
-# A job and its assignee (JI-019D-46). A job is written with its assignee
-# and its level, and its assignee takes it once it is approved (new ->
-# open). The assignee holds the jobs capability for the person. A job
-# runs at proposing or at autonomous, nothing in between: proposing
-# unless it says autonomous, and autonomous only where the assignee may
-# run at it for the person. joy checks that when the job is assigned and
-# again when it is approved, because a member can be changed in between;
-# from then on the level is the job's own.
+# A job is written with its assignee and level; the assignee takes it once
+# approved (new -> open) and holds the jobs capability for the person. A job
+# runs at proposing or autonomous, nothing between: proposing unless it says
+# autonomous, and autonomous only where the assignee may run at it for the
+# person. joy checks that when the job is assigned and again when approved,
+# since a member can change in between; then the level is the job's own.
 
 load setup
 
-# One scope item and a job over it; sets JOB_ID. $1: extra arguments
-# for `joy add job`, $2: claude's capabilities (default: it may take
-# jobs). The project allows the AI member claude `confirmed`, or
-# $CLAUDE_LEVEL.
+# One scope item and a job over it; sets JOB_ID. $1: extra arguments for `joy
+# add job`, $2: claude's capabilities (default: it may take jobs). The project
+# allows the AI member claude `confirmed`, or $CLAUDE_LEVEL.
 make_job() {
     # shellcheck disable=SC2086
     joy project member add claude --capabilities ${2:-implement create jobs} \
@@ -27,8 +24,8 @@ make_job() {
     JOB_ID=$(job_id "Deliver scoped work")
 }
 
-# A job for claude that can be opened: the founder delegated to claude,
-# and a platform runs the project's jobs (JI-01A7-0F).
+# A job for claude that can be opened: the founder delegated to claude, and a
+# platform runs the project's jobs.
 make_job_for_claude() {
     make_job "$1"
     joy assign "$JOB_ID" claude >/dev/null
@@ -85,14 +82,12 @@ make_job_for_claude() {
 @test "a member changed after the job was written is refused when the job is approved" {
     setup_human_auth
     CLAUDE_LEVEL=autonomous make_job_for_claude "--level autonomous"
-    # the project lowers what claude may run at
     joy project member edit claude --project --level confirmed --passphrase "$TEST_PASSPHRASE"
     run joy approve "$JOB_ID"
     [ "$status" -ne 0 ]
     [[ "$output" == *"claude may run at most at confirmed for you"* ]]
     run joy show "$JOB_ID" --json
     echo "$output" | jq -e '.data.status == "new"' >/dev/null
-    # ...and takes the jobs capability away
     joy project member edit claude --project --level autonomous --rm-capability jobs \
         --passphrase "$TEST_PASSPHRASE"
     run joy approve "$JOB_ID"
@@ -118,7 +113,6 @@ make_job_for_claude() {
     [ "$status" -eq 0 ]
     run joy status "$JOB_ID" review
     [ "$status" -eq 0 ]
-    # accepting the result is a person's step
     run joy status "$JOB_ID" closed
     [ "$status" -ne 0 ]
 }
@@ -160,18 +154,15 @@ make_job_for_claude() {
     setup_human_auth
     make_job_for_claude ""
     joy approve "$JOB_ID"
-    # claude may run at confirmed: no autonomous for this job
     run joy edit "$JOB_ID" --level autonomous
     [ "$status" -ne 0 ]
     [[ "$output" == *"claude may run at most at confirmed for you"* ]]
-    # the project allows it: the open job is switched, and stays open
     joy project member edit claude --project --level autonomous --passphrase "$TEST_PASSPHRASE"
     run joy edit "$JOB_ID" --level autonomous
     [ "$status" -eq 0 ]
     run joy show "$JOB_ID" --json
     echo "$output" | jq -e '.data["interaction-level"] == "autonomous"' >/dev/null
     echo "$output" | jq -e '.data.status == "open"' >/dev/null
-    # nothing in between
     run joy edit "$JOB_ID" --level confirmed
     [ "$status" -ne 0 ]
     [[ "$output" == *"a job runs at proposing or at autonomous"* ]]

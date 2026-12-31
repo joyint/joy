@@ -1,21 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Working without a git identity, and acting as somebody other than
-//! the one git config names (operator decision 2026-09-27).
+//! Working without a git identity, and acting as somebody other than the one
+//! git config names.
 //!
-//! Three things had to become true. `--user <address>` is a global
-//! flag: on any command it names the member this one call acts as, and
-//! nothing is remembered; `joy ai init --user` therefore exists, which
-//! the refusal used to suggest while the flag did not. `joy auth`
-//! (with or without `--user`) makes THE session of this project on this
-//! device, replacing whoever was signed in before, and that session is
-//! read before git config, so every later command in the same terminal
-//! acts as that member. And the refusal is one line naming exactly
-//! those two ways.
+//! `--user <address>` is a global flag: it names the member this one call acts
+//! as, and nothing is remembered. `joy auth` makes THE session of this project
+//! on this device, replacing whoever was signed in; that session is read before
+//! git config. The refusal is one line naming those two ways.
 //!
-//! These drive the real binary, the way `identity_call_sites.rs` does,
-//! because the question is what a person at a terminal gets.
+//! These drive the real binary, as `identity_call_sites.rs` does.
 
 use std::path::PathBuf;
 use std::process::Output;
@@ -23,9 +17,8 @@ use std::process::Output;
 const PASSPHRASE: &str = "correct horse battery staple";
 const SECOND_PASSPHRASE: &str = "second pass phrase entirely";
 
-/// A machine: a checkout, a home with its own state and config
-/// directories, and no git identity from anywhere else (copied from
-/// `identity_call_sites.rs`'s helper of the same name and purpose).
+/// A machine: a checkout and a home with its own state and config directories,
+/// and no git identity from anywhere else.
 struct Machine {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -79,8 +72,8 @@ impl Machine {
         }
     }
 
-    /// Found the project as `a@b.c`, naming the founder at both steps,
-    /// which is what a founder with no git config has to do.
+    /// Found the project as `a@b.c`, naming the founder at both steps, as a
+    /// founder with no git config has to.
     fn found_and_enrol(&self) {
         let init = self.joy(&[
             "init",
@@ -103,11 +96,9 @@ impl Machine {
         assert!(auth.status.success(), "{}", text(&auth));
     }
 
-    /// Invite `email` and redeem the invitation as them, the real
-    /// two-sided flow, ending with `email` enrolled, holding
-    /// [`SECOND_PASSPHRASE`] and signed in at this terminal. The git
-    /// config is left exactly as it was: that is the point of the cases
-    /// that call this.
+    /// Invite `email` and redeem the invitation as them, the real two-sided
+    /// flow: `email` ends enrolled, holding [`SECOND_PASSPHRASE`] and signed in
+    /// at this terminal. The git config is left as it was.
     fn a_second_enrolled_member(&self, email: &str) {
         let invited = self.joy(&[
             "project",
@@ -174,12 +165,9 @@ fn is_a_one_time_password(word: &str) -> bool {
         })
 }
 
-/// The defect as reported: `joy ai init` on a machine with no git
-/// identity refused with a sentence naming `--user`, and `joy ai init
-/// --user` was not a command. Now it is, and it does the whole job on
-/// such a machine: it enrols the founder who has no passphrase yet and
-/// registers the tool member under their attestation. It leaves NO
-/// session behind: only `joy auth` does that.
+/// `joy ai init --user` on a machine with no git identity enrols the founder
+/// who has no passphrase yet and registers the tool member under their
+/// attestation. It leaves NO session behind: only `joy auth` does that.
 #[test]
 fn ai_init_user_sets_up_the_tools_with_no_git_identity() {
     let machine = Machine::new();
@@ -194,8 +182,8 @@ fn ai_init_user_sets_up_the_tools_with_no_git_identity() {
     ]);
     assert!(init.status.success(), "{}", text(&init));
 
-    // Without a name, and with nobody signed in, the refusal is one line
-    // naming the two remedies, both of which exist.
+    // Without a name and with nobody signed in, the refusal is one line naming
+    // the two remedies.
     let refused = machine.joy(&["ai", "init", "--tool", "claude", "--passphrase", PASSPHRASE]);
     assert!(!refused.status.success(), "{}", text(&refused));
     assert!(
@@ -233,12 +221,10 @@ fn ai_init_user_sets_up_the_tools_with_no_git_identity() {
     let project = joy_test_env::project_text(&machine.root);
     assert!(project.contains("claude"), "{project}");
 
-    // Nothing was remembered: the next command needs the name again.
-    // A write the guard protects (the project has an AI member now)
-    // still wants a session or the passphrase at the guard, which is
-    // the follow-up's job; a command that unlocks with the passphrase
-    // itself, like a second `ai init`, acts as the founder for that one
-    // call. Still no session afterwards.
+    // Nothing was remembered: the next command needs the name again. A guarded
+    // write still wants a session or the passphrase; a command that unlocks
+    // with the passphrase itself acts as the founder for that call. No session
+    // afterwards.
     let status = machine.joy(&["auth", "status"]);
     assert!(!status.status.success(), "{}", text(&status));
     assert!(text(&status).contains("not signed in"), "{}", text(&status));
@@ -271,10 +257,9 @@ fn ai_init_user_sets_up_the_tools_with_no_git_identity() {
     assert!(!machine.home.join(".gitconfig").exists());
 }
 
-/// The second machine of a member who is already enrolled: no session
-/// here, no git config, and `joy ai init --user` does the setup with the
-/// passphrase it needs for the attestation anyway, still without a
-/// session.
+/// The second machine of an already enrolled member: no session, no git config.
+/// `joy ai init --user` does the setup with the passphrase it needs for the
+/// attestation, still without a session.
 #[test]
 fn ai_init_user_on_a_new_machine_leaves_no_session_either() {
     let machine = Machine::new();
@@ -327,11 +312,10 @@ fn ai_init_user_with_the_wrong_passphrase_registers_nothing() {
     assert!(!status.status.success(), "{}", text(&status));
 }
 
-/// `joy auth` makes THE session: a second person signing in at a
-/// checkout whose git config names the founder replaces the founder's
-/// session and acts as themselves from then on, until the founder signs
-/// in again, which replaces theirs in turn. The git config is never
-/// touched, and a bare `joy auth` reads it, not the session.
+/// `joy auth` makes THE session: a second person signing in replaces the
+/// founder's session and acts as themselves until the founder signs in again.
+/// The git config is never touched; a bare `joy auth` reads it, not the
+/// session.
 #[test]
 fn joy_auth_makes_the_one_session_whatever_the_git_config_says() {
     let machine = Machine::new();
@@ -353,8 +337,6 @@ fn joy_auth_makes_the_one_session_whatever_the_git_config_says() {
         text(&status)
     );
 
-    // A bare `joy auth` signs in the person git config names, and b's
-    // session is gone with it.
     let founder = machine.joy(&["auth", "--passphrase", PASSPHRASE]);
     assert!(founder.status.success(), "{}", text(&founder));
     assert!(
@@ -366,8 +348,6 @@ fn joy_auth_makes_the_one_session_whatever_the_git_config_says() {
     assert!(status.status.success(), "{}", text(&status));
     assert!(text(&status).contains("a@b.c"), "{}", text(&status));
 
-    // Signing out leaves nobody signed in: the config names the founder,
-    // unauthenticated, and b's earlier session did not come back.
     let deauth = machine.joy(&["deauth"]);
     assert!(deauth.status.success(), "{}", text(&deauth));
     let status = machine.joy(&["auth", "status"]);
@@ -383,9 +363,8 @@ fn joy_auth_makes_the_one_session_whatever_the_git_config_says() {
     assert!(config.contains("a@b.c"), "the git config was never touched");
 }
 
-/// `--user` on any other command is a name for that one call: the
-/// command acts as that member, unproven like git config, and the
-/// session of whoever is signed in stands untouched afterwards.
+/// `--user` on any other command names the member for that one call, unproven
+/// like git config; the session of whoever is signed in stays untouched.
 #[test]
 fn user_on_any_other_command_acts_once_and_remembers_nothing() {
     let machine = Machine::new();
@@ -399,7 +378,6 @@ fn user_on_any_other_command_acts_once_and_remembers_nothing() {
     assert!(theirs.status.success(), "{}", text(&theirs));
     assert_eq!(machine.the_actor_of_the_only_item(), "b@c.d");
 
-    // The founder is still the one signed in.
     let status = machine.joy(&["auth", "status"]);
     assert!(status.status.success(), "{}", text(&status));
     assert!(
@@ -408,7 +386,6 @@ fn user_on_any_other_command_acts_once_and_remembers_nothing() {
         "{}",
         text(&status)
     );
-    // And `joy auth status --user` says whom that call would act as.
     let named = machine.joy(&["auth", "status", "--user", "b@c.d"]);
     assert!(
         text(&named).contains("b@c.d") && text(&named).contains("Source:     --user on this call"),

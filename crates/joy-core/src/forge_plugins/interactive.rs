@@ -1,30 +1,20 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The three verbs that need a person at the machine: `login`,
-//! `logout` and the token paste.
+//! The verbs that need a person at the machine: `login`, `logout` and the token
+//! paste.
 //!
-//! They live in a module of their own because the rule compiles them out
-//! of every build that must not perform them. The platform sets
-//! `Background` everywhere and its binary is not supposed to carry
-//! these at all: `interactive = []` goes into joy-core's
-//! manifest, marks this module `#[cfg(feature = "interactive")]` and
-//! adds the CI guard that keeps the platform's manifest from drifting
-//! back. Nothing outside this file has to move when it does, which is
-//! the whole reason the three verbs are here and not beside the read
-//! verbs.
+//! They live in their own module, compiled out of builds that must not perform
+//! them: `interactive = []` in joy-core's manifest marks it `#[cfg(feature =
+//! "interactive")]`, and a CI guard keeps the platform's manifest from enabling
+//! it. The platform sets `Background` everywhere.
 //!
-//! Two of the three layers are already real here:
-//!
-//! - **No silent call path.** [`login`] takes a progress sink and a
-//!   cancel token and has no argument free wrapper and no default sink.
-//!   A caller cannot start a fifteen minute browser flow by accident.
-//! - **Runtime refusal.** The agent image builds joy-cli from source,
-//!   so a delegated agent has `joy forge login` on its PATH. [`login`]
-//!   refuses on a `Background` or `Delegated` host before it spawns
-//!   anything, with the sentence the rule writes, and the refusal is
-//!   instant rather than a fifteen minute wait. The connector refuses
-//!   the same call for itself, so neither side depends on the other.
+//! - **No silent call path.** [`login`] takes a progress sink and a cancel
+//!   token and has no argument free wrapper and no default sink: a fifteen
+//!   minute browser flow cannot start by accident.
+//! - **Runtime refusal.** A delegated agent has `joy forge login` on its PATH.
+//!   [`login`] refuses on a `Background` or `Delegated` host before spawning
+//!   anything. The connector refuses the same call for itself.
 
 use std::io::Write;
 use std::path::Path;
@@ -39,9 +29,8 @@ use super::{
 };
 use crate::host::HostKind;
 
-/// The word list of `--for`. It lives beside the read verbs, because
-/// `token` takes the same flag and stays in every build; this module is
-/// the one the rule compiles out.
+/// The word list of `--for`, defined beside the read verbs because `token`
+/// takes the same flag and exists in every build.
 pub use super::Access;
 
 /// The sentence for a host that has no person at it. It names
@@ -67,17 +56,15 @@ pub struct LoginOutcome {
     /// `keychain` or `file`: which store took the token.
     #[serde(default)]
     pub stored: Option<String>,
-    /// How the credential was obtained, where the connector says so
-    /// (`device`, `pkce`, `token`). Which grant a forge runs is the
-    /// connector's knowledge, so joy reports what it is told and never
-    /// guesses: `None` means the connector named none.
+    /// How the credential was obtained, where the connector says so (`device`,
+    /// `pkce`, `token`); `None` means the connector named none. Joy never
+    /// guesses.
     #[serde(default)]
     pub source: Option<String>,
     #[serde(default)]
     pub expires_at: Option<String>,
 }
 
-/// What `logout` answered.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct LogoutOutcome {
     #[serde(default)]
@@ -109,17 +96,10 @@ pub struct LogoutOutcome {
     pub message: Option<String>,
 }
 
-/// Sign in to a forge.
-///
-/// The signature is the one the rule requires: a progress sink and a
-/// cancel token, both mandatory. Every event the connector flushes
-/// reaches `progress` while the connector is still polling, which is
-/// what lets the caller show the verification code inside fifteen
-/// seconds and cancel the wait afterwards.
-///
-/// The connector never opens a browser. What the caller does with the
-/// `verification` event is the caller's decision: the desktop opens the
-/// URL, the CLI prints it, a delegated session never gets this far.
+/// Sign in to a forge. A progress sink and a cancel token are mandatory; every
+/// event reaches `progress` while the connector polls, so the caller can show
+/// the verification code and cancel. The connector never opens a browser; the
+/// caller decides what to do with the `verification` event.
 pub fn login(
     spec: &ResolvedPlugin,
     target: &Target,
@@ -137,10 +117,9 @@ pub fn login(
             stderr: NO_PERSON_HERE.to_string(),
         });
     }
-    // A protocol 1 connector answers none of the sign in verbs,
-    // and streaming into one would spend the login's whole deadline on
-    // a clap usage error. The refusal names the file and the `rm` line
-    // instead, which is what the person has to act on.
+    // A protocol 1 connector answers no sign in verb, and streaming into one
+    // would spend the login's whole deadline on a clap usage error. The refusal
+    // names the file and the `rm` line instead.
     super::refuse_outdated(spec, "login", Some(target))?;
     let args = super::call_args(
         spec,
@@ -168,13 +147,9 @@ pub fn login(
             error,
         });
     }
-    // The last event that parsed is the `result` or the `error` of the
-    // stream. It is read BEFORE the deadline is reported,
-    // because a connector that said its last word and then took a
-    // moment to exit has answered: reporting "did not answer in time"
-    // over a finished sign in, or over the connector's own reason for a
-    // refusal, throws away the only sentence the person can act on
-    // (JOY-02A9-48).
+    // The last event that parsed is the `result` or `error` of the stream. It
+    // is read BEFORE the deadline is reported: a connector that said its last
+    // word and then was slow to exit has answered.
     let last = outcome.stdout_json;
     let event = last
         .as_ref()
@@ -241,10 +216,8 @@ pub fn logout(
     answer
 }
 
-/// Store ONE token the person pasted (`--token-stdin`).
-///
-/// The token goes in on the child's stdin and is never an argument, so
-/// no process list can carry it, and it is never logged: the answer
+/// Store ONE token the person pasted (`--token-stdin`). The token goes in on
+/// the child's stdin, never as an argument, and is never logged: the answer
 /// names the login, not the secret.
 pub fn token_store(
     spec: &ResolvedPlugin,
@@ -276,15 +249,10 @@ pub fn token_store(
     })
 }
 
-/// Run one verb with a secret on its stdin. A cousin of `run_once`, and
-/// separate on purpose: every other verb closes stdin so a connector
-/// that would ask something fails instead of waiting for ever, and this
-/// is the one that must not.
-///
-/// The answer comes back with the connector's stderr beside it, because
-/// a `token-store` that exits 0 can still have a sentence the person
-/// needs: a keychain that refused and fell back to the 0600 file says
-/// so here and nowhere else (JOY-02A8-F4).
+/// Run one verb with a secret on its stdin. Separate from `run_once`, which
+/// closes stdin so a connector that would ask fails instead of waiting. The
+/// stderr comes back beside the answer: a `token-store` that exits 0 can still
+/// say that a keychain refused and the 0600 file was used.
 fn run_with_stdin(
     spec: &ResolvedPlugin,
     args: &[String],
@@ -418,19 +386,12 @@ mod tests {
         assert_eq!(Access::Read.as_str(), "read");
     }
 
-    /// the refusal is instant and names the headless door.
     #[test]
     fn the_refusal_sentence_names_the_headless_door() {
         assert!(NO_PERSON_HERE.contains("--token-stdin"));
         assert!(NO_PERSON_HERE.contains("delegation session"));
     }
 
-    /// A binary from before the handshake answers none of the sign in
-    /// verbs, and it is refused BEFORE it is started: the path
-    /// below exists on no machine, so a spawn would fail with another
-    /// error entirely, and the one that comes back names the file and
-    /// the `rm` line instead of spending a login's deadline on a clap
-    /// usage error.
     #[test]
     fn a_protocol_1_connector_is_refused_before_it_is_started() {
         let stale = ResolvedPlugin {

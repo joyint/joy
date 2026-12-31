@@ -1,20 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The connector's own HTTP client.
+//! The connector's own HTTP client, in process over rustls. It honours the
+//! proxy sources and the trust store as the engine does.
 //!
-//! Until now every forge call was a `curl` or `gh` subprocess, which is
-//! why a machine without curl could not answer `identity` and why
-//! publishing a release needed gh. The client is in process now, over
-//! rustls, and it honours the proxy sources and the trust
-//! store exactly as the engine does.
+//! Two rules hold for every call:
 //!
-//! Two rules hold for every call and are why this is one door:
-//!
-//! - a token travels in a header, never in an argument, so it cannot
-//!   appear in a process list (the token stays out of argv);
-//! - no header value is ever printed, so an error text cannot carry a
-//!   token or a proxy password.
+//! - a token travels in a header, never in an argument, so it cannot appear in
+//!   a process list;
+//! - no header value is ever printed, so an error text cannot carry a token or
+//!   a proxy password.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -24,10 +19,9 @@ use crate::gitconfig::GitConfig;
 use crate::proxy::{self, ProxyChoice};
 use crate::trust::{self, Trust};
 
-/// The default per request bound. The verb deadlines bound the
-/// whole call; this bounds one request inside it, so a host that
-/// accepts a connection and then says nothing cannot eat the verb's
-/// whole budget.
+/// The default per request bound. The verb deadlines bound the whole call; this
+/// bounds one request inside it, so a host that accepts a connection and then
+/// says nothing cannot eat the verb's budget.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One answer: the status, the headers a classifier reads, the body.
@@ -57,7 +51,6 @@ impl Answer {
             .map(|(_, value)| value.as_str())
     }
 
-    /// Whether the forge answered 2xx.
     pub fn ok(&self) -> bool {
         (200..300).contains(&self.status)
     }
@@ -114,27 +107,22 @@ impl Http {
         }
     }
 
-    /// A GET.
     pub fn get(&self, url: &str) -> Request<'_> {
         self.request("GET", url)
     }
 
-    /// A POST.
     pub fn post(&self, url: &str) -> Request<'_> {
         self.request("POST", url)
     }
 
-    /// A PATCH.
     pub fn patch(&self, url: &str) -> Request<'_> {
         self.request("PATCH", url)
     }
 
-    /// A DELETE.
     pub fn delete(&self, url: &str) -> Request<'_> {
         self.request("DELETE", url)
     }
 
-    /// A request with any method.
     pub fn request(&self, method: &'static str, url: &str) -> Request<'_> {
         Request {
             http: self,
@@ -145,7 +133,6 @@ impl Http {
         }
     }
 
-    /// The agent for this URL's proxy decision.
     fn agent(&self, url: &str) -> Result<ureq::Agent, HttpError> {
         let choice = proxy::choose(url, &self.config, &proxy::ProcessEnv).map_err(|refusal| {
             HttpError::Refused {
@@ -167,11 +154,9 @@ impl Http {
 
     fn build_agent(&self, choice: &ProxyChoice) -> Result<ureq::Agent, HttpError> {
         let tls = self.tls_config()?;
-        // The proxy is joy's decision, never ureq's: `Config::default`
-        // reads ALL_PROXY, HTTPS_PROXY and HTTP_PROXY with its own
-        // order and its own NO_PROXY grammar, and the rule names a
-        // different one. Setting it explicitly (`None` included) is
-        // what turns that off.
+        // The proxy is joy's decision, never ureq's: `Config::default` reads
+        // ALL_PROXY, HTTPS_PROXY and HTTP_PROXY with its own order and NO_PROXY
+        // grammar. Setting it explicitly (`None` included) turns that off.
         let proxy = match choice {
             ProxyChoice::Direct => None,
             ProxyChoice::Proxy(url) => {
@@ -222,7 +207,6 @@ pub struct Request<'a> {
 }
 
 impl Request<'_> {
-    /// Add a header.
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
         self.headers.push((name.to_string(), value.into()));
         self
@@ -238,11 +222,10 @@ impl Request<'_> {
         self.header("Authorization", format!("token {token}"))
     }
 
-    /// `Authorization: Basic <user:secret>`, which GitHub's token
-    /// revocation endpoint asks for (`DELETE
-    /// /applications/{client_id}/token`). A public OAuth client has no
-    /// secret, so the secret half is usually empty and the forge is
-    /// what decides whether that is enough.
+    /// `Authorization: Basic <user:secret>`, which GitHub's token revocation
+    /// endpoint asks for (`DELETE /applications/{client_id}/token`). A public
+    /// OAuth client has no secret, so the secret half is usually empty and the
+    /// forge decides whether that is enough.
     pub fn basic(self, user: &str, secret: &str) -> Self {
         use base64ct::{Base64, Encoding};
         let encoded = Base64::encode_string(format!("{user}:{secret}").as_bytes());
@@ -255,12 +238,10 @@ impl Request<'_> {
         self
     }
 
-    /// Send with no body.
     pub fn call(self) -> Result<Answer, HttpError> {
         self.send(None)
     }
 
-    /// Send a JSON body.
     pub fn send_json(self, body: &serde_json::Value) -> Result<Answer, HttpError> {
         let raw = serde_json::to_vec(body).unwrap_or_default();
         self.header("Content-Type", "application/json")

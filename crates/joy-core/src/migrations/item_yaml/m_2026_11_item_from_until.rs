@@ -1,22 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A job's times are the item's `from` and `until`.
-//!
-//! Up to 2026-11 only a job had a start and an end, inside its job part
-//! as `window.not_before` and `window.until`. Since then every item has
-//! `from` and `until` at its top level (JOY-02E9-C5) and the window is
-//! gone. A job file from before reads here as if it said `from` and
-//! `until`, and the file says so when the job is next saved. That save
-//! also lifts the project's format to 6 (`store::FORMAT_ITEM_FROM_UNTIL`),
-//! because a joy from before drops both.
-//!
-//! A file that says both a window and a top-level `from` or `until` (two
-//! branches merged by plain git) keeps what it says at the top level.
-//!
-//! This is the only place that knows the window and `not_before`. The
-//! older `deadline` is read as `until` by [`super::m_2026_10_job_until`],
-//! which runs first.
+//! A job's times are the item's `from` and `until`. A job file with
+//! `window.not_before` and `window.until` reads as `from`/`until` at the item's
+//! top level and is written so at the next save, which lifts the project format
+//! to 6 (`store::FORMAT_ITEM_FROM_UNTIL`; an older joy drops both). A file with
+//! both a window and top-level `from`/`until` (branches merged by git) keeps
+//! the top level. Only place that knows the window; the older `deadline` is
+//! read by [`super::m_2026_10_job_until`], which runs first.
 
 use serde_yaml_ng::Value;
 

@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Personal, per-member chat state (JOY-01F5): pins, sidebar order,
-//! last-read markers, and local hides. Lives in the gitignored
-//! `.joy/chat-state.yaml` (like `.joy/config.yaml`) so reading a chat,
-//! pinning it, or dragging the sidebar never creates a commit.
+//! Personal, per-member chat state: pins, sidebar order, last-read markers,
+//! local hides. Lives in the gitignored `.joy/chat-state.yaml`, so it never
+//! creates a commit.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -19,7 +18,6 @@ pub const CHAT_STATE_FILE: &str = "chat-state.yaml";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatState {
-    /// Pinned chat ids (personal).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned: Vec<String>,
     /// Sidebar order for team chats; unlisted chats follow, newest first.
@@ -28,7 +26,6 @@ pub struct ChatState {
     /// Newest message `at` seen per chat (unread = anything newer).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub last_read: BTreeMap<String, DateTime<Utc>>,
-    /// Locally hidden chats (a silent personal hide).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
 }
@@ -45,7 +42,6 @@ pub fn save(root: &Path, state: &ChatState) -> Result<(), JoyError> {
     store::write_yaml(&path(root), state)
 }
 
-/// Mark a chat read up to `at`.
 pub fn mark_read(root: &Path, chat_id: &str, at: DateTime<Utc>) -> Result<(), JoyError> {
     let mut state = load(root);
     state.last_read.insert(chat_id.to_string(), at);

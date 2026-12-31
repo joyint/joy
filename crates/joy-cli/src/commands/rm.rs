@@ -107,7 +107,6 @@ pub fn run(args: RmArgs) -> Result<()> {
     Ok(())
 }
 
-/// Recursively collect all descendant IDs of a given parent.
 fn collect_descendants(
     all_items: &[joy_core::model::Item],
     parent_id: &str,

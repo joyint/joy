@@ -1,38 +1,29 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! THE forge-connector registry, its resolution contract and its runner
-//! (JOY-0293-12; the
-//! original registry was JOY-0252-1A, epic JOY-0251-AA).
+//! The forge-connector registry, its resolution contract and its runner.
 //!
-//! All forge knowledge (host names, alias address formats, API access)
-//! lives in the connector binary; this module knows only the binary
-//! NAMES, where to look for them, the protocol number and the JSON query
-//! protocol.
+//! All forge knowledge (hosts, alias address formats, API access) lives in the
+//! connector binary; this module knows only the binary names, where to look for
+//! them, the protocol number and the JSON query protocol.
 //!
-//! Three things happen here, in this order:
+//! 1. **Resolution**: a spec names its binaries, `joy-forge` first and the
+//!    legacy `joy-<forge>` after it; the search walks the directories the host
+//!    registered, then the executable's directory, then PATH. The first hit
+//!    wins.
+//! 2. **Handshake**: the binary is asked `version` once per path and mtime. It
+//!    answers the protocol number, or it is a protocol 1 binary (exit 2 with
+//!    empty stdout, or an answer that does not parse).
+//! 3. **Runner**: [`run_once`] reads stdout concurrently with waiting under a
+//!    per verb deadline and pipes stderr; [`run_stream`] reads newline
+//!    delimited JSON events while the child runs. Both end the child's whole
+//!    process group when the call is over, because a `gh` the connector left
+//!    behind holds the pipes open past every deadline.
 //!
-//! 1. **Resolution**: a spec names its binaries, `joy-forge`
-//!    first and the legacy `joy-<forge>` name after it, and the search
-//!    walks the directories the host registered, then the directory of
-//!    the current executable, then PATH. The first hit wins.
-//! 2. **The handshake**: the resolved binary is asked `version`
-//!    once per path and mtime. It answers the protocol number, or it is
-//!    a protocol 1 binary, which is detected without its cooperation
-//!    (exit 2 with empty stdout, or any answer that does not parse).
-//! 3. **The runner**: [`run_once`] reads stdout concurrently with
-//!    waiting under a per verb deadline and pipes stderr, [`run_stream`]
-//!    reads newline delimited JSON events while the child runs, and
-//!    both end the child's whole process group once the call is over,
-//!    however it ended: a `gh` the connector left behind holds the
-//!    pipes open and would outlast every deadline.
-//!
-//! The ANSWER of the read verbs stays best effort by design: a missing
-//! binary, a timeout or a garbled answer degrades to "no claim /
-//! unknown", because identity resolution must never fail because a
-//! connector is absent. What is no longer best effort is the REASON: it
-//! is a typed [`PluginError`] every caller can tell apart (missing,
-//! outdated, failed, timed out) and a warn line for the operator.
+//! The ANSWER of the read verbs is best effort: a missing binary, a timeout or
+//! a garbled answer degrades to "no claim / unknown", since identity resolution
+//! must not fail for an absent connector. The REASON is a typed [`PluginError`]
+//! (missing, outdated, failed, timed out) plus a warn line.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -55,10 +46,9 @@ pub const PROTOCOL: u32 = 2;
 /// wins wherever both are installed.
 pub const COMBINED_BINARY: &str = "joy-forge";
 
-/// One row per known forge connector, adapter-registry style
-/// (JI-017A-85): data, not behavior. Adding a forge is one row here plus
-/// a forge inside the connector binary; nothing else in joy-core
-/// changes.
+/// One row per known forge connector, adapter-registry style: data, not
+/// behavior. Adding a forge is one row here plus a forge inside the connector
+/// binary; nothing else in joy-core changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForgePluginSpec {
     /// The forge id as `project.yaml`'s `forge:` override names it, and
@@ -112,9 +102,8 @@ pub fn supported_ids() -> Vec<&'static str> {
 }
 
 /// The forge a public host IS: github.com is GitHub, gitlab.com GitLab,
-/// codeberg.org a Gitea, whoever asks and from where. Outside a project
-/// (no `forge:` override) the claims round would only find out the same
-/// by asking one connector after the other, a process per question.
+/// codeberg.org a Gitea. Outside a project (no `forge:` override) this saves
+/// the claims round, a process per question.
 pub fn public_forge(host: &str) -> Option<&'static ForgePluginSpec> {
     match host.trim().to_ascii_lowercase().as_str() {
         "github.com" => by_id("github"),
@@ -143,10 +132,6 @@ pub fn by_id(id: &str) -> Option<&'static ForgePluginSpec> {
     FORGE_PLUGINS.iter().find(|spec| spec.id == id)
 }
 
-// ---------------------------------------------------------------------
-// Resolution
-// ---------------------------------------------------------------------
-
 /// Where a connector was found. Part of every answer a person or an
 /// operator reads, because "which file answered" is the first question
 /// a stale binary raises.
@@ -154,9 +139,7 @@ pub fn by_id(id: &str) -> Option<&'static ForgePluginSpec> {
 pub enum FoundIn {
     /// A directory the host registered with [`set_plugin_dirs`].
     Registered,
-    /// The directory of the current executable.
     ExecutableDir,
-    /// PATH.
     Path,
 }
 
@@ -177,24 +160,17 @@ impl std::fmt::Display for FoundIn {
     }
 }
 
-/// A connector that exists on this machine, with everything the runner
-/// and every sentence about it need: which forge it answers for, which
-/// file answered, where that file was found, and what its handshake
-/// said.
+/// A connector that exists on this machine: the forge it answers for, the file
+/// that answered, where it was found and its handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPlugin {
-    /// The forge id of the spec this was resolved for.
     pub id: &'static str,
-    /// That forge's display name.
     pub display: &'static str,
-    /// The names that were tried, in order.
     pub binary_names: &'static [&'static str],
-    /// The file that answers.
     pub resolved_path: PathBuf,
-    /// Which step of the search order found it.
     pub found_in: FoundIn,
-    /// The protocol it speaks: [`PROTOCOL`], or 1 for a binary from
-    /// before the handshake existed.
+    /// The protocol it speaks: [`PROTOCOL`], or 1 for a binary without the
+    /// handshake.
     pub protocol: u32,
     /// What its `version` verb calls it ("joy-forge 0.21.0"); `None`
     /// for a protocol 1 binary, which has no `version` verb.
@@ -225,12 +201,11 @@ fn registered_dirs() -> &'static RwLock<Vec<PathBuf>> {
     DIRS.get_or_init(|| RwLock::new(Vec::new()))
 }
 
-/// Register the directories this host ships its connector in:
-/// the desktop passes the parent of its own executable, the
-/// CLI its install directory. Called at startup, before the first verb.
+/// Register the directories this host ships its connector in: the desktop
+/// passes the parent of its own executable, the CLI its install directory.
+/// Called at startup, before the first verb.
 ///
-/// It replaces the list rather than appending, so a host that decides
-/// twice does not grow a search order nobody wrote down.
+/// It replaces the list rather than appending.
 pub fn set_plugin_dirs(dirs: Vec<PathBuf>) {
     *registered_dirs().write().unwrap_or_else(|e| e.into_inner()) = dirs;
     // A directory list that changed may point at another file for the
@@ -241,11 +216,9 @@ pub fn set_plugin_dirs(dirs: Vec<PathBuf>) {
         .clear();
 }
 
-/// The search order, as directories: the directories the host
-/// registered, then the directory of the current executable, then PATH.
-/// Duplicates are dropped, so a directory that is
-/// both registered and on PATH is searched once and reported by the
-/// earlier of the two.
+/// The search order as directories: registered by the host, the current
+/// executable's directory, PATH. Duplicates are dropped; a directory both
+/// registered and on PATH is searched once and reported as registered.
 pub fn search_dirs() -> Vec<(PathBuf, FoundIn)> {
     let mut out: Vec<(PathBuf, FoundIn)> = Vec::new();
     let mut push = |dir: PathBuf, found_in: FoundIn| {
@@ -274,10 +247,9 @@ pub fn search_dirs() -> Vec<(PathBuf, FoundIn)> {
     out
 }
 
-/// Every file that could answer for `spec`, in resolution order: per
-/// directory of [`search_dirs`], the names of `spec.binary_names` in
-/// their own order. The first entry is what [`resolve_plugin`] uses;
-/// the rest are what `joy forge plugins` reports as shadowed.
+/// Every file that could answer for `spec`, in resolution order. The first is
+/// what [`resolve_plugin`] uses; the rest `joy forge plugins` reports as
+/// shadowed.
 pub fn candidates(spec: &ForgePluginSpec) -> Vec<(PathBuf, FoundIn)> {
     let mut out = Vec::new();
     for (dir, found_in) in search_dirs() {
@@ -291,10 +263,9 @@ pub fn candidates(spec: &ForgePluginSpec) -> Vec<(PathBuf, FoundIn)> {
     out
 }
 
-/// Whether this path is a file this process could run. On unix that is
-/// the execute bit; elsewhere the file's existence is the whole test
-/// (Windows decides by extension, and the extension is already in the
-/// name).
+/// Whether this path is a file this process could run. On unix that is the
+/// execute bit; elsewhere the file's existence is the whole test (Windows
+/// decides by extension, which is already in the name).
 fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
@@ -313,14 +284,9 @@ fn may_execute(_meta: &std::fs::Metadata) -> bool {
     true
 }
 
-/// The resolution plus the handshake.
-///
-/// The handshake belongs to the FILE, not to the forge: one
-/// `joy-forge` answers for every forge it carries, which is why its
-/// answer lists them. It is therefore asked once per canonical path and
-/// mtime, so a machine with one connector and three registry rows spawns
-/// one `version` process and not three, and a connector replaced under a
-/// running joy is asked again.
+/// Resolution plus handshake. The handshake belongs to the FILE: one
+/// `joy-forge` answers for every forge it carries, so it is asked once per
+/// canonical path and mtime, and a replaced connector is asked again.
 pub fn resolve_plugin(spec: &ForgePluginSpec) -> Result<ResolvedPlugin, PluginError> {
     let (path, found_in) =
         candidates(spec)
@@ -342,24 +308,18 @@ pub fn resolve_plugin(spec: &ForgePluginSpec) -> Result<ResolvedPlugin, PluginEr
     })
 }
 
-/// The handshake cache's key: the file, canonicalised because two names
-/// can be one file, and its mtime, because `cargo install` replacing the
-/// file under a running desktop must not keep answering from the old
-/// handshake.
+/// The handshake cache's key: the file, canonicalised because two names can be
+/// one file, and its mtime, so a file replaced under a running process does not
+/// keep answering from the old handshake.
 type CacheKey = (PathBuf, Option<std::time::SystemTime>);
 
-/// One verdict about one file, and when it was reached.
 struct Verdict {
     result: Result<Handshake, HandshakeFailure>,
     at: Instant,
 }
 
-/// How long a FAILED handshake stays cached. Without caching it at all,
-/// a connector whose `version` hangs costs a fresh 5 s spawn on every
-/// verb and the "it is not asked per verb, so the 1 Hz chat poll
-/// costs no extra process" would hold for the working case only. The
-/// window is short, because the fix for a broken connector is to
-/// replace it and the next call should see that.
+/// How long a FAILED handshake stays cached, so a hanging `version` does not
+/// cost a 5 s spawn per verb. Short, so a replaced connector is seen soon.
 const HANDSHAKE_FAILURE_TTL: Duration = Duration::from_secs(60);
 
 fn handshake_cache() -> &'static Mutex<HashMap<CacheKey, Verdict>> {
@@ -408,10 +368,6 @@ fn mtime_of(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
-// ---------------------------------------------------------------------
-// The handshake
-// ---------------------------------------------------------------------
-
 /// What `version` answers. Exactly one object, and anything
 /// else means protocol 1.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -423,17 +379,15 @@ pub struct VersionAnswer {
     pub forges: Vec<String>,
 }
 
-/// The handshake's verdict for one file.
 #[derive(Clone)]
 struct Handshake {
     protocol: u32,
     plugin: Option<String>,
 }
 
-/// Why a file could not be asked what protocol it speaks. It carries no
-/// forge display name on purpose: one verdict serves every registry row
-/// that resolved to the same file, and the row that asks turns it into
-/// its own [`PluginError`].
+/// Why a file could not be asked what protocol it speaks. It carries no forge
+/// display name: one verdict serves every registry row that resolved to the
+/// same file, and the row that asks turns it into its own [`PluginError`].
 #[derive(Clone)]
 enum HandshakeFailure {
     Spawn(String),
@@ -459,19 +413,12 @@ impl HandshakeFailure {
     }
 }
 
-/// Ask one FILE what protocol it speaks, under the 5 s query class.
+/// Ask one FILE what protocol it speaks, under the 5 s query class: `version`
+/// and nothing before it, for combined and legacy binaries alike. The answer is
+/// about the binary, so it carries a `forges` list.
 ///
-/// The question is `version` and nothing before it, for the combined
-/// binary as much as for a legacy one ("`joy-forge version` (and
-/// every legacy `joy-<forge> version`) answers exactly one object"). The
-/// answer is about the binary and not about one forge inside it, which
-/// is why it carries a `forges` list.
-///
-/// A protocol 1 binary needs no cooperation to be recognised: its clap
-/// parser rejects the unknown subcommand and exits 2 with usage on
-/// stderr and nothing on stdout. The rule is therefore: exit
-/// code 2 with empty stdout, or any answer that does not parse as the
-/// object above, means protocol 1.
+/// Protocol 1 is recognised without cooperation: exit code 2 with empty stdout,
+/// or an answer that does not parse as the object above.
 fn handshake(path: &Path) -> Result<Handshake, HandshakeFailure> {
     let file = path
         .file_stem()
@@ -496,7 +443,7 @@ fn handshake(path: &Path) -> Result<Handshake, HandshakeFailure> {
             protocol: answer.protocol,
             plugin: answer.plugin,
         }),
-        // Anything else is a binary from before the handshake existed.
+        // Anything else is a protocol 1 binary.
         _ => Ok(Handshake {
             protocol: 1,
             plugin: None,
@@ -504,17 +451,11 @@ fn handshake(path: &Path) -> Result<Handshake, HandshakeFailure> {
     }
 }
 
-// ---------------------------------------------------------------------
-// The states every caller tells apart
-// ---------------------------------------------------------------------
-
 /// Why a connector call produced no answer. Every caller distinguishes
 /// these, plus the connector's own `{"known":false}`, which is an
 /// ANSWER and therefore not in here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginError {
-    /// No file with any of the names exists anywhere in the search
-    /// order.
     Missing {
         display: &'static str,
         names: Vec<String>,
@@ -527,7 +468,6 @@ pub enum PluginError {
         protocol: u32,
         verb: String,
     },
-    /// The file exists and could not be started.
     Spawn {
         display: &'static str,
         path: PathBuf,
@@ -542,11 +482,10 @@ pub enum PluginError {
         exit_code: Option<i32>,
         stderr: String,
     },
-    /// The connector did not answer inside the verb's deadline and its
-    /// process group was killed. Whatever it wrote on stderr before it
-    /// hung comes along: piping stderr was done so that the connector's
-    /// one explaining sentence reaches the caller, and a connector that
-    /// hangs is exactly where that sentence is worth most.
+    /// The connector did not answer inside the verb's deadline and its process
+    /// group was killed. Whatever it wrote on stderr before it hung comes
+    /// along: the connector's one explaining sentence is worth most from a
+    /// connector that hangs.
     TimedOut {
         display: &'static str,
         path: PathBuf,
@@ -554,7 +493,6 @@ pub enum PluginError {
         timeout: Duration,
         stderr: String,
     },
-    /// The connector answered something this joy cannot read.
     Unparsable {
         display: &'static str,
         path: PathBuf,
@@ -578,7 +516,6 @@ impl PluginError {
         }
     }
 
-    /// The file that answered, where there is one.
     pub fn resolved_path(&self) -> Option<&Path> {
         match self {
             PluginError::Missing { .. } => None,
@@ -591,12 +528,9 @@ impl PluginError {
     }
 }
 
-/// The first `limit` characters of a connector's own text, on one line.
-/// Its message is what a person needs; its layout is not.
-///
-/// Redacted before it is cut (JOY-02FE-EF): what a connector writes can
-/// quote a token it was given or a URL with a password, and this text
-/// goes into the warn log and into the errors a person and a host see.
+/// The first `limit` characters of a connector's text, on one line, redacted
+/// before the cut: it can quote a token or a URL with a password, and it goes
+/// into the warn log and the errors people and hosts see.
 fn one_line(text: &str, limit: usize) -> String {
     let joined = crate::redact::redact_text(&text.split_whitespace().collect::<Vec<_>>().join(" "));
     if joined.chars().count() <= limit {
@@ -708,19 +642,14 @@ impl std::fmt::Display for PluginError {
 
 impl std::error::Error for PluginError {}
 
-// ---------------------------------------------------------------------
-// The runner
-// ---------------------------------------------------------------------
-
 /// How long a connector may take per query class. Queries are local
 /// parses or one forge API call; anything slower must not stall a `joy`
 /// command.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long the repository-facing verbs may take: several forge API
-/// calls (the file, the repository, GitLab's branch protection; the
-/// pages of a tree), each bounded by the connector itself. `token` is
-/// in this class because `gh` alone allows 60 s per keyring read.
+/// How long the repository-facing verbs may take: several forge API calls, each
+/// bounded by the connector. `token` is in this class because `gh` alone allows
+/// 60 s per keyring read.
 const STORE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the release verb may take: it talks to the forge's release
@@ -736,34 +665,17 @@ const LOGIN_FIRST_EVENT: Duration = Duration::from_secs(15);
 /// `expires_in` decides, and this is the most it may ask for.
 const LOGIN_TOTAL_CAP: Duration = Duration::from_secs(900);
 
-/// How long a connector has to say its last word after the span it
-/// asked for has run out. A device grant polls until the code expires
-/// and then writes one `error` event; without this, joy kills it in the
-/// same instant and the person reads joy's timeout instead of the
-/// connector's sentence.
-///
-/// It is longer than ONE request of the connector, on purpose
-/// (JOY-02A9-48). A poll may start with a second of the code left, and
-/// a black-holed network makes that poll cost the connector's whole per
-/// request bound (fifteen seconds in `joy-forge-net`), so a grace of
-/// five seconds killed the connector before it could say
-/// "github.test could not be reached while joy waited for the sign in"
-/// and printed joy's own "joy stopped the sign in ..." over it, which
-/// is the substitution this grace exists to prevent. Twenty seconds is
-/// that bound plus a margin; joy-core does not depend on the connector
-/// crate, so the number is written here and not imported.
+/// How long a connector has to say its last word after its span has run out: a
+/// device grant polls until the code expires and then writes one `error` event;
+/// killing it at once shows joy's timeout instead of that sentence. It must
+/// exceed one request of the connector (15 s in `joy-forge-net`): 20 s, written
+/// here because joy-core does not depend on the connector crate.
 const LAST_WORD_GRACE: Duration = Duration::from_secs(20);
 
-/// The deadline for ONE SHOT of one verb, the bound
-/// [`run_once`] and therefore [`query`] use. Every verb of the
-/// catalogue is named; anything else gets the shortest class, because a
-/// verb nobody wrote down must not be the one that stalls a command.
-///
-/// `login` is here with its FIRST EVENT bound and not with its 900 s
-/// cap on purpose: the cap belongs to the streaming call, where
-/// [`StreamBounds`] carries both halves and an event may ask for more.
-/// A one shot `query("login")` is a caller mistake, and a caller
-/// mistake must cost 15 s, not a quarter of an hour.
+/// The deadline for ONE SHOT of one verb. Every verb of the catalogue is named;
+/// any other gets the shortest class. `login` carries its FIRST EVENT bound,
+/// not its 900 s cap, which belongs to the streaming call ([`StreamBounds`]); a
+/// one shot `query("login")` costs 15 s.
 pub fn timeout_for(verb: &str) -> Duration {
     match verb {
         "claims" | "identity" | "resolve" | "web-url" | "version" => QUERY_TIMEOUT,
@@ -785,9 +697,8 @@ pub struct PluginOutcome {
     /// [`run_stream`] this is the LAST event that parsed, which is the
     /// `result` or `error` object of an event stream.
     pub stdout_json: Option<serde_json::Value>,
-    /// Stdout as it arrived. Kept beside the parsed value because an
-    /// answer nobody could parse is exactly what a reader needs to see.
-    /// Empty for [`run_stream`], whose output went to the sink.
+    /// Stdout as it arrived, beside the parsed value. Empty for [`run_stream`],
+    /// whose output went to the sink.
     pub stdout_text: String,
     /// Stderr as it arrived: piped and captured, so the connector's own
     /// message reaches the error instead of a terminal nobody watches.
@@ -796,9 +707,8 @@ pub struct PluginOutcome {
     pub timed_out: bool,
     /// The child never started, with the reason.
     pub spawn_error: Option<String>,
-    /// The child DID start and this process could not wait for it, with
-    /// the reason. Its own field because "never started" and "started
-    /// and then joy lost it" are two different sentences for a reader.
+    /// The child DID start and this process could not wait for it, with the
+    /// reason.
     pub wait_error: Option<String>,
 }
 
@@ -825,7 +735,6 @@ impl PluginOutcome {
 pub struct CancelToken(Arc<AtomicBool>);
 
 impl CancelToken {
-    /// A token nobody has cancelled yet.
     pub fn new() -> Self {
         Self::default()
     }
@@ -835,7 +744,6 @@ impl CancelToken {
         self.0.store(true, Ordering::SeqCst);
     }
 
-    /// Whether somebody asked for the call to stop.
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
@@ -854,7 +762,6 @@ pub struct StreamBounds {
 }
 
 impl StreamBounds {
-    /// The bounds for a verb.
     pub fn for_verb(verb: &str) -> Self {
         match verb {
             "login" => StreamBounds {
@@ -869,12 +776,10 @@ impl StreamBounds {
     }
 }
 
-/// Where the events of [`run_stream`] go while the connector runs.
-///
-/// The sink may extend the call: returning `Some(d)` sets the remaining
-/// deadline to `d`, capped by [`StreamBounds::total`]. That is how the
-/// `login` verb's second bound works, its `verification` event carrying
-/// the `expires_in` the forge granted.
+/// Where the events of [`run_stream`] go. The sink may extend the call:
+/// returning `Some(d)` sets the remaining deadline to `d`, capped by
+/// [`StreamBounds::total`]; that is how `login`'s `verification` event carries
+/// the granted `expires_in`.
 pub trait EventSink {
     /// One newline delimited JSON object the connector flushed.
     fn event(&mut self, event: &serde_json::Value) -> Option<Duration>;
@@ -891,17 +796,9 @@ impl<F: FnMut(&serde_json::Value)> EventSink for F {
     }
 }
 
-/// Run one connector call to its end, reading stdout CONCURRENTLY with
-/// waiting.
-///
-/// Concurrently is the whole point: reading stdout only after the child
-/// exited deadlocks every answer above the pipe buffer (64 KiB on
-/// Linux), because the child blocks writing while joy blocks waiting.
-/// A repository listing passes that bound easily.
-///
-/// Stderr is piped and captured for the same reason the read verbs
-/// stopped inheriting it: a connector's message belongs in the error a
-/// caller renders, not on a terminal that may not exist.
+/// Run one connector call to its end, reading stdout CONCURRENTLY with waiting:
+/// reading it afterwards deadlocks every answer above the pipe buffer (64 KiB
+/// on Linux). Stderr is piped and captured into the caller's error.
 pub fn run_once(
     spec: &ResolvedPlugin,
     args: &[String],
@@ -912,10 +809,8 @@ pub fn run_once(
     run_path(&spec.resolved_path, spec.id, verb, args, env, None, timeout)
 }
 
-/// [`run_once`] with a working directory. A connector call needs no
-/// project root (`claims --host github.com` with nothing on
-/// disk); a caller that has one passes it so a connector that reads
-/// project.yaml still can.
+/// [`run_once`] with a working directory. A call needs no project root; a
+/// caller that has one passes it for connectors that read project.yaml.
 pub fn run_once_in(
     spec: &ResolvedPlugin,
     args: &[String],
@@ -934,19 +829,9 @@ fn verb_of<'a>(spec: &ResolvedPlugin, args: &'a [String]) -> &'a str {
     args.get(index).map(String::as_str).unwrap_or("")
 }
 
-/// The one place a connector call can fail silently, so the one place
-/// that says so.
-///
-/// The ANSWER of a read verb stays best effort: every failure still
-/// degrades to "unknown" in the caller. What changes is that the
-/// failure leaves a trace. Without it, a connector that is missing,
-/// shadowed by a stale binary, refused or slow turns into "unknown" for
-/// the person and into nothing at all for the operator, which is
-/// exactly how a broken server image survived a working day.
-///
-/// Every line carries the connector and the verb, because both are what
-/// a reader needs to act: the binary to look for and the question that
-/// was asked.
+/// The one place a connector call can fail silently, so it logs: read verbs
+/// degrade to "unknown" for the caller, the operator gets a log line with
+/// connector and verb.
 fn run_path(
     path: &Path,
     plugin: &str,
@@ -956,11 +841,9 @@ fn run_path(
     root: Option<&Path>,
     timeout: Duration,
 ) -> PluginOutcome {
-    // One span per connector call, the shape of `forge.contact`: its
-    // duration is what the call cost, on success too, so a customer's
-    // telemetry shows a slow identity call that never failed. Connector
-    // and verb only: the target, the facts and the answer can name a
-    // person and stay out.
+    // One span per connector call, the shape of `forge.contact`: its duration
+    // is what the call cost, on success too. Connector and verb only: the
+    // target, the facts and the answer can name a person and stay out.
     let span = tracing::info_span!(
         "forge.plugin",
         plugin,
@@ -1036,26 +919,21 @@ fn run_path_inner(
             }
         }
     };
-    // The connector has been reaped, and now its whole GROUP goes, on
-    // every path including the normal one ("cancellation kills
-    // the process group ... because child.kill() leaves curl or gh
-    // grandchildren behind"). A `gh` the connector started in the
-    // background inherited stdout, and a pipe reaches end of file only
-    // when every write end is closed: without this kill the two joins
-    // below wait for that grandchild instead of for the connector, and
-    // the verb's deadline would bound nothing at all. What the
-    // connector itself wrote is already inside the pipe and is still
-    // read to its end.
+    // The connector is reaped; now its whole GROUP goes, on every path. A `gh`
+    // it started inherited stdout and a pipe reaches end of file only when
+    // every write end is closed, so without this the joins below wait for that
+    // grandchild and the deadline bounds nothing. What the connector wrote is
+    // still read to its end.
     group.kill_group();
     outcome.stdout_text = out_reader.join();
     outcome.stderr_text = err_reader.join();
     outcome.stdout_json = serde_json::from_str(outcome.stdout_text.trim()).ok();
     if let Some(status) = status {
         outcome.exit_code = status.code();
-        // A connector that exits 0 and still wrote something wrote it
-        // for a reason, and the read verbs degrade to "unknown" without
-        // a place to show it. The line is the operator's copy; the
-        // person's copy is the note of [`Noted`] (JOY-02A8-F4).
+        // A connector that exits 0 and still wrote something wrote it for a
+        // reason, and the read verbs degrade to "unknown" without a place to
+        // show it. The line is the operator's copy; the person's copy is the
+        // note of [`Noted`].
         if status.success() && !outcome.stderr_text.trim().is_empty() {
             tracing::info!(
                 plugin,
@@ -1100,14 +978,10 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Option<std::process::Exit
 /// that a 1 Hz poll costs nothing.
 const POLL_GAP: Duration = Duration::from_millis(20);
 
-/// Run a connector that speaks while it works, one newline delimited
-/// JSON object per line.
-///
-/// Every line reaches `sink` as it arrives, not when the child exits,
-/// which is what makes `login` usable: the caller shows the
-/// verification code while the connector is still polling the forge.
-/// `cancel` and the bounds both end the call by killing the child's
-/// whole process group.
+/// Run a connector that speaks while it works, one newline delimited JSON
+/// object per line. Every line reaches `sink` as it arrives (so `login` can
+/// show the verification code while polling). `cancel` and the bounds end the
+/// call by killing the process group.
 pub fn run_stream(
     spec: &ResolvedPlugin,
     args: &[String],
@@ -1172,14 +1046,10 @@ fn run_stream_inner(
         }
     });
     let mut deadline = Instant::now() + bounds.first_event;
-    // The cap the FIRST event asks for, and never a second one:
-    // `login` gets the verification code's own `expires_in` capped at
-    // `bounds.total`, and that span starts when the forge issues the
-    // code, not when the connector was spawned. Counting it from the
-    // spawn stopped a sign in a moment BEFORE the code expired, so the
-    // person read "the forge plugin did not answer in time" instead of
-    // the connector's own word about their code (JOY-02A9-48). The
-    // grace is what the connector needs to say that word.
+    // Only the FIRST event sets a cap: `login` gets the verification code's own
+    // `expires_in`, capped at `bounds.total`, counted from when the forge
+    // issues the code. The grace lets the connector say its own word about an
+    // expired code.
     let mut cap = Instant::now() + bounds.total;
     let mut cap_set = false;
     let mut cancelled = false;
@@ -1219,14 +1089,11 @@ fn run_stream_inner(
                 Err(_) => sink.line_noise(&line),
             },
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // The only other way out of this loop is end of file on
-                // stdout, and a `gh` the connector started holds that
-                // open after the connector itself is gone. Ending the
-                // group closes the last write end; what is already in
-                // the pipe stays readable, so the reader drains every
-                // line the connector wrote and the loop leaves through
-                // `Disconnected` with the connector's own answer rather
-                // than through the deadline with `timed_out`.
+                // The other way out of this loop is end of file on stdout,
+                // which a `gh` started by the connector holds open. Ending the
+                // group closes the last write end; what is in the pipe stays
+                // readable, so the loop leaves through `Disconnected` with the
+                // connector's own answer, not through the deadline.
                 if !reaped && matches!(child.try_wait(), Ok(Some(_))) {
                     reaped = true;
                     group.kill_group();
@@ -1238,10 +1105,9 @@ fn run_stream_inner(
     if cancelled || outcome.timed_out {
         group.kill(&mut child);
     }
-    // A connector that closed stdout and then hung would hold the
-    // caller for ever on a plain `wait`, which is the same failure the
-    // deadline exists to prevent. The cap bounds this wait too, and
-    // whatever is left of the process group after it is ended.
+    // A connector that closed stdout and then hung would hold the caller for
+    // ever on a plain `wait`. The cap bounds this wait too, and whatever is
+    // left of the process group after it is ended.
     if wait_until(&mut child, cap.max(Instant::now() + POLL_GAP)).is_none() {
         outcome.timed_out = true;
         group.kill(&mut child);
@@ -1268,10 +1134,9 @@ fn run_stream_inner(
     outcome
 }
 
-/// Build and start one connector process: no stdin, both output pipes
-/// captured, its own process group, and the caller's environment
-/// additions on the CHILD only (a multi-account host must never widen
-/// its own process environment with a token).
+/// Start one connector process: no stdin, both output pipes captured, its own
+/// process group, the caller's environment additions on the CHILD only (never
+/// the host's own environment).
 fn spawn(
     path: &Path,
     args: &[String],
@@ -1294,10 +1159,9 @@ fn spawn(
     command.spawn()
 }
 
-/// Give the child a process group of its own, so the runner can end the
-/// connector AND whatever it started: `child.kill()` alone
-/// leaves a `gh` or a `curl` grandchild running with the pipe still
-/// open.
+/// Give the child its own process group so the runner can end the connector AND
+/// what it started: `child.kill()` alone leaves a `gh` or `curl` grandchild
+/// running with the pipe open.
 #[cfg(unix)]
 fn own_process_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;
@@ -1338,18 +1202,16 @@ impl ProcessGroup {
         ProcessGroup {}
     }
 
-    /// End everything in the connector's group: the connector itself
-    /// while it still runs, and every `gh`, `glab`, `tea` or `curl` it
-    /// started. Best effort by definition: a group that is already
-    /// empty is not an error here.
+    /// End everything in the connector's group: the connector and every `gh`,
+    /// `glab`, `tea` or `curl` it started. Best effort: an already empty group
+    /// is not an error.
     #[cfg(unix)]
     fn kill_group(&self) {
-        // The child is the leader of its own group (process_group(0)),
-        // so its pid IS the group id and one killpg reaches the
-        // connector and every `gh` or `curl` below it. It stays correct
-        // after the connector itself was reaped: a process group keeps
-        // its id reserved for as long as it has one member, so this
-        // signal can never reach a stranger that took the pid over.
+        // The child leads its own group (process_group(0)), so its pid IS the
+        // group id and one killpg reaches everything below it. Still correct
+        // after the connector is reaped: a group keeps its id reserved while it
+        // has a member, so the signal cannot reach a stranger that took the
+        // pid.
         unsafe { libc::killpg(self.pid, libc::SIGKILL) };
     }
 
@@ -1371,10 +1233,8 @@ impl ProcessGroup {
     }
 }
 
-/// The job object that holds a connector and its grandchildren on
-/// Windows. `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` means the whole
-/// tree also dies when joy itself dies, which is what a person expects
-/// after closing the window a login was started from.
+/// The job object that holds a connector and its grandchildren on Windows.
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` kills the whole tree when joy dies.
 #[cfg(windows)]
 mod windows {
     use std::os::windows::io::AsRawHandle;
@@ -1395,13 +1255,9 @@ mod windows {
     unsafe impl Sync for Job {}
 
     impl Job {
-        /// A job object holding `child`.
-        ///
-        /// The child is assigned right after the spawn rather than
-        /// created suspended, because std gives no hook between the two.
-        /// A grandchild started in that window would escape the job; a
-        /// connector's first act is its own start-up, so the window is
-        /// microseconds and the child itself is always held.
+        /// A job object holding `child`. The child is assigned right after the
+        /// spawn, as std gives no hook to create it suspended; a grandchild
+        /// started in that microsecond window would escape the job.
         pub(super) fn holding(child: &Child) -> Option<Self> {
             let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
             if handle.is_null() {
@@ -1429,7 +1285,6 @@ mod windows {
             Some(job)
         }
 
-        /// End every process in the job.
         pub(super) fn terminate(&self) {
             unsafe { TerminateJobObject(self.0, 1) };
         }
@@ -1466,24 +1321,18 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> Drain {
     })))
 }
 
-// ---------------------------------------------------------------------
-// What a call carries
-// ---------------------------------------------------------------------
-
-/// Caller facts a multi-account host hands to the connector: the
-/// platform's session knows who acts (forge login, user id, a token in
-/// an env var), while a single-person device passes none and the
-/// connector finds its own facts (e.g. the forge CLI's config).
+/// Caller facts a multi-account host hands to the connector (forge login, user
+/// id, a token in an env var). A single-person device passes none and the
+/// connector finds its own (e.g. the forge CLI's config).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallerFacts {
     /// The login this call is pinned to. Travels as `--login`
     /// on every protocol 2 call.
     pub login: Option<String>,
     pub user_id: Option<String>,
-    /// Name of an environment variable holding a forge token: the token
-    /// itself must never appear in a process list. When `token_value` is
-    /// set too, the variable is injected into the PLUGIN's environment
-    /// only (a multi-account host must never widen its own process env).
+    /// Name of an environment variable holding a forge token: the token itself
+    /// must never appear in a process list. With `token_value` set, the
+    /// variable is injected into the PLUGIN's environment only.
     pub token_env: Option<String>,
     pub token_value: Option<String>,
 }
@@ -1497,17 +1346,13 @@ pub enum Target {
 }
 
 impl Target {
-    /// The target of a remote URL, as joy dials it: an ssh config alias
-    /// is replaced by the host behind it, the same way the engine does
-    /// before it opens a socket. The alias is a name on this machine and
-    /// no forge knows it, so a connector asked about it finds no login
-    /// and names a host that does not exist. A remote the config does
-    /// not rename is handed over exactly as written.
+    /// The target of a remote URL, as joy dials it: an ssh config alias is
+    /// replaced by the host behind it, because no forge knows the alias. A
+    /// remote the config does not rename is handed over as written.
     pub fn remote(url: impl Into<String>) -> Self {
         Target::Remote(crate::vcs::ssh_config::dialled_url(&url.into()))
     }
 
-    /// The target of a bare host name.
     pub fn host(host: impl Into<String>) -> Self {
         Target::Host(host.into())
     }
@@ -1538,7 +1383,6 @@ pub struct CallContext {
     /// protocol 2 call, so the connector can skip any step that would
     /// raise an operating system dialog nobody can answer.
     pub host_kind: HostKind,
-    /// Who acts, and where their token is.
     pub facts: CallerFacts,
 }
 
@@ -1556,12 +1400,10 @@ impl Default for CallContext {
 }
 
 impl CallContext {
-    /// A call with no project on disk.
     pub fn rootless() -> Self {
         Self::default()
     }
 
-    /// A call from inside a project.
     pub fn in_project(root: impl Into<PathBuf>) -> Self {
         CallContext {
             root: Some(root.into()),
@@ -1576,7 +1418,6 @@ impl CallContext {
         self
     }
 
-    /// Hand the connector the caller's facts.
     pub fn with_facts(mut self, facts: CallerFacts) -> Self {
         self.facts = facts;
         self
@@ -1602,13 +1443,10 @@ impl CallContext {
 /// else asked of one is `plugin_outdated`.
 const LEGACY_VERBS: &[&str] = &["claims", "identity", "resolve", "store", "files", "release"];
 
-/// The verbs whose protocol 1 parser takes `--remote`. It is three of
-/// the six: protocol 1 gave `identity` `--login`, `--user-id` and
-/// `--token-env`, `resolve` `--email`, and `release` `--tag`, `--title`
-/// and `--notes-file` and nothing else. clap refuses an argument it
-/// does not know with exit code 2 and an empty stdout, which the rule
-/// reads as "stale binary", so handing one of those three a target
-/// would end `joy release publish` on a machine with an old connector.
+/// The verbs whose protocol 1 parser takes `--remote`: three of the six.
+/// Protocol 1 gave `identity` `--login`, `--user-id`, `--token-env`; `resolve`
+/// `--email`; `release` `--tag`, `--title`, `--notes-file`. An unknown argument
+/// makes clap exit 2 with empty stdout, which reads as a stale binary.
 const LEGACY_TARGET_VERBS: &[&str] = &["claims", "store", "files"];
 
 /// The argument list for one call, in the order the connector's parser
@@ -1651,11 +1489,10 @@ fn call_args(
     args
 }
 
-/// Whether this connector may be asked this verb at all: a
-/// protocol 1 binary answers the six old verbs about a REMOTE target,
-/// and nothing else. What the gate reads is the target, not the
-/// argument: only three of the six carry a `--remote` on the command
-/// line ([`LEGACY_TARGET_VERBS`]), and `release` is not one of them.
+/// Whether this connector may be asked this verb: a protocol 1 binary answers
+/// the six old verbs about a REMOTE target only. The gate reads the target, not
+/// the argument: only three of the six carry `--remote`
+/// ([`LEGACY_TARGET_VERBS`]).
 fn refuse_outdated(
     resolved: &ResolvedPlugin,
     verb: &str,
@@ -1676,15 +1513,9 @@ fn refuse_outdated(
     })
 }
 
-/// The warn line for the two failures that happen BEFORE any process
-/// exists: silent failure is fixed at the source.
-///
-/// [`run_path`] logs everything a running connector can do to a call:
-/// it could not be started, it refused, it did not answer in time. The
-/// two states below never reach it, because no file is spawned: nothing
-/// is installed, or the file that answers speaks protocol 1. Those are
-/// the two an operator most needs in the log, since `claims` turns both
-/// into `false` and `identity` into `None` for the person.
+/// The warn line for the two failures before any process exists: nothing
+/// installed, or the answering file speaks protocol 1. [`run_path`] never sees
+/// them; `claims` turns both into `false` and `identity` into `None`.
 fn warn_before_the_spawn(plugin: &str, verb: &str, error: &PluginError) {
     match error {
         PluginError::Missing { names, .. } => tracing::warn!(
@@ -1705,20 +1536,10 @@ fn warn_before_the_spawn(plugin: &str, verb: &str, error: &PluginError) {
     }
 }
 
-/// An answer together with what the connector said WHILE it answered
-/// (JOY-02A8-F4).
-///
-/// A connector that exits 0 can still have something to say: the macOS
-/// keychain that refused a `ca_bundle` and named the system trust
-/// store, a certificate joy fell back from, a login that was chosen
-/// because another one had gone stale. Until this type existed, every
-/// one of those sentences was read off the pipe and thrown away at the
-/// first zero exit, so the failure a person had to act on was visible
-/// to nobody and the answer looked like a plain success.
-///
-/// The note is the connector's stderr, trimmed, and nothing else. It is
-/// not a state and not a reason: a caller renders it beside the answer
-/// and decides nothing by it.
+/// An answer plus what the connector said on stderr while answering (a
+/// connector that exits 0 can still have something to say, e.g. a keychain that
+/// refused a `ca_bundle`). A caller renders the note beside the answer and
+/// decides nothing by it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Noted<T> {
     pub answer: T,
@@ -1767,7 +1588,7 @@ pub fn query<T: serde::de::DeserializeOwned>(
     query_noted(spec, verb, target, extra, ctx).map(Noted::answer)
 }
 
-/// [`query`] with the connector's own sentences kept (JOY-02A8-F4).
+/// [`query`] with the connector's own sentences kept.
 pub fn query_noted<T: serde::de::DeserializeOwned>(
     spec: &ForgePluginSpec,
     verb: &str,
@@ -1797,8 +1618,7 @@ pub fn query_resolved<T: serde::de::DeserializeOwned>(
     query_resolved_noted(resolved, verb, target, extra, ctx).map(Noted::answer)
 }
 
-/// [`query_resolved`] with the connector's own sentences kept
-/// (JOY-02A8-F4).
+/// [`query_resolved`] with the connector's own sentences kept.
 pub fn query_resolved_noted<T: serde::de::DeserializeOwned>(
     resolved: &ResolvedPlugin,
     verb: &str,
@@ -1840,13 +1660,10 @@ pub fn query_resolved_noted<T: serde::de::DeserializeOwned>(
         });
     }
     if outcome.exit_code != Some(0) {
-        // A protocol 1 binary that slipped past the handshake (a file
-        // replaced between the two calls) still exits 2 with an empty
-        // stdout, and that is the detector. It is asked only
-        // of a connector this joy has NOT just heard say "protocol 2":
-        // The rule scopes the rule to the handshake, and a protocol 2
-        // connector that rejects an unknown flag exits 2 as well, which
-        // must not be reported as a stale binary to remove.
+        // A protocol 1 binary that slipped past the handshake (a file replaced
+        // between the calls) still exits 2 with empty stdout. Asked only of a
+        // connector not just heard saying "protocol 2", whose own unknown-flag
+        // exit 2 must not read as a stale binary.
         if resolved.protocol < PROTOCOL
             && outcome.exit_code == Some(2)
             && outcome.stdout_text.trim().is_empty()
@@ -1886,11 +1703,6 @@ pub fn query_resolved_noted<T: serde::de::DeserializeOwned>(
     })
 }
 
-// ---------------------------------------------------------------------
-// The verbs joy-core itself asks
-// ---------------------------------------------------------------------
-
-/// A forge connector's identity answer.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ForgeIdentity {
     pub known: bool,
@@ -1955,33 +1767,15 @@ pub fn identity_full(
     query_reused(spec, "identity", target, &extra, ctx)
 }
 
-// ---------------------------------------------------------------------
-// Answers asked again within moments
-// ---------------------------------------------------------------------
-
-/// How long a `claims` or `identity` answer is reused for the same
-/// question.
-///
-/// A project that opens asks who is acting from several corners at the
-/// same moment, and every ask that reached the forge account ran the
-/// connector again: a claims round and an identity call, each a process
-/// and the identity one with its forge API calls behind it. On a
-/// customer's machine that was three to four seconds per ask, in a row.
-/// Within this window the same question gets the same answer, a failed
-/// one included (a connector that timed out must not cost its five
-/// seconds again on the next ask). It is short because the answer
-/// follows ambient state joy does not see change: a person who signs in
-/// to `gh` is seen within this window; a sign in or out through joy's
-/// own connector ends every reused answer at once
-/// ([`forget_reused_answers`]).
+/// How long a `claims` or `identity` answer is reused for the same question, a
+/// failed one included. Short, because it follows ambient state joy does not
+/// see change (a person who signs in to `gh`); joy's own sign in or out ends
+/// every reused answer ([`forget_reused_answers`]).
 pub const ANSWER_REUSE: Duration = Duration::from_secs(30);
 
-/// Everything an answer can depend on: the verb, the forge asked (the
-/// combined connector answers every forge from one file, JOY-0309-2E),
-/// the connector file (canonical, with its mtime, as the handshake cache
-/// keys it, so a replaced connector is asked afresh), the target, the
-/// checkout, the host kind and the caller's facts. A call that carries a
-/// token VALUE is never reused at all (see [`query_reused`]).
+/// Everything an answer depends on: verb, forge, connector file (canonical path
+/// and mtime), target, checkout, host kind and caller facts. A call with a
+/// token VALUE is never reused ([`query_reused`]).
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct AnswerKey {
     verb: &'static str,
@@ -1998,10 +1792,9 @@ struct AnswerKey {
 
 type ReusedAnswer = (Instant, Box<dyn std::any::Any + Send>);
 
-/// One question's slot. Whoever asks it first holds the slot's lock
-/// while the connector answers; whoever asks the same meanwhile waits on
-/// that lock and takes the answer, instead of starting the same process
-/// beside it (a start asks from several tasks at once).
+/// One question's slot. The first asker holds its lock while the connector
+/// answers; others asking the same meanwhile wait and take the answer instead
+/// of starting the same process.
 type AnswerSlot = std::sync::Arc<Mutex<Option<ReusedAnswer>>>;
 
 fn reused_answers() -> &'static Mutex<HashMap<AnswerKey, AnswerSlot>> {
@@ -2018,10 +1811,9 @@ pub fn forget_reused_answers() {
         .clear();
 }
 
-/// [`query`] for the read verbs whose answer is reused within
-/// [`ANSWER_REUSE`]. A call with a token value in its facts (a host that
-/// acts for many accounts) is asked every time: its answer belongs to
-/// that one call, and a token is never kept beside a key.
+/// [`query`] for read verbs whose answer is reused within [`ANSWER_REUSE`]. A
+/// call with a token value in its facts is asked every time: its answer belongs
+/// to that call, and a token is never kept beside a key.
 fn query_reused<T>(
     spec: &ForgePluginSpec,
     verb: &'static str,
@@ -2042,12 +1834,10 @@ where
             return Err(error);
         }
     };
-    // `claims` is a question about a host alone (the connector reads the
-    // host out of a remote, then its instances and the project's forge
-    // override): who asks, as whom and from which host kind does not
-    // change it, and a remote and its bare host are the same question.
-    // Only for a connector of the current protocol: protocol 1 knows no
-    // host target, and answers a remote where it refuses its host.
+    // `claims` is a question about a host alone: who asks, as whom and from
+    // which host kind does not change it, and a remote and its bare host are
+    // the same question. Only for the current protocol: protocol 1 knows no
+    // host target.
     let about_host = verb == "claims" && resolved.protocol >= PROTOCOL;
     let key = AnswerKey {
         verb,
@@ -2120,24 +1910,21 @@ pub fn resolve_full(
     email: &str,
     ctx: &CallContext,
 ) -> Result<ForgeIdentity, PluginError> {
-    // pure by contract, so reusing its answer is exact; a project with
-    // many members asked it once per member on every ask that reached
-    // the forge account
+    // pure by contract, so reusing its answer is exact
     query_reused::<ForgeIdentity>(spec, "resolve", None, &["--email", email], ctx)
 }
 
-/// What a forge says about a repository's joy store (JP-013C-11), the
-/// answer of the `store` query. A multi-account host asks it instead of
-/// cloning the repository to find out.
+/// What a forge says about a repository's joy store, the answer of the `store`
+/// query. A multi-account host asks it instead of cloning the repository to
+/// find out.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum StoreAnswer {
     /// The store is there and readable: the content of its project.yaml.
     Store {
         project_yaml: String,
-        /// The repository's size in BYTES, normalised by the connector
-        /// because the unit is forge knowledge. Optional, and
-        /// its absence is not an error.
+        /// The repository's size in BYTES, normalised by the connector because
+        /// the unit is forge knowledge. Optional; its absence is not an error.
         #[serde(default)]
         size_bytes: Option<u64>,
     },
@@ -2169,11 +1956,9 @@ pub fn store(spec: &ForgePluginSpec, target: &Target, ctx: &CallContext) -> Opti
         .filter(|answer| !matches!(answer, StoreAnswer::Unknown | StoreAnswer::Refused))
 }
 
-/// [`store`] with the reason. The repository-facing verbs are what the
-/// desktop's setup mask and the platform's forge facts ask, and both
-/// have a different sentence for "no connector installed", "the
-/// connector is stale", "the connector refused" and "the forge could
-/// not be asked".
+/// [`store`] with the reason: the desktop's setup mask and the platform's forge
+/// facts word "no connector installed", "connector stale", "connector refused"
+/// and "forge could not be asked" differently.
 pub fn store_full(
     spec: &ForgePluginSpec,
     target: &Target,
@@ -2182,9 +1967,8 @@ pub fn store_full(
     query::<StoreAnswer>(spec, "store", Some(target), &[], ctx)
 }
 
-/// The files a repository's default branch carries (JAPP-0293-A7), the
-/// answer of the `files` query. A listing the forge cut off, or the
-/// connector bounded, says so.
+/// The files a repository's default branch carries, the answer of the `files`
+/// query. A listing the forge cut off, or the connector bounded, says so.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum FilesAnswer {
@@ -2209,33 +1993,22 @@ pub fn files_full(
     query::<FilesAnswer>(spec, "files", Some(target), &[], ctx)
 }
 
-/// What the release verb answered (JOY-0256-64). `unsupported` is the
-/// connector saying "my forge has no release backend yet", and the
-/// caller then keeps the tag-only publish instead of failing the whole
-/// release.
+/// What the release verb answered. `unsupported` is the connector saying "my
+/// forge has no release backend yet", and the caller then keeps the tag-only
+/// publish instead of failing the whole release.
 #[derive(Debug, Deserialize)]
 pub struct ReleaseOutcome {
-    /// The release URL when the forge reports one.
     pub url: Option<String>,
-    /// The connector has no release capability for its forge (yet).
+    /// The connector has no release capability for its forge.
     #[serde(default)]
     pub unsupported: bool,
 }
 
-/// Create (or complete) the release for `tag` through the connector.
-///
-/// The one verb that reports its failure instead of degrading: a
-/// release nobody made must not look like a release that was made, so
-/// the caller gets the named reason (and with it the connector's own
-/// stderr, which is now captured rather than inherited).
-///
-/// `target` names the repository. It became necessary when the verb
-/// moved off gh onto the connector's own HTTP client: gh read
-/// the repository out of the working directory's git remote, and the
-/// REST call has to be told. A protocol 1 connector is asked the way it
-/// understands, without the target ([`LEGACY_TARGET_VERBS`]): its
-/// release runs through gh in the working directory, so an old machine
-/// keeps publishing.
+/// Create (or complete) the release for `tag`. The one verb that reports its
+/// failure instead of degrading, with the named reason and the connector's
+/// stderr. `target` names the repository, as the REST call needs it; a protocol
+/// 1 connector is asked without it ([`LEGACY_TARGET_VERBS`]) and releases
+/// through gh in the working directory.
 pub fn release(
     spec: &ForgePluginSpec,
     target: Option<&Target>,
@@ -2254,10 +2027,6 @@ pub fn release(
     )
 }
 
-// ---------------------------------------------------------------------
-// The sign in verbs
-// ---------------------------------------------------------------------
-
 /// The https twin of a remote (`web-url`). `None` when the
 /// connector does not know the remote or could not be asked; the caller
 /// then keeps whatever twin it computed itself.
@@ -2267,7 +2036,6 @@ pub fn web_url(spec: &ForgePluginSpec, target: &Target, ctx: &CallContext) -> Op
         .and_then(|answer| answer.https_url)
 }
 
-/// [`web_url`] with the reason.
 pub fn web_url_full(
     spec: &ForgePluginSpec,
     target: &Target,
@@ -2276,7 +2044,6 @@ pub fn web_url_full(
     query::<WebUrlAnswer>(spec, "web-url", Some(target), &[], ctx)
 }
 
-/// What `web-url` answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct WebUrlAnswer {
     pub known: bool,
@@ -2284,7 +2051,6 @@ pub struct WebUrlAnswer {
     pub https_url: Option<String>,
 }
 
-/// One repository as the `repositories` verb carries it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct ForgeRepository {
     pub full_name: String,
@@ -2314,7 +2080,6 @@ pub enum RepositoriesAnswer {
         #[serde(default)]
         next: Option<String>,
     },
-    /// Nobody is signed in to this host.
     NeedsSignIn {
         #[serde(default)]
         host: Option<String>,
@@ -2358,7 +2123,6 @@ pub fn repositories(
     query(spec, "repositories", Some(target), &extra, ctx)
 }
 
-/// What `create-repository` answered.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum CreateRepositoryAnswer {
@@ -2384,9 +2148,6 @@ pub enum CreateRepositoryAnswer {
     },
 }
 
-/// Create a repository on the forge. A project can only be
-/// brought to joyint.com when it has a remote repository, so this verb
-/// is what makes "picks or creates a repo" complete.
 pub fn create_repository(
     spec: &ForgePluginSpec,
     target: &Target,
@@ -2406,17 +2167,13 @@ pub fn create_repository(
     query(spec, "create-repository", Some(target), &extra, ctx)
 }
 
-/// What `token` answered.
-///
-/// The token is a secret in a struct and nowhere else: this type has no
-/// `Debug`, so no `{:?}` anywhere in joy can print it by accident, and
-/// no field of it is ever logged.
+/// What `token` answered. The token is a secret: this type has no `Debug`, so
+/// no `{:?}` can print it, and no field is ever logged.
 #[derive(Clone, Deserialize)]
 pub struct ForgeToken {
     pub known: bool,
     #[serde(default)]
     pub host: Option<String>,
-    /// Which login this token belongs to.
     #[serde(default)]
     pub login: Option<String>,
     #[serde(default)]
@@ -2444,19 +2201,15 @@ pub struct ForgeToken {
     /// connector wrote one.
     #[serde(default)]
     pub message: Option<String>,
-    /// The one page this refusal is acted on: the organisation's
-    /// settings page for `needs_org_approval`. A sentence about
-    /// an approval nobody is told where to give is not a next step.
+    /// The one page this refusal is acted on: the organisation's settings page
+    /// for `needs_org_approval`.
     #[serde(default)]
     pub action: Option<String>,
 }
 
-/// What a call asks a credential FOR (`--for`). The
-/// words are the connector's; this is the list joy may send.
-///
-/// It lives here and not in [`interactive`] because two verbs take it:
-/// `login`, which is compiled out of the builds that must not sign in,
-/// and `token`, which is a read verb and stays everywhere.
+/// What a call asks a credential FOR (`--for`): the words joy may send. Defined
+/// here, not in [`interactive`], because `login` (compiled out of some builds)
+/// and `token` (a read verb, in every build) both take it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Access {
     Read,
@@ -2477,18 +2230,11 @@ impl Access {
     }
 }
 
-/// The credential this machine holds for a host, and which login it
-/// belongs to.
-///
-/// This is a READ verb: it is answered from the connector's own entry,
-/// from the forge's own environment variables or by spawning the forge
-/// CLI, and it never raises a prompt. It is therefore not one of the
-/// interactive verbs and stays compiled into every build.
-///
-/// No direction is stated here. Where the caller knows one, it asks
-/// with [`token_for`]: on a host with several logins the direction is
-/// what tells a login that may only READ the repository from one that
-/// may push to it.
+/// The credential this machine holds for a host, and its login. A READ verb:
+/// answered from the connector's own entry, the forge's environment variables
+/// or the forge CLI, never prompting, so it is in every build. No direction is
+/// stated; [`token_for`] adds one, which on a host with several logins tells a
+/// read-only login from one that may push.
 pub fn token(
     spec: &ForgePluginSpec,
     target: &Target,
@@ -2497,13 +2243,9 @@ pub fn token(
     query(spec, "token", Some(target), &[], ctx)
 }
 
-/// [`token`] for a stated direction (`--for`, the step 4: "the
-/// first that answers 200, and for a push direction reports write,
-/// wins").
-///
-/// A push that takes the credential of a login with read-only rights
-/// fails with 403 under an account that was never going to work, and
-/// the person is told their own repository refused them.
+/// [`token`] for a stated direction (`--for`): the first login that answers
+/// 200, and for a push direction reports write, wins. Otherwise a push could
+/// take the credential of a read-only login and fail with 403.
 pub fn token_for(
     spec: &ForgePluginSpec,
     target: &Target,
@@ -2519,22 +2261,14 @@ pub fn token_for(
     )
 }
 
-/// [`token_for`] with the connector's `--renew` flag (R2, operator rule
-/// 2026-09-30): the engine's one retry after a 401 for a token that
-/// worked before, spent on the SAME leg that just saw it, never as a
-/// matter of course (R1). It asks `fresh()` to attempt a refresh
-/// whatever the record's own local expiry says.
+/// [`token_for`] with the connector's `--renew` flag: the engine's one retry
+/// after a 401 for a token that worked before, spent on the SAME leg that just
+/// saw it. It asks `fresh()` to refresh whatever the record's own expiry says.
 ///
-/// Backward compatible by DEGRADING, not by negotiating: a connector
-/// built before this flag existed does not know it and answers however
-/// its own `clap` parser reacts to an argument it has never seen, which
-/// this call reads as an ordinary [`PluginError`] - exactly what
-/// [`resolver::renew_token`](crate::vcs::resolver::renew_token) already
-/// treats as "no renewal available" (the caller's leg retry is simply
-/// not tried, and the ORIGINAL failure stands, which is the whole
-/// engine exactly as it was before this call existed). Every ordinary
-/// `token` call, with or without `--for`, is untouched: this is one new
-/// flag on one verb, never a new protocol number.
+/// A connector that does not know the flag fails as an ordinary
+/// [`PluginError`], which
+/// [`resolver::renew_token`](crate::vcs::resolver::renew_token) reads as "no
+/// renewal available". Ordinary `token` calls are untouched.
 pub fn token_for_renew(
     spec: &ForgePluginSpec,
     target: &Target,
@@ -2550,25 +2284,21 @@ pub fn token_for_renew(
     )
 }
 
-/// The verbs that need a person at the machine: compiled into a
-/// build that asked for them, and into no other. A binary without the
-/// feature cannot call `login`, `logout` or `token-store`, because the
-/// code is not in it.
+/// The verbs that need a person at the machine (`login`, `logout`,
+/// `token-store`): compiled only into builds that ask for the feature.
 #[cfg(feature = "interactive")]
 pub mod interactive;
 
-/// The connector responsible for this project: the `forge:` override
-/// when it names a registered forge, else the first registry row that
-/// claims one of the remotes. `None` = nobody is responsible (a
-/// local-only project, or no connector installed) and every caller
-/// proceeds exactly as before.
+/// The connector responsible for this project: the `forge:` override when it
+/// names a registered forge, else the first registry row that claims one of the
+/// remotes. `None` for a local-only project or no connector installed.
 pub fn responsible_plugin(
     forge_override: Option<&str>,
     ctx: &CallContext,
     remotes: &[(String, String)],
 ) -> Option<&'static ForgePluginSpec> {
     if let Some(id) = forge_override {
-        // An explicit override is the operator's word: no claims round.
+        // An explicit override skips the claims round.
         return by_id(id);
     }
     if remotes.is_empty() {
@@ -2581,14 +2311,10 @@ pub fn responsible_plugin(
     })
 }
 
-/// The forge `spec` is asked about when the question is who is ACTING in
-/// this project: the host of the first remote it claims. `None` for the
-/// public forges, which a connector asks by itself, and where it claims
-/// no remote. A connector that is told nothing asks the public one, and a
-/// company's own forge was never asked.
-///
-/// The host and not the remote: who is signed in there is the question,
-/// not which login reaches this repository.
+/// The forge `spec` is asked about to learn who is ACTING: the host of the
+/// first remote it claims. `None` for the public forges (a connector asks them
+/// by itself) and where it claims no remote. The host, not the remote: the
+/// question is who is signed in there.
 pub fn acting_target(
     spec: &ForgePluginSpec,
     ctx: &CallContext,
@@ -2610,8 +2336,6 @@ pub fn acting_target(
 mod tests {
     use super::*;
 
-    /// A connector's stderr reaches the warn log and the errors through
-    /// `one_line`, and a token it quotes does not (JOY-02FE-EF).
     #[test]
     fn a_connectors_text_is_redacted_before_it_is_logged() {
         let stderr = "gh: HTTP 401\n  token ghp_abcdefghijklmnop0123 rejected\n";
@@ -2627,9 +2351,6 @@ mod tests {
 
     const GITHUB_NAMES: &[&str] = &[COMBINED_BINARY, "joy-github"];
 
-    /// The name order: the combined connector is tried first in
-    /// EVERY directory, so a fresh `joy-forge` beside a stale
-    /// `joy-github` in `~/.cargo/bin` wins.
     #[test]
     fn the_combined_binary_is_the_first_name_of_every_forge() {
         for spec in FORGE_PLUGINS {
@@ -2665,7 +2386,6 @@ mod tests {
                 size_bytes: None,
             }
         );
-        // the optional field, in bytes whatever the forge counts in
         assert_eq!(
             parse(r#"{"state":"store","project_yaml":"x","size_bytes":4096}"#),
             StoreAnswer::Store {
@@ -2681,7 +2401,6 @@ mod tests {
                 size_bytes: None,
             }
         );
-        // a connector that names no default branch still parses
         assert_eq!(
             parse(r#"{"state":"missing","may_create":false}"#),
             StoreAnswer::Missing {
@@ -2706,7 +2425,6 @@ mod tests {
         assert_eq!(parse(r#"{"state":"unknown"}"#), StoreAnswer::Unknown);
     }
 
-    /// The handshake object, field by field.
     #[test]
     fn the_version_answer_parses() {
         let answer: VersionAnswer = serde_json::from_str(
@@ -2718,7 +2436,6 @@ mod tests {
         assert_eq!(answer.forges.len(), 3);
     }
 
-    /// The deadlines, per verb and not per call site.
     #[test]
     fn every_verb_of_the_catalogue_has_its_deadline() {
         for verb in ["claims", "identity", "resolve", "web-url", "version"] {
@@ -2737,17 +2454,10 @@ mod tests {
         let login = StreamBounds::for_verb("login");
         assert_eq!(login.first_event, Duration::from_secs(15));
         assert_eq!(login.total, Duration::from_secs(900));
-        // The 900 s cap belongs to the STREAM. A one shot call of a
-        // streaming verb is a caller mistake, and it costs the first
-        // event bound, not a quarter of an hour.
         assert_eq!(timeout_for("login"), Duration::from_secs(15));
-        // a verb nobody wrote down gets the shortest class
         assert_eq!(timeout_for("something-new"), Duration::from_secs(5));
     }
 
-    /// Stderr is piped so the connector's one explaining sentence
-    /// reaches the caller, and a connector that hangs is where that
-    /// sentence is worth most.
     #[test]
     fn a_timeout_carries_what_the_connector_said_before_it_hung() {
         let error = PluginError::TimedOut {
@@ -2774,8 +2484,6 @@ mod tests {
         assert!(silent.to_string().ends_with("was stopped"), "{silent}");
     }
 
-    /// Every call carries the host kind and the login pin,
-    /// and the combined binary carries its forge id first.
     #[test]
     fn a_protocol_two_call_carries_the_host_kind_and_the_pin() {
         let resolved = resolved_stub("/opt/joy/joy-forge", 2);
@@ -2810,9 +2518,6 @@ mod tests {
         );
     }
 
-    /// A protocol 1 connector is spoken to the way it understands: no
-    /// forge id, no `--host-kind`, no pin, and `--login` only on the one
-    /// verb that always took it.
     #[test]
     fn a_protocol_one_call_carries_none_of_the_new_fields() {
         let resolved = resolved_stub("/home/s/.cargo/bin/joy-github", 1);
@@ -2833,10 +2538,6 @@ mod tests {
         );
     }
 
-    /// the promise that an old machine keeps publishing: protocol 1
-    /// `release` knew `--tag`, `--title` and `--notes-file` and nothing
-    /// else, so the target joy now passes stays home. On protocol 2 it
-    /// travels, because that is where the REST call needs it.
     #[test]
     fn a_protocol_one_release_is_asked_without_the_repository() {
         let ctx = CallContext::rootless();
@@ -2867,9 +2568,6 @@ mod tests {
         );
     }
 
-    /// The six old verbs about a remote target are all a
-    /// protocol 1 connector may be asked; everything else is
-    /// `plugin_outdated` with the resolved path and the `rm` line.
     #[test]
     fn a_protocol_one_connector_is_outdated_for_everything_new() {
         let resolved = resolved_stub("/home/s/.cargo/bin/joy-github", 1);
@@ -2897,8 +2595,6 @@ mod tests {
         );
     }
 
-    /// A connector that is not installed says so by name, and the state
-    /// is the one the rule gives it.
     #[test]
     fn a_missing_connector_names_what_was_looked_for() {
         let error = PluginError::Missing {
@@ -2912,8 +2608,6 @@ mod tests {
         assert!(text.contains("no GitHub connector is installed"), "{text}");
     }
 
-    /// The search order, and the rule that a directory named
-    /// twice is searched once.
     #[test]
     fn the_search_order_puts_the_executable_directory_before_path() {
         let dirs = search_dirs();
@@ -2933,8 +2627,6 @@ mod tests {
         }
     }
 
-    /// The connector's own words reach the error, on one line and
-    /// bounded, because a person needs the message and not its layout.
     #[test]
     fn a_refusal_carries_the_connector_text() {
         let error = PluginError::Failed {

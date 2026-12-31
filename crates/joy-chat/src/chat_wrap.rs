@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Anonymous content-key transport for sealed chats (ADR JAPP-002A-30).
+//! Anonymous content-key transport for sealed chats.
 //!
-//! A chat's per-epoch AES-256-GCM content key (CK) must reach each
-//! participant WITHOUT the stored bytes revealing who a slot is for: a
-//! keyless repo reader, even one holding every public `verify_key`, must
-//! not be able to tell who is in which chat. The current per-member wrap
-//! ([`joy_crypt::zone::wrap_for_member`]) prefixes the granter's verify_key
-//! and keys the map by recipient id, both of which leak membership.
+//! A chat's per-epoch AES-256-GCM content key (CK) must reach each participant
+//! WITHOUT the stored bytes revealing who a slot is for: a keyless repo reader,
+//! even one holding every public `verify_key`, must not be able to tell who is
+//! in which chat. The per-member wrap ([`joy_crypt::zone::wrap_for_member`])
+//! prefixes the granter's verify_key and keys the map by recipient id, both of
+//! which leak membership.
 //!
-//! The fix is an EPHEMERAL-sender wrap. Each grant mints a throwaway
-//! X25519 keypair, derives the pairwise KEK against the recipient's
-//! X25519 public, and discards the ephemeral secret. The stored slot is
+//! This wrap is an EPHEMERAL-sender wrap. Each grant mints a throwaway X25519
+//! keypair, derives the pairwise KEK against the recipient's X25519 public, and
+//! discards the ephemeral secret. The stored slot is
 //!
 //! ```text
 //! [0..32]   eph_pub   ephemeral X25519 public (fresh, discarded)
@@ -20,17 +20,17 @@
 //! ```
 //!
 //! a uniform 108 bytes carrying no recipient id, no verify_key, and no
-//! plaintext epoch. Testing "is this slot for member M" needs
-//! `ECDH(eph_secret, X_M)` — the discarded ephemeral secret OR M's
-//! secret. A public-key-only adversary has neither, so no slot is
-//! attributable and two slots are unlinkable across chats. Decoy slots
-//! (wraps to throwaway keys nobody holds) are byte-identical real wraps,
-//! so participant COUNT can be padded without a distinguishable marker.
+//! plaintext epoch. Testing "is this slot for member M" needs `ECDH(eph_secret,
+//! X_M)`: the discarded ephemeral secret OR M's secret. A public-key-only
+//! adversary has neither, so no slot is attributable and two slots are
+//! unlinkable across chats. Decoy slots (wraps to throwaway keys nobody holds)
+//! are byte-identical real wraps, so participant COUNT can be padded without a
+//! distinguishable marker.
 //!
 //! The primitives are reused verbatim: [`joy_crypt::pairwise::pairwise_kek`]
-//! (HKDF-SHA256 over X25519 ECDH) and [`joy_crypt::wrap`] (AES-256-GCM),
-//! only the HKDF `info` prefix and the sealed `epoch_id||CK` payload are
-//! new. No new wire format.
+//! (HKDF-SHA256 over X25519 ECDH) and [`joy_crypt::wrap`] (AES-256-GCM), only
+//! the HKDF `info` prefix and the sealed `epoch_id||CK` payload are new. No new
+//! wire format.
 
 use std::collections::BTreeMap;
 
@@ -49,7 +49,6 @@ const WRAP_INFO_PREFIX: &[u8] = b"chat-anon-v1:";
 /// (ciphertext of epoch_id||CK) + 16 (tag).
 pub const SLOT_LEN: usize = 108;
 
-/// A chat content key.
 pub type ContentKey = [u8; 32];
 
 fn info(cid: &str) -> Vec<u8> {
@@ -68,7 +67,6 @@ pub fn new_epoch_id() -> String {
     hex::encode(b)
 }
 
-/// A fresh random content key.
 pub fn new_content_key() -> ContentKey {
     let mut b = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut b);
@@ -131,11 +129,10 @@ pub fn decoy_slot(cid: &str) -> [u8; SLOT_LEN] {
     .expect("decoy wrap with valid fresh material never fails")
 }
 
-/// Every epoch content key the holder of `my_x_secret` (their X25519
-/// secret, from `IdentityKeypair::to_x25519_secret_bytes`) can open from
-/// `slots`. A slot that does not open is absence, never an error (same
-/// discipline as zone-key resolution). Cost is one X25519 + one AEAD open
-/// per slot; only the holder's own slot(s) verify.
+/// Every epoch content key the holder of `my_x_secret` (X25519 secret, from
+/// `IdentityKeypair::to_x25519_secret_bytes`) can open from `slots`. A slot
+/// that does not open is absence, never an error. Cost: one X25519 + one AEAD
+/// open per slot.
 pub fn resolve_epoch_keys<'a>(
     cid: &str,
     my_x_secret: &[u8; 32],
@@ -162,8 +159,6 @@ pub fn resolve_epoch_keys<'a>(
     out
 }
 
-/// The X25519 secret for a member identity seed (convenience for callers
-/// resolving their own slots).
 pub fn x25519_secret(seed: &[u8; 32]) -> [u8; 32] {
     IdentityKeypair::from_seed(seed).to_x25519_secret_bytes()
 }
@@ -187,7 +182,6 @@ mod tests {
         let slot = anon_wrap_slot(cid, &epoch, &ck, &recipient.public_key()).unwrap();
         assert_eq!(slot.len(), SLOT_LEN);
 
-        // the recipient resolves exactly this epoch's key
         let mine = resolve_epoch_keys(
             cid,
             &recipient.to_x25519_secret_bytes(),
@@ -195,7 +189,6 @@ mod tests {
         );
         assert_eq!(mine.get(&epoch).copied(), Some(ck));
 
-        // a stranger holding every PUBLIC key still opens nothing
         let theirs = resolve_epoch_keys(
             cid,
             &stranger.to_x25519_secret_bytes(),
@@ -210,7 +203,6 @@ mod tests {
         let ck = new_content_key();
         let recipient = kp(3);
         let slot = anon_wrap_slot("chat-aaaa", &epoch, &ck, &recipient.public_key()).unwrap();
-        // same recipient, WRONG chat id in the info -> no open (AAD binding)
         let got = resolve_epoch_keys(
             "chat-bbbb",
             &recipient.to_x25519_secret_bytes(),
@@ -232,7 +224,6 @@ mod tests {
         let decoy = decoy_slot(cid);
         assert_eq!(real.len(), decoy.len());
         assert_eq!(decoy.len(), SLOT_LEN);
-        // nobody in the project opens the decoy
         for seed in 1..8u8 {
             let got = resolve_epoch_keys(
                 cid,

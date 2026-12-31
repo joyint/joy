@@ -1,31 +1,23 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The host keys the three public forges publish, compiled into joy
-//! from `data/pinned_keys.json`.
+//! The host keys the three public forges publish, compiled in from
+//! `data/pinned_keys.json`. Each pin holds full key blobs (a fingerprint cannot
+//! answer "is THIS the key"), with the fingerprint and the page publishing it.
 //!
-//! Each pin holds full key blobs, not fingerprints, because a
-//! fingerprint cannot answer "is THIS the key" without the key. Every
-//! blob carries the fingerprint its forge publishes and the page that
-//! publishes it.
-//!
-//! A pin is consulted only where no known_hosts file holds any line for
-//! the host, and only for the hosts it names; a known_hosts line always
-//! wins. A key that does not match its pin is refused with a sentence
-//! that names the forge's fingerprint page and says that updating joy
-//! helps if the forge rotated its key. `just check-host-key-pins` takes
-//! the keys off the forges again and checks them against the pages they
-//! publish; the offline half of the same check is the unit test
-//! `pins_match_the_published_fingerprints`.
+//! A pin is consulted only where no known_hosts file has any line for the host,
+//! and only for hosts it names; a known_hosts line wins. A key not matching its
+//! pin is refused with a sentence naming the forge's fingerprint page and
+//! saying that updating joy helps if the key rotated. `just
+//! check-host-key-pins` checks the keys against the published pages; the
+//! offline half is the unit test `pins_match_the_published_fingerprints`.
 
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-/// The pins, compiled into this binary.
 const PINNED: &str = include_str!("../../../data/pinned_keys.json");
 
-/// One published key of one host.
 #[derive(Debug, Deserialize)]
 pub struct PinnedKey {
     /// The known_hosts spelling of the type (`ssh-ed25519`).
@@ -33,36 +25,30 @@ pub struct PinnedKey {
     pub key_type: String,
     /// The key blob, base64 as the forge publishes it.
     pub key: String,
-    /// The fingerprint the forge publishes for that blob.
     pub fingerprint: String,
 }
 
 impl PinnedKey {
-    /// The raw blob this pin holds.
     pub fn blob(&self) -> Option<Vec<u8>> {
         super::decode_base64(&self.key)
     }
 }
 
-/// One pinned host.
 #[derive(Debug, Deserialize)]
 pub struct PinnedHost {
     pub host: String,
-    /// The endpoint the build step scans. A pin is found by host NAME
-    /// and not by port: the two GitHub names and the two GitLab names
-    /// serve the same keys, and a known_hosts line still wins over a
-    /// pin whatever the port is.
+    /// The endpoint the build step scans. A pin is found by host NAME, not port
+    /// (the two GitHub names and the two GitLab names serve the same keys); a
+    /// known_hosts line wins whatever the port.
     pub port: u16,
     /// The forge's own name, for the sentence a person reads.
     pub forge: String,
-    /// The URL the blobs were taken from.
     pub source: String,
     /// The page the forge publishes the fingerprints on, which is what
     /// a refusal sentence sends a person to.
     pub published_at: String,
     /// The day the blobs were taken and checked against that page,
-    /// `YYYY-MM-DD`. A pin whose date is old is not wrong, but it is
-    /// the first thing to look at when a contact starts failing.
+    /// `YYYY-MM-DD`.
     #[serde(default)]
     pub taken: String,
     /// Whatever a reader of the file needs to know about this one
@@ -77,7 +63,6 @@ struct PinData {
     hosts: Vec<PinnedHost>,
 }
 
-/// Every pin this joy holds.
 pub fn all() -> &'static [PinnedHost] {
     static ALL: OnceLock<Vec<PinnedHost>> = OnceLock::new();
     ALL.get_or_init(|| hosts_in(PINNED, "data/pinned_keys.json"))

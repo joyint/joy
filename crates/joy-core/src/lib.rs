@@ -3,8 +3,8 @@
 
 #![deny(clippy::all)]
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
+// Nothing of the developer's shell and session reaches the unit tests of this
+// crate.
 #[cfg(test)]
 joy_test_env::isolate!();
 
@@ -54,49 +54,38 @@ pub mod version_bump;
 pub mod version_files;
 pub mod when;
 
-/// The ONE process wide TLS trust decision.
+/// The ONE process-wide TLS trust decision. No single CA setting exists: Linux
+/// verifies against OpenSSL's default paths (which git2's openssl-probe fills,
+/// lib.rs:766-771), macOS against system anchors plus keychain trust settings,
+/// Windows against its certificate store. A CA installed with
+/// `update-ca-certificates`, Keychain Access or group policy is therefore
+/// trusted with no joy setting.
 ///
-/// There is no single CA setting in this stack: Linux verifies against
-/// OpenSSL's default verify paths (which git2's own openssl-probe
-/// fills, lib.rs:766-771), macOS against the system anchors plus the
-/// keychain trust settings, Windows against the Windows certificate
-/// store. A corporate CA installed with `update-ca-certificates`, with
-/// Keychain Access or by group policy is therefore trusted with no joy
-/// setting at all, and that is the normal path.
-///
-/// This is the one escape hatch beside it, for the workstation image
-/// that carries its CA as a file: `ca_bundle` and `ca_dir` from
-/// `forges.yaml` and `http.sslCAInfo` and `http.sslCAPath` from
-/// git config, which libgit2 reads nothing of. It is Linux only,
-/// because `GIT_OPT_SET_SSL_CERT_LOCATIONS` is compiled for OpenSSL and
-/// mbedTLS alone (settings.c:207-223); on macOS and Windows every entry
-/// is refused BY NAME with the sentence that names the store which
-/// decides instead, rather than being ignored in silence.
-///
-/// It is process global and runs before the first contact: the engine
-/// calls it on every entry into libgit2 (`vcs::forge::git_environment`)
-/// and the `Once` makes every call after the first free.
+/// The escape hatch for an image that carries its CA as a file: `ca_bundle` and
+/// `ca_dir` from `forges.yaml`, `http.sslCAInfo` and `http.sslCAPath` from git
+/// config (libgit2 reads none). Linux only, since
+/// `GIT_OPT_SET_SSL_CERT_LOCATIONS` exists for OpenSSL and mbedTLS alone
+/// (settings.c:207-223); on macOS and Windows every entry is refused BY NAME
+/// with the sentence naming the deciding store. Process-global and run before
+/// the first contact: the engine calls it on every entry into libgit2
+/// (`vcs::forge::git_environment`), the `Once` makes later calls free.
 pub fn apply_ca_locations() {
     static APPLIED: std::sync::Once = std::sync::Once::new();
     APPLIED.call_once(|| apply_ca_decision(ca_locations()));
 }
 
-/// The applying half of [`apply_ca_locations`], with the decision as a
-/// parameter rather than read from the machine.
-///
-/// It is separate because the `Once` above can be spent exactly once
-/// per process, while the branch that REPORTS a location libgit2 will
-/// not take is the one a person's day depends on: a CA they believe is
-/// installed and is not. That branch is reachable here.
+/// The applying half of [`apply_ca_locations`], taking the decision as a
+/// parameter. Separate because the `Once` can be spent once per process, while
+/// the branch that REPORTS a location libgit2 will not take (a CA believed
+/// installed, but not) must stay reachable.
 pub fn apply_ca_decision(decision: vcs::proxy::CaDecision) {
     match decision {
         vcs::proxy::CaDecision::Nothing => {}
         vcs::proxy::CaDecision::Apply(entries) => {
             for entry in entries {
-                // SAFETY: a libgit2 global option, set from inside the
-                // `Once` of `apply_ca_locations` and never changed
-                // afterwards, before any contact of this process is
-                // opened.
+                // SAFETY: a libgit2 global option, set inside the `Once` of
+                // `apply_ca_locations` and never changed, before any contact of
+                // this process is opened.
                 let applied = unsafe {
                     match entry.kind {
                         vcs::proxy::CaKind::Bundle => {
@@ -132,10 +121,9 @@ pub fn apply_ca_decision(decision: vcs::proxy::CaDecision) {
     }
 }
 
-/// What this machine's configuration says about certificate authority
-/// locations, before anything is applied: the two `forges.yaml` keys,
-/// then the two git config keys, judged against the
-/// certificate store this build talks to.
+/// What this machine's configuration says about CA locations before anything is
+/// applied: the two `forges.yaml` keys, then the two git config keys, judged
+/// against the certificate store this build talks to.
 pub fn ca_locations() -> vcs::proxy::CaDecision {
     let mut entries = vcs::proxy::forges_yaml_ca(&forges_file());
     if let Ok(config) = git2::Config::open_default() {

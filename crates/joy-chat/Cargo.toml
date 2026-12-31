@@ -7,10 +7,9 @@ description = "What a Joy chat is: model, events, and the crypto that seals them
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 
-# Not a cargo-dist App: only joy-cli is. Why every
-# publishable crate beside it carries this key is written once, in the
-# "Check the release shape" step of .github/workflows/release.yml, which
-# is also what fails when a crate loses it.
+# Not a cargo-dist App: only joy-cli is. Every publishable crate beside it
+# carries this key; the "Check the release shape" step of
+# .github/workflows/release.yml explains why and fails when a crate loses it.
 [package.metadata.dist]
 dist = false
 
@@ -30,8 +29,7 @@ base64ct = { version = "1", features = ["alloc"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 ts-rs = { version = "12", features = ["serde-compat"], optional = true }
 
-# The browser has no OS randomness: wasm builds take it from the JS
-# crypto API. Native builds are untouched (JAPP-0135-FD).
+# The browser has no OS randomness: wasm builds take it from the JS crypto API.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
 uuid = { version = "1", features = ["v4", "v7", "serde", "js"] }
@@ -40,8 +38,8 @@ uuid = { version = "1", features = ["v4", "v7", "serde", "js"] }
 ts = ["dep:ts-rs", "joy-model/ts"]
 
 [dev-dependencies]
-# What a test never inherits from the person's shell and session, said
-# once (JOY-02BB-C7). Path only, so a publish drops it.
+# Keeps the person's shell and session out of tests. Path only, so a publish
+# drops it.
 joy-test-env = { path = "../joy-test-env" }
 tempfile = "3"
 insta = { version = "1.41", features = ["yaml"] }

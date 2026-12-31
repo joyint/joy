@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy milestone (read paths) (JOY-0129-D6, ADR-036 §1).
 
 load setup
 

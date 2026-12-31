@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# joy ls: multi-value filter flags for --status, --type, --priority (JOY-0188-37).
 
 load setup
 
@@ -11,8 +10,8 @@ load setup
     joy add task "closed task" >/dev/null
 
     # Move items to distinct statuses. joy add lands in `new`, then transitions:
-    # new -> open -> in-progress -> review -> closed.
-    # Portable array read: macOS ships bash 3.2, which lacks `mapfile`.
+    # new -> open -> in-progress -> review -> closed. Portable array read: macOS
+    # ships bash 3.2, which lacks `mapfile`.
     local ids=()
     while IFS= read -r line; do ids+=("$line"); done \
         < <(joy ls --type task --all --json | jq -r '.data.items[].id')

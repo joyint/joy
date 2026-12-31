@@ -62,13 +62,11 @@ fn one_day_one_file_appended_with_its_checksum() {
     assert_eq!(rel1, rel2);
     assert!(rel1.starts_with(".joy/logs/2026-12-22/"));
     let text = fs::read_to_string(dir.path().join(&rel1)).unwrap();
-    // the file is YAML, and the reader of joy reads it back
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).unwrap();
     assert_eq!(doc["events"].as_sequence().unwrap().len(), 2);
     assert_eq!(doc["checksum"]["events"].as_u64(), Some(2));
     assert_eq!(doc["checksum"]["by"].as_str(), Some("anna@example.com"));
     assert!(verify(dir.path()).unwrap().is_empty());
-    // the next UTC day is another file
     let rel3 = add(dir.path(), "2026-12-23T00:00:00.000Z", "JOY-0001-AB");
     assert!(rel3.starts_with(".joy/logs/2026-12-23/"));
 }
@@ -137,7 +135,6 @@ fn flush_folds_closed_days_only_and_converts_old_files() {
     assert!(all["2026-12-21"].writers.is_empty());
     assert!(!dir.path().join(".joy/logs/2026-12-21").exists());
     assert_eq!(all["2026-12-22"].writers.len(), 1, "today stays open");
-    // the second flush names the first as previous
     let second = fs::read_to_string(&all["2026-12-21"].flushes[0]).unwrap();
     let first = all["2026-12-20"].flushes[0]
         .file_stem()
@@ -152,7 +149,6 @@ fn flush_folds_closed_days_only_and_converts_old_files() {
         "{:?}",
         verify(dir.path())
     );
-    // nothing is lost: the same events before and after
     assert_eq!(super::super::read_all_events(dir.path()).unwrap().len(), 4);
 }
 
@@ -176,7 +172,6 @@ fn a_late_arrival_gets_a_further_flush_file_and_readers_drop_duplicates() {
     let writer = days(dir.path()).unwrap()["2026-12-21"].writers[0].clone();
     let copy = fs::read(&writer).unwrap();
     flush(dir.path(), "2026-12-22").unwrap();
-    // the same writer file arrives again through a merge, plus a stranger
     fs::create_dir_all(writer.parent().unwrap()).unwrap();
     fs::write(&writer, &copy).unwrap();
     let other = writer.parent().unwrap().join("0123abcd-4567ef01.yaml");
@@ -199,7 +194,6 @@ fn reseal_renames_flush_files_and_keeps_links_true() {
     add(dir.path(), "2026-12-21T08:00:00.000Z", "JOY-0001-AB");
     add(dir.path(), "2026-12-22T08:00:00.000Z", "JOY-0001-AB");
     flush(dir.path(), "2026-12-22").unwrap();
-    // the privacy switch replaces the identity in every file
     for (_, files) in days(dir.path()).unwrap() {
         for p in files.flushes.iter().chain(files.writers.iter()) {
             let t = fs::read_to_string(p)
@@ -230,7 +224,6 @@ fn the_driver_takes_the_longer_side_or_unites() {
     let two = fs::read_to_string(&path).unwrap();
     assert_eq!(merge_writer_file(&one, &two), two);
     assert_eq!(merge_writer_file(&two, &one), two);
-    // diverged: a line only ours, a line only theirs
     let mut theirs_lines: Vec<&str> = one.lines().collect();
     let extra = writer_line(
         "2026-12-22T08:30:00.000Z",

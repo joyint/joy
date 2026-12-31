@@ -1,22 +1,17 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A project from before the member files still opens and still works
-//! (JOY-02C2-F3).
+//! A project from before the member files still opens and works.
 //!
-//! `tests/end-to-end/fixtures/members/` holds two projects in the `.joy` format of
-//! joy 0.22, one open and one anonymous, each with a founder, a second
-//! person, an AI member with its delegation, and a token issued for it;
-//! and the same two as joy 0.23 brought them over to member files
-//! (`*-0.23`, JOY-02DB-09).
-//! They stay in that format: this is what the repositories out there
-//! look like, and whatever a later version does to the format has to
-//! leave these cases true.
+//! `tests/end-to-end/fixtures/members/` holds two projects (open, anonymous) in
+//! joy 0.22's `.joy` format, each with a founder, a second person, an AI member
+//! with its delegation and an issued token, and the same two as joy 0.23
+//! brought them over to member files (`*-0.23`). They stay in that format, as
+//! the repositories out there are.
 //!
-//! Every case brings the fixture up to date the way one of the three
-//! hosts does it, then asks the same questions through the real binary:
-//! can the people still sign in, does the issued token still redeem, may
-//! the AI still do what it was given and nothing more.
+//! Every case brings the fixture up to date the way one of the three hosts
+//! does, then asks through the real binary: can people sign in, does the token
+//! redeem, may the AI do what it was given and no more.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -35,7 +30,6 @@ enum Host {
     Platform,
     /// The desktop at open: everything a checkout gets.
     Desktop,
-    /// A person at a terminal.
     Cli,
 }
 
@@ -173,7 +167,6 @@ fn text(out: &Output) -> String {
     )
 }
 
-/// Every file under `dir`.
 fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -187,7 +180,6 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The item from before, as text.
 fn item_from_before(root: &Path) -> PathBuf {
     files_under(&root.join(".joy/items"))
         .into_iter()
@@ -243,7 +235,6 @@ fn written_by_the_ai_back_then(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         .collect()
 }
 
-/// The questions, the same for every fixture and every host.
 fn still_works(fixture: &str, host: Host) {
     let project = Project::clone_of(fixture);
     let records = written_by_the_ai_back_then(&project.root);
@@ -267,8 +258,6 @@ fn still_works(fixture: &str, host: Host) {
     );
     assert!(!project.root.join(".joy/members").exists(), "{ctx}");
 
-    // The second person signs in with their passphrase, may write an
-    // item, and may not manage the project.
     let auth = project.joy(&["auth", "--user", SECOND, "--passphrase", SECOND_PASS]);
     assert!(
         auth.status.success(),
@@ -284,7 +273,6 @@ fn still_works(fixture: &str, host: Host) {
         text(&manage)
     );
 
-    // The founder signs in and manages.
     let auth = project.joy(&["auth", "--user", FOUNDER, "--passphrase", FOUNDER_PASS]);
     assert!(
         auth.status.success(),
@@ -298,8 +286,6 @@ fn still_works(fixture: &str, host: Host) {
         text(&manage)
     );
 
-    // The token issued before still redeems; the AI writes an item under
-    // its delegation and may not manage the project.
     let session = project.ai_session();
     let add = project.joy_with(
         &["add", "task", "Written by the AI", "--json"],
@@ -316,16 +302,13 @@ fn still_works(fixture: &str, host: Host) {
         text(&manage)
     );
 
-    // Two people signed in, wrote and managed, an AI redeemed its token
-    // and wrote: the project still keeps its members where it kept them
-    // (JOY-02CC-C1). Bringing it over changes what an older joy can
-    // read, so no sign-in and no other command does it on the side.
+    // The project still keeps its members where it kept them: bringing it over
+    // changes what an older joy can read, so no sign-in and no other command
+    // does it on the side.
     assert!(
         !project.root.join(".joy/members").exists(),
         "{ctx}: nobody asked for an update, so nothing was brought over"
     );
-    // The AI member reads as its name all the same, from the files as
-    // they stand.
     let shown = project.joy(&["show", "FX-0001-30", "--json"]);
     let older = joy_core::migrations::ai_member_name::legacy_form("claude");
     assert!(shown.status.success(), "{ctx}: {}", text(&shown));
@@ -333,9 +316,9 @@ fn still_works(fixture: &str, host: Host) {
     assert!(!text(&shown).contains(&older), "{ctx}: {}", text(&shown));
 
     // The founder says yes to the update (at a terminal, which
-    // `old_project_data_terminal.rs` drives): now the project is brought
-    // over (JI-019D-46): one file per member, project.yaml lists them,
-    // and the AI member is known by its name.
+    // `old_project_data_terminal.rs` drives): the project is brought over, with
+    // one file per member, project.yaml listing them, and the AI member known
+    // by its name.
     project.update_as_founder();
     let members = joy_test_env::project_text(&project.root);
     let files = std::fs::read_dir(project.root.join(".joy/members"))
@@ -350,13 +333,10 @@ fn still_works(fixture: &str, host: Host) {
         !members.contains("seed_wrap_passphrase"),
         "{ctx}: {members}"
     );
-    // project.yaml and the member files do not say the legacy form any
-    // more...
     assert!(!members.contains(&older), "{ctx}: {members}");
-    // ...and nothing else was touched (JOY-02CC-C1): the item and the
-    // log an AI member wrote back then are byte for byte what they
-    // were. In a real project that is every item, job, milestone,
-    // release and log it ever touched (117 files in one of ours).
+    // Nothing else is touched: the item and the log an AI member wrote back
+    // then are byte for byte what they were, as is every item, job, milestone,
+    // release and log it ever touched in a real project.
     for (path, before) in &records {
         assert_eq!(
             &std::fs::read(path).unwrap(),
@@ -365,7 +345,6 @@ fn still_works(fixture: &str, host: Host) {
             path.display()
         );
     }
-    // They read with the name, as before.
     let shown = project.joy(&["show", "FX-0001-30", "--json"]);
     assert!(text(&shown).contains("claude"), "{ctx}: {}", text(&shown));
     assert!(!text(&shown).contains(&older), "{ctx}: {}", text(&shown));
@@ -374,8 +353,8 @@ fn still_works(fixture: &str, host: Host) {
     assert!(!text(&log).contains(&older), "{ctx}: {}", text(&log));
     assert!(!members.contains("attestation:"), "{ctx}: {members}");
     assert!(members.contains("granted:"), "{ctx}: {members}");
-    // What the AI wrote before the project was brought over was written
-    // under its name already: nothing joy writes carries the legacy form.
+    // What the AI wrote before the project was brought over was written under
+    // its name already: nothing joy writes carries the legacy form.
     let item = std::fs::read_dir(project.root.join(".joy/items"))
         .unwrap()
         .flatten()
@@ -387,17 +366,17 @@ fn still_works(fixture: &str, host: Host) {
         "{ctx}: the AI writes under its name: {item}"
     );
 
-    // The delegation from before is still the founder's to use: a new
-    // token for the AI member is issued without a new delegation, under
-    // its name, and redeems. The key behind it was derived when the
-    // member was written by its legacy form, and it is the same key now.
+    // The delegation from before is still the founder's to use: a new token for
+    // the AI member is issued without a new delegation, under its name, and
+    // redeems. The key behind it was derived from the legacy form and is the
+    // same now.
     let issued = project.joy(&[
         "auth",
         "token",
         "add",
         "claude",
-        // redeeming made the AI the one signed in on this terminal, so
-        // the founder says who they are
+        // Redeeming made the AI the one signed in on this terminal, so the
+        // founder says who they are.
         "--user",
         FOUNDER,
         "--passphrase",
@@ -431,9 +410,8 @@ fn still_works(fixture: &str, host: Host) {
         text(&add)
     );
 
-    // And the item from before is still there to be read. As JSON: the
-    // table cuts a title to the width of the terminal the test is started
-    // from, and in a narrow one this title was no longer in it.
+    // As JSON: the table cuts a title to the width of the terminal the test is
+    // started from.
     let ls = project.joy(&["ls", "--json"]);
     assert!(
         text(&ls).contains("A task from before the member files"),
@@ -495,9 +473,8 @@ fn dates(root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// A project of joy 0.23 (member files without a type, format 2) still
-/// works on every host as it is, and only a yes rewrites its files in
-/// format 4 (JOY-02DB-09).
+/// A project of joy 0.23 (member files without a type, format 2) still works on
+/// every host as it is, and only a yes rewrites its files in format 4.
 fn still_works_from_0_23(fixture: &str, host: Host) {
     let project = Project::clone_of(fixture);
     let ctx = format!("{fixture} opened as {host:?}");
@@ -515,8 +492,6 @@ fn still_works_from_0_23(fixture: &str, host: Host) {
         "{ctx}: opening changes no file"
     );
 
-    // `joy update` where nobody can be asked says the data is from an
-    // older joy and leaves it as it is.
     let waits = project.joy(&["update"]);
     assert!(waits.status.success(), "{ctx}: {}", text(&waits));
     assert!(
@@ -525,7 +500,6 @@ fn still_works_from_0_23(fixture: &str, host: Host) {
         text(&waits)
     );
 
-    // People sign in, write and manage as before; the AI's token redeems.
     let auth = project.joy(&["auth", "--user", SECOND, "--passphrase", SECOND_PASS]);
     assert!(
         auth.status.success(),
@@ -563,7 +537,6 @@ fn still_works_from_0_23(fixture: &str, host: Host) {
     let yaml = std::fs::read_to_string(project.root.join(".joy/project.yaml")).unwrap();
     assert!(yaml.starts_with("format: 2\n"), "{ctx}: {yaml}");
 
-    // The founder says yes: every file in format 4, the same members.
     project.update_as_founder();
     let after = member_files(&project.root);
     assert_eq!(after.len(), 3, "{ctx}");
@@ -606,7 +579,6 @@ fn still_works_from_0_23(fixture: &str, host: Host) {
         "{ctx}: each member keeps its date"
     );
 
-    // And everybody goes on as before.
     let auth = project.joy(&["auth", "--user", SECOND, "--passphrase", SECOND_PASS]);
     assert!(
         auth.status.success(),

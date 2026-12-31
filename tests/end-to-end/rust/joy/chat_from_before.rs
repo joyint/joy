@@ -1,25 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A chat that an earlier release wrote still opens, and the AI member
-//! in it is ONE member, known by its name (JI-019D-46).
+//! A chat that an earlier release wrote still opens, and the AI member in it is
+//! ONE member, known by its name.
 //!
-//! `tests/end-to-end/fixtures/chat-from-before/project.bundle` is a project recorded
-//! with joy 0.22: an AI member written in the legacy form, a person's
-//! delegation to it, and on `refs/joy/chats` a sealed team chat with that
-//! AI member as participant, a line of the person, an answer of the AI
-//! member and its session. It stays as it was recorded: this is what the
-//! repositories out there hold.
+//! `tests/end-to-end/fixtures/chat-from-before/project.bundle` is a project
+//! recorded with joy 0.22: an AI member in the legacy form, a person's
+//! delegation to it, and a sealed team chat on `refs/joy/chats` with that AI
+//! member as participant. It stays as recorded.
 //!
-//! On integration one line got two answers (2026-10-08). The release
-//! after 0.22 read such a chat as it stood, so the AI member was in it
-//! under the legacy form, a mention added it again under its name, and
-//! the client asks a turn of every AI participant. The same release
-//! rotated the chat's key at every write, because the member covered
-//! under the legacy form counted as someone who had left. No test opened
-//! a chat written by an earlier release; every one of them began with a
-//! chat it had just written itself. This one does, through the real
-//! binary, and it fails on that release at every step below.
+//! The legacy AI member must not count twice (the client asks a turn of every
+//! AI participant), and the chat key must not rotate at every write.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -127,7 +118,6 @@ impl Project {
 fn a_chat_written_by_an_earlier_release_holds_its_ai_member_once_under_its_name() {
     let legacy = joy_core::migrations::ai_member_name::legacy_form(AI);
     let project = Project::from_before();
-    // what was recorded: the person and the AI member, a slot for each
     let recorded_slots = project.key_slots();
     assert_eq!(recorded_slots, 2);
     assert!(
@@ -137,8 +127,6 @@ fn a_chat_written_by_an_earlier_release_holds_its_ai_member_once_under_its_name(
         "the recording still holds the AI member in the legacy form"
     );
 
-    // It opens, with everything said in it, and the AI member reads as
-    // its name.
     let chat = project.chat();
     let shown = project.joy(&["chat", "show", &chat]);
     assert!(shown.contains("2 participant(s)"), "{shown}");
@@ -156,18 +144,15 @@ fn a_chat_written_by_an_earlier_release_holds_its_ai_member_once_under_its_name(
         "opening it makes no key"
     );
 
-    // A line written today lands in it, and nobody left, so the chat's
-    // key stays the one it has.
     project.joy(&["chat", "send", &chat, "a line from today"]);
     let shown = project.joy(&["chat", "show", &chat]);
     assert!(shown.contains("a line from today"), "{shown}");
     assert!(shown.contains("an answer from before"), "{shown}");
     assert_eq!(project.key_slots(), recorded_slots, "a write makes no key");
 
-    // Addressing the AI member takes it into a chat it is not in yet.
-    // It is in this one: by its name and typed in the legacy form alike
-    // it stays the ONE member it is. Two entries were two turns, and two
-    // answers to one line.
+    // Addressing the AI member adds it to a chat it is not in. Here it already
+    // is: by its name or in the legacy form it stays the ONE member (two
+    // entries would be two turns and two answers to one line).
     project.joy(&["chat", "add", &chat, AI]);
     project.joy(&["chat", "add", &chat, &legacy]);
     let info = project.joy(&["chat", "info", &chat]);
@@ -180,9 +165,8 @@ fn a_chat_written_by_an_earlier_release_holds_its_ai_member_once_under_its_name(
     assert!(!info.contains(&legacy), "{info}");
     assert_eq!(project.key_slots(), recorded_slots, "and still no new key");
 
-    // All of that with the person's key at hand, and the project is as
-    // it was recorded (JOY-02CC-C1): reading, writing and addressing
-    // bring nothing over, only `joy update` does.
+    // Reading, writing and addressing bring nothing over (no `.joy/members`);
+    // only `joy update` does.
     assert!(!project.root.join(".joy/members").exists());
     assert!(
         std::fs::read_to_string(project.root.join(".joy/project.yaml"))

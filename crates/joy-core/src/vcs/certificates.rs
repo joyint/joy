@@ -77,17 +77,11 @@ type Ask = Arc<dyn Fn(&TrustRequest) -> bool + Send + Sync>;
 
 static PROMPT: Mutex<Option<Ask>> = Mutex::new(None);
 
-/// Install the question joy asks before it trusts a host key.
-///
-/// Only a host where a person is sitting installs one: joy-core has no
-/// terminal and no window of its own, so this is the seam through
-/// which a front end lends joy-core its terminal. joy's own CLI
-/// installs one in `cli_main`, and only for an `Interactive` host
-/// (`joy-cli/src/lib.rs`); the desktop installs its own
-/// for a foreground action. A host that installs none refuses an
-/// unknown host key instead of trusting it, whatever its host kind
-/// claims. That refusal names the file and the line to paste, so the
-/// next step exists on that path too.
+/// Install the question joy asks before it trusts a host key. Only a host where
+/// a person sits installs one (joy-core has no terminal): the CLI in `cli_main`
+/// for an `Interactive` host, the desktop for a foreground action. A host that
+/// installs none refuses an unknown host key instead of trusting it; the
+/// refusal names the file and the line to paste.
 pub fn set_trust_prompt(ask: impl Fn(&TrustRequest) -> bool + Send + Sync + 'static) {
     *PROMPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(ask));
 }
@@ -97,10 +91,8 @@ pub fn clear_trust_prompt() {
     *PROMPT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Whether this process installed one. A host proves with this that it
-/// lends its terminal in the mode it meant to and in no other; nothing
-/// in the engine reads it, because the engine asks and handles
-/// "nobody was asked" as its own answer.
+/// Whether this process installed one. A host proves with this that it lends
+/// its terminal in the mode it meant to; the engine does not read it.
 pub fn trust_prompt_installed() -> bool {
     PROMPT.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
@@ -133,21 +125,18 @@ fn ask_to_trust(request: &TrustRequest) -> Answer {
 }
 
 thread_local! {
-    /// joy's own refusal sentence for the contact running on THIS
-    /// thread. libgit2 calls the callback synchronously on the
-    /// contact's own thread (the same reason
-    /// `contact::note_credential_presented` is a thread local), so this
-    /// is exactly the scope of one contact.
+    /// joy's own refusal sentence for the contact running on THIS thread.
+    /// libgit2 calls the callback synchronously on the contact's own thread, so
+    /// a thread local is exactly one contact.
     static REFUSAL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// What the x509 branch read off the certificate, for the detail
     /// line of `tls_untrusted`.
     static X509: std::cell::RefCell<Option<X509Note>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The issuer and the subject of the certificate an https contact was
-/// offered, for the detail line. Neither is a verdict: the branch that
-/// fills this returns `CertificatePassthrough` and leaves the decision
-/// to libgit2.
+/// Issuer and subject of the certificate an https contact was offered, for the
+/// detail line. Not a verdict: the branch that fills it returns
+/// `CertificatePassthrough`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct X509Note {
     /// The issuer's common name, when the certificate has one.
@@ -156,12 +145,10 @@ pub struct X509Note {
     pub subject: Option<String>,
 }
 
-/// Read joy's own refusal sentence for this contact and clear it.
-///
-/// The classifier calls this for a certificate code on an ssh contact:
-/// the state is `needs_host_trust` either way, and this is what turns
-/// libgit2's "invalid or unknown remote ssh hostkey" into the sentence
-/// that names the host, the fingerprint and the next step.
+/// Read joy's own refusal sentence for this contact and clear it. The
+/// classifier calls this for a certificate code on an ssh contact (state
+/// `needs_host_trust`) to replace libgit2's "invalid or unknown remote ssh
+/// hostkey" with the sentence naming host, fingerprint and next step.
 pub fn take_refusal() -> Option<String> {
     REFUSAL.with(|cell| cell.borrow_mut().take())
 }
@@ -182,11 +169,9 @@ fn note_refusal(sentence: &str) {
     REFUSAL.with(|cell| *cell.borrow_mut() = Some(sentence.to_string()));
 }
 
-/// The closure that goes into every `RemoteCallbacks` joy builds.
-///
-/// `configured` is the remote URL as the person wrote it, which is what
-/// carries the port and the `Host` alias: libgit2 hands the callback
-/// the host it dialled and nothing else.
+/// The closure installed into every `RemoteCallbacks` joy builds. `configured`
+/// is the remote URL as the person wrote it, which carries the port and the
+/// `Host` alias; libgit2 hands the callback only the host it dialled.
 pub(crate) fn check(
     kind: HostKind,
     configured: Option<String>,
@@ -195,7 +180,6 @@ pub(crate) fn check(
     move |cert, host| trust.certificate(cert, host)
 }
 
-/// The state of one contact's certificate check.
 struct Trust {
     kind: HostKind,
     configured: Option<String>,
@@ -254,10 +238,9 @@ impl Trust {
         (settings, *port)
     }
 
-    /// The port this contact is really on. libgit2 passes none, so it
-    /// comes from the remote URL the person configured (which beats the
-    /// config, as ssh's command line does), then from `Port`, then from
-    /// ssh's own default.
+    /// The port this contact is really on: the configured remote URL (which
+    /// beats the config, as on ssh's command line), then `Port`, then ssh's
+    /// default. libgit2 passes none.
     fn port_for(&self, host: &str, settings: &HostSettings) -> u16 {
         let from_url = self.configured.as_deref().and_then(|url| {
             let parsed = super::remote_url::RemoteUrl::parse(url)?;
@@ -410,10 +393,9 @@ impl Trust {
             ));
         };
         let fingerprint = known_hosts::fingerprint(key);
-        // What joy would WRITE follows the person's config; what a
-        // person is asked to PASTE is the plain form, because that is
-        // the line they can read and compare with what the forge
-        // publishes.
+        // What joy would WRITE follows the person's config; what a person is
+        // asked to PASTE is the plain form, which they can compare with what
+        // the forge publishes.
         let to_write = known_hosts::line_for(host, port, key_type, key, hashed, None);
         let to_paste = known_hosts::line_for(host, port, key_type, key, false, None);
         let mut known_for = String::new();
@@ -423,10 +405,8 @@ impl Trust {
                 other_types.join(", ")
             );
         }
-        // Every refusal on this path ends in the same next step
-        // (one, and named): the line to paste and the file it
-        // goes in. Only the middle clause differs, because only the
-        // reason differs.
+        // Every refusal on this path ends in the same named next step: the line
+        // to paste and the file it goes in. Only the middle clause differs.
         let unseen_refusal = |because: &str| {
             format!(
                 "This machine has never seen the host key of {host} (port {port}): {key_type} \
@@ -446,11 +426,10 @@ impl Trust {
             ));
         }
         if !kind.may_prompt() {
-            // `Background` and `Delegated`: never ask, never write, in
-            // every StrictHostKeyChecking mode. The one key
-            // they accept without a file is the pinned one, and they
-            // record nothing about it either, so a pin that is replaced
-            // takes effect at once.
+            // `Background` and `Delegated`: never ask, never write, in every
+            // StrictHostKeyChecking mode. The one key they accept without a
+            // file is the pinned one, and they record nothing about it, so a
+            // replaced pin takes effect at once.
             if let Some(published) = &published {
                 tracing::info!(host, port, key_type, published, "pinned host key accepted");
                 return Ok(Status::CertificateOk);
@@ -486,10 +465,9 @@ impl Trust {
                     to_paste.trim_end()
                 ))
             }
-            // An `Interactive` host whose front end lends joy-core no
-            // terminal: the host kind says a person is there, and
-            // nothing here can reach them, so this refusal says both
-            // and still names the next step.
+            // An `Interactive` host whose front end lends joy-core no terminal:
+            // a person is there but unreachable, so the refusal says both and
+            // names the next step.
             Answer::Unasked => {
                 return refuse(unseen_refusal(
                     "This joy has no way to put the question to you, so it refuses.",
@@ -520,11 +498,10 @@ impl Trust {
         }
     }
 
-    /// The same closure [`check`] installs, around a site a test chose.
-    /// Lets a real libgit2 ssh contact run against known_hosts files a
-    /// test wrote instead of the machine's own. Only the network tests
-    /// need it, so it is gated on their feature: a plain `cargo test -p
-    /// joy-core` then has no dead code to warn about.
+    /// The same closure [`check`] installs, around a site a test chose. Lets a
+    /// real libgit2 ssh contact run against known_hosts files a test wrote
+    /// instead of the machine's own. Gated on the `forge-net` feature, the only
+    /// tests that need it.
     #[cfg(feature = "forge-net")]
     fn into_check(
         mut self,
@@ -542,11 +519,9 @@ enum Pin {
     Mismatch(String),
 }
 
-/// Refuse this contact with joy's own sentence.
-///
-/// The CODE is what survives libgit2's overwrite and what the
-/// classifier reads (`GIT_ECERTIFICATE` on an ssh contact is
-/// `needs_host_trust`); the sentence travels in the cell and is
+/// Refuse this contact with joy's own sentence. The CODE survives libgit2's
+/// overwrite and is what the classifier reads (`GIT_ECERTIFICATE` on an ssh
+/// contact is `needs_host_trust`); the sentence travels in the cell and is
 /// substituted when the operation returns.
 fn refuse(sentence: String) -> Result<Status, git2::Error> {
     tracing::debug!(sentence, "host key refused");
@@ -557,8 +532,6 @@ fn refuse(sentence: String) -> Result<Status, git2::Error> {
         sentence,
     ))
 }
-
-// ---- just enough DER to name a certificate ---------------------------
 
 /// The issuer's and the subject's common name of a DER certificate.
 ///

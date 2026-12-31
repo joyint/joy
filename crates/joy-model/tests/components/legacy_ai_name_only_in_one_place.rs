@@ -1,17 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! An AI member's legacy form is spelled out in ONE place (JI-019D-46).
+//! An AI member's legacy form is spelled out only in
+//! `joy_model::migrations::ai_member_name`: no code, test, help text or
+//! document elsewhere. This test reads the sources and says where one came
+//! back.
 //!
-//! `joy_model::migrations::ai_member_name` knows how an AI member was written before it
-//! was known by its name, and cuts that down wherever something is read.
-//! Nothing else in this repository spells that id out: no code, no test,
-//! no help text, no document. This test reads the sources and says where
-//! one came back.
-//!
-//! What may: the module itself, the CLI tests of what a person may still
-//! type, and the recorded projects of an earlier release that every
-//! later version has to open.
+//! Allowed: the module, the CLI tests of what a person may still type, and
+//! recorded projects of an earlier release.
 
 use std::path::{Path, PathBuf};
 

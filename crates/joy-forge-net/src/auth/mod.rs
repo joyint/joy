@@ -1,43 +1,33 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `joy-forge-auth`: the connector's own credential, and the doors that
-//! fill it (JOY-029B-B0).
+//! `joy-forge-auth`: the connector's own credential, and the doors that fill
+//! it.
 //!
-//! Earlier the connector had no credential of its own: every verb took
-//! a token from the environment or from a forge CLI it spawned, so a
-//! machine with neither gh nor curl could not publish a release, and a
-//! person with no forge CLI could not sign in at all. This module is
-//! the other half:
-//!
-//! - [`store`] owns the entry. The connector binary is the ONLY
-//!   process that touches it, `Entry::new` is the only addressing, and
-//!   a machine whose credential store cannot answer gets the 0600 file
-//!   joy writes itself.
-//! - [`lock`] is the refresh lock, taken on the one cross
-//!   process primitive joy has (`joy_core::util::file_lock`). Two
-//!   refreshes at once killed Codeberg tokens for an hour once; this is
-//!   why they cannot happen again.
-//! - [`oauth`] is the device grant (GitHub, GitLab) and the PKCE S256
-//!   loopback door (the Gitea family), plus the refresh that rotation
-//!   safe forges need.
-//! - [`choose`] is the login order: the device local pin, the
-//!   transport memory, the only login, then one probe per remote.
-//! - [`verbs`] is `token`, `token-store`, `login`, `logout` and
-//!   `web-url` with the shapes.
+//! - [`store`] owns the entry. The connector binary is the ONLY process that
+//!   touches it, `Entry::new` is the only addressing, and a machine whose
+//!   credential store cannot answer gets the 0600 file joy writes itself.
+//! - [`lock`] is the refresh lock, on the one cross process primitive joy has
+//!   (`joy_core::util::file_lock`). It keeps several processes from refreshing
+//!   one rotating refresh token at once.
+//! - [`oauth`] is the device grant (GitHub, GitLab) and the PKCE S256 loopback
+//!   door (the Gitea family), plus the refresh that rotation safe forges need.
+//! - [`choose`] is the login order: the device local pin, the transport memory,
+//!   the only login, then one probe per remote.
+//! - [`verbs`] is `token`, `token-store`, `login`, `logout` and `web-url` with
+//!   the shapes.
 //!
 //! Three rules hold in every file here:
 //!
-//! 1. **A secret never leaves this module in the clear.** It travels in
-//!    a header or on stdin, never in an argument, never in a log line
-//!    and never in an error text. The rule is held by the types and not
-//!    by discipline: every type that carries a token prints its
-//!    [`fingerprint`] instead (`Record`, [`Resolved`], `oauth::Grant`),
-//!    so one `tracing::debug!(?resolved)` cannot leak one.
-//! 2. **The connector never opens a browser**. It says where the
-//!    person must go; the host decides what to do with that.
-//! 3. **A refusal is an answer, not a failure.** Every verb here exits
-//!    0 with an object that names the state.
+//! 1. **A secret never leaves this module in the clear.** It travels in a
+//!    header or on stdin, never in an argument, a log line or an error text.
+//!    The types hold the rule: every type that carries a token prints its
+//!    [`fingerprint`] instead (`Record`, [`Resolved`], `oauth::Grant`), so one
+//!    `tracing::debug!(?resolved)` cannot leak one.
+//! 2. **The connector never opens a browser.** It says where the person must
+//!    go; the host decides what to do with that.
+//! 3. **A refusal is an answer, not a failure.** Every verb here exits 0 with
+//!    an object that names the state.
 
 pub mod choose;
 pub mod lock;
@@ -46,15 +36,13 @@ pub mod pin;
 pub mod store;
 pub mod verbs;
 
-/// What a sign in is FOR (`--for`). It picks the scope set of
-/// Which is the whole reason the flag exists: a read only member
+/// What a sign in is for (`--for`). It picks the scope set: a read only member
 /// asks for less, and `joy forge login --for create` widens it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Purpose {
     /// Read the repository and the account: groups A, B, C and E.
     Read,
-    /// Read plus push over https: groups A to E. The default, because
-    /// it is what a member of a project needs to work.
+    /// Read plus push over https: groups A to E. The default.
     #[default]
     Write,
     /// Create a repository as well: group F.
@@ -90,9 +78,8 @@ impl std::str::FromStr for Purpose {
     }
 }
 
-/// Which step of the login order chose the login this answer
-/// names. Every answer that names a token carries it, because "one row
-/// per host, each naming the login it holds" cannot be kept otherwise.
+/// Which step of the login order chose the login this answer names. Every
+/// answer that names a token carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoseBy {
     /// The device local pin for this host in this project.
@@ -149,8 +136,8 @@ impl Source {
     }
 }
 
-/// One token, ready to be used or reported. Every field of the
-/// `token` answer is here, so a caller cannot report half of it.
+/// One token, ready to be used or reported, with every field of the `token`
+/// answer.
 #[derive(Clone)]
 pub struct Resolved {
     pub token: String,
@@ -162,8 +149,8 @@ pub struct Resolved {
     pub chose_by: Option<ChoseBy>,
 }
 
-/// Rule 1 of this module: the token prints as its fingerprint, which
-/// identifies it without carrying it.
+/// The token prints as its fingerprint, which identifies it without carrying
+/// it.
 impl std::fmt::Debug for Resolved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Resolved")
@@ -187,25 +174,20 @@ impl Resolved {
     }
 }
 
-/// The first twelve hex digits of a token's SHA-256: the shape the
-/// platform already uses (platform/src/auth/mod.rs:571-577) and what
-/// The rule compares under the refresh lock to decide whether the entry is
-/// still the one this process read before it waited.
-///
-/// It is a fingerprint and never the token: twelve hex digits are
-/// forty-eight bits of a hash, which identifies but does not reveal.
+/// The first twelve hex digits of a token's SHA-256, the shape the platform
+/// uses (platform/src/auth/mod.rs:571-577). Compared under the refresh lock to
+/// decide whether the entry is still the one this process read before it
+/// waited. It identifies a token but does not reveal it: forty-eight bits of a
+/// hash.
 pub fn fingerprint(token: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(token.as_bytes());
     hex::encode(digest)[..12].to_string()
 }
 
-/// A secret inside a `{:?}`: its [`fingerprint`], never itself.
-///
-/// This is how rule 1 of this module is enforced rather than asked for.
-/// A type that carries a token writes its `Debug` by hand and puts the
-/// token through this, so the worst a stray `?record` can print is
-/// twelve hex digits of a hash.
+/// A secret inside a `{:?}`: its [`fingerprint`], never itself. A type that
+/// carries a token writes its `Debug` by hand and puts the token through this,
+/// so a stray `?record` prints at most twelve hex digits of a hash.
 pub struct Redacted<'a>(pub &'a str);
 
 impl std::fmt::Debug for Redacted<'_> {
@@ -235,8 +217,6 @@ mod tests {
         assert!(!print.contains("secret"));
     }
 
-    /// Rule 1, proved on the three types that carry a token: a `{:?}`
-    /// of any of them prints a fingerprint and never the secret.
     #[test]
     fn no_type_that_carries_a_token_can_print_one() {
         let record = store::Record {
@@ -275,7 +255,6 @@ mod tests {
         let printed = format!("{grant:?}");
         assert!(!printed.contains("gho_the_secret"), "{printed}");
         assert!(!printed.contains("rt_the_other_secret"), "{printed}");
-        // and the same holds one level up, where a Poll carries it
         let printed = format!("{:?}", oauth::Poll::Granted(grant));
         assert!(!printed.contains("gho_the_secret"), "{printed}");
     }

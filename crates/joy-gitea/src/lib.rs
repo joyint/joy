@@ -1,21 +1,18 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! joy-gitea: the Gitea and Forgejo forge connector (JOY-025B-F6, epic
-//! JOY-0251-AA), a LIBRARY since JOY-0298-E4.
+//! joy-gitea: the Gitea and Forgejo forge connector, a LIBRARY.
 //!
-//! All Gitea knowledge lives here: host matching (Gitea and Forgejo are
-//! self-hosted with no canonical domain, so a host is claimed when tea
-//! is signed in to it, when `forges.yaml` names it, or through the
-//! project's `forge:` override), the noreply alias form
-//! `<username>@noreply.<instance>`, tea's config, the instance's own
-//! REST API.
+//! All Gitea knowledge lives here: host matching (a host is claimed when tea is
+//! signed in to it, when `forges.yaml` names it, or through the project's
+//! `forge:` override), the noreply alias form `<username>@noreply.<instance>`,
+//! tea's config, the instance's own REST API.
 //!
-//! Gitea has no release backend in joy yet: `release` answers
-//! `unsupported`, and `joy release publish` keeps its tag-only path.
+//! Gitea has no release backend in joy: `release` answers `unsupported`, and
+//! `joy release publish` keeps its tag-only path.
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
+// Nothing of the developer's shell and session reaches the unit tests of this
+// crate.
 #[cfg(test)]
 joy_test_env::isolate!();
 
@@ -28,10 +25,8 @@ use joy_forge_net::forge::{
 };
 use serde_json::{json, Value};
 
-/// The Gitea forge, as the dispatcher sees it.
 pub struct Gitea;
 
-/// The one instance the binaries hand to the dispatcher.
 pub const FORGE: Gitea = Gitea;
 
 impl Forge for Gitea {
@@ -101,12 +96,9 @@ impl Forge for Gitea {
     }
 
     /// The Gitea family accepts this name beside a token in basic
-    /// authentication, which is the same word the engine already uses.
-    ///
-    /// There is no `revoke` beside it: the family offers no token
-    /// revocation endpoint an OAuth client may call, so `logout`
-    /// removes the entry and answers `"revoked": false` rather than
-    /// pretending. That is the trait's default.
+    /// authentication. There is no `revoke`: the family offers no token
+    /// revocation endpoint an OAuth client may call, so `logout` removes the
+    /// entry and answers `"revoked": false` (the trait's default).
     fn https_username(&self) -> &'static str {
         "oauth2"
     }

@@ -333,7 +333,6 @@ fn run_show(args: ShowArgs) -> Result<()> {
         }
     }
 
-    // Footer
     let mut stats = Vec::new();
     stats.push(format!("{closed}/{total} closed"));
     if !blocked.is_empty() {
@@ -366,7 +365,6 @@ fn run_rm(args: RmArgs) -> Result<()> {
         }
     }
 
-    // Remove milestone references from items
     let log_user = ctx.log_user();
     let all_items = items::load_items(&ctx.root)?;
     for mut item in all_items {
@@ -473,7 +471,6 @@ fn run_link(args: LinkArgs) -> Result<()> {
 
     crate::auth_gate::enforce(&mut ctx, &Action::ManageMilestone, &args.item_id)?;
 
-    // Verify milestone exists
     let ms = milestones::load_milestone(&ctx.root, &args.ms_id)?;
 
     let mut item = items::load_item(&ctx.root, &args.item_id)?;

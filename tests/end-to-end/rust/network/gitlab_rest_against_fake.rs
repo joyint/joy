@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The GitLab connector against an in process fake API (JOY-0298-E4).
-//!
-//! The case that carries the acceptance is the last one: a token with
-//! the read write set (`read_api write_repository`) answers `store`,
-//! `files` and `repositories`, and answers `create-repository` with
-//! `scope_missing` naming `api`. That is the resolution of the v2
-//! contradiction: `write_repository` "Uses Git-over-HTTP. Does not
-//! support API authentication.", so creating a project needs `api`.
+//! The GitLab connector against an in process fake API. The last case carries
+//! the key point: a token with the read write set (`read_api write_repository`)
+//! answers `store`, `files` and `repositories`, and answers `create-repository`
+//! with `scope_missing` naming `api`, because `write_repository` "Uses
+//! Git-over-HTTP. Does not support API authentication.".
 
 use joy_forge_fake::{Call, FakeForge, Reply};
 use joy_forge_net::config::Instances;
@@ -45,8 +42,7 @@ fn read_write_token(call: &Call) -> Option<Reply> {
     })
 }
 
-/// The first hardcoded base: a self hosted instance is asked
-/// about its own people, never gitlab.com.
+/// A self hosted instance is asked about its own people, never gitlab.com.
 #[test]
 fn identity_asks_the_instance_and_not_gitlab_com() {
     let fake = FakeForge::start(|call| {
@@ -109,12 +105,10 @@ fn the_read_write_set_reads_everything_and_cannot_create() {
     let calls = fake.calls();
     assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
 
-    // files
     let files = joy_gitlab::gitlab::files_answer(&remote(), &ctx);
     assert_eq!(files["state"], "files");
     assert_eq!(files["paths"], serde_json::json!(["VISION.md"]));
 
-    // repositories
     let listing = Listing {
         query: None,
         limit: 200,
@@ -128,7 +122,6 @@ fn the_read_write_set_reads_everything_and_cannot_create() {
     assert_eq!(rows[0]["full_name"], "group/sub/demo");
     assert_eq!(rows[0]["private"], true);
 
-    // create-repository: answered locally, naming `api`
     let new = NewRepository {
         name: "fresh".into(),
         owner: None,
@@ -184,11 +177,10 @@ fn the_full_set_creates_the_project() {
     assert_eq!(post.json().unwrap()["visibility"], "private");
 }
 
-/// the 404 rule: "404 is `gone` only when the set contains
-/// `read_api` or `api`". A token that holds `write_repository` alone
-/// meets the API as an anonymous caller, so GitLab hides a private
-/// project behind the same 404 a deleted one gets, and the person must
-/// not be told their repository is gone.
+/// The 404 rule: 404 is `gone` only when the set contains `read_api` or `api`.
+/// A token with `write_repository` alone is an anonymous caller to the API,
+/// which hides a private project behind the same 404 a deleted one gets, so the
+/// person must not be told it is gone.
 #[test]
 fn a_404_on_a_set_that_cannot_read_the_api_is_not_a_verdict() {
     let fake = FakeForge::start(|call| {

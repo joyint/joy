@@ -1,33 +1,28 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Reading and rendering a [`When`], the date or instant of an item's
-//! `from` and `until` (JOY-02E9-C5). Moved from jyn's `due.rs`.
+//! Reading and rendering a [`When`], the date or instant of an item's `from`
+//! and `until`.
 //!
-//! Accepts the common forms a personal task manager needs:
+//! Accepts:
 //!   - `today`, `yesterday`, `tomorrow`
-//!   - weekday names: `fri`, `friday`, `next monday` (next future occurrence)
-//!   - relative offsets: `+3d`, `3d`, `+1w`, `2w` (added to today), and
-//!     `-3d`, `-1w` (taken from it)
+//!   - weekday names: `fri`, `friday`, `next monday` (next future occurrence,
+//!     never today)
+//!   - relative offsets: `+3d`, `3d`, `+1w`, `2w` (added to today), `-3d`,
+//!     `-1w` (taken from it)
 //!   - `YYYY-MM-DD` (ISO 8601 calendar date)
-//!   - `YYYY-MM-DD HH:MM` or `YYYY-MM-DDTHH:MM` (date + time-of-day,
-//!     read in the person's local time and stored as UTC)
+//!   - `YYYY-MM-DD HH:MM` or `YYYY-MM-DDTHH:MM` (date + time-of-day, read in
+//!     the person's local time and stored as UTC)
 //!   - `MM-DD`      (current year implied)
 //!   - `DD.MM`      (German short form, current year implied)
 //!   - `DD.MM.YYYY` (German long form)
 //!
-//! Weekday names always resolve to the next matching day in the future,
-//! never today (so `friday` on a Friday means the following Friday); the
-//! optional `next ` prefix is accepted as a synonym. The parser returns a
-//! structured error for anything it does not recognise so the CLI can
-//! surface a useful hint. See JOT-0032-69 (weekdays/offsets) and
-//! JYN-000C-B5 (optional time-of-day).
+//! Anything else is a structured error for the CLI to hint on. A day stays a
+//! day and an instant stays an instant: nothing adds a time the person did not
+//! give.
 //!
-//! A day stays a day and an instant stays an instant: what the person
-//! gave decides, and nothing adds a time they did not give (JOY-02E9-C5).
-//!
-//! Rendering produces short human-readable labels for a list view,
-//! with a side-channel severity so the CLI can colorise consistently.
+//! Rendering produces short labels for a list view, with a side-channel
+//! severity for colouring.
 
 use chrono::{
     DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc,
@@ -35,15 +30,11 @@ use chrono::{
 };
 use serde::{Deserialize, Serialize};
 
-/// A calendar day or an instant: the value of an item's `from` and
-/// `until` (JOY-02E9-C5), and of a jyn task's recurrence anchors. Moved
-/// here from jyn, where it was `Due`.
-/// Mirrors iCalendar's `DUE`/`DTSTART` `VALUE=DATE` vs `VALUE=DATE-TIME`
-/// distinction and Microsoft To Do's `dueDateTime`. Storage is UTC for
-/// the datetime variant per JOY-01A1-3A; display converts to the
-/// configured timezone (else machine local). Serde is untagged so the
-/// YAML value alone (a `YYYY-MM-DD` string or an RFC 3339 datetime
-/// string with `Z`) selects the variant.
+/// A calendar day or an instant: the value of an item's `from` and `until` and
+/// of a jyn task's recurrence anchors. Mirrors iCalendar's `VALUE=DATE` vs
+/// `VALUE=DATE-TIME`. The datetime variant is stored in UTC and displayed in
+/// the configured timezone (else machine local). Serde is untagged: a
+/// `YYYY-MM-DD` string or an RFC 3339 string with `Z` selects the variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum When {
@@ -63,7 +54,6 @@ impl When {
         }
     }
 
-    /// True if this carries a time-of-day.
     pub fn has_time(self) -> bool {
         matches!(self, When::DateTime(_))
     }
@@ -82,12 +72,10 @@ impl When {
         self.local_date_in(&Local)
     }
 
-    /// The instant this stands for as the `role` of an item, in the zone
-    /// `tz`. An instant is itself. A day is the whole local day: as a
-    /// `from` its first second, as an `until` its last, so a job that may
-    /// run until "1 December" runs through all of it (JOY-02E9-C5). That
-    /// boundary is worked out when two values are compared and never
-    /// stored or shown.
+    /// The instant this stands for as the `role` of an item in zone `tz`. An
+    /// instant is itself. A day is the whole local day: as `from` its first
+    /// second, as `until` its last, so a job that may run until "1 December"
+    /// runs through it. Worked out at comparison, never stored or shown.
     pub fn instant_in<Tz: TimeZone>(self, role: Role, tz: &Tz) -> DateTime<Utc> {
         match self {
             When::DateTime(dt) => dt,
@@ -153,7 +141,7 @@ fn local_to_utc<Tz: TimeZone>(naive: NaiveDateTime, tz: &Tz, earliest: bool) -> 
     Utc.from_utc_datetime(&naive)
 }
 
-/// The first second of the local day `day`, as an instant.
+/// The first second (00:00:00) of the local day `day`, as an instant.
 pub fn start_of_day_in<Tz: TimeZone>(day: NaiveDate, tz: &Tz) -> DateTime<Utc> {
     local_to_utc(day.and_time(NaiveTime::MIN), tz, true)
 }
@@ -163,10 +151,9 @@ pub fn end_of_day_in<Tz: TimeZone>(day: NaiveDate, tz: &Tz) -> DateTime<Utc> {
     local_to_utc(day.and_time(last_second()), tz, false)
 }
 
-/// What a person types as an item's `from` or `until`, read in the zone
-/// `tz` against the local day `today`: a day (a word, an offset or a date)
-/// stays a day, an input with a time of day is that moment. This is the
-/// value to store.
+/// What a person types as `from` or `until`, read in zone `tz` against the
+/// local day `today`: a day (word, offset or date) stays a day, an input with a
+/// time of day is that moment. This is the value to store.
 pub fn read_in<Tz: TimeZone>(
     input: &str,
     today: NaiveDate,
@@ -194,10 +181,8 @@ impl From<DateTime<Utc>> for When {
 
 impl std::fmt::Display for When {
     /// Stable string form used in occurrence addressing (`#1@DATE` /
-    /// `#1@DATETIME`) and basic output. Date variants render as
-    /// `YYYY-MM-DD`; DateTime variants render as `YYYY-MM-DDTHH:MM` in
-    /// UTC for now (a display-tz helper in joy-core will localise later
-    /// per JOY-01A1-3A).
+    /// `#1@DATETIME`) and basic output. Date variants render as `YYYY-MM-DD`;
+    /// DateTime variants render as `YYYY-MM-DDTHH:MM` in UTC.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             When::Date(d) => write!(f, "{d}"),
@@ -293,10 +278,9 @@ pub fn parse_when_in<Tz: TimeZone>(
     })
 }
 
-/// Try the time-bearing forms (`YYYY-MM-DD HH:MM[:SS]`, `YYYY-MM-DDTHH:MM[:SS]`,
-/// RFC 3339 with `Z`). A naive datetime is interpreted in `chrono::Local` and
-/// converted to UTC; an ambiguous local time (DST fold/gap) is rejected so the
-/// stored value is unambiguous.
+/// The time-bearing forms (`YYYY-MM-DD HH:MM[:SS]`, `YYYY-MM-DDTHH:MM[:SS]`,
+/// RFC 3339 with `Z`). A naive datetime is read in the given zone and converted
+/// to UTC; an ambiguous local time (DST fold or gap) is rejected.
 fn parse_datetime<Tz: TimeZone>(
     trimmed: &str,
     original: &str,
@@ -318,7 +302,6 @@ fn parse_datetime<Tz: TimeZone>(
             };
         }
     }
-    // Already-zoned (e.g. `2026-04-13T14:00:00Z` or with an offset).
     if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
         return Ok(Some(dt.with_timezone(&Utc)));
     }
@@ -354,12 +337,10 @@ fn parse_weekday(lower: &str, today: NaiveDate) -> Option<NaiveDate> {
     today.checked_add_signed(Duration::days(ahead as i64))
 }
 
-/// Read a number of days or weeks, `3d`, `2w`, with an optional sign,
-/// `+3d`, `-1w`, as a number of days: THE one reader of both. With a sign
+/// Read a number of days or weeks (`3d`, `2w`) with optional sign. With a sign
 /// it is a point, that many days after or before today ([`parse_when`]);
-/// without one a duration, the last that many days (a span filter's
-/// `--created 7d`, `joy log --since 7d`). Returns `None` when the input
-/// is neither.
+/// without one a duration, the last that many days (`--created 7d`, `joy log
+/// --since 7d`). `None` otherwise.
 pub fn parse_offset(text: &str) -> Option<i64> {
     let text = text.trim();
     let (sign, body) = match text.strip_prefix('-') {
@@ -385,24 +366,18 @@ pub enum Urgency {
     Later,
 }
 
-/// Label length mode. `Long` is the default reader-friendly form
-/// (`today`, `tomorrow`, `overdue 2d`); `Short` compresses to the
-/// terminal-friendly abbreviations matching joy-cli short mode
-/// (`tod`, `tmw`, `-2d`). Weekday and month-day renderings are the
-/// same in both modes because `%a` and `%b %-d` are already compact.
+/// Label length. `Long` is the default (`today`, `tomorrow`, `overdue 2d`);
+/// `Short` matches joy-cli short mode (`tod`, `tmw`, `-2d`). Weekday and
+/// month-day renderings are the same in both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LabelMode {
     Long,
     Short,
 }
 
-/// Render a date as a label. Returns `(label, severity)` so the
-/// CLI can apply colors consistently.
-///
-/// Dates beyond the next-six-days window always include the year so
-/// entries from 2026 and 2027 are never mistaken for each other:
-/// Long mode uses ISO `YYYY-MM-DD`; Short mode uses `MM-DD` when the
-/// year matches today and `YYYY-MM-DD` otherwise.
+/// Render a date as a label, returning `(label, severity)`. Dates beyond the
+/// next six days include the year: Long uses `YYYY-MM-DD`; Short uses `MM-DD`
+/// when the year is today's, else `YYYY-MM-DD`.
 pub fn render_when(due: NaiveDate, today: NaiveDate, mode: LabelMode) -> (String, Urgency) {
     let delta = (due - today).num_days();
     match (delta, mode) {
@@ -461,7 +436,6 @@ mod tests {
         );
         assert_eq!(parse_when("-1w", today).unwrap(), When::Date(d(2026, 4, 7)));
         assert_eq!(parse_when("-0d", today).unwrap(), When::Date(today));
-        // The same word read on another day is another date.
         assert_eq!(
             parse_when("-3d", d(2026, 5, 2)).unwrap(),
             When::Date(d(2026, 4, 29))
@@ -519,7 +493,6 @@ mod tests {
     #[test]
     fn parses_weekday_names() {
         let today = d(2026, 4, 14); // Tuesday
-                                    // Upcoming weekday within the week.
         assert_eq!(
             parse_when("friday", today).unwrap(),
             When::Date(d(2026, 4, 17))
@@ -532,12 +505,10 @@ mod tests {
             parse_when("Sunday", today).unwrap(),
             When::Date(d(2026, 4, 19))
         );
-        // Today's own weekday resolves to the following week, never today.
         assert_eq!(
             parse_when("tue", today).unwrap(),
             When::Date(d(2026, 4, 21))
         );
-        // The optional "next " prefix is accepted as a synonym.
         assert_eq!(
             parse_when("next monday", today).unwrap(),
             When::Date(d(2026, 4, 20))
@@ -626,11 +597,8 @@ mod tests {
         }
     }
 
-    // --- local days (JOY-02E9-C5) ---------------------------------------
-
     use chrono::FixedOffset;
 
-    /// Nine hours east of UTC.
     fn east() -> FixedOffset {
         FixedOffset::east_opt(9 * 3600).unwrap()
     }
@@ -639,7 +607,6 @@ mod tests {
         FixedOffset::east_opt(0).unwrap()
     }
 
-    /// Eight hours west of UTC.
     fn west() -> FixedOffset {
         FixedOffset::west_opt(8 * 3600).unwrap()
     }
@@ -689,7 +656,6 @@ mod tests {
             read_in("2026-12-01T10:30", today, &west()).unwrap(),
             When::DateTime(utc(2026, 12, 1, 18, 30, 0))
         );
-        // an instant with its own offset is that instant
         assert_eq!(
             read_in("2026-12-01T10:30:00+01:00", today, &west()).unwrap(),
             When::DateTime(utc(2026, 12, 1, 9, 30, 0))
@@ -715,13 +681,11 @@ mod tests {
             day.instant_in(Role::Until, &east()),
             utc(2026, 12, 1, 14, 59, 59)
         );
-        // an instant is itself, whatever the role
         let at = When::DateTime(utc(2026, 12, 1, 9, 0, 0));
         assert_eq!(
             at.instant_in(Role::Until, &west()),
             utc(2026, 12, 1, 9, 0, 0)
         );
-        // its day is the local day it falls on
         assert_eq!(day.local_date_in(&west()), d(2026, 12, 1));
         assert_eq!(at.local_date_in(&east()), d(2026, 12, 1));
         assert_eq!(
@@ -740,7 +704,6 @@ mod tests {
         let mid = When::DateTime(utc(2026, 12, 1, 1, 30, 0));
         assert_eq!(mid.label_in(&east()), "2026-12-01 10:30");
         assert_eq!(mid.label_in(&west()), "2026-11-30 17:30");
-        // a moment at midnight or 23:59 is still shown with its time
         let first = When::DateTime(utc(2026, 11, 30, 15, 0, 0));
         assert_eq!(first.label_in(&east()), "2026-12-01 00:00");
         let last = When::DateTime(utc(2026, 12, 1, 14, 59, 59));

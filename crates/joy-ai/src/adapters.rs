@@ -1,54 +1,37 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! THE adapter registry (JI-017A-85, decided 2026-07-29): one row per AI
-//! tool, holding every fact both hosts need — and nothing else. The row
-//! is data, not behavior; the ACP runtime around it (lanes, sessions,
-//! budgets, container health) lives with the hosts.
+//! The adapter registry: one row per AI tool, every fact both hosts need and
+//! nothing else. The row is data; the ACP runtime (lanes, sessions, budgets,
+//! container health) lives with the hosts.
 //!
-//! The adapter id IS the tool name (JOY-0231-74): `vibe`, `claude`,
-//! `qwen`. The provider-flavored ids of the first generation exist ONLY
-//! inside the official silent project.yaml migration
-//! (`m_2026_07_adapter_tool_names`), which rewrites recorded pins; the
-//! registry itself knows exactly one spelling per tool.
+//! The adapter id IS the tool name (`vibe`, `claude`, `qwen`). First-generation
+//! provider-flavored ids exist ONLY inside the silent project.yaml migration
+//! (`m_2026_07_adapter_tool_names`), which rewrites recorded pins.
 //!
-//! The entrypoint is ONE argv prefix, valid verbatim on the desktop PATH
-//! and inside the agent container. That single line is what ended the
-//! drift where the desktop ran one Claude bridge and the image another:
-//! there is no per-host spelling left to diverge. Adding a tool is one
-//! row here plus installing its binary in the agent image — nothing else
-//! (model roster and cost arrive from the agent over ACP at runtime).
+//! The entrypoint is ONE argv prefix, valid verbatim on the desktop PATH and in
+//! the agent container. Adding a tool is one row plus its binary in the agent
+//! image (model roster and cost arrive over ACP at runtime).
 //!
-//! A row carries a LIST of launches, not one line, because a vendor may
-//! ship the same program under two commands: GitHub's Copilot CLI is
-//! `copilot` when installed from npm and `gh copilot` when driven through
-//! the GitHub CLI, and a person may have either or both. The list is
-//! ordered and the FIRST launch is canonical: it is what the agent image
-//! installs and therefore what the container always runs. Only a desktop,
-//! where we meet a machine we did not build, walks the list. What we must
-//! never do is reach past a launcher into the binary it manages — joy
-//! runs `gh copilot` exactly as the person runs it in their console
-//! (operator rule 2026-09-19), because a homegrown shortcut around a
-//! vendor's launcher is precisely the drift this registry exists to end.
+//! A row has a LIST of launches because a vendor may ship one program under two
+//! commands (GitHub's Copilot CLI: `copilot` from npm, `gh copilot` through the
+//! GitHub CLI). The FIRST launch is canonical: what the agent image installs
+//! and the container runs. Only a desktop walks the list. joy never reaches
+//! past a launcher into the binary it manages.
 
-/// One way to start a tool's ACP endpoint on a machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Launch {
     /// ONE argv prefix that starts the ACP endpoint (e.g. `qwen --acp`).
     pub entrypoint: &'static str,
     /// The program to look for on the PATH before trying this launch.
     pub probe: &'static str,
-    /// The argv that settles whether this launch can really run the tool
-    /// here, for launchers where finding [`Self::probe`] on the PATH is
-    /// no proof. Exit 0 means yes. `gh` is the case that demands it: it
-    /// sits on virtually every CI runner and dev machine and says nothing
-    /// about whether Copilot is installed behind it, so keying off the
-    /// binary alone produced spurious `copilot` registrations.
-    /// None where the probe IS the tool and finding it is the answer.
+    /// The argv that settles whether this launch can run the tool, for
+    /// launchers where finding [`Self::probe`] on the PATH is no proof (`gh` is
+    /// on virtually every machine and says nothing about Copilot behind it).
+    /// Exit 0 means yes. None where the probe IS the tool.
     pub verify: Option<&'static str>,
 }
 
-/// Every fact the hosts need about one AI tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdapterSpec {
     /// THE id, equal to the tool name and to the name of the member the
@@ -56,12 +39,11 @@ pub struct AdapterSpec {
     pub adapter: &'static str,
     /// Human-facing name for pickers and cards.
     pub label: &'static str,
-    /// The canonical member this tool acts as.
     pub member: &'static str,
-    /// How this tool is started, in order of preference and never empty.
-    /// The first entry is CANONICAL: the agent image installs it, so the
-    /// container runs it without asking. A desktop picks the first launch
-    /// that works on the machine in front of it ([`Self::usable_launch`]).
+    /// How this tool is started, in order of preference, never empty. The first
+    /// entry is CANONICAL: the agent image installs it, so the container runs
+    /// it. A desktop picks the first launch that works
+    /// ([`Self::usable_launch`]).
     pub launches: &'static [Launch],
     /// The provider-key environment variable the tool reads, when the
     /// platform holds a key for it. None for tools that only ever carry
@@ -70,64 +52,49 @@ pub struct AdapterSpec {
     /// The environment variable selecting the model, for tools that take
     /// it via env rather than ACP session config.
     pub model_env: Option<&'static str>,
-    /// The environment variable naming the tool's HOME directory. It
-    /// holds session logs and caches — and, for every current tool, the
-    /// person's own LOGIN (vibe: VIBE_HOME carries the subscription
-    /// auth; claude: CLAUDE_CONFIG_DIR carries Claude Code's sign-in;
-    /// qwen: QWEN_DIR likewise). The rule (JAPP-01A0-1C): only an
-    /// ISOLATED host that provides credentials itself may point this
-    /// elsewhere — the platform container does (fresh home, key injected
-    /// via `key_env`). A desktop must NEVER redirect it: the spawned
-    /// agent would lose the person's sign-in and fail with "missing API
-    /// key" while their own CLI works right next to it.
+    /// The environment variable naming the tool's HOME directory (session logs,
+    /// caches and, for every current tool, the person's LOGIN: VIBE_HOME,
+    /// CLAUDE_CONFIG_DIR, QWEN_DIR). Only an ISOLATED host that provides
+    /// credentials itself may redirect it (the platform container); a desktop
+    /// must NEVER, or the agent loses the person's sign-in.
     pub state_env: Option<&'static str>,
-    /// What to tell a person on whose machine the probe fails: prose
-    /// only, no command. A surface pairs it with [`Self::install_command`]
-    /// so the command can be shown as something to copy rather than
-    /// buried in a sentence (JAPP-0245-7A).
+    /// What to tell a person on whose machine the probe fails: prose only, no
+    /// command. A surface pairs it with [`Self::install_command`] so the
+    /// command can be shown as something to copy rather than buried in a
+    /// sentence.
     pub install_hint: &'static str,
     /// The one command that installs it, when there is one. None where
     /// installing means downloading an application.
     pub install_command: Option<&'static str>,
-    /// The TOOL behind the bridge, when bridge and tool are separate
-    /// programs (JAPP-0084-7D): the desktop ships the bridge as a
-    /// sidecar, so the tool is what still has to be installed and
-    /// signed in on the machine, and the bridge is told where it is.
-    /// None when the entrypoint IS the tool (vibe-acp ships with vibe,
-    /// qwen speaks ACP itself).
+    /// The TOOL behind the bridge, when they are separate programs: the desktop
+    /// ships the bridge as a sidecar, so the tool still has to be installed and
+    /// signed in, and the bridge is told where it is. None when the entrypoint
+    /// IS the tool (vibe-acp ships with vibe, qwen speaks ACP itself).
     pub tool: Option<ToolBinary>,
 }
 
 impl AdapterSpec {
-    /// The canonical launch: what the agent image installs and the
-    /// container runs, and what a desktop falls back to naming when
-    /// nothing on the machine works (so a card still has something to
-    /// show and an install hint still has something to mean).
+    /// The canonical launch: what the agent image installs and the container
+    /// runs, and what a desktop names when nothing on the machine works.
     pub fn canonical(&self) -> &'static Launch {
         self.launches
             .first()
             .expect("every registry row names at least one launch")
     }
 
-    /// The canonical argv prefix (JI-017A-85's ONE entrypoint).
     pub fn entrypoint(&self) -> &'static str {
         self.canonical().entrypoint
     }
 
-    /// The canonical probe binary.
     pub fn probe(&self) -> &'static str {
         self.canonical().probe
     }
 
-    /// The first launch that works on THIS machine, or None when the tool
-    /// is not installed here at all.
-    ///
-    /// Both checks are handed in, which keeps the decision a pure walk
-    /// over the registry that a test can drive without a PATH or a
-    /// process: `on_path` answers "is the program there", `verify` runs a
-    /// launch's [`Launch::verify`] argv and answers "did it exit 0".
-    /// `verify` is only ever consulted for a launch that names one, so a
-    /// machine with the plain tool installed never pays for a subprocess.
+    /// The first launch that works on THIS machine, or None when the tool is
+    /// not installed. `on_path` and `verify` are injected so a test needs no
+    /// PATH or process: `on_path` answers "is the program there", `verify` runs
+    /// the launch's [`Launch::verify`] argv ("did it exit 0"), consulted only
+    /// for a launch that names one.
     pub fn usable_launch(
         &self,
         on_path: impl Fn(&str) -> bool,
@@ -150,13 +117,11 @@ pub struct ToolBinary {
     /// What to tell a person on whose machine the tool is missing: prose
     /// only, like [`AdapterSpec::install_hint`].
     pub install_hint: &'static str,
-    /// The one command that installs it, when there is one.
     pub install_command: Option<&'static str>,
 }
 
-/// The product's tools. Test-only agents (the platform's ACP mock) are
-/// NOT rows here — a test builds its own [`AdapterSpec`] value instead of
-/// leaking into the product registry.
+/// The product's tools. Test-only agents (the platform's ACP mock) are NOT rows
+/// here: a test builds its own [`AdapterSpec`] value.
 pub const ADAPTERS: &[AdapterSpec] = &[
     AdapterSpec {
         adapter: "vibe",
@@ -178,14 +143,12 @@ pub const ADAPTERS: &[AdapterSpec] = &[
     },
     AdapterSpec {
         adapter: "claude",
-        // "Claude Agent", not "Claude Code": Anthropic's branding rules
-        // for third-party products forbid "Claude Code" as a label and
-        // name "Claude Agent" as the preferred form in a picker.
+        // "Claude Agent", not "Claude Code": Anthropic's branding rules for
+        // third-party products forbid "Claude Code" as a label and name "Claude
+        // Agent" as the preferred form in a picker.
         label: "Claude Agent",
         member: "claude",
-        // The official ACP bridge (same org as codex-acp). One spelling
-        // ended the era where the desktop npx-ran one bridge package and
-        // the agent image shipped another (JI-017A-85).
+        // The official ACP bridge (same org as codex-acp).
         launches: &[Launch {
             entrypoint: "claude-agent-acp",
             probe: "claude-agent-acp",
@@ -197,9 +160,9 @@ pub const ADAPTERS: &[AdapterSpec] = &[
         install_hint:
             "The ACP bridge is missing. Install it, then sign in inside Claude Code itself.",
         install_command: Some("npm i -g @agentclientprotocol/claude-agent-acp"),
-        // The bridge embeds the Claude Agent SDK, which looks for Claude
-        // Code by this variable; the desktop points it at the person's
-        // own installation (their sign-in stays in the tool, JAPP-001D).
+        // The bridge embeds the Claude Agent SDK, which looks for Claude Code
+        // by this variable; the desktop points it at the person's own
+        // installation (their sign-in stays in the tool).
         tool: Some(ToolBinary {
             binary: "claude",
             env: "CLAUDE_CODE_EXECUTABLE",
@@ -227,16 +190,11 @@ pub const ADAPTERS: &[AdapterSpec] = &[
         adapter: "copilot",
         label: "GitHub Copilot",
         member: "copilot",
-        // GitHub ships ONE Copilot CLI under two commands, and a person
-        // may have either or both. `copilot` is canonical: it is what the
-        // agent image installs, and `gh copilot` itself prefers a
-        // `copilot` on the PATH over its own download — so trying it
-        // first is not our ordering, it is GitHub's.
-        //
-        // `gh` alone proves nothing (see Launch::verify), so the second
-        // launch earns its place by answering `--version`. Note the `--`:
-        // gh parses leading flags itself and passes everything after the
-        // separator to Copilot untouched.
+        // GitHub ships ONE Copilot CLI under two commands. `copilot` is
+        // canonical: the agent image installs it. `gh` alone proves nothing
+        // (see Launch::verify), so the second launch must answer `--version`.
+        // Note the `--`: gh parses leading flags itself and passes everything
+        // after it to Copilot untouched.
         launches: &[
             Launch {
                 entrypoint: "copilot --acp",
@@ -249,10 +207,10 @@ pub const ADAPTERS: &[AdapterSpec] = &[
                 verify: Some("gh copilot -- --version"),
             },
         ],
-        // The container has no `gh` login to borrow, so the platform
-        // injects a token; on a desktop Copilot carries its own sign-in.
-        // Fine-grained PAT with the "Copilot Requests" permission — a
-        // classic `ghp_` token is rejected by Copilot CLI.
+        // The container has no `gh` login to borrow, so the platform injects a
+        // token; on a desktop Copilot carries its own sign-in. Fine-grained PAT
+        // with the "Copilot Requests" permission; a classic `ghp_` token is
+        // rejected by Copilot CLI.
         key_env: Some("COPILOT_GITHUB_TOKEN"),
         // The model roster arrives over ACP session config, not env.
         model_env: None,
@@ -272,10 +230,9 @@ pub fn by_adapter(id: &str) -> Option<&'static AdapterSpec> {
 }
 
 /// The row that runs the AI member `member` of `project`: the adapter its
-/// member entry names, whatever the member is called ("helper" with
-/// `adapter: claude` runs on claude). None for a member the project does
-/// not carry, for one without an adapter, and for an adapter the
-/// registry does not know. Both hosts resolve a member's adapter here.
+/// member entry names, whatever the member is called ("helper" with `adapter:
+/// claude` runs on claude). None for an unknown member, one without an adapter,
+/// or an adapter the registry does not know.
 pub fn for_member(
     project: &joy_core::model::project::Project,
     member: &str,
@@ -290,10 +247,9 @@ pub fn canonical_adapter_id(id: &str) -> Option<&'static str> {
     by_adapter(id).map(|spec| spec.adapter)
 }
 
-/// Where the ACP process runs. The placement is the WHOLE difference
-/// between the hosts at this layer: the same entrypoint, either spawned
-/// on the local PATH or bridged into the project container over a
-/// long-lived `docker exec`.
+/// Where the ACP process runs: the same entrypoint, spawned on the local PATH
+/// or bridged into the project container over a long-lived `docker exec`. The
+/// only difference between the hosts at this layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Placement {
     /// Spawn on the local PATH (desktop). Environment goes onto the
@@ -302,7 +258,6 @@ pub enum Placement {
     /// Bridge into a container (platform). Environment must travel as
     /// `--env` argv because docker exec has no other channel.
     Container {
-        /// The container to exec into.
         name: String,
         /// Working directory inside the container (the repo checkout).
         workdir: String,
@@ -377,8 +332,7 @@ mod tests {
         }
     }
 
-    /// The whole point of the list: one tool, two commands, and the
-    /// machine decides. `gh` being present must never be enough.
+    /// `gh` being present must never be enough.
     #[test]
     fn copilot_picks_the_launch_the_machine_actually_has() {
         let copilot = by_adapter("copilot").unwrap();
@@ -406,7 +360,6 @@ mod tests {
         // gh on the PATH without Copilot behind it is NOT the tool
         assert_eq!(copilot.usable_launch(gh_only, never), None);
 
-        // nothing installed
         assert_eq!(copilot.usable_launch(never, always), None);
     }
 

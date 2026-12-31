@@ -1,30 +1,23 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The identity call sites of the CLI (JOY-02A0-6E; corrected by the operator's
-//! decision of 2026-09-19, JOY-02AE-1A).
+//! The identity call sites of the CLI.
 //!
 //! Every command that needs to know who is acting asks
 //! `joy_core::identity::resolve_identity`, through
-//! `identity::acting_member_key` where the actor is whoever acts, and
-//! through `identity::acting_human_key` where a passphrase is needed and
-//! the answer must be a person. Both read the delegation session first,
-//! then the person who signed in at this terminal (operator,
-//! 2026-09-27), then git config (the repository's own file before the
-//! person's global one), then the forge account for the remote's host,
-//! and nothing else; a name given to the call itself (the global
-//! `--user`) comes before all of them and is never remembered. The
-//! device pin that used to stand at the second step is retired, and
-//! none of the cases below may depend on it any more. A session is not
-//! a pin: it is this member's own signature, bound to the terminal and
-//! gone after 24 hours, a `deauth`, or the next `joy auth` of somebody
+//! `identity::acting_member_key` where the actor is whoever acts and
+//! `identity::acting_human_key` where a passphrase is needed and the answer
+//! must be a person. Both read in order: the delegation session, the person
+//! signed in at this terminal, git config (repository file before the global
+//! one), the forge account for the remote's host, and nothing else. A name
+//! given to the call (the global `--user`) comes before all of them and is
+//! never remembered. `identity::acting_member` reads the same sources in the
+//! same order. A session is the member's own signature, bound to the terminal
+//! and gone after 24 hours, a `deauth`, or the next `joy auth` of somebody
 //! else.
-//! `identity::acting_member`, which some cases here also exercise
-//! through a bare `joy auth`, was left reading the pin at first; a later
-//! addition to the same item retired it there too, so it now reads the
-//! same three sources in the same order.
-//! These tests drive the real binary, because the question is what a
-//! command does on a machine, and the machine is what they take away.
+//!
+//! These tests drive the real binary: the question is what a command does on a
+//! machine.
 
 use std::path::PathBuf;
 use std::process::Output;
@@ -51,18 +44,17 @@ impl Machine {
         }
     }
 
-    /// Run `joy` on this machine, with an environment that has no git
-    /// identity in it: git's own system config is switched off, HOME and
-    /// the XDG directories are the machine's own, and the addresses git
-    /// falls back to are removed.
+    /// Run `joy` with no git identity in the environment: git's system config
+    /// is switched off, HOME and the XDG directories are the machine's own, and
+    /// the addresses git falls back to are removed.
     fn joy(&self, args: &[&str]) -> Output {
         self.joy_with_session(args, None)
     }
 
-    /// Run `joy` with `JOY_PASSPHRASE` in the environment, the way a
-    /// script or the desktop's sidecar does. It is the door the member
-    /// resolver uses to open an anonymous project's member map without a
-    /// session, and it asks who acts here to know whose seed to derive.
+    /// Run `joy` with `JOY_PASSPHRASE` set, as a script or the desktop's
+    /// sidecar does. The member resolver uses it to open an anonymous project's
+    /// member map without a session, and asks who acts here to know whose seed
+    /// to derive.
     fn joy_with_a_passphrase_in_the_environment(&self, args: &[&str]) -> Output {
         let mut command = self.base_command(args);
         command.env("JOY_PASSPHRASE", PASSPHRASE);
@@ -82,11 +74,9 @@ impl Machine {
         command
             .args(args)
             .current_dir(&self.root)
-            // `USERPROFILE`, `HOMEDRIVE` and `HOMEPATH` move with
-            // `HOME`: on Windows libgit2 reads the global config out of
-            // every one of those that exists
-            // (`git_win32__find_global_dirs`), so moving `HOME` alone
-            // still found the machine's own identity.
+            // `USERPROFILE`, `HOMEDRIVE` and `HOMEPATH` move with `HOME`: on
+            // Windows libgit2 reads the global config from every one that
+            // exists (`git_win32__find_global_dirs`).
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env("HOMEDRIVE", "")
@@ -119,18 +109,12 @@ impl Machine {
         }
     }
 
-    /// Invite `email` and redeem the invitation as them: the real
-    /// two-sided flow, ending with `email` enrolled and holding
-    /// [`SECOND_PASSPHRASE`]. Returns the redemption's output.
-    ///
-    /// The caller must have already given this machine's git config the
-    /// FOUNDER's address, so the invite step (a write only the founder
-    /// may make) resolves somebody: since the operator's 2026-09-19
-    /// correction (JOY-02AE-1A) that is what `resolve_identity` reads.
-    /// Once `email` redeems, this rewrites the config to name THEM
-    /// instead, the way a real second person's own checkout would be
-    /// configured, so the commands this fiction runs as them afterward
-    /// resolve to them and not to whoever the config still named.
+    /// Invite `email` and redeem the invitation as them, the real two-sided
+    /// flow, ending with `email` enrolled and holding [`SECOND_PASSPHRASE`].
+    /// Returns the redemption's output. The caller must have set git config to
+    /// the FOUNDER's address first, so the invite (a founder-only write)
+    /// resolves somebody; once `email` redeems, the config is rewritten to name
+    /// THEM.
     fn a_second_enrolled_member(&self, email: &str) -> Output {
         let invited = self.joy(&[
             "project",
@@ -219,17 +203,12 @@ const SECOND_PASSPHRASE: &str = "second pass phrase entirely";
 /// knows the founder by an opaque id alone.
 const FOUNDER: &str = "a@b.c";
 
-/// Found the project and enrol the founder, so the member is known.
-///
-/// Both steps name the founder with `--user`, not just the first: with
-/// the device pin gone from `acting_member` too (a later addition to
-/// JOY-02AE-1A), a bare `joy auth init` right after founding on a
-/// machine with no git config has nothing left to resolve who is
-/// initialising. The enrolment leaves the founder's SESSION behind, and
-/// since 2026-09-27 that session names them for every later command in
-/// this terminal. A caller that wants the "nobody answers" case removes
-/// the device state (and the git config) AFTER this helper, never
-/// before.
+/// Found the project and enrol the founder. Both steps name the founder with
+/// `--user`: a bare `joy auth init` right after founding on a machine with no
+/// git config cannot resolve who initialises. The enrolment leaves the
+/// founder's SESSION, which names them for later commands in this terminal; a
+/// caller that wants the "nobody answers" case removes the device state and git
+/// config AFTER this helper.
 fn found_and_enrol(machine: &Machine) {
     let init = machine.joy(&[
         "init",
@@ -252,10 +231,9 @@ fn found_and_enrol(machine: &Machine) {
     assert!(auth.status.success(), "{}", text(&auth));
 }
 
-/// Found the project in anonymous mode (ADR-042). The founder identity is
-/// established by `init` itself, because the very first committed
-/// project.yaml has to be keyed by the opaque id already; there is no
-/// separate `auth init` step afterwards.
+/// Found the project in anonymous mode. The founder identity is established by
+/// `init` itself, because the very first committed project.yaml has to be keyed
+/// by the opaque id already; there is no separate `auth init` step afterwards.
 fn found_anonymously(machine: &Machine) {
     let init = machine.joy(&[
         "init",
@@ -317,18 +295,10 @@ struct Step {
     text: String,
 }
 
-/// Assert that every step of a script run with no git config and no
-/// forge account failed to resolve an identity.
-///
-/// This used to carry one documented exception: the bare `joy auth
-/// <passphrase>` login this file calls "auth again" asks
-/// `identity::acting_member`, not `resolve_identity`, and that question
-/// used to keep answering through the device pin after every other step
-/// had already stopped. A later addition to the same item (JOY-02AE-1A)
-/// retired the pin from `acting_member` too, so "auth again" now asks
-/// the same three sources (a name, git config, the forge account) as
-/// everything else and fails here exactly like the rest; the exception
-/// is gone, not worked around.
+/// Assert that every step of a script run with no git config and no forge
+/// account failed to resolve an identity, "auth again" (bare `joy auth
+/// <passphrase>`) included: `identity::acting_member` reads the same three
+/// sources.
 fn assert_every_step_needed_an_identity(steps: &[Step]) {
     for step in steps {
         assert!(
@@ -459,18 +429,13 @@ fn identity_script(machine: &Machine) -> Vec<Step> {
         .collect()
 }
 
-/// The identity call sites the script above cannot host, because every
-/// one of them takes something away: a zone grant, a zone, a member's
-/// authentication. They run in one order that leaves each of them
-/// reachable, ending with the acting member's own reset.
-///
-/// This is where `joy auth reset` (auth.rs), `joy crypt grant`,
-/// `joy crypt revoke` and `joy crypt zone rm` (crypt.rs) and
-/// `joy auth delegation rotate` (auth.rs) are driven. `joy auth reset`
-/// is here for a second reason: it looked the acting member up by
-/// address and then by key, which failed outright in a project whose
-/// member map is not keyed by an address; the move onto
-/// `acting_human_key` fixed that, and this is the case that says so.
+/// The identity call sites the script above cannot host, because each takes
+/// something away: a zone grant, a zone, a member's authentication. They run in
+/// one order that leaves each reachable, ending with the acting member's own
+/// reset: `joy auth reset`, `joy auth delegation rotate`, `joy crypt grant`,
+/// `joy crypt revoke`, `joy crypt zone rm`. `joy auth reset` finds the acting
+/// member through `acting_human_key`, which works where the member map is not
+/// keyed by an address.
 fn taking_something_away_script(machine: &Machine) -> Vec<Step> {
     let commands: Vec<(&'static str, Vec<&str>)> = vec![
         ("add an item", vec!["add", "task", "First thing"]),
@@ -564,19 +529,12 @@ fn taking_something_away_script(machine: &Machine) -> Vec<Step> {
         .collect()
 }
 
-/// The privacy migration and the erasure behind it (`joy project set
-/// privacy`, `joy project member erase`), which no other script can
-/// host: the migration rekeys every human member, so the address a
-/// machine was founded with stops being a member key halfway through.
-///
-/// Earlier this was the one command git config could not rescue,
-/// because the address was no longer a member map key after the rekey;
-/// the migration re-pinned the acting member itself to cover it. The
-/// operator's 2026-09-19 correction (JOY-02AE-1A) removes the need for
-/// either trick: `member_key_for_email` already resolves a CLEARTEXT
-/// address against an anonymous project's `email_tag` verifier, so
-/// the same git config that named the founder before the rekey still
-/// names them after it, with no re-pin involved.
+/// The privacy migration and the erasure behind it (`joy project set privacy`,
+/// `joy project member erase`): the migration rekeys every human member, so the
+/// address a machine was founded with stops being a member key halfway through.
+/// `member_key_for_email` resolves a CLEARTEXT address against an anonymous
+/// project's `email_tag` verifier, so git config still names the founder after
+/// the rekey.
 fn privacy_migration_script(machine: &Machine) -> Vec<Step> {
     // The third field says whether this step carries `JOY_PASSPHRASE`:
     // the member resolver's own door into an anonymous member map, which
@@ -594,10 +552,9 @@ fn privacy_migration_script(machine: &Machine) -> Vec<Step> {
             ],
             false,
         ),
-        // The rekey invalidated the session, because it was bound to the
-        // old member key. Authenticating again needs no `--user`: the
-        // same git config that named the founder before the rekey still
-        // does after it (no pin involved, see this function's own doc).
+        // The rekey invalidated the session, because it was bound to the old
+        // member key. Authenticating again needs no `--user`: the same git
+        // config that named the founder before the rekey still does after it.
         (
             "auth again",
             vec!["auth", "--passphrase", PASSPHRASE],
@@ -653,18 +610,11 @@ fn privacy_migration_script(machine: &Machine) -> Vec<Step> {
         .collect()
 }
 
-/// Take out what differs between two equal runs by nature: the countdown
-/// of a session, the one-time password of a new member, the recovery key,
-/// a delegation token, the clock in front of a chat line and the
-/// milliseconds a chat write took.
-///
-/// Every one of them is replaced BY VALUE, never by dropping the line it
-/// sits on. Dropping lines is what hides a difference: an identity that
-/// changed on a line which happens to carry the word "Expires:", or
-/// inside the first sixteen characters of a chat line, would pass a
-/// comparison that threw those lines away. Here every other word on such
-/// a line is still compared, and the shape of what is removed is checked
-/// character by character.
+/// Take out what differs between two equal runs by nature: a session countdown,
+/// the one-time password, the recovery key, a delegation token, the clock in
+/// front of a chat line and the milliseconds a chat write took. Each is
+/// replaced BY VALUE, never by dropping its line, so a changed identity on a
+/// line that carries "Expires:" is still compared.
 fn redact(output: &str) -> String {
     output
         .lines()
@@ -685,8 +635,8 @@ fn redact_line(line: &str) -> String {
             return format!("{head} (<duration>)");
         }
     }
-    // Word by word for the rest, so the spacing and every other word of
-    // the line are preserved exactly.
+    // Word by word for the rest, so the spacing and every other word of the
+    // line are preserved exactly.
     line.split(' ')
         .map(redact_word)
         .collect::<Vec<_>>()
@@ -703,29 +653,26 @@ fn redact_word(word: &str) -> String {
     }
     for (prefix, token) in [("joy_r_", "<recovery-key>"), ("joy_t_", "<token>")] {
         if bare.starts_with(prefix) {
-            // The whole word, quotes and base64 padding included: the
-            // padding is part of the value and its length is not
-            // something this comparison has an opinion about.
+            // The whole word, quotes and base64 padding included: the padding
+            // is part of the value and its length is not compared.
             return token.to_string();
         }
     }
     if is_a_one_time_password(bare) {
         return word.replace(bare, "<otp>");
     }
-    // An opaque member id (ADR-042) is derived from the member's
-    // verify_key, so two machines that enrolled the same person hold
-    // different ones. The id is replaced; an address printed beside it is
-    // not, which is the whole point of comparing these runs.
+    // An opaque member id is derived from the member's verify_key, so two
+    // machines that enrolled the same person hold different ones. The id is
+    // replaced; an address printed beside it is not.
     match joy_core::member_id::is_opaque_member_id(bare) {
         true => word.replace(bare, "<member-id>"),
         false => word.to_string(),
     }
 }
 
-/// A one-time password as `joy project member add` prints it: three
-/// groups of four upper-case letters and digits, joined by dashes. No
-/// member key has that shape: an address carries an `@` and an opaque id
-/// is `m-` and one group of hex.
+/// A one-time password as `joy project member add` prints it: three groups of
+/// four upper-case letters and digits, joined by dashes. No member key has that
+/// shape (an address carries an `@`, an opaque id is `m-` and one hex group).
 fn is_a_one_time_password(word: &str) -> bool {
     let groups: Vec<&str> = word.split('-').collect();
     groups.len() == 3
@@ -737,12 +684,9 @@ fn is_a_one_time_password(word: &str) -> bool {
         })
 }
 
-/// A chat message is printed as `<date> <time>  <member>  <text>`.
-/// Replace the clock in front of it and keep the rest.
-///
-/// The shape is checked at every one of those sixteen characters, so a
-/// line that merely begins with "20" keeps all of its text, the name in
-/// it included.
+/// A chat message prints as `<date> <time>  <member>  <text>`. Replace the
+/// clock in front of it, keeping the rest. The shape is checked at all sixteen
+/// characters, so a line that merely begins with "20" keeps its text.
 fn without_a_timestamp(line: &str) -> String {
     let bytes = line.as_bytes();
     if bytes.len() < 16 {
@@ -758,12 +702,11 @@ fn without_a_timestamp(line: &str) -> String {
     }
 }
 
-/// A machine with no git config and no forge account, where the founder
-/// enrolled by name: their session answers every identity call site in
-/// this terminal (operator, 2026-09-27), up to the `auth passphrase`
-/// that ends it (a passphrase change signs the member out, as it always
-/// has). The three steps after it, `deauth`, a bare `joy auth` and `joy
-/// auth recover`, have nothing left to read and say so.
+/// No git config and no forge account, the founder enrolled by name: their
+/// session answers every identity call site in this terminal until the `auth
+/// passphrase` that ends it (a passphrase change signs the member out). The
+/// steps after it, `deauth`, bare `joy auth` and `joy auth recover`, have
+/// nothing left to read and say so.
 #[test]
 fn the_session_answers_every_identity_call_site_until_it_ends() {
     let machine = Machine::new();
@@ -788,14 +731,9 @@ fn the_session_answers_every_identity_call_site_until_it_ends() {
     }
 }
 
-/// The earlier acceptance was that every joy command needing an identity
-/// worked in a repository with no git config once the member was known,
-/// because the founding pin answered for it. The operator's 2026-09-19
-/// correction (JOY-02AE-1A) retires that pin from resolve_identity, so
-/// this is the acceptance's exact inverse: a machine with no session, no
-/// git config and no forge account does not know who is acting, exactly
-/// as if nobody had ever authenticated here. Reading needs no member,
-/// and it never did.
+/// A machine with no session, no git config and no forge account does not know
+/// who is acting, exactly as if nobody had ever authenticated here. Reading
+/// needs no member.
 #[test]
 fn every_identity_command_needs_a_session_a_git_config_or_a_forge_account() {
     let machine = Machine::new();
@@ -813,15 +751,10 @@ fn every_identity_command_needs_a_session_a_git_config_or_a_forge_account() {
     );
 }
 
-/// The earlier acceptance was that removing `user.email` changed no joy
-/// command's behaviour. Replaced by its inverse, as the item says: with
-/// `user.email` set the binary knows the member, without it and without
-/// a forge account it does not.
-///
-/// Two identical machines run the identical script. One keeps the git
-/// config it was founded with; the other loses it the moment the member
-/// is known, together with the session the enrolment left behind, which
-/// would otherwise answer in its place (operator, 2026-09-27).
+/// With `user.email` set the binary knows the member; without it and without a
+/// forge account it does not. Two identical machines run the same script: one
+/// keeps the git config, the other loses it once the member is known, together
+/// with the session the enrolment left.
 #[test]
 fn keeping_user_email_answers_who_acts_removing_it_does_not() {
     let with_config = Machine::new();
@@ -844,14 +777,10 @@ fn keeping_user_email_answers_who_acts_removing_it_does_not() {
     assert_every_step_needed_an_identity(&identity_script(&without_config));
 }
 
-/// The verbs that take something away, inverted the same way: they need
-/// a session, a git config or a forge account exactly as every other
-/// write does, and removing `user.email` and the session takes the
-/// answer away with them.
-///
-/// One comparison for both machines, because the script can only be run
-/// once per machine: each of these commands removes the thing the next
-/// one would have needed.
+/// The verbs that take something away need a session, a git config or a forge
+/// account like every other write. One comparison for both machines, since the
+/// script can run once per machine: each command removes what the next would
+/// need.
 #[test]
 fn the_verbs_that_take_something_away_need_git_config_too() {
     let with_config = Machine::new();
@@ -880,19 +809,11 @@ fn the_verbs_that_take_something_away_need_git_config_too() {
     }
 }
 
-/// The privacy migration, inverted for the same reason: with git config
-/// it keeps working straight through the rekey, because
-/// `member_key_for_email` already resolves a cleartext address against
-/// an anonymous project's `email_tag` verifier and needs no help from
-/// a pin; without git config, and without a forge account, the migration
-/// cannot even start.
-///
-/// Only the first step is checked on the machine with no git config:
-/// every later one in `privacy_migration_script` assumes the rekey
-/// already happened, and once the first step is refused the project
-/// stays in open mode, where those later steps mean something else
-/// entirely (or nothing needing an identity at all). What matters for
-/// this item is that the migration asks, same as any other write.
+/// The privacy migration with git config works straight through the rekey
+/// (`member_key_for_email` resolves a cleartext address against an anonymous
+/// project's `email_tag` verifier); without git config and a forge account it
+/// cannot start. Only its first step is checked without git config: once
+/// refused, the project stays in open mode.
 #[test]
 fn the_privacy_migration_needs_git_config_too() {
     let with_config = Machine::new();
@@ -933,16 +854,9 @@ fn the_privacy_migration_needs_git_config_too() {
     );
 }
 
-/// The halcyon case of the operator's 2026-09-19 correction (JOY-02AE-1A,
-/// acceptance c of the item): a fresh clone or a second machine, WITH a
-/// git config that names a registered member of this very project, and
-/// no pin at all.
-///
-/// Before this correction nothing on such a
-/// machine answered, and a person had to name themselves again despite
-/// their own checkout already saying who they were. Now the git config
-/// decides on its own, exactly the way it did before the rule first took it
-/// out of the order, and `joy auth status` names it as the source.
+/// A fresh clone or a second machine WITH a git config that names a registered
+/// member of this very project: git config alone decides who acts, and `joy
+/// auth status` names it as the source.
 #[test]
 fn a_git_config_alone_decides_who_acts() {
     let machine = Machine::new();
@@ -953,12 +867,10 @@ fn a_git_config_alone_decides_who_acts() {
     // founder.
     machine.forget_the_device_state();
 
-    // `joy auth status` already names the founder and the source of the
-    // answer, before anybody has authenticated on this machine. Its own
-    // long standing rule, unrelated to this correction, is to exit
-    // non-zero whenever there is no ACTIVE session, and "known but not
-    // yet authenticated" is exactly that, so this checks the words it
-    // prints rather than its exit code.
+    // `joy auth status` names the founder and the source of the answer before
+    // anybody has authenticated on this machine. It exits non-zero whenever
+    // there is no ACTIVE session, so this checks the words it prints, not its
+    // exit code.
     let status = machine.joy(&["auth", "status"]);
     assert!(
         text(&status).contains("a@b.c"),
@@ -971,19 +883,15 @@ fn a_git_config_alone_decides_who_acts() {
         text(&status)
     );
 
-    // Reading needs no member, and it never did.
     let ls = machine.joy(&["ls"]);
     assert!(ls.status.success(), "{}", text(&ls));
 
-    // A write, with no session at all, resolves the founder from git
-    // config alone and succeeds outright: the exact opposite of what
-    // was accepted before.
     let add = machine.joy(&["add", "task", "First thing"]);
     assert!(add.status.success(), "{}", text(&add));
 
-    // Authenticating once now creates a real session, and `joy auth
-    // status` answers with it: the session stands in front of git config
-    // in the order (operator, 2026-09-27), so it is the source named.
+    // Authenticating once creates a real session and `joy auth status` answers
+    // with it: the session stands in front of git config in the order, so it is
+    // the source named.
     let auth = machine.joy(&["auth", "--passphrase", PASSPHRASE]);
     assert!(auth.status.success(), "{}", text(&auth));
     let status = machine.joy(&["auth", "status"]);
@@ -996,16 +904,10 @@ fn a_git_config_alone_decides_who_acts() {
     );
 }
 
-/// A delegation session answers WHO is acting, and nothing about what
-/// they may do: the rights question is the guard's, and the crypt
-/// verbs that change who can read a zone ask it.
-///
-/// This is the shape identity resolution creates and therefore has to close, on a
-/// machine whose git config names the founder (operator decision
-/// 2026-09-19, JOY-02AE-1A: the human writes below need SOME identity,
-/// and a session answers only for the AI). An AI session with no manage
-/// capability, and one with every capability there is, are both
-/// refused, and no passphrase is asked for on the way.
+/// A delegation session answers WHO acts, not what they may do: the guard
+/// decides rights, and the crypt verbs that change who can read a zone ask it.
+/// With git config naming the founder, an AI session with no manage capability
+/// and one with every capability are both refused, and no passphrase is asked.
 #[test]
 fn a_delegation_session_cannot_change_who_reads_a_zone() {
     let machine = Machine::new();
@@ -1049,7 +951,6 @@ fn a_delegation_session_cannot_change_who_reads_a_zone() {
         );
     }
 
-    // The human whose access the AI tried to revoke still has it.
     let status = machine.joy(&["crypt", "status"]);
     assert!(status.status.success(), "{}", text(&status));
     let zone_still_readable = machine.joy(&["crypt", "ls"]);
@@ -1060,9 +961,9 @@ fn a_delegation_session_cannot_change_who_reads_a_zone() {
     );
 }
 
-/// The order, at its top: a delegation session outranks git
-/// config. `joy deauth` under an AI session ends THAT session, and the
-/// operator whose address the git config carries keeps theirs.
+/// A delegation session outranks git config. `joy deauth` under an AI session
+/// ends THAT session, and the operator whose address the git config carries
+/// keeps theirs.
 #[test]
 fn a_delegation_session_outranks_the_git_config() {
     let machine = Machine::new();
@@ -1079,8 +980,6 @@ fn a_delegation_session_outranks_the_git_config() {
         text(&deauth)
     );
 
-    // The operator's session survived it, so the AI did not act as the
-    // person the git config names.
     let status = machine.joy(&["auth", "status"]);
     assert!(
         text(&status).contains("a@b.c") && !text(&status).contains("No active session"),
@@ -1089,22 +988,18 @@ fn a_delegation_session_outranks_the_git_config() {
     );
 }
 
-/// The one boundary of the criterion above, named rather than left to be
-/// discovered: with no session, no git config and no forge account, joy
-/// says it does not know who is acting and names the remedy. The remedy
-/// works: `joy auth --user <address>` leaves a session behind, and that
-/// session names the member for every later command in this terminal
-/// (operator, 2026-09-27), with no git config ever set. Not a pin
-/// (JOY-02AE-1A retired that): a signature, gone with `deauth` or after
-/// 24 hours, after which the person names themselves again.
+/// With no session, no git config and no forge account joy says it does not
+/// know who acts and names the remedy: `joy auth --user <address>` leaves a
+/// session that names the member for later commands in this terminal, with no
+/// git config set, until `deauth` or 24 hours.
 #[test]
 fn without_a_session_or_a_config_joy_names_the_remedy() {
     let machine = Machine::new();
     machine.git_config_says("a@b.c");
     found_and_enrol(&machine);
     // Another machine, or a fresh clone: the project file travels, this
-    // device's own session state does not, and this one has no git
-    // config either. That is the only state in which nothing can answer.
+    // device's own session state does not, and there is no git config either.
+    // That is the only state in which nothing can answer.
     machine.forget_the_device_state();
     machine.forget_the_git_config();
 
@@ -1121,8 +1016,8 @@ fn without_a_session_or_a_config_joy_names_the_remedy() {
         text(&refused)
     );
 
-    // A command that takes no `--user` of its own says the same thing,
-    // and the remedy it names is one it can actually be given.
+    // A command that takes no `--user` of its own says the same thing, and the
+    // remedy it names is one it can be given.
     let crypt = machine.joy(&["crypt", "status"]);
     assert!(!crypt.status.success(), "{}", text(&crypt));
     assert!(
@@ -1135,10 +1030,9 @@ fn without_a_session_or_a_config_joy_names_the_remedy() {
     assert!(named.status.success(), "{}", text(&named));
     assert!(text(&named).contains("a@b.c"), "{}", text(&named));
 
-    // Authenticating with --user leaves the session behind, and the
-    // session names the member for every later bare command in this
-    // terminal, still with no git config, including the one that has no
-    // `--user` of its own.
+    // Authenticating with --user leaves the session behind, which names the
+    // member for every later bare command in this terminal, still with no git
+    // config, including one that has no `--user` of its own.
     let status = machine.joy(&["auth", "status"]);
     assert!(status.status.success(), "{}", text(&status));
     assert!(text(&status).contains("a@b.c"), "{}", text(&status));
@@ -1150,8 +1044,6 @@ fn without_a_session_or_a_config_joy_names_the_remedy() {
     let crypt = machine.joy(&["crypt", "status"]);
     assert!(crypt.status.success(), "{}", text(&crypt));
 
-    // Signing out takes the answer away again; giving git config the
-    // address is the other source this function reads.
     let deauth = machine.joy(&["deauth"]);
     assert!(deauth.status.success(), "{}", text(&deauth));
     let status = machine.joy(&["auth", "status"]);
@@ -1162,16 +1054,11 @@ fn without_a_session_or_a_config_joy_names_the_remedy() {
     assert!(crypt.status.success(), "{}", text(&crypt));
 }
 
-/// Under a delegation session, every command that needs a PASSPHRASE acts
-/// for the operator who delegated, never for the AI the session names: an
-/// AI member has no `kdf_nonce` and can never have one, so resolving it
-/// there would refuse the operator work they are entitled to do.
-///
-/// This is the shape the CLI had before, and the operator's
-/// 2026-09-19 correction (JOY-02AE-1A) brought git config back for the
-/// plain human write below; the point this test still makes is that a
-/// delegation session, once it exists, outranks that config for the AI
-/// without handing the AI a passphrase question it cannot answer.
+/// Under a delegation session every command that needs a PASSPHRASE acts for
+/// the operator who delegated, never for the AI: an AI member has no
+/// `kdf_nonce`, so resolving it there would refuse the operator work they may
+/// do. The session outranks git config for the AI without handing it a
+/// passphrase question.
 #[test]
 fn a_delegation_session_acts_for_the_operator_where_a_passphrase_is_needed() {
     let machine = Machine::new();
@@ -1181,8 +1068,8 @@ fn a_delegation_session_acts_for_the_operator_where_a_passphrase_is_needed() {
     assert!(item.status.success(), "{}", text(&item));
     let session = machine.a_delegation_session("claude");
 
-    // The zone commands: the operator's passphrase opens the operator's
-    // seed, under the AI's session.
+    // The zone commands: the operator's passphrase opens the operator's seed,
+    // under the AI's session.
     let crypt_add = machine.joy_with_session(
         &["crypt", "add", "LG-0001", "--passphrase", PASSPHRASE],
         Some(&session),
@@ -1191,10 +1078,9 @@ fn a_delegation_session_acts_for_the_operator_where_a_passphrase_is_needed() {
     let crypt_status = machine.joy_with_session(&["crypt", "status"], Some(&session));
     assert!(crypt_status.status.success(), "{}", text(&crypt_status));
 
-    // A member write is a different matter: the guard refuses an AI
-    // manage action whatever the passphrase says, and it names the AI in
-    // the refusal, because the AI is who is acting. Identity and rights
-    // are two questions, and only the first one moved.
+    // A member write is different: the guard refuses an AI manage action
+    // whatever the passphrase says, and names the AI in the refusal, because
+    // the AI is who is acting. Identity and rights are two questions.
     let member_add = machine.joy_with_session(
         &[
             "project",
@@ -1213,8 +1099,7 @@ fn a_delegation_session_acts_for_the_operator_where_a_passphrase_is_needed() {
         text(&member_add)
     );
 
-    // And the passphrase change, which names the operator in what it
-    // prints, not the AI.
+    // The passphrase change names the operator in what it prints, not the AI.
     let changed = machine.joy_with_session(
         &[
             "auth",
@@ -1234,48 +1119,33 @@ fn a_delegation_session_acts_for_the_operator_where_a_passphrase_is_needed() {
     );
 }
 
-/// An anonymous project hands every command the operator's OPAQUE id,
-/// because that is what the member map is keyed by, whichever of
-/// resolve_identity's sources answers (the source is
-/// git config since the operator's 2026-09-19 correction, JOY-02AE-1A,
-/// but the opaque id at rest is the same either way). Two writes on the
-/// token path were still keyed by ADDRESS, and an address matches no
-/// opaque id, so both quietly wrote nothing:
-///
-///  - `joy auth token add` skipped the `ai_delegations` entry it had just
-///    derived the token from, and printed the token anyway;
-///  - redeeming that token minted a session with no delegating operator
-///    in its claims, which the F2 check refuses on the AI's next command.
-///
-/// The result was an AI that could be registered, delegated and handed a
-/// token, and still not act: the commands that failed all reported
-/// success, and the refusal arrived one step later as a hint on stderr
-/// while the item was quietly written by the HUMAN instead. This is the
-/// whole path, in the mode that breaks it.
+/// An anonymous project hands every command the operator's OPAQUE id, because
+/// the member map is keyed by it. Token path writes keyed by ADDRESS would
+/// match nothing: `joy auth token add` would skip the `ai_delegations` entry
+/// and redeeming would mint a session without the delegating operator, which
+/// the F2 check refuses.
 #[test]
 fn an_ai_token_of_an_anonymous_project_redeems_and_the_ai_acts() {
     let machine = Machine::new();
     found_anonymously(&machine);
-    // The registration write below is the founder's own, and needs a
-    // git config naming them since JOY-02AE-1A.
+    // The registration write below is the founder's own, and needs a git config
+    // naming them.
     machine.git_config_says(FOUNDER);
 
-    // Register the AI, issue its token, redeem it. Every step asserts its
-    // own success, so the one that breaks names itself.
+    // Every step asserts its own success, so the one that breaks names itself.
     let session = machine.a_delegation_session("claude");
 
-    // The delegation the token was issued from is written down, under the
-    // operator's own member entry. This is the entry redemption looks for,
-    // and the one that used to be silently skipped here.
+    // The delegation the token was issued from is written down under the
+    // operator's own member entry, which is the entry redemption looks for.
     let project = joy_test_env::project_text(&machine.root);
     assert!(
         project.contains("ai_delegations:") && project.contains("delegation_verifier:"),
         "the issued delegation is recorded in project.yaml: {project}"
     );
 
-    // The AI acts. Not "a command succeeds": the item has to be written
-    // BY the AI, for the operator behind it, or the fallback identity has
-    // simply stood in for a session that was refused.
+    // The AI acts. The item has to be written BY the AI, for the operator
+    // behind it; a succeeding command could be the fallback identity standing
+    // in for a refused session.
     let written = machine.joy_with_session(&["add", "task", "Work of an AI"], Some(&session));
     assert!(written.status.success(), "{}", text(&written));
     assert!(
@@ -1289,34 +1159,24 @@ fn an_ai_token_of_an_anonymous_project_redeems_and_the_ai_acts() {
         "the AI acts for the operator, by opaque id: {actor}"
     );
 
-    // And the point of the mode is kept: naming the operator at rest
-    // wrote no address anywhere under .joy/.
+    // Naming the operator at rest wrote no address anywhere under .joy/.
     assert!(
         !joy_dir_mentions(&machine, FOUNDER),
         "the founder's address must not reach a project file"
     );
 }
 
-/// A delegation token names its operator by their at-rest member key, in
-/// both spellings the issuing command accepts.
-///
-/// `joy auth token add` takes the operator from `identity::acting_member`,
-/// which hands back whatever it was given, unchecked: this repository's
-/// own git config, the forge account, or the raw string of a `--user`
-/// flag, which is an address a person typed (exercised below). The token
-/// used to carry that string as its `delegated_by` claim, so the SAME
-/// operator of the SAME project was written into the token two different
-/// ways, and one of them was a cleartext address inside a credential
-/// that is then pasted into chats, CI variables and agent configuration.
-/// The claim is resolved once, at issuance, into the at-rest member key
-/// (the opaque id in an anonymous project), so neither end has to accept
-/// two forms and the address never leaves the project.
+/// A delegation token names its operator by their at-rest member key (the
+/// opaque id in an anonymous project), in both spellings the issuing command
+/// accepts. `identity::acting_member` returns whatever it was given, so the
+/// claim is resolved once at issuance: no cleartext address travels in a token
+/// pasted into chats, CI variables and agent configuration.
 #[test]
 fn a_token_names_its_operator_by_key_however_the_operator_was_named() {
     let machine = Machine::new();
     found_anonymously(&machine);
-    // The registration write below is the founder's own, and needs a
-    // git config naming them since JOY-02AE-1A.
+    // The registration write below is the founder's own, and needs a git config
+    // naming them.
     machine.git_config_says(FOUNDER);
 
     let add = machine.joy(&[
@@ -1341,8 +1201,7 @@ fn a_token_names_its_operator_by_key_however_the_operator_was_named() {
     ]);
     assert!(add.status.success(), "{}", text(&add));
 
-    // Named by address, which is the spelling that used to reach the
-    // claim unresolved.
+    // Named by address, the spelling that would reach the claim unresolved.
     let issued = machine.joy(&[
         "auth",
         "token",
@@ -1370,8 +1229,8 @@ fn a_token_names_its_operator_by_key_however_the_operator_was_named() {
         "no address rides in the token: {token}"
     );
 
-    // And the token still works: the key form is what redemption and the
-    // F2 check read, and the AI acts for the operator behind it.
+    // And the token still works: the key form is what redemption and the F2
+    // check read, and the AI acts for the operator behind it.
     let redeemed = machine.joy(&["auth", "--token", &token, "--json"]);
     assert!(redeemed.status.success(), "{}", text(&redeemed));
     let session = json_string(&text(&redeemed), "session_env");
@@ -1389,39 +1248,25 @@ fn a_token_names_its_operator_by_key_however_the_operator_was_named() {
     );
 }
 
-/// The rule promises a person that naming themselves once settles it: this
-/// repository's own git config remembers the member (JOY-02AE-1A;
-/// the device pin that used to carry this, including
-/// through `acting_member`, is retired for good). In an ANONYMOUS
-/// project git config still carries the real address, because that is
-/// what it has always held; the project's own member map key is the
-/// opaque `m-<hex>` id (ADR-042), and three things on the login path
-/// used to want an address where an id showed up instead:
-///
-///  - the attestation check, which compares against the identifier the
-///    attestation SIGNED, and an attestation never signs an opaque id;
-///  - the re-lock of files left unlocked, which looked its member up by
-///    address and so found nobody and re-locked nothing;
-///  - the line the person reads, which printed the opaque id at them.
-///
-/// The first one locked every returning member of a multi-member
-/// anonymous project out of their own project, with a message saying
-/// their entry looked tampered with, until they typed `--user <address>`
-/// again.
+/// Naming themselves once settles it: git config remembers the member. In an
+/// ANONYMOUS project git config carries the real address while the member map
+/// key is the opaque `m-<hex>` id, so the login path translates: the
+/// attestation check uses the identifier the attestation SIGNED (never an
+/// opaque id), the re-lock of unlocked files looks the member up by address,
+/// and the printed line shows the address.
 #[test]
 fn an_anonymous_project_knows_its_members_from_git_config() {
     let machine = Machine::new();
     found_and_enrol(&machine);
-    // The founder's own invite write needs a git config naming them,
-    // since the operator's 2026-09-19 correction (JOY-02AE-1A) put git
-    // config back in resolve_identity's order; a_second_enrolled_member
-    // rewrites it to name the second member once they redeem.
+    // The founder's own invite write needs a git config naming them;
+    // `a_second_enrolled_member` rewrites it to name the second member once
+    // they redeem.
     machine.git_config_says("a@b.c");
     let second = machine.a_second_enrolled_member("b@c.d");
     assert!(second.status.success(), "{}", text(&second));
 
-    // The second member's enrolment reverse-attested the founder, so
-    // from here on both members carry an attestation over their address.
+    // The second member's enrolment reverse-attested the founder, so from here
+    // on both members carry an attestation over their address.
     let anonymous = machine.joy(&[
         "project",
         "set",
@@ -1433,15 +1278,14 @@ fn an_anonymous_project_knows_its_members_from_git_config() {
     assert!(anonymous.status.success(), "{}", text(&anonymous));
 
     // b@c.d is who this repository's git config names
-    // (a_second_enrolled_member set it), and is the one the plain
-    // `joy auth` speaks for: no address is typed anywhere below.
+    // (`a_second_enrolled_member` set it) and who the plain `joy auth` speaks
+    // for: no address is typed anywhere below.
     let returning = machine.joy(&["auth", "--passphrase", SECOND_PASSPHRASE]);
     assert!(
         returning.status.success(),
         "the member git config names in an anonymous project authenticates: {}",
         text(&returning)
     );
-    // And is told who they are in words, not as the project's own id.
     assert!(
         text(&returning).contains("Authenticated as b@c.d"),
         "{}",
@@ -1453,9 +1297,9 @@ fn an_anonymous_project_knows_its_members_from_git_config() {
         text(&returning)
     );
 
-    // The founder, named in git config again, is equally known: a bare
-    // `joy auth` reads the config, never the session b just made, and
-    // replaces that session with the founder's.
+    // The founder, named in git config again, is equally known: a bare `joy
+    // auth` reads the config, never the session b just made, and replaces that
+    // session with the founder's.
     machine.git_config_says("a@b.c");
     let again = machine.joy(&["auth", "--passphrase", PASSPHRASE]);
     assert!(again.status.success(), "{}", text(&again));
@@ -1466,25 +1310,14 @@ fn an_anonymous_project_knows_its_members_from_git_config() {
     );
 }
 
-/// And when members.yaml is the thing that is missing, the login says
-/// THAT, instead of quietly going on with the opaque id.
-///
-/// An anonymous project keeps every address in the encrypted
-/// members.yaml, and the login reads its own address out of it: that
-/// address is what the attestation signed and what the person is told
-/// they authenticated as. If the file cannot be opened there is no
-/// honest answer, and the identifier the caller came in holding is the
-/// opaque id in exactly this case. Handing that to the attestation check
-/// produced "the entry appears to have been tampered with", which points
-/// a person at their own member entry when the truth is a file they can
-/// git pull; with no attestation to check it produced "Authenticated as
-/// m-...", which is the line ADR-042 exists to prevent.
+/// When members.yaml is missing, the login says THAT instead of going on with
+/// the opaque id. An anonymous project keeps every address in the encrypted
+/// members.yaml; without it the caller holds only the opaque id, which would
+/// give a false "tampered with" message or "Authenticated as m-...".
 #[test]
 fn a_login_says_when_an_anonymous_project_cannot_name_its_member() {
     let machine = Machine::new();
     found_and_enrol(&machine);
-    // See an_anonymous_project_knows_its_members_from_git_config: the
-    // invite write needs the founder's git config now.
     machine.git_config_says("a@b.c");
     let second = machine.a_second_enrolled_member("b@c.d");
     assert!(second.status.success(), "{}", text(&second));
@@ -1498,9 +1331,8 @@ fn a_login_says_when_an_anonymous_project_cannot_name_its_member() {
     ]);
     assert!(anonymous.status.success(), "{}", text(&anonymous));
 
-    // A checkout that has the project file but not the members file: the
-    // shape of a stale pull, or of a member whose access was never
-    // wrapped.
+    // A checkout that has the project file but not the members file: the shape
+    // of a stale pull, or of a member whose access was never wrapped.
     std::fs::remove_file(machine.root.join(".joy").join("members.yaml")).unwrap();
 
     let returning = machine.joy(&["auth", "--passphrase", SECOND_PASSPHRASE]);

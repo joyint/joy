@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Declarative filter for item listing views.
-//!
-//! `FilterSpec` is a CLI-free description of "which items should we show".
-//! Listing views (ls, board, roadmap) build a spec from their CLI args
-//! and call [`apply`] to materialise the matching items. Identity-aware
-//! resolution (e.g. `--mine` -> a concrete member ID) lives in the
-//! caller; this module only consumes already-resolved values.
+//! Declarative filter for item listing views. `FilterSpec` is a CLI-free
+//! description of which items to show; listing views build one from their CLI
+//! args and call [`apply`]. Identity-aware resolution (e.g. `--mine`) lives in
+//! the caller; this module only consumes resolved values.
 
 use std::collections::HashSet;
 use std::str::FromStr;
@@ -18,8 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::model::item::{Item, ItemType, Priority, Status};
 
 /// Declarative item filter. Empty / `None` fields mean "no filter on this
-/// dimension". The `all` flag reproduces the historical default that
-/// closed and deferred items are hidden unless either `all` is set or a
+/// dimension". Closed and deferred items are hidden unless `all` is set or a
 /// `status` filter explicitly requests them.
 #[derive(Debug, Clone, Default)]
 pub struct FilterSpec {
@@ -38,18 +34,15 @@ pub struct FilterSpec {
     pub version: Option<String>,
     pub members: MemberFilter,
     pub blocked: bool,
-    /// Only jobs. Jobs live in their own store, so the caller loads that
-    /// store when this is set (`board::load_items_for`); here it keeps
-    /// the match to items of type job (JOY-02E7-1A).
+    /// Only jobs. Jobs live in their own store, so the caller loads that store
+    /// when this is set (`board::load_items_for`); here it keeps the match to
+    /// items of type job.
     pub jobs: bool,
-    /// Only items created in this span (JOY-02E9-74).
     pub created: Option<Span>,
-    /// Only items last changed in this span.
     pub updated: Option<Span>,
-    /// Only items whose `from` falls in this span (JOY-02E9-C5). An item
-    /// that says no `from` is not in any span.
+    /// Only items whose `from` falls in this span. An item that says no `from`
+    /// is not in any span.
     pub from: Option<Span>,
-    /// Only items whose `until` falls in this span.
     pub until: Option<Span>,
     /// Include closed and deferred items.
     pub all: bool,
@@ -59,8 +52,7 @@ pub struct FilterSpec {
 /// wrong.
 pub const SPAN_FORMS: &str = "FROM..TO with dates as YYYY-MM-DD or words like yesterday, fri, +3d, -1w (either side may be left out), or a duration like 7d or 2w";
 
-/// A time span an item's `created`, `updated`, `from` or `until` falls
-/// in (JOY-02E9-74, JOY-02E9-C5).
+/// A time span an item's `created`, `updated`, `from` or `until` falls in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Span {
     /// `FROM..TO`: both days included, either side may be open.
@@ -73,10 +65,9 @@ pub enum Span {
     Last(i64),
 }
 
-/// One end of a [`Span::Between`]: a calendar date that stays that date,
-/// or a word the reader resolves (`yesterday`, `fri`, `+1w`), kept as the
-/// person typed it and read against the day the span is read on, so a
-/// pinned `..+1w` moves with the day.
+/// One end of a [`Span::Between`]: a calendar date that stays that date, or a
+/// word (`yesterday`, `fri`, `+1w`) kept as typed and read against the day the
+/// span is read on, so a pinned `..+1w` moves with the day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edge {
     Day(NaiveDate),
@@ -132,9 +123,8 @@ impl Span {
         self.contains_in(moment, today, &chrono::Local)
     }
 
-    /// [`Span::contains`] in the zone `tz`: an instant belongs to the
-    /// local day it falls on, and `today` is the local day the span is
-    /// read on (JOY-02E9-C5).
+    /// [`Span::contains`] in the zone `tz`: an instant belongs to the local day
+    /// it falls on, and `today` is the local day the span is read on.
     pub fn contains_in<Tz: chrono::TimeZone>(
         &self,
         moment: DateTime<Utc>,
@@ -161,12 +151,10 @@ impl Span {
 impl FromStr for Span {
     type Err = String;
 
-    /// A span with `..` is `FROM..TO`, each side a point the reader of
-    /// dates knows (a date, `today`, `fri`, `+3d`, `-1w`), either side
-    /// optional. A span without `..` is a duration alone, digits and `d`
-    /// or `w` without a sign (`7d`, `2w`): the last N days. So `+3d..`
-    /// starts three days from now, `3d..` is refused, and `3d` alone is
-    /// the last three days; a point alone (`+3d`, `fri`) is no span.
+    /// With `..`: `FROM..TO`, each side a point (a date, `today`, `fri`, `+3d`,
+    /// `-1w`), either optional. Without `..`: a duration alone, digits and `d`
+    /// or `w`, no sign (`7d`, `2w`): the last N days. So `+3d..` is valid,
+    /// `3d..` is refused, a point alone is no span.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
         let refused = |why: &str| format!("cannot read the span '{s}' ({why}): use {SPAN_FORMS}");
@@ -228,12 +216,10 @@ impl<'de> Deserialize<'de> for Span {
 /// Member-based item filter. The default `Any` lets every item through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum MemberFilter {
-    /// No member filter.
     #[default]
     Any,
     /// Item matches if at least one assignee's member ID is in this list.
     Specific(Vec<String>),
-    /// Item matches only when it has no assignees.
     Unassigned,
     /// Item matches when it has at least one assignee, regardless of who.
     AnyAssigned,
@@ -404,7 +390,6 @@ pub fn effective_milestone<'a>(item: &'a Item, all_items: &'a [Item]) -> Option<
     None
 }
 
-/// True if `item` is a descendant of `ancestor_id` in the parent chain.
 pub fn is_descendant(item: &Item, ancestor_id: &str, all_items: &[Item]) -> bool {
     let mut visited = HashSet::new();
     let mut current = item.parent.as_deref();
@@ -710,8 +695,6 @@ mod tests {
         }
     }
 
-    // --- spans (JOY-02E9-74) ---------------------------------------------
-
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
     }
@@ -755,7 +738,6 @@ mod tests {
 
     #[test]
     fn a_pinned_duration_moves_with_the_day() {
-        // Stored as the duration, read on two days.
         let stored = serde_yaml_ng::to_string(&Span::Last(7)).unwrap();
         assert_eq!(stored.trim(), "7d");
         let span: Span = serde_yaml_ng::from_str(&stored).unwrap();
@@ -820,7 +802,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(ids(&created, today), ["NEW"]);
-        // The same filter read on a later day finds nothing.
         assert!(ids(&created, day(2026, 12, 20)).is_empty());
         let updated = FilterSpec {
             updated: Some("2026-11-28..".parse().unwrap()),
@@ -861,20 +842,15 @@ mod tests {
             until: Some("..2026-12-31".parse().unwrap()),
             ..Default::default()
         };
-        // The instant on the last day is inside it; an item with no
-        // `until` is in no span.
         assert_eq!(ids(&until), ["ENDS"]);
         let next_week = FilterSpec {
             from: Some("+7d..".parse().unwrap()),
             ..Default::default()
         };
         assert!(ids(&next_week).is_empty());
-        // Nothing is derived: no `from` or `until` anywhere means no match.
         let nothing = FilterSpec::default();
         assert_eq!(ids(&nothing).len(), 3);
     }
-
-    // --- words in a span (JOY-02E9-C5) --------------------------------
 
     /// A span read on `today`, and the days of November it holds.
     fn days_in(text: &str, today: NaiveDate) -> Vec<u32> {
@@ -895,7 +871,6 @@ mod tests {
             days_in("2026-11-10..today", today),
             (10..=18).collect::<Vec<_>>()
         );
-        // a weekday is the next such day, never today
         assert_eq!(days_in("..fri", today), (1..=20).collect::<Vec<_>>());
         assert_eq!(days_in("2026-11-05..2026-11-07", today), vec![5, 6, 7]);
     }
@@ -907,10 +882,8 @@ mod tests {
         let changed = at(2026, 11, 24, 8, 0);
         assert!(span.in_utc(changed, day(2026, 11, 20)));
         assert!(!span.in_utc(changed, day(2026, 12, 15)));
-        // an absolute date stays where it is
         let fixed: Span = "2026-11-20..2026-11-30".parse().unwrap();
         assert!(fixed.in_utc(changed, day(2026, 12, 15)));
-        // the file keeps the word, not the date
         let stored = serde_yaml_ng::to_string(&span).unwrap();
         assert_eq!(stored.trim(), "yesterday..+1w");
         let back: Span = serde_yaml_ng::from_str(&stored).unwrap();
@@ -919,8 +892,6 @@ mod tests {
 
     #[test]
     fn a_duration_alone_and_an_offset_in_a_span_are_kept_apart() {
-        // `3d` alone: the last three days. `+3d..`: from three days ahead;
-        // an end without its sign is no point.
         assert_eq!("3d".parse::<Span>().unwrap(), Span::Last(3));
         assert!("3d..".parse::<Span>().is_err());
         assert!("..2w".parse::<Span>().is_err());
@@ -933,7 +904,6 @@ mod tests {
             .parse::<Span>()
             .unwrap()
             .in_utc(at(2026, 11, 16, 0, 0), today));
-        // a word, a signed offset or a lone date is neither form
         for alone in [
             "yesterday",
             "tomorrow",
@@ -973,8 +943,6 @@ mod tests {
         assert_eq!(full.to_string(), "2027-04-25..");
     }
 
-    // --- local days (JOY-02E9-C5) ---------------------------------------
-
     fn east() -> chrono::FixedOffset {
         chrono::FixedOffset::east_opt(9 * 3600).unwrap()
     }
@@ -995,7 +963,6 @@ mod tests {
         assert!(!first.contains_in(moment, today, &east()));
         assert!(second.contains_in(moment, today, &east()));
         assert!(!second.contains_in(moment, today, &west()));
-        // and the minute either side of local midnight
         let before = at(2026, 12, 1, 14, 59); // 23:59 east
         let after = at(2026, 12, 1, 15, 0); // 00:00 east, 2 December
         assert!(first.contains_in(before, today, &east()));
@@ -1011,7 +978,6 @@ mod tests {
         let moment = at(2026, 12, 2, 23, 0);
         assert!(week.contains_in(moment, day(2026, 12, 10), &east()));
         assert!(!week.contains_in(moment, day(2026, 12, 10), &Utc));
-        // a word is read against that local day
         let tomorrow: Span = "tomorrow..".parse().unwrap();
         assert!(tomorrow.contains_in(at(2026, 12, 10, 16, 0), day(2026, 12, 10), &east()));
         assert!(!tomorrow.contains_in(at(2026, 12, 10, 16, 0), day(2026, 12, 10), &west()));

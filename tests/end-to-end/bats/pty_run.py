@@ -14,7 +14,6 @@ import threading
 
 from winpty import PtyProcess
 
-# A case never waits longer than this for its command.
 LIMIT_SECONDS = 120
 
 CONTROL = re.compile(

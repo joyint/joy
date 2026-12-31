@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy show (JOY-0124-97, ADR-036 §1).
 
 load setup
 

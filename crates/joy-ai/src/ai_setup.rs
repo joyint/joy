@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The non-interactive AI tool setup engine (ADR: shared logic lives in
-//! joy-core). Everything here runs WITHOUT prompts or terminal output:
-//! the CLI wraps it with questions and colored printing, the desktop app
-//! calls it directly. `report` receives one line per touched path.
+//! The non-interactive AI tool setup engine. Everything here runs WITHOUT
+//! prompts or terminal output: the CLI wraps it with questions and colored
+//! printing, the desktop app calls it directly. `report` receives one line per
+//! touched path.
 
 use joy_core::error::JoyError;
 use joy_core::init::{managed_gitignore_entries, TOOL_GITIGNORE_ENTRIES};
@@ -63,7 +63,6 @@ fn update_qwen_permissions(root: &Path, member_id: &str, report: Report) -> Resu
         serde_json::json!({})
     };
 
-    // Permissions
     let tools = settings
         .as_object_mut()
         .unwrap()
@@ -81,8 +80,8 @@ fn update_qwen_permissions(root: &Path, member_id: &str, report: Report) -> Resu
         }
     }
 
-    // Enforced level -> native approval mode (JOY-0222-4E). Overwrites a
-    // hand-edited value on purpose: project.yaml is the authority here.
+    // Enforced level -> native approval mode. Overwrites a hand-edited value on
+    // purpose: project.yaml is the authority here.
     let level = crate::level_enforcement::setup_level(root, member_id);
     settings.as_object_mut().unwrap().insert(
         "approvalMode".into(),
@@ -124,10 +123,9 @@ fn ensure_vibe_bash_permission(
         .as_table_mut()
         .ok_or_else(|| JoyError::Other(".vibe/config.toml: [tools.bash] is not a table".into()))?;
 
-    // Enforced level -> bash permission (JOY-0222-4E): `always` only for an
-    // autonomous member, everyone else confirms each shell command. This
-    // overwrites a hand-edited value on purpose (project.yaml is the
-    // authority), which replaces the old keep-if-present behavior.
+    // Enforced level -> bash permission: `always` only for an autonomous
+    // member, everyone else confirms each shell command. This overwrites a
+    // hand-edited value on purpose (project.yaml is the authority).
     let level = crate::level_enforcement::setup_level(root, member_id);
     let permission = crate::level_enforcement::vibe_bash_permission(level);
     if bash.get("permission").and_then(|i| i.as_str()) == Some(permission) {
@@ -248,9 +246,8 @@ pub fn is_tool_stale(root: &Path, tool: &str, member_id: &str) -> Result<bool, J
     let workflow = crate::ai_templates::load_workflow()?;
     let agents = crate::ai_templates::load_agents()?;
 
-    // Check SKILL.md. Copilot joined the others once it learned to read
-    // skills: its old `/joy` prompt file only ever worked in VS Code's
-    // Local agent, never in the CLI or over ACP (JOY-02AD-69).
+    // Copilot reads skills; a `/joy` prompt file only works in VS Code's Local
+    // agent, never in the CLI or over ACP.
     let skill_path = match tool {
         "claude" => Some(root.join(".claude/skills/joy/SKILL.md")),
         "qwen" => Some(root.join(".qwen/skills/joy/SKILL.md")),
@@ -266,7 +263,6 @@ pub fn is_tool_stale(root: &Path, tool: &str, member_id: &str) -> Result<bool, J
         }
     }
 
-    // Check setup.md
     let setup_path = match tool {
         "claude" => Some(root.join(".claude/skills/joy/setup.md")),
         "qwen" => Some(root.join(".qwen/skills/joy/setup.md")),
@@ -281,7 +277,6 @@ pub fn is_tool_stale(root: &Path, tool: &str, member_id: &str) -> Result<bool, J
         }
     }
 
-    // Check instruction files (joy-block content)
     let block_path = match tool {
         "claude" => Some(root.join(".claude/CLAUDE.md")),
         "qwen" => Some(root.join(".qwen/QWEN.md")),
@@ -297,14 +292,12 @@ pub fn is_tool_stale(root: &Path, tool: &str, member_id: &str) -> Result<bool, J
         }
     }
 
-    // A project set up before Copilot could read skills still carries the
-    // `/joy` prompt file. It is stale by its mere existence: the skill has
-    // taken its place and the leftover would answer for it in VS Code.
+    // A leftover `/joy` prompt file is stale by its mere existence: the skill
+    // takes its place and the leftover would answer for it in VS Code.
     if tool == "copilot" && root.join(".github/prompts/joy.prompt.md").is_file() {
         return Ok(true);
     }
 
-    // Check agent files
     for agent in &agents {
         if !crate::ai_templates::agent_applicable_to_tool(agent, tool) {
             continue;
@@ -390,16 +383,10 @@ fn detect_agy() -> bool {
 }
 
 fn detect_copilot() -> bool {
-    // GitHub ships one Copilot CLI under two commands: `copilot` from npm
-    // and `gh copilot` through the GitHub CLI. Either counts, because
-    // either is how the person in front of us runs Copilot.
-    //
-    // What still must NOT count is `gh` being on the PATH: it sits on
-    // virtually every CI runner and dev machine and says nothing about
-    // whether Copilot is installed behind it, and keying detection off the
-    // binary alone produced spurious `copilot` registrations. So
-    // the gh launch earns its answer by running, which is exactly what
-    // the registry's `verify` argv is for.
+    // GitHub ships one Copilot CLI under two commands: `copilot` (npm) and `gh
+    // copilot` (GitHub CLI). Either counts. `gh` being on the PATH does NOT (it
+    // says nothing about Copilot behind it), so the gh launch is answered by
+    // running the registry's `verify` argv.
     copilot_present(command_succeeds)
 }
 
@@ -411,27 +398,17 @@ fn copilot_present(verify: impl Fn(&str) -> bool) -> bool {
         .and_then(|spec| spec.usable_launch(which, verify))
         .is_some()
         // Copilot is not only a CLI. An editor of the VS Code family has
-        // Copilot Chat built in (VS Code 1.116) and reads the very files
-        // this tool writes, so somebody who never installed a binary is
-        // still a Copilot user — and used to be told to register a member
-        // by hand instead.
+        // Copilot Chat built in (VS Code 1.116) and reads the very files this
+        // tool writes, so somebody who never installed a binary is still a
+        // Copilot user.
         || editor_reads_copilot_instructions(std::env::var_os("TERM_PROGRAM").as_deref())
 }
 
-/// Is the tool on this machine, asked WITHOUT starting anything?
-///
-/// For the read-only surfaces. `joy update --check` promises to write no
-/// files, and it cannot keep that promise through a probe that starts
-/// another program: `gh` drops a device id under the person's state
-/// directory the first time it runs, and joy would be the one that made
-/// it happen — on every auto-sync, for everybody who has `gh` and no
-/// Copilot.
-///
-/// So this asks only what it can answer by looking. The cost is one
-/// launcher it cannot see: `gh copilot` on a machine without the plain
-/// CLI reads here as "not installed". That is a line in an informational
-/// row, while `joy ai init` — which a person ran on purpose, and which
-/// may start things — still finds it.
+/// Is the tool on this machine, asked WITHOUT starting anything? For read-only
+/// surfaces: `joy update --check` promises to write no files, and starting `gh`
+/// drops a device id. Cost: `gh copilot` on a machine without the plain CLI
+/// reads as "not installed"; `joy ai init`, which may start things, still finds
+/// it.
 pub fn is_tool_present_without_probing(tool: &str) -> bool {
     match tool {
         // the only tool whose launcher has to be run to answer
@@ -446,23 +423,10 @@ pub fn is_tool_present_without_probing(tool: &str) -> bool {
 }
 
 /// Is joy running in an editor terminal whose assistant reads the files
-/// `configure_copilot` writes?
-///
-/// `TERM_PROGRAM=vscode` is the ONE documented signal (VS Code's own shell
-/// integration docs tell people to gate on it) and the same string on all
-/// three platforms, which is why nothing here looks at an OS, a path or an
-/// installed application.
-///
-/// It says "a VS Code FAMILY terminal": Cursor, Windsurf, VSCodium and
-/// Positron all set the same value and cannot be told apart by any
-/// documented means. That is why the answer only ever gets a tool OFFERED,
-/// never silently configured — `joy ai init` asks per tool, and an editor
-/// that does not build on the Copilot instructions gets a No. Guessing
-/// harder here would buy nothing: the person knows, and we do not.
-///
-/// It is a floor, not a ceiling. tmux overwrites `TERM_PROGRAM`, `sudo`
-/// clears it and `ssh` does not forward it, so a No here never means "no
-/// Copilot", and `joy ai init --tool copilot` stays the direct answer.
+/// `configure_copilot` writes? `TERM_PROGRAM=vscode` is the ONE documented
+/// signal, shared by the whole VS Code family (Cursor, Windsurf, VSCodium,
+/// Positron), so it only gets a tool OFFERED, never silently configured. tmux,
+/// `sudo` and `ssh` lose it: a No never means "no Copilot".
 fn editor_reads_copilot_instructions(term_program: Option<&std::ffi::OsStr>) -> bool {
     term_program.is_some_and(|value| value.eq_ignore_ascii_case("vscode"))
 }
@@ -487,7 +451,6 @@ pub const TOOLS: &[ToolEntry] = &[
     ),
 ];
 
-/// Set up only NEW (not yet configured) tools. Returns list of all configured tool IDs.
 fn render_managed_block(has_skill: bool) -> Result<String, JoyError> {
     let workflow = crate::ai_templates::load_workflow()?;
     let joy_block = crate::ai_templates::render_joy_block(has_skill)?;
@@ -495,7 +458,6 @@ fn render_managed_block(has_skill: bool) -> Result<String, JoyError> {
     Ok(format!("{joy_block}\n\n{instructions}"))
 }
 
-/// Render SKILL.md with workflow context.
 fn render_skill() -> Result<String, JoyError> {
     let workflow = crate::ai_templates::load_workflow()?;
     crate::ai_templates::render_skill(&workflow)
@@ -512,7 +474,6 @@ pub fn clean_managed_dirs(root: &Path, dirs: &[&str]) {
     }
 }
 
-/// Generate agent files for a tool into the given directory.
 pub fn generate_agents(
     root: &Path,
     tool: &str,
@@ -578,7 +539,6 @@ fn update_claude_permissions(
         serde_json::json!({})
     };
 
-    // Permissions
     let permissions = settings
         .as_object_mut()
         .unwrap()
@@ -596,8 +556,8 @@ fn update_claude_permissions(
         }
     }
 
-    // Enforced level -> native permission mode (JOY-0222-4E). Overwrites a
-    // hand-edited value on purpose: project.yaml is the authority here.
+    // Enforced level -> native permission mode. Overwrites a hand-edited value
+    // on purpose: project.yaml is the authority here.
     let level = crate::level_enforcement::setup_level(root, member_id);
     permissions.as_object_mut().unwrap().insert(
         "defaultMode".into(),
@@ -698,9 +658,8 @@ fn configure_copilot(root: &Path, member_id: &str, report: Report) -> Result<boo
     }
     let github_dir = root.join(".github");
     fs::create_dir_all(&github_dir)?;
-    // `.github/prompts` is swept for its REMOVAL: joy used to put the
-    // `/joy` entry point there, and a leftover would shadow the skill
-    // that replaced it (JOY-02AD-69).
+    // `.github/prompts` is swept for its REMOVAL: a leftover `/joy` entry point
+    // would shadow the skill.
     clean_managed_dirs(
         root,
         &[".github/agents", ".github/prompts", ".github/skills/joy"],
@@ -736,18 +695,11 @@ pub fn write_if_changed(root: &Path, path: &Path, content: &str) -> Result<bool,
         fs::create_dir_all(parent)?;
     }
     fs::write(path, content)?;
-    // No `auto_git_add` here. Every caller of `write_if_changed`
-    // targets an AI-tool artefact (`.claude/`, `.vibe/`,
-    // `.github/copilot-instructions.md`, `.github/prompts/`,
-    // `.github/agents/`, `AGENTS.md`, etc.), all listed in the
-    // joy-managed `.gitignore` block. Staging them would be a bug:
-    // on the first `joy ai init` it would slip past `.gitignore`
-    // (the block is rewritten *after* the tools are written), and
-    // on every subsequent `joy update` it would fight the gitignore
-    // and produce a wall of warnings. Joy-tracked artefacts
-    // (project.yaml, docs templates, .gitignore, .gitattributes,
-    // SECURITY.md, CONTRIBUTING.md) have their own explicit
-    // `auto_git_add` calls elsewhere.
+    // No `auto_git_add`: every caller of `write_if_changed` writes an AI-tool
+    // artefact, all in the joy-managed `.gitignore` block. Staging them would
+    // slip past `.gitignore` on the first `joy ai init` (the block is rewritten
+    // after the tools) and fight it on every `joy update`. Joy-tracked
+    // artefacts have their own `auto_git_add` calls.
     let _ = root;
     Ok(true)
 }
@@ -776,20 +728,17 @@ pub fn update_with_joy_block(root: &Path, path: &Path, content: &str) -> Result<
 }
 
 pub fn update_gitignore(root: &Path, _configured_tools: &[&str]) -> Result<(), JoyError> {
-    // Always write the full, fixed set: base entries plus the ignore entries
-    // for every known AI tool, regardless of which tools are configured on
-    // this machine. An ignore line for an absent directory is harmless, and
-    // writing the complete set removes all per-machine / per-tool variance --
-    // running `joy ai init` on a machine with fewer tools can no longer drop
-    // entries another machine committed (JOY-01AA-9E). Because
-    // `update_gitignore_block` is idempotent (it skips the write when the
-    // content is unchanged), the per-invocation auto-sync produces no churn.
+    // Always write the full fixed set: base entries plus the ignore entries of
+    // every known AI tool, whatever is configured here. An ignore line for an
+    // absent directory is harmless, and `joy ai init` on a machine with fewer
+    // tools never drops entries another machine committed.
+    // `update_gitignore_block` is idempotent: no churn.
     joy_core::init::update_gitignore_block(root, &managed_gitignore_entries())?;
     Ok(())
 }
 
-/// Untrack AI tool files that are listed in the joy-managed `.gitignore`
-/// block but were committed before that entry existed (JOY-019E-3A).
+/// Untrack AI tool files that are listed in the joy-managed `.gitignore` block
+/// but were committed before that entry existed.
 pub fn untrack_gitignored_tool_files(root: &Path) {
     let mut untracked: Vec<&str> = Vec::new();
     for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
@@ -802,31 +751,23 @@ pub fn untrack_gitignored_tool_files(root: &Path) {
     if !untracked.is_empty() {}
 }
 
-/// Is this program installed on this machine?
-///
-/// Kept as the name everything here already asks by, but it no longer
-/// runs `which`: that is a unix program, so on Windows the probe failed
-/// for every tool and a machine with the tool installed was told it had
-/// none (JOY-0290-EA). The lookup now lives in joy-process, which is
-/// where the spawn that follows it lives too.
+/// Is this program installed on this machine? The lookup lives in joy-process,
+/// where the spawn that follows it lives too; it does not run `which`, a unix
+/// program that fails on Windows.
 pub fn which(binary: &str) -> bool {
     joy_process::resolve(binary).is_some()
 }
 
-/// Variables that make a launcher believe it may act unattended. `gh`
-/// treats any of them as "this is CI" and then installs Copilot CLI —
-/// a 166 MB download — without asking. A probe must never do that: it is
-/// asking a question, not accepting an offer. Stripped for the probe
-/// only; a real agent run inherits the environment untouched.
+/// Variables that make a launcher believe it may act unattended: `gh` treats
+/// any of them as "this is CI" and installs Copilot CLI (166 MB) without
+/// asking. Stripped for the probe only; a real agent run inherits the
+/// environment untouched.
 const UNATTENDED_ENV: &[&str] = &["CI", "BUILD_NUMBER", "RUN_ID"];
 
-/// Does this argv exit 0 on this machine? THE one spelling of "prove a
-/// launcher really works", shared by `joy ai init` and the desktop so the
-/// CLI and the app cannot answer the same question differently.
-///
-/// Answers are cached for the life of the process: the desktop asks this
-/// on every settings and roster load, and `gh copilot -- --version`
-/// starts a second program behind the first.
+/// Does this argv exit 0 on this machine? THE one spelling of "prove a launcher
+/// really works", shared by `joy ai init` and the desktop. Answers are cached
+/// for the life of the process: the desktop asks on every settings and roster
+/// load, and `gh copilot -- --version` starts a second program.
 pub fn command_succeeds(argv: &str) -> bool {
     if let Some(known) = command_known(argv) {
         return known;
@@ -839,10 +780,9 @@ pub fn command_succeeds(argv: &str) -> bool {
     answer
 }
 
-/// What [`command_succeeds`] already found out for this argv, without
-/// running anything: `None` when it was never asked in this process. A
-/// listing that must answer at once reads this and has the check run
-/// elsewhere.
+/// What [`command_succeeds`] already found out for this argv, without running
+/// anything: `None` when never asked in this process. A listing that must
+/// answer at once reads this and has the check run elsewhere.
 pub fn command_known(argv: &str) -> Option<bool> {
     probe_answers()
         .lock()
@@ -857,11 +797,9 @@ fn probe_answers() -> &'static std::sync::Mutex<std::collections::HashMap<String
     ANSWERS.get_or_init(Default::default)
 }
 
-/// How long a launcher check may run. A launcher that answers
-/// `--version` does so at once; one that is still there after this
-/// (`gh copilot` downloading the Copilot CLI, a tool waiting on the
-/// network or on a prompt nobody sees) counts as not working here, and
-/// the process is stopped rather than waited for.
+/// How long a launcher check may run. One still running after this (`gh
+/// copilot` downloading the Copilot CLI, a tool waiting on the network or an
+/// unseen prompt) counts as not working, and the process is stopped.
 pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn run_probe(argv: &str) -> bool {
@@ -869,9 +807,9 @@ fn run_probe(argv: &str) -> bool {
     let Some(name) = parts.next() else {
         return false;
     };
-    // One span per check, the shape of the forge spans: its duration is
-    // what the check cost, so a customer's telemetry shows a launcher
-    // that took seconds to say its version. The program's name only.
+    // One span per check, the shape of the forge spans: its duration is what
+    // the check cost, so telemetry shows a launcher that took seconds to say
+    // its version. The program's name only.
     let span = tracing::info_span!(
         "agent.probe",
         program = name,
@@ -925,11 +863,10 @@ fn probe_outcome<'a>(name: &str, args: impl Iterator<Item = &'a str>) -> &'stati
 }
 
 pub fn is_tool_configured(root: &Path, tool: &str) -> bool {
-    // Joy-only markers: paths that exist only because joy created them.
-    // Generic instruction files (CLAUDE.md, QWEN.md, copilot-instructions.md)
-    // can exist without any joy involvement and must not be detected as
-    // "configured" -- otherwise joy ai init silently skips setup
-    // (JOY-00D1-3C).
+    // Joy-only markers: paths that exist only because joy created them. Generic
+    // instruction files (CLAUDE.md, QWEN.md, copilot-instructions.md) can exist
+    // without joy and must not count as "configured", or joy ai init skips
+    // setup.
     match tool {
         "claude" => root.join(".claude/skills/joy/SKILL.md").is_file(),
         "qwen" => root.join(".qwen/skills/joy/SKILL.md").is_file(),
@@ -940,15 +877,11 @@ pub fn is_tool_configured(root: &Path, tool: &str) -> bool {
     }
 }
 
-/// Whether the tool's AI member may act in this project: the member
-/// named after the tool is registered in `.joy/project.yaml`, which travels
-/// with the repo (the same reasoning as [`has_ai_member`], JOY-0264-89).
-/// The machine-local marker [`is_tool_configured`] is NOT the gate here:
-/// it is git-ignored and vanishes with a clean checkout while the
-/// registration stands, and the operator then saw a registered,
-/// delegated Claude read "available" but never online (2026-09-02). The
-/// marker still counts on its own, so a tool set up before it was
-/// registered as a member keeps working.
+/// Whether the tool's AI member may act in this project: the member named after
+/// the tool is registered in `.joy/project.yaml`, which travels with the repo.
+/// The machine-local marker [`is_tool_configured`] (git-ignored, gone with a
+/// clean checkout) is NOT the gate, but still counts on its own for a tool set
+/// up before it was a member.
 pub fn is_tool_active(root: &Path, tool: &str) -> bool {
     let member = crate::naming::member_id(tool);
     joy_core::store::load_project(root)
@@ -964,21 +897,18 @@ pub fn shared_agents_md_needed(root: &Path, resetting: &[&str]) -> bool {
         .any(|tool| !resetting.contains(tool) && is_tool_active(root, tool))
 }
 
-/// Whether the project has an AI member, for the reset that cleans up after
-/// the last one: a project that cannot be read counts as having one, so
-/// nothing is taken away on a guess (JOY-0319-BF). See
-/// [`joy_core::init::project_has_ai_member`].
+/// Whether the project has an AI member, for the reset that cleans up after the
+/// last one: a project that cannot be read counts as having one, so nothing is
+/// taken away on a guess. See [`joy_core::init::project_has_ai_member`].
 pub fn has_ai_member(root: &Path) -> bool {
     joy_core::init::project_has_ai_member(root).unwrap_or(true)
 }
 
-/// The acting human's identity, unlocked for attestations. No prompt:
-/// the passphrase comes from the caller.
-///
-/// `member` is either an at-rest member key, the shape
-/// `joy_core::identity::acting_human_key` answers with, or the address a
-/// host named. An anonymous project (ADR-042) has no address in its
-/// member map, so the key path is the one that works there.
+/// The acting human's identity, unlocked for attestations; the passphrase comes
+/// from the caller, no prompt. `member` is an at-rest member key (the shape
+/// `joy_core::identity::acting_human_key` answers with) or the address a host
+/// named. An anonymous project has no address in its member map, so the key
+/// path is the one that works.
 pub fn unlock_acting_keypair(
     project: &joy_core::model::Project,
     member: &str,
@@ -1002,11 +932,10 @@ pub fn unlock_acting_keypair(
     Ok((member_key, unlocked.keypair))
 }
 
-/// Register the tool's AI member with an attestation when missing.
 /// The capabilities a new AI member gets in the project at `root`: the
-/// project's ai-defaults, else joy's work capabilities. The CLI, the
-/// desktop and the platform register an AI member with exactly these,
-/// because what is signed for it covers them.
+/// project's ai-defaults, else joy's work capabilities. CLI, desktop and
+/// platform register with exactly these, because what is signed for the member
+/// covers them.
 pub fn new_member_capabilities(root: &Path) -> joy_core::model::project::MemberCapabilities {
     let ai_defaults = joy_core::store::load_ai_defaults(root);
     let capabilities = if ai_defaults.capabilities.is_empty() {
@@ -1022,7 +951,8 @@ pub fn new_member_capabilities(root: &Path) -> joy_core::model::project::MemberC
     )
 }
 
-/// Returns whether project.yaml changed.
+/// Register the tool's AI member with an attestation when missing. Returns
+/// whether project.yaml changed.
 pub fn register_tool_member(
     project: &mut joy_core::model::Project,
     root: &Path,
@@ -1072,11 +1002,10 @@ pub fn init_tool(
     let mut project = joy_core::store::load_project(root)?;
     let member_id = crate::naming::member_id(tool);
     if !project.has_member_key(&member_id) {
-        // The attester is the human this device acts for (JOY-02AE-1A):
-        // the operator behind a delegation session,
-        // else this repository's own git config, else the forge account.
-        // An anonymous project (ADR-042) answers with the opaque id,
-        // which is exactly what the member map is keyed by.
+        // The attester is the human this device acts for: the operator behind a
+        // delegation session, else this repository's git config, else the forge
+        // account. An anonymous project answers with the opaque id its member
+        // map is keyed by.
         let attester_key = joy_core::identity::acting_human_key(root)?;
         let attester = unlock_acting_keypair(&project, &attester_key, passphrase)?;
         if register_tool_member(&mut project, root, &member_id, &attester)? {
@@ -1145,7 +1074,7 @@ const RESET_PATHS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// Everything a reset WOULD do — the caller shows it and asks for consent.
+/// Everything a reset WOULD do: the caller shows it and asks for consent.
 pub struct ResetPlan {
     pub files: Vec<(&'static str, &'static str)>,
     pub member_plans: Vec<MemberResetPlan>,
@@ -1263,9 +1192,9 @@ pub fn apply_reset(root: &Path, plan: &ResetPlan, report: Report) -> Result<usiz
             joy_core::store::save_project(root, p)?;
         }
     }
-    // Shrink the managed block to base-only when the project itself has no
-    // AI members left: the signal must be repo-portable, not the machine-
-    // local marker files (JOY-0264-89).
+    // Shrink the managed block to base-only when the project itself has no AI
+    // members left: the signal must be repo-portable, not the machine-local
+    // marker files.
     let any_remaining = has_ai_member(root);
     if !any_remaining {
         joy_core::init::update_gitignore_block(root, joy_core::init::GITIGNORE_BASE_ENTRIES)?;
@@ -1321,8 +1250,8 @@ mod setup_tests {
     fn managed_gitignore_entries_cover_base_and_every_tool() {
         // The single source of truth for the managed block must contain the
         // base entries and every AI tool's ignore entries, so the `joy update`
-        // registry (which now derives its check/refresh from this set) can no
-        // longer strip the per-tool lines (JOY-01FE-98).
+        // registry (which derives its check/refresh from this set) cannot strip
+        // the per-tool lines.
         let paths: Vec<&str> = managed_gitignore_entries()
             .iter()
             .map(|(p, _)| *p)
@@ -1527,8 +1456,8 @@ mod setup_tests {
 
     #[test]
     fn vibe_bash_permission_enforces_level_over_hand_edit() {
-        // A confirmed member's config hand-edited to `always` is pulled back
-        // to `ask`: project.yaml is the authority (JOY-0222-4E).
+        // A confirmed member's config hand-edited to `always` is pulled back to
+        // `ask`: project.yaml is the authority.
         let tmp = tempfile::tempdir().unwrap();
         write_level_defaults(tmp.path(), "confirmed");
         let path = tmp.path().join("config.toml");
@@ -1597,8 +1526,7 @@ mod setup_tests {
     #[test]
     fn update_gitignore_writes_full_set_regardless_of_configured_tools() {
         // Even with only Claude configured (or none), the block must contain
-        // the full fixed set for all known tools, so machines never drift
-        // (JOY-01AA-9E).
+        // the full fixed set for all known tools, so machines never drift.
         let tmp = tempfile::tempdir().unwrap();
         update_gitignore(tmp.path(), &["claude"]).unwrap();
 
@@ -1640,8 +1568,8 @@ mod setup_tests {
     #[test]
     fn has_ai_member_true_without_local_markers() {
         // Fresh-clone shape: project.yaml carries the AI member, but no
-        // machine-local marker files exist. The portable signal must still
-        // say "configured" (JOY-0264-89).
+        // machine-local marker files exist. The portable signal must still say
+        // "configured".
         let tmp = tempfile::tempdir().unwrap();
         seed_project_yaml(
             tmp.path(),
@@ -1697,8 +1625,7 @@ mod setup_tests {
         assert!(!has_ai_member(tmp.path()));
     }
 
-    /// JOY-0319-BF: a reset in a project nobody can read keeps the ignore
-    /// entries; the other members' tool files are still there.
+    /// The other members' tool files are still there.
     #[test]
     fn a_reset_in_an_unreadable_project_keeps_the_ignore_entries() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1732,7 +1659,7 @@ mod setup_tests {
     #[test]
     fn update_gitignore_is_idempotent() {
         // The per-invocation auto-sync must not churn the file: writing the
-        // block twice yields byte-identical content (JOY-01AA-9E).
+        // block twice yields byte-identical content.
         let tmp = tempfile::tempdir().unwrap();
         update_gitignore(tmp.path(), &["claude"]).unwrap();
         let first = fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
@@ -1761,7 +1688,7 @@ mod setup_tests {
     #[test]
     fn untrack_gitignored_tool_files_untracks_committed_paths() {
         // A repo where AGENTS.md was committed before the ignore entry: after
-        // untracking it is no longer tracked but stays on disk (JOY-019E-3A).
+        // untracking it is untracked but stays on disk.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let git = |args: &[&str]| {
@@ -1789,7 +1716,6 @@ mod setup_tests {
 
         assert!(!joy_core::vcs::path_is_tracked(root, "AGENTS.md"));
         assert!(!joy_core::vcs::path_is_tracked(root, ".vibe/"));
-        // Files remain on disk.
         assert!(root.join("AGENTS.md").is_file());
         assert!(root.join(".vibe/config.toml").is_file());
     }
@@ -1841,10 +1767,9 @@ mod setup_tests {
         assert!(content.trim_end().ends_with("user footer"));
     }
 
-    /// The editor signal is one documented string, the same on Windows,
-    /// macOS and Linux. It is taken from a value handed in, never from
-    /// the ambient environment, so the rule is testable and no test can
-    /// disturb another by exporting a variable.
+    /// The editor signal is one documented string, the same on all platforms,
+    /// taken from a value handed in (never the ambient environment), so the
+    /// rule is testable and tests cannot disturb each other.
     #[test]
     fn a_vscode_family_terminal_is_a_copilot_surface() {
         use std::ffi::OsStr;
@@ -1856,7 +1781,6 @@ mod setup_tests {
             "vsCode"
         ))));
 
-        // Every other terminal is just a terminal.
         for other in ["tmux", "iTerm.app", "Apple_Terminal", "WezTerm", ""] {
             assert!(
                 !editor_reads_copilot_instructions(Some(OsStr::new(other))),

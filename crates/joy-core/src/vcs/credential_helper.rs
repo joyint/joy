@@ -3,14 +3,13 @@
 
 //! joy's own credential helper runner.
 //!
-//! `git2::Cred::credential_helper` is not used anywhere in joy, and
-//! this module is the reason. git2 builds the string
-//! `git credential-<name>` for every short helper name and runs it
-//! through `sh -c` (cred.rs:310-316, :395), which spawns a GIT PROCESS
-//! for a credential - on a product that has no git binary to spawn
-//! (ADR: git2 only), on Windows where `sh` may not be on PATH at all,
-//! and only ever with the `get` operation, which is why a revoked Git
-//! Credential Manager entry is replayed on every single contact.
+//! `git2::Cred::credential_helper` is not used anywhere in joy, and this module
+//! is the reason. git2 builds the string `git credential-<name>` for every
+//! short helper name and runs it through `sh -c` (cred.rs:310-316, :395), which
+//! spawns a GIT PROCESS for a credential: on a product that has no git binary
+//! to spawn, on Windows where `sh` may not be on PATH at all, and only ever
+//! with the `get` operation, which is why a revoked Git Credential Manager
+//! entry is replayed on every single contact.
 //!
 //! What joy does instead:
 //!
@@ -53,12 +52,9 @@ use crate::host::HostKind;
 /// sees would otherwise stop the sync for ever.
 const QUIET_DEADLINE: Duration = Duration::from_secs(30);
 
-/// How long a helper may take when a person CAN answer it. A Git
-/// Credential Manager window a person is typing into is not a hang, so
-/// the bound is generous, but there is one: this call sits inside
-/// libgit2's credentials callback, and a dialog that opened behind
-/// another window and is never answered would otherwise hang the whole
-/// fetch with no way out.
+/// How long a helper may take when a person CAN answer it. Generous but
+/// bounded: this call sits inside libgit2's credentials callback, and a dialog
+/// opened behind another window and never answered would hang the whole fetch.
 const PROMPT_DEADLINE: Duration = Duration::from_secs(600);
 
 /// How long an answer is reused without asking the helper again
@@ -71,10 +67,9 @@ const CACHE_TTL: Duration = Duration::from_secs(300);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub protocol: String,
-    /// The host, with `:port` when the URL carries one and in brackets
-    /// when it is an IPv6 literal. git2 writes no host at all for an IP
-    /// literal (cred.rs:214-220), so a helper keyed on an internal
-    /// address never answers there.
+    /// The host, with `:port` when the URL carries one and in brackets for an
+    /// IPv6 literal. git2 writes no host for an IP literal (cred.rs:214-220),
+    /// so a helper keyed on an internal address would never answer.
     pub host: String,
     /// The repository path, sent only when `useHttpPath` is set.
     pub path: Option<String>,
@@ -148,7 +143,6 @@ impl Op {
     }
 }
 
-/// One credential a helper answered with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Credential {
     pub username: String,
@@ -175,25 +169,21 @@ impl std::fmt::Display for HelperFailure {
 
 impl std::error::Error for HelperFailure {}
 
-// ---- the config chain -------------------------------------------------
-
-/// Every helper the config names for this request, most specific
-/// first, with the empty value resetting the values of its own key.
+/// Every helper the config names for this request, most specific first, with
+/// the empty value resetting the values of its own key.
 ///
-/// git reads all three keys and all values of each; git2 reads two
-/// keys without the port and keeps only the last value of each
-/// (config_list.c:160-201, cred.rs:323-330).
+/// git reads all three keys and all values of each; git2 reads two keys without
+/// the port and keeps only the last value of each (config_list.c:160-201,
+/// cred.rs:323-330).
 ///
-/// The reset is per key, and that is a considered difference from git.
-/// git resets in config-READ order, where `credential.<exact url>`
-/// normally stands in the repository's own config and is therefore
-/// read after a global `credential.helper`; joy walks the keys most
-/// specific first, as the rule lists them, so honouring the reset across
-/// keys would let an empty global `credential.helper` wipe the
-/// entries written for one exact URL. Inside one key the values ARE in
-/// config order, so the empty value resets them the way git does it:
-/// "the empty string ... resets the helper list to empty"
-/// (git-config(1), credential.helper), which is how a repository
+/// The reset is per key, which differs from git. git resets in config-READ
+/// order, where `credential.<exact url>` normally stands in the repository's
+/// own config and is therefore read after a global `credential.helper`; joy
+/// walks the keys most specific first, so honouring the reset across keys would
+/// let an empty global `credential.helper` wipe the entries written for one
+/// exact URL. Inside one key the values ARE in config order, so the empty value
+/// resets them the way git does it: "the empty string ... resets the helper
+/// list to empty" (git-config(1), credential.helper), which is how a repository
 /// switches its global helper off.
 pub fn configured_helpers(config: &git2::Config, request: &Request) -> Vec<String> {
     let mut chain = Vec::new();
@@ -213,11 +203,9 @@ pub fn configured_helpers(config: &git2::Config, request: &Request) -> Vec<Strin
 }
 
 /// Whether the repository path belongs in the request
-/// (`credential.useHttpPath`).
-///
-/// Unlike the helper chain this is a single value: the most specific
-/// key that carries one decides, and inside that key the last value
-/// wins, the way git reads every single-valued setting.
+/// (`credential.useHttpPath`). A single value: the most specific key that
+/// carries one decides, and inside it the last value wins, as for every
+/// single-valued git setting.
 pub fn use_http_path(config: &git2::Config, request: &Request) -> bool {
     most_specific(config, request, "useHttpPath")
         .and_then(|value| git2::Config::parse_bool(value.as_str()).ok())
@@ -264,8 +252,6 @@ fn multivar(config: &git2::Config, name: &str) -> Vec<String> {
     values
 }
 
-// ---- what a configured value means ------------------------------------
-
 /// A resolved helper: what joy spawns, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Spawn {
@@ -283,23 +269,16 @@ pub enum Spawn {
 pub struct Search {
     pub dirs: Vec<PathBuf>,
     pub shell: Option<PathBuf>,
-    /// Directories put IN FRONT of the child's own PATH, because the
-    /// helper's own bootstrap needs them.
-    ///
-    /// Git Credential Manager is a .NET application that runs git
-    /// itself for parts of its work, and the first thing its bootstrap
-    /// does is look for `git.exe` on PATH; without it the helper dies
-    /// with "Failed to locate git.exe executable on the path" and no
-    /// credential is obtained. joy already knows where Git for Windows
-    /// keeps it, from the same registry keys it resolves the helper
-    /// with, so it hands the child that directory. This is the
-    /// HELPER spawning git, not joy: joy's own rule is that it never
-    /// builds a git command line, and it does not (ADR: git2 only).
+    /// Directories put IN FRONT of the child's own PATH. Git Credential
+    /// Manager, a .NET application, runs git itself and looks for `git.exe` on
+    /// PATH first; without it the helper dies with "Failed to locate git.exe
+    /// executable on the path". This is the HELPER spawning git: joy never
+    /// builds a git command line.
     pub child_path: Vec<PathBuf>,
 }
 
 impl Search {
-    /// This machine's places, in the order the rule names them.
+    /// This machine's places, in lookup order.
     pub fn of_this_machine() -> Search {
         let mut dirs = Vec::new();
         let mut shell = None;
@@ -321,8 +300,8 @@ impl Search {
         }
         #[cfg(not(windows))]
         {
-            // git's own libexec, reached from the git binary's place
-            // WITHOUT running git: joy never spawns it (ADR: git2 only).
+            // git's own libexec, reached from the git binary's place WITHOUT
+            // running git: joy never spawns it.
             if let Some(bin) = which("git") {
                 if let Some(prefix) = bin.parent().and_then(|dir| dir.parent()) {
                     dirs.push(prefix.join("libexec").join("git-core"));
@@ -409,10 +388,9 @@ pub fn resolve(value: &str, search: &Search) -> Result<Spawn, HelperFailure> {
         });
     }
     if is_absolute(trimmed) {
-        // An absolute path is used as it stands. Only when the whole
-        // value is not a file does joy read arguments out of it, which
-        // is how `/usr/bin/git-credential-foo --timeout 5` still runs
-        // without a shell.
+        // An absolute path is used as it stands. Only when the whole value is
+        // not a file does joy read arguments out of it, so
+        // `/usr/bin/git-credential-foo --timeout 5` runs without a shell.
         let whole = PathBuf::from(trimmed);
         if whole.is_file() || !trimmed.contains(' ') {
             return Ok(Spawn::Direct {
@@ -449,10 +427,10 @@ pub fn resolve(value: &str, search: &Search) -> Result<Spawn, HelperFailure> {
     }
 }
 
-/// Whether a shell shaped value needs a real shell, or is just a
-/// command line with quotes in it. gh's own value,
-/// `!'C:\Program Files\GitHub CLI\gh.exe' auth git-credential`, is the
-/// second kind and must not be handed to a shell that may not exist.
+/// Whether a shell shaped value needs a real shell or is just a command line
+/// with quotes. gh's `!'C:\Program Files\GitHub CLI\gh.exe' auth
+/// git-credential` is the second kind and must not go to a shell that may not
+/// exist.
 pub fn needs_shell(value: &str) -> bool {
     let mut quote = None;
     for c in value.chars() {
@@ -568,10 +546,8 @@ fn which(name: &str) -> Option<PathBuf> {
     })
 }
 
-/// Where this machine keeps `git.exe` for a helper's OWN bootstrap
-/// (see [`Search::child_path`]). Only a directory that really holds it
-/// is named, so the child's PATH grows by what the helper needs and by
-/// nothing else.
+/// Where this machine keeps `git.exe` for a helper's OWN bootstrap (see
+/// [`Search::child_path`]). Only a directory that really holds it is named.
 #[cfg(windows)]
 fn git_binary_dirs() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
@@ -674,9 +650,6 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-// ---- running one helper -----------------------------------------------
-
-/// What a helper answered.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Answer {
     pub username: Option<String>,
@@ -685,12 +658,9 @@ pub struct Answer {
     pub quit: bool,
 }
 
-/// How one helper call is made: what goes on the child's input, what
-/// the child is allowed to do, and what its PATH needs in front of it.
-///
-/// One value for all three, so that `get` and the `store` and `erase`
-/// that follow it reach the same binary in the same way, and so that
-/// adding a fourth fact later does not add a fourth parameter.
+/// How one helper call is made: what goes on the child's input, what the child
+/// may do, and what its PATH needs in front of it. One value, so `get` and the
+/// following `store` and `erase` reach the same binary in the same way.
 #[derive(Debug, Clone, Default)]
 pub struct Manner {
     /// `path=` rides on the request (`credential.useHttpPath`).
@@ -702,7 +672,6 @@ pub struct Manner {
     pub child_path: Vec<PathBuf>,
 }
 
-/// Run one helper for one operation.
 pub fn run(
     spawn: &Spawn,
     label: &str,
@@ -735,20 +704,17 @@ pub fn run(
             spawned
         }
     };
-    // Per spawn, never through the process environment: a desktop app
-    // sets these for ONE child, not for every thread it runs.
-    // An interactive host sets none of them, because
-    // there the helper's own window is the way in.
+    // Per spawn, never through the process environment: a desktop app sets
+    // these for ONE child, not every thread. An interactive host sets none,
+    // because the helper's own window is the way in.
     if !kind.may_prompt() {
         command.env("GCM_INTERACTIVE", "never");
         command.env("GCM_GUI_PROMPT", "0");
         command.env("GIT_TERMINAL_PROMPT", "0");
     }
-    // The helper's own bootstrap may need a binary joy knows where to
-    // find and the child's inherited PATH does not name: Git Credential
-    // Manager looks for `git.exe` before it does anything at all
-    // (`Search::child_path`). Per spawn, in front of what the child
-    // would have had, and never through this process's own environment.
+    // Git Credential Manager looks for `git.exe` before anything else
+    // (`Search::child_path`). The directories go per spawn in front of the
+    // child's inherited PATH, never through this process's environment.
     if !child_path.is_empty() {
         let mut dirs: Vec<PathBuf> = child_path.to_vec();
         for dir in path_dirs() {
@@ -796,10 +762,9 @@ pub fn run(
     } else {
         QUIET_DEADLINE
     };
-    // A helper that may open its own window is answered by a PERSON,
-    // and the wait for that is not silence: joy's own contact bound is
-    // held open while this runs, and THIS deadline is the one that
-    // applies (`super::bound`).
+    // A helper that may open its own window is answered by a PERSON: that wait
+    // is not silence, so joy's contact bound is held open while this runs and
+    // THIS deadline applies (`super::bound`).
     let _hold = kind.may_prompt().then(super::bound::hold);
     let status = wait_bounded(&mut child, bound);
     let stdout = out_reader.join().unwrap_or_default();
@@ -847,22 +812,11 @@ fn wait_bounded(
     }
 }
 
-/// The failure detail: what the helper itself said, and what happened
-/// when it said nothing.
-///
-/// The helper's own sentence stands alone, because it is the one that
-/// names the cause and because the rule names the result exactly:
-/// "helper 'manager': fatal: Cannot prompt because user interactivity
-/// has been disabled." An exit code in front of it would add a number
-/// nobody can act on to a sentence that already says everything. The
-/// code is not lost: [`run`] logs it beside the detail.
-///
-/// The FIRST sentence and no more. Git Credential Manager is a .NET
-/// application and prints its unhandled exceptions with a full stack
-/// trace under the one line that says what went wrong; joining all of
-/// them put a hundred frames of `at GitCredentialManager...` into a
-/// line a person reads on a banner. The rest is not lost either: the
-/// whole stderr goes to the log.
+/// The failure detail: the helper's own FIRST sentence, which names the cause
+/// ("helper 'manager': fatal: Cannot prompt because user interactivity has been
+/// disabled."), or what happened when it said nothing. The exit code and any
+/// stack trace stay out; [`run`] logs the code and the whole stderr goes to the
+/// log.
 fn quoted(what: &str, stderr: &str) -> String {
     match first_sentence(stderr) {
         Some(said) => said,
@@ -903,8 +857,6 @@ fn parse_answer(stdout: &str) -> Answer {
     answer
 }
 
-// ---- the chain, the cache and the outcome -----------------------------
-
 struct Remembered {
     request: Request,
     credential: Credential,
@@ -940,10 +892,8 @@ fn with_state<T>(body: impl FnOnce(&mut State) -> T) -> T {
     body(state)
 }
 
-/// Ask the configured chain for a credential for `url`.
-///
-/// `Ok(None)` means "nobody answered", which is not a failure: a
-/// repository with no helper configured is the normal case. `Err`
+/// Ask the configured chain for a credential for `url`. `Ok(None)` means nobody
+/// answered, which is normal for a repository with no helper configured; `Err`
 /// means a helper ran and said something worth repeating.
 pub fn get(
     config: &git2::Config,
@@ -1048,11 +998,10 @@ pub fn get_from(
             return Ok(Some(credential));
         }
         if quit {
-            // git's own order: the credential is checked for
-            // completeness BEFORE `quit` is honoured (credential.c,
-            // `credential_fill`), so a helper that answers username,
-            // password and quit=1 in one block is believed and its
-            // credential is used, not thrown away.
+            // git's own order: the credential is checked for completeness
+            // BEFORE `quit` is honoured (credential.c, `credential_fill`), so a
+            // helper answering username, password and quit=1 in one block is
+            // believed.
             break;
         }
     }
@@ -1062,14 +1011,10 @@ pub fn get_from(
     }
 }
 
-/// Tell the chain how its credential fared.
-///
-/// Every helper of the chain hears it, not only the one that answered:
-/// git runs `store` and `erase` over the whole configured list
-/// (credential.c, `credential_approve` and `credential_reject`). That
-/// is what fills a `cache` helper standing in front of `manager`, and
-/// it is the only way a revoked entry a second helper still holds is
-/// erased instead of replayed on the next contact.
+/// Tell the chain how its credential fared. Every helper of the chain hears it,
+/// as git runs `store` and `erase` over the whole configured list
+/// (credential.c): that fills a `cache` helper in front of `manager` and erases
+/// a revoked entry a second helper still holds.
 fn tell(remembered: &Remembered, op: Op) {
     for (label, spawn) in &remembered.chain {
         if let Err(e) = run(
@@ -1116,15 +1061,11 @@ pub fn refused(url: &str) {
     tell(&remembered, Op::Erase);
 }
 
-/// Forget what is waiting for a verdict for this URL's host, without
-/// telling any helper anything.
-///
-/// A contact calls this before it starts: a fresh answer that the last
-/// contact left behind because that contact failed for a reason that
-/// had nothing to do with the credential (no route, 500, a timeout)
-/// must not be `store`d later because some other contact to the same
-/// host succeeded with another credential. The cached answer itself
-/// stays, so this costs no helper spawn.
+/// Forget what waits for a verdict for this URL's host, telling no helper. A
+/// contact calls this before it starts: a fresh answer left by a contact that
+/// failed for an unrelated reason (no route, 500, a timeout) must not be
+/// `store`d because another contact to the host succeeded with another
+/// credential. The cached answer stays.
 pub fn forget_presented(url: &str) {
     let Some(request) = Request::for_url(url) else {
         return;
@@ -1351,24 +1292,19 @@ mod tests {
         assert_eq!(split_argv("'unterminated"), None);
     }
 
-    // ---- the fake helpers -------------------------------------------
-    //
-    // These run a real child process, so the script they run is written
-    // in the interpreter of the machine that runs the test: a `sh`
-    // script on unix, a `.cmd` batch file on Windows (`windows_leg`
-    // below). Both legs run in CI, because the blocker this module was
-    // rewritten for - a helper whose own bootstrap dies because the
-    // child's PATH names no git - can only fail on Windows
-    // (JOY-02A7-A2).
+    // The fake helpers run a real child process, so the script is in the
+    // interpreter of the machine that runs the test: `sh` on unix, `.cmd` on
+    // Windows (`windows_leg` below). Both legs run in CI, because a helper
+    // whose bootstrap dies when the child's PATH names no git can only fail on
+    // Windows.
 
     /// The cache, the "presented" record and the fake scripts are
     /// process-wide, so the tests that run a helper run one at a time.
     static SERIAL: Mutex<()> = Mutex::new(());
 
-    /// A freshly written script can answer ETXTBSY when another thread
-    /// of this process happens to be between `fork` and `exec` while
-    /// the write handle is still open. That is a property of running
-    /// tests in threads, not of the runner, so the test retries.
+    /// A freshly written script can answer ETXTBSY when another thread of this
+    /// process is between `fork` and `exec` while the write handle is still
+    /// open; the test retries.
     #[cfg(unix)]
     fn get_retrying(
         config: &git2::Config,
@@ -1614,13 +1550,9 @@ mod tests {
         forget_all();
     }
 
-    /// Every host kind has a bound, the interactive one included. The
-    /// call sits inside libgit2's credentials callback, so a dialog a
-    /// person never answers would otherwise hang the whole fetch with
-    /// no way out. The bound under test is a
-    /// short one; what is pinned is that `wait_bounded` takes a
-    /// duration and not an option, so there is no "wait for ever"
-    /// branch left to fall into.
+    /// The bound under test is short; what is pinned is that `wait_bounded`
+    /// takes a duration and not an option, so there is no "wait for ever"
+    /// branch.
     #[cfg(unix)]
     #[test]
     fn a_helper_that_never_answers_is_stopped_whoever_is_watching() {
@@ -1640,11 +1572,6 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
-    /// The first sentence of a helper's stderr and nothing behind it.
-    ///
-    /// Git Credential Manager is a .NET application: an unhandled
-    /// exception arrives as one sentence followed by a stack trace, and
-    /// the detail line a person reads is the sentence.
     #[test]
     fn a_helpers_stack_trace_stays_out_of_the_detail_line() {
         let gcm = "fatal: Cannot prompt because user interactivity has been disabled.\n\
@@ -1655,33 +1582,27 @@ mod tests {
             quoted("exit 1", gcm),
             "fatal: Cannot prompt because user interactivity has been disabled."
         );
-        // A line that runs two sentences together keeps the first.
         assert_eq!(
             quoted("exit 1", "error: no such host. try again later.\n"),
             "error: no such host."
         );
-        // A helper that said nothing keeps what happened to it.
         assert_eq!(quoted("exit 128", "  \n\n"), "exit 128");
     }
-
-    // ---- the Windows leg --------------------------------------------
 
     #[cfg(windows)]
     mod windows_leg {
         use super::*;
 
-        /// A `.cmd` helper, which is what a helper installed beside Git
-        /// for Windows can be and what `named_helper` already probes
-        /// for. `std::process::Command` runs a batch file through
-        /// `cmd.exe` itself, so joy spawns the helper by its own name
-        /// here too and never builds a command line for a shell.
+        /// A `.cmd` helper, which is what a helper beside Git for Windows can
+        /// be and what `named_helper` probes for. `std::process::Command` runs
+        /// a batch file through `cmd.exe`, so joy still spawns it by its own
+        /// name and builds no shell command line.
         fn cmd_helper(dir: &Path, name: &str, body: &str) -> PathBuf {
             let path = dir.join(format!("{name}.cmd"));
             std::fs::write(&path, format!("@echo off\r\n{body}\r\n")).unwrap();
             path
         }
 
-        /// The protocol exchange, on Windows, against a real child.
         #[test]
         fn a_cmd_helper_is_asked_in_gits_own_protocol_and_answers() {
             let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1719,12 +1640,11 @@ mod tests {
             forget_all();
         }
 
-        /// THE Windows blocker (JOY-02A7-A2 finding 1): Git Credential
-        /// Manager's own bootstrap looks for `git.exe` on the PATH of
-        /// the process joy spawns, and dies with "Failed to locate
-        /// git.exe executable on the path" when the inherited PATH has
-        /// none. joy knows where Git for Windows keeps it and puts that
-        /// directory in front of the child's PATH.
+        /// Git Credential Manager's bootstrap looks for `git.exe` on the PATH
+        /// of the process joy spawns and dies with "Failed to locate git.exe
+        /// executable on the path" if the inherited PATH has none. joy puts the
+        /// directory where Git for Windows keeps it in front of the child's
+        /// PATH.
         #[test]
         fn the_childs_path_carries_the_directory_git_lives_in() {
             let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1765,10 +1685,9 @@ mod tests {
             forget_all();
         }
 
-        /// And the machine's own search names that directory when Git
-        /// for Windows is installed: every entry holds `git.exe`, and a
-        /// machine without Git for Windows gets an empty list rather
-        /// than a guess.
+        /// The machine's own search names that directory when Git for Windows
+        /// is installed: every entry holds `git.exe`, and a machine without Git
+        /// for Windows gets an empty list rather than a guess.
         #[test]
         fn the_machines_own_child_path_only_names_directories_with_git() {
             let search = Search::of_this_machine();

@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
-# Status shortcuts approve / defer / rework, and start staying new-tolerant
-# (JOY-01AC-14). The verbs are named target-status shortcuts; restrictions
-# come only from gates, so these tests assert the target status is set, not
-# that any source state is rejected.
+# Status shortcuts approve, defer, rework and start. Only gates restrict them,
+# so the tests assert the target status is set, not that any source state is
+# rejected.
 
 load setup
 

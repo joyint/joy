@@ -1,24 +1,17 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-// Items become "used" once subcommands start consuming them
-// (JOY-0123-9A and following). Until then the helpers compile-clean
-// without triggering -D warnings on the bin crate.
 #![allow(dead_code)]
 
-//! Cross-cutting output mode for joy-cli (ADR-036 §1).
+//! Cross-cutting output mode. Two modes:
 //!
-//! Every command runs in one of two output modes:
+//! - `OutputMode::Display`: human-readable; format may change between versions,
+//!   CIs must not parse it.
+//! - `OutputMode::Json`: envelope `{"version": 1, "data": ...}`; additive-only
+//!   between minor versions, breaking changes go through a deprecation cycle.
 //!
-//! - `OutputMode::Display`: human-readable terminal output. Format may
-//!   evolve freely between versions. CIs must not parse this.
-//! - `OutputMode::Json`: machine-readable JSON envelope. Stable
-//!   contract: `{"version": 1, "data": ...}`. Additive-only between
-//!   minor versions; breaking changes go through a deprecation cycle.
-//!
-//! The mode is selected by the global `--json` flag on `Cli` and
-//! installed once at startup via [`set_mode`]. Commands query it via
-//! [`mode`] and emit JSON via [`emit`].
+//! Selected by the global `--json` flag, installed once via [`set_mode`], read
+//! via [`mode`], emitted via [`emit`].
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -28,7 +21,6 @@ use serde::Serialize;
 /// breaking changes; additive changes keep the same version.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Output surface a command should produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputMode {
     Display,
@@ -49,7 +41,6 @@ pub fn set_mode(mode: OutputMode) {
     MODE.store(v, Ordering::Relaxed);
 }
 
-/// Read the current output mode.
 pub fn mode() -> OutputMode {
     match MODE.load(Ordering::Relaxed) {
         MODE_JSON => OutputMode::Json,
@@ -57,7 +48,6 @@ pub fn mode() -> OutputMode {
     }
 }
 
-/// True iff JSON mode is active.
 pub fn is_json() -> bool {
     mode() == OutputMode::Json
 }
@@ -77,24 +67,22 @@ pub fn emit<T: Serialize>(data: T) -> anyhow::Result<()> {
         version: SCHEMA_VERSION,
         data,
     };
-    // Serialize in presentation mode so any MemberRef field resolves to the
-    // name/e-mail (or an auth request), identical to the terminal, and never
-    // emits a raw opaque id (ADR-042). On-disk writes do not go through here, so
-    // they keep persisting the raw id.
+    // Serialize in presentation mode so MemberRef fields resolve to name/e-mail
+    // (or an auth request) as in the terminal, never a raw opaque id. On-disk
+    // writes do not pass here and keep the raw id.
     let s = joy_core::member_ref::with_presentation(|| serde_json::to_string(&envelope))?;
     println!("{s}");
     Ok(())
 }
 
-/// A UTC time as a person reads it: local time to the minute. joy keeps
-/// every time in UTC (JOY-02FF-73) and converts only here, when it prints.
+/// A UTC time as a person reads it: local time to the minute. joy keeps every
+/// time in UTC and converts only here, when it prints.
 pub fn local_minute(t: &chrono::DateTime<chrono::Utc>) -> String {
     t.with_timezone(&chrono::Local)
         .format("%Y-%m-%d %H:%M")
         .to_string()
 }
 
-/// The local day of a UTC time.
 pub fn local_day(t: &chrono::DateTime<chrono::Utc>) -> String {
     t.with_timezone(&chrono::Local)
         .format("%Y-%m-%d")

@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! joy-bi: the reference Joy plugin (JOY-01E8, app ADR JAPP-0088). A plugin
-//! is a `joy-<name>` binary that computes on the project via joy-core and
-//! prints ONE JoyNode tree as JSON on stdout; errors go to stderr with a
-//! non-zero exit. Everything else (discovery, rendering, charts) is the
-//! caller's job.
+//! joy-bi: the reference Joy plugin. A plugin is a `joy-<name>` binary that
+//! computes on the project via joy-core and prints ONE JoyNode tree as JSON on
+//! stdout; errors go to stderr with a non-zero exit. Discovery, rendering and
+//! charts are the caller's job.
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
+// Nothing of the developer's shell and session reaches the unit tests of this
+// crate.
 #[cfg(test)]
 joy_test_env::isolate!();
 

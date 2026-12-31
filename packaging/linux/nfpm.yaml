@@ -1,15 +1,13 @@
-# The .deb and .rpm packages of joy (joyint-joy), built by nfpm from the
-# release archive joy-cli-<target>.tar.xz: the release workflow unpacks
-# it into packaging/linux/pkg/ and runs
+# The .deb and .rpm packages of joy (joyint-joy), built by nfpm from the release
+# archive joy-cli-<target>.tar.xz, unpacked into packaging/linux/pkg/, from the
+# repository root:
 #
 #   NFPM_VERSION=<version> NFPM_ARCH=<amd64|arm64> \
 #     nfpm package --config packaging/linux/nfpm.yaml --packager <deb|rpm>
 #
-# from the repository root. The name is the one joy has on every Linux
-# distribution (AUR joyint-joy-bin, the app's joyint-app); the commands
-# stay joy and joy-forge. A package `joy` of
-# another project, a programming language in the AUR, installs a
-# /usr/bin/joy of its own: the two conflict.
+# The name is joy's on every Linux distribution (AUR joyint-joy-bin, the app's
+# joyint-app); the commands stay joy and joy-forge. A package `joy` of another
+# project installs its own /usr/bin/joy: the two conflict.
 name: joyint-joy
 arch: ${NFPM_ARCH}
 platform: linux
@@ -17,9 +15,9 @@ version: ${NFPM_VERSION}
 release: 1
 section: devel
 priority: optional
-# The value the desktop app's packages carry: tauri.conf.json names no
-# publisher and no Cargo.toml names authors, so Tauri writes the second
-# part of the identifier com.joydev.joyint.
+# The value the desktop app's packages carry: tauri.conf.json names no publisher
+# and no Cargo.toml names authors, so Tauri writes the second part of the
+# identifier com.joydev.joyint.
 maintainer: joydev
 description: Joy, product management that lives in your Git repository (CLI)
 vendor: Joydev GmbH

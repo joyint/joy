@@ -1,19 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Commit-message suggestion for the `prepare-commit-msg` hook (JOY-01B1-FF).
+//! Commit-message suggestion for the `prepare-commit-msg` hook.
 //!
-//! Pure logic: given the staged item IDs, the current in-progress items, the
-//! changed code crates, and the acting identity, build the text Joy pre-fills
-//! into the commit editor. The CLI side gathers these inputs from git and the
-//! project; this module never touches git or the filesystem so it stays fully
-//! unit-testable.
-//!
-//! Design contract (see the item): produce either a *complete* subject the
-//! user can just save, or an *empty* subject with candidates offered as
-//! commented-out ready lines. Never a half-filled placeholder that has to be
-//! cursored over and deleted. Comment (`#`) lines are stripped by git's
-//! default editor cleanup, so they never reach the stored commit.
+//! Pure logic over the staged item IDs, in-progress items, changed crates and
+//! acting identity; never touches git or the filesystem. Output is either a
+//! complete subject, or an empty subject with candidates as commented-out
+//! lines, never a half-filled placeholder. `#` lines are stripped by git's
+//! default editor cleanup.
 
 use crate::model::item::ItemType;
 
@@ -25,7 +19,6 @@ pub struct ItemRef {
     pub title: String,
 }
 
-/// Who is committing, as resolved by joy-core identity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Committer {
     /// Member id (email, or the name of an AI member).
@@ -34,7 +27,6 @@ pub struct Committer {
     pub delegated_by: Option<String>,
 }
 
-/// Inputs for [`build_suggestion`].
 #[derive(Debug, Clone)]
 pub struct Inputs {
     /// Items whose `.joy/items/*.yaml` files are staged in this commit.
@@ -49,7 +41,6 @@ pub struct Inputs {
     pub committer: Committer,
 }
 
-/// Conventional-commit type for an item type.
 fn conventional_type(t: &ItemType) -> &'static str {
     match t {
         ItemType::Bug => "fix",
@@ -77,7 +68,6 @@ fn trailer_lines(c: &Committer) -> Vec<String> {
     Vec::new()
 }
 
-/// Build a complete subject line for one or more items.
 fn subject_for(items: &[ItemRef], changed_crates: &[String]) -> String {
     // Type from the first item (when several are staged they usually share a
     // change); conventional commits allow only one type.
@@ -121,28 +111,23 @@ fn assemble(subject: &str, trailers: &[String], comments: &[String]) -> String {
     s
 }
 
-/// Build the suggested commit-message text.
-///
-/// Priority (staged-before-status):
-/// 1. staged item file(s) -> complete subject with their id(s).
-/// 2. else exactly one in-progress item -> complete subject with its id.
-/// 3. else ambiguous/none -> empty subject + candidates as commented lines.
+/// Build the suggested commit-message text. Priority:
+/// 1. staged item file(s): complete subject with their id(s).
+/// 2. else exactly one in-progress item: complete subject with its id.
+/// 3. else: empty subject, candidates as commented lines.
 pub fn build_suggestion(inp: &Inputs) -> String {
     let trailers = trailer_lines(&inp.committer);
 
-    // 1. staged item file(s): exact.
     if !inp.staged_items.is_empty() {
         let subject = subject_for(&inp.staged_items, &inp.changed_crates);
         return assemble(&subject, &trailers, &[]);
     }
 
-    // 2. exactly one in-progress item.
     if inp.in_progress.len() == 1 {
         let subject = subject_for(&inp.in_progress, &inp.changed_crates);
         return assemble(&subject, &trailers, &[]);
     }
 
-    // 3. ambiguous or none: empty subject + candidate comment lines.
     let mut comments = Vec::new();
     if inp.in_progress.is_empty() {
         comments.push("joy: no in-progress item and no .joy/ item staged.".to_string());
@@ -158,8 +143,8 @@ pub fn build_suggestion(inp: &Inputs) -> String {
     assemble("", &trailers, &comments)
 }
 
-/// A commit message that references no Joy item. Carries what the ADR-015 diagnostic needs, so
-/// the text is built once and every caller prints the same thing.
+/// A commit message that references no Joy item. Carries what the diagnostic
+/// needs, so every caller prints the same text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitMsgError {
     /// The project acronym the message had to name.
@@ -169,8 +154,8 @@ pub struct CommitMsgError {
 }
 
 impl std::fmt::Display for CommitMsgError {
-    /// The ADR-015 diagnostic the bash hook prints, so a caller that
-    /// refuses can print this and nothing else.
+    /// The diagnostic the bash hook prints, so a caller that refuses can print
+    /// this and nothing else.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { acronym, subject } = self;
         writeln!(f, "commit message must reference a Joy item")?;
@@ -191,18 +176,12 @@ impl std::fmt::Display for CommitMsgError {
 
 impl std::error::Error for CommitMsgError {}
 
-/// The item reference rule of `.joy/hooks/commit-msg`, in process.
-///
-/// libgit2 runs no hooks, so every commit joy writes itself passes this
-/// instead of the bash hook. The rule is the hook's, verbatim: a
-/// `[no-item]` anywhere bypasses it, an empty acronym is no rule at all
-/// (the hook exits 0 when it finds none), and an item id is the acronym
-/// followed by four hex digits and an optional two more, matched anywhere
-/// in the message.
-///
-/// The merge exemption is the CALLER's: the hook reads `MERGE_HEAD` from
-/// the git directory, and this function is given a message and nothing
-/// else. joy's own commit paths never write a merge commit through it.
+/// The item reference rule of `.joy/hooks/commit-msg`, in process, for every
+/// commit joy writes itself (libgit2 runs no hooks). Same as the hook:
+/// `[no-item]` anywhere bypasses it, an empty acronym is no rule, an item id is
+/// the acronym plus four hex digits and an optional two more, anywhere in the
+/// message. The merge exemption is the caller's: this function gets only a
+/// message.
 pub fn validate(message: &str, acronym: &str) -> Result<(), CommitMsgError> {
     let acronym = acronym.trim();
     if acronym.is_empty() || message.contains("[no-item]") || references_item(message, acronym) {
@@ -214,13 +193,9 @@ pub fn validate(message: &str, acronym: &str) -> Result<(), CommitMsgError> {
     })
 }
 
-/// The item rule for joy's OWN automatic commits: warn and proceed.
-///
-/// A refusal here would strand the write joy has already made with
-/// uncommitted `.joy` changes and a message the person never typed and
-/// cannot fix. One line, not the full ADR-015 diagnostic, for the same
-/// reason: the diagnostic belongs to the paths that refuse, which are
-/// the commands a person ran.
+/// The item rule for joy's OWN automatic commits: warn and proceed, because a
+/// refusal would strand a write already made. One line, not the full
+/// diagnostic.
 pub fn warn_unless_referenced(message: &str, acronym: &str) {
     if let Err(e) = validate(message, acronym) {
         eprintln!(
@@ -230,10 +205,9 @@ pub fn warn_unless_referenced(message: &str, acronym: &str) {
     }
 }
 
-/// `ACRONYM-[0-9A-Fa-f]{4}(-[0-9A-Fa-f]{2})?` anywhere in `message`. The
-/// optional suffix changes nothing about whether the message matches (a
-/// four digit id is already a match), so only the first group is checked,
-/// exactly as the hook's `grep -E` decides it.
+/// `ACRONYM-[0-9A-Fa-f]{4}(-[0-9A-Fa-f]{2})?` anywhere in `message`. Only the
+/// first group is checked, as the hook's `grep -E` does: the optional suffix
+/// changes nothing.
 fn references_item(message: &str, acronym: &str) -> bool {
     let needle = format!("{acronym}-");
     message.match_indices(&needle).any(|(at, _)| {
@@ -287,10 +261,8 @@ mod tests {
         let msg = build_suggestion(&inp);
         let first = msg.lines().next().unwrap();
         assert_eq!(first, "rework(cli): pre-fill commit message [JOY-01B1-FF]");
-        // human commit: no trailers
         assert!(!msg.contains("Delegated-By"));
         assert!(!msg.contains("Co-Authored-By"));
-        // no placeholder text to delete
         assert!(!msg.contains("<type>"));
         assert!(!msg.contains("<describe"));
     }
@@ -322,9 +294,7 @@ mod tests {
             committer: human(),
         };
         let msg = build_suggestion(&inp);
-        // subject line is empty
         assert_eq!(msg.lines().next().unwrap(), "");
-        // candidates present as comment lines (stripped by git on save)
         assert!(msg.contains("# feat: task one [JOY-0001-AA]"));
         assert!(msg.contains("# fix: bug two [JOY-0002-BB]"));
     }
@@ -388,27 +358,20 @@ mod tests {
         assert!(first.contains("[JOY-0006-FF]"));
     }
 
-    /// The in-process rule answers exactly what the bash hook
-    /// answers, for the cases the hook enumerates.
     #[test]
     fn the_item_rule_matches_the_hook() {
         assert!(validate("feat: [JOY-0005-EE] do it", "JOY").is_ok());
         assert!(validate("feat: JOY-0005 do it", "JOY").is_ok());
         assert!(validate("chore: bump the app [no-item]", "JOY").is_ok());
-        // An id somewhere in the body counts, as `grep -E` over the whole
-        // message counts it.
         assert!(validate("joy: add a task\n\nrefs JOY-00ab", "JOY").is_ok());
-        // No acronym, no rule: the hook exits 0 on a project without one.
         assert!(validate("joy: anything", "").is_ok());
 
-        // Too few digits, the wrong acronym, and nothing at all.
         assert!(validate("joy: add a task", "JOY").is_err());
         assert!(validate("feat: JOY-12 do it", "JOY").is_err());
         assert!(validate("feat: [ANO-0005-EE] do it", "JOY").is_err());
     }
 
-    /// The refusal carries the ADR-015 diagnostic, so a caller only has
-    /// to print it.
+    /// The refusal carries the diagnostic, so a caller only has to print it.
     #[test]
     fn the_refusal_reads_like_the_hook() {
         let err = validate("joy: auth passphrase", "ANO").unwrap_err();

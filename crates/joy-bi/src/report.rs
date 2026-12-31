@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The two reference reports. Read-only over joy-core; the shapes follow
-//! the desktop mockup's milestone example.
+//! The two reference reports. Read-only over joy-core.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -30,7 +29,7 @@ fn enum_str<T: serde::Serialize>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-/// Milestone report: the mockup example (progress, breakdowns, effort).
+/// Milestone report: progress, breakdowns, effort.
 pub fn milestone(root: &Path, id: &str) -> Result<Node> {
     let milestones = joy_core::milestones::load_milestones(root).context("load milestones")?;
     let milestone = milestones.iter().find(|m| m.id == id);

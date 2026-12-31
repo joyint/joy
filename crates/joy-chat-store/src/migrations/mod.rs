@@ -1,24 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Chat-store migrations, the third kind next to joy-core's two.
+//! Chat-store migrations, the third kind next to joy-core's
+//! `migrations::project_yaml` (on read) and `migrations::repo` (at sync time).
+//! No key is needed: sealing wraps for the members' public keys, so the CLI at
+//! version sync and the platform at project load can convert a chat without
+//! opening it.
 //!
-//! joy-core migrates project.yaml on read (`migrations::project_yaml`) and
-//! reconciles the repo layout at sync time (`migrations::repo`). Chats
-//! need the same corner, for the same reason: the storage shape moves with
-//! the product, and what an older version wrote must not quietly fall out
-//! of the app.
-//!
-//! Neither half needs a key, and that is the point. Sealing wraps the
-//! epoch key for the MEMBERS' public keys; the private half is only ever
-//! needed to READ. So whoever holds the repository can bring an old chat
-//! into the current shape and still not be able to open it: the CLI does
-//! it at the version sync, the platform does it when it loads a project,
-//! and neither gains a way in.
-//!
-//! Each migration lives in a date-prefixed `m_<yyyy_mm>_<slug>.rs` module
-//! and is removable in one step once its window closes: delete the file
-//! and its lines in [`pending`] and [`apply`].
+//! Each migration is a date-prefixed `m_<yyyy_mm>_<slug>.rs` module, removable
+//! by deleting the file and its lines in [`pending`] and [`apply`].
 
 mod m_2026_07_sealed_chat_layout;
 
@@ -26,33 +16,28 @@ use std::path::Path;
 
 use joy_core::error::JoyError;
 
-/// One chat waiting for a migration, named so a command can say it out
-/// loud instead of migrating behind the person's back.
+/// One chat waiting for a migration, named so a command can report it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
-    /// The chat's id, as storage knows it.
     pub chat_id: String,
     /// What would happen to it, in one short line.
     pub what: &'static str,
 }
 
-/// One chat a migration actually converted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Applied {
     pub chat_id: String,
     pub what: &'static str,
 }
 
-/// One chat a migration dropped from the chat ref, and why: nobody can
-/// read it and nobody ever will, so it neither converts nor belongs on
-/// the ref every clone merges. Named rather than removed in silence.
+/// One chat a migration dropped from the chat ref, and why: nobody can read it,
+/// so it neither converts nor belongs on the ref every clone merges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropped {
     pub chat_id: String,
     pub why: String,
 }
 
-/// Everything one run of the migrations did, chat by chat.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
     pub done: Vec<Applied>,
@@ -75,25 +60,14 @@ pub fn pending(root: &Path) -> Result<Vec<Pending>, JoyError> {
     m_2026_07_sealed_chat_layout::pending(root)
 }
 
-/// Run every chat migration, and say what was converted, what was
-/// dropped, and what was deliberately left alone.
+/// Run every chat migration; report what was converted, dropped and left alone.
+/// No key: sealing wraps for the members' public keys.
 ///
-/// No key: sealing wraps for the members' PUBLIC keys, so whoever holds
-/// the repository can convert a chat without being able to read it
-/// afterwards. That is what lets the platform do this by itself when a
-/// new version arrives.
-///
-/// This is a STANDING migration, not a one-off sweep. A project that has
-/// not been opened for a year still carries the pre-sealing layout, and
-/// it must migrate on the `joy update` that finally reaches it - so this
-/// stays registered, and stays idempotent: a chat already in the current
-/// shape is not in the list, and a chat already dropped is simply gone,
-/// which [`crate::chat_ref::remove_chat`] reports as a quiet success.
-/// Running it on an up-to-date project costs a tree read.
-///
-/// Until such a clone runs it, its unconverted chats reach everyone else
-/// through the forge. That is the merge's problem, not this one's, and
-/// [`crate::chat_ref::merge_refs`] settles it without refusing.
+/// A standing migration: it stays registered for projects that migrate on a
+/// late `joy update`, and idempotent (a converted chat is not listed; an
+/// already dropped chat is a quiet success of
+/// [`crate::chat_ref::remove_chat`]). Unconverted chats of other clones reach
+/// everyone through the forge; [`crate::chat_ref::merge_refs`] settles that.
 pub fn apply(root: &Path) -> Result<Outcome, JoyError> {
     m_2026_07_sealed_chat_layout::apply(root)
 }
@@ -166,11 +140,9 @@ mod tests {
         let root = dir.path();
         legacy_chat(root, "aaaa0000aaaa0000aaaa0000aaaa0000", "was frueher war");
 
-        // Named without any key: this is what a plain command can say.
         let waiting = pending(root).unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].chat_id, "aaaa0000aaaa0000aaaa0000aaaa0000");
-        // …and the apps see nothing for it, which is the whole problem
         assert!(crate::chat_store::snapshot(root, &waiting[0].chat_id)
             .unwrap()
             .is_none());
@@ -179,8 +151,6 @@ mod tests {
         assert_eq!(out.done.len(), 1);
         assert!(out.skipped.is_empty() && out.dropped.is_empty(), "{out:?}");
 
-        // now the transport serves it, the content survived, and nothing
-        // is waiting any more
         assert!(crate::chat_store::snapshot(root, &waiting[0].chat_id)
             .unwrap()
             .is_some());
@@ -195,12 +165,9 @@ mod tests {
 
     #[test]
     fn a_chat_no_build_can_read_is_dropped_and_named() {
-        // Between JOY-0218-E8 and the platform-key removal a message
-        // carried its ciphertext in a field this model no longer knows.
-        // Serde drops it, so the message reads as empty text. Sealing that
-        // would replace a chat nobody can read with an EMPTY chat everyone
-        // can read; leaving it on the live ref kept every other clone's
-        // merge arguing about it. So it goes, and it is named as it goes.
+        // A message of one older layout carries ciphertext in a field the model
+        // drops, so it reads as empty text. Sealing would replace an unreadable
+        // chat with an empty readable one, so it is dropped and named.
         let (dir, _seed) = project();
         let root = dir.path();
         let at = "2026-07-19T00:00:01Z".parse().unwrap();
@@ -231,7 +198,6 @@ mod tests {
         assert!(out.done.is_empty() && out.skipped.is_empty(), "{out:?}");
         assert_eq!(out.dropped.len(), 1);
         assert_eq!(out.dropped[0].chat_id, chat.id);
-        // …gone from the live ref
         assert!(crate::chat_ref::load_chat(root, &chat.id)
             .unwrap()
             .is_none());
@@ -240,11 +206,10 @@ mod tests {
             .find_commit(repo.refname_to_id(crate::chat_ref::CHATS_REF).unwrap())
             .unwrap();
         assert!(tip.tree().unwrap().get_name(&chat.id).is_none());
-        // …but still reachable through the ref's own history, because the
-        // removal commits onto the previous tip rather than rewriting it
+        // Still reachable through the ref's own history: the removal commits
+        // onto the previous tip rather than rewriting it.
         let before = tip.parent(0).unwrap();
         assert!(before.tree().unwrap().get_name(&chat.id).is_some());
-        // and nothing waits any more: the next run is a no-op
         assert_eq!(pending(root).unwrap(), Vec::new());
         assert_eq!(apply(root).unwrap(), Outcome::default());
     }

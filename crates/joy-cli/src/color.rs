@@ -50,7 +50,6 @@ fn is_emoji_enabled() -> bool {
     *EMOJI_ENABLED.get_or_init(|| false)
 }
 
-/// Whether emoji output is enabled (for use in other modules).
 pub fn use_emoji() -> bool {
     is_emoji_enabled()
 }
@@ -104,9 +103,8 @@ fn is_enabled() -> bool {
     })
 }
 
-// Semantic color constants mapped to ANSI color codes.
-// These map to the terminal's color theme (e.g. omarchy themes),
-// so they adapt automatically to any color scheme.
+// Semantic color constants mapped to ANSI color codes, which follow the
+// terminal's color theme.
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DANGER: &str = "\x1b[31m"; // ANSI 1 -- errors, bugs, critical
@@ -372,10 +370,10 @@ pub fn validity_display(v: &Validity) -> (String, String) {
     }
 }
 
-/// Render a member identity. This is the single chokepoint where a member
-/// string reaches output: it resolves the value through the installed resolver
-/// (ADR-042), so an opaque id is never shown (name/e-mail instead, or an auth
-/// request when locked). In open mode resolution is a pass-through.
+/// Render a member identity. The single chokepoint where a member string
+/// reaches output: it resolves through the installed resolver, so an opaque id
+/// is never shown (name/e-mail, or an auth request when locked). In open mode
+/// it passes through.
 pub fn user(text: &str) -> String {
     wrap(ACCENT, &joy_core::member_ref::resolve_str(text))
 }
@@ -472,10 +470,6 @@ fn is_color_enabled() -> bool {
     *ENABLED.get().unwrap_or(&false)
 }
 
-// ---------------------------------------------------------------------------
-// Layout helpers -- shared across all commands for consistent output
-// ---------------------------------------------------------------------------
-
 /// Detect terminal width, falling back to 80 columns.
 pub fn terminal_width() -> usize {
     if let Ok((cols, _)) = crossterm::terminal::size() {
@@ -494,7 +488,6 @@ pub fn header(title: &str) -> String {
     format!("{}\n{}\n{}", line, label(title), line)
 }
 
-/// Full-width separator line.
 #[allow(dead_code)]
 pub fn separator() -> String {
     label(&"-".repeat(terminal_width()))
@@ -551,20 +544,17 @@ pub fn empty_mark() -> &'static str {
     "  "
 }
 
-/// Wrap text in success color (green).
 pub fn success(text: &str) -> String {
     wrap(SUCCESS, text)
 }
 
-/// Wrap text in warning color (yellow).
 pub fn warning(text: &str) -> String {
     wrap(WARNING, text)
 }
 
 /// Light orange (256-colour 215) for a hint joy says on stderr after the
-/// command's output, so it stands apart from that output (operator,
-/// 2026-10-14, JOY-02D6-C7). Coloured only where stderr is a terminal and
-/// colour is not switched off.
+/// command's output, so it stands apart from that output. Coloured only where
+/// stderr is a terminal and colour is not switched off.
 pub fn hint_on_stderr(text: &str) -> String {
     let on = *STDERR_ENABLED
         .get_or_init(|| std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal());
@@ -575,7 +565,6 @@ pub fn hint_on_stderr(text: &str) -> String {
     }
 }
 
-/// Wrap text in info color (cyan).
 #[allow(dead_code)]
 pub fn info(text: &str) -> String {
     wrap(INFO, text)

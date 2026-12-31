@@ -18,14 +18,11 @@ pub const PROJECT_DEFAULTS_FILE: &str = "project.defaults.yaml";
 const EMBEDDED_PROJECT_DEFAULTS: &str = include_str!("../data/project.defaults.yaml");
 pub const CREDENTIALS_FILE: &str = "credentials.yaml";
 pub const ITEMS_DIR: &str = "items";
-/// Job items live apart from product items: deletable without touching
-/// the backlog, invisible to default views, lower merge contention.
-/// The `-JOB-` ID segment routes between the two directories (JOY-01FE-37).
+/// Job items live apart from product items. The `-JOB-` ID segment routes
+/// between the two directories.
 pub const JOBS_DIR: &str = "jobs";
 pub const MILESTONES_DIR: &str = "milestones";
-/// Saved boards, one file each (JOY-02E8-AC). Under `config/`: they are
-/// configuration, and the single files `config.yaml` and
-/// `config.defaults.yaml` stay where they are.
+/// Saved boards, one file each.
 pub const BOARDS_DIR: &str = "config/boards";
 pub const AI_DIR: &str = "ai";
 pub const AI_AGENTS_DIR: &str = "ai/agents";
@@ -80,9 +77,9 @@ pub fn write_yaml_preserve<T: Serialize>(path: &Path, value: &T) -> Result<(), J
         if let Ok(existing) = serde_yaml_ng::from_str::<Value>(&existing_str) {
             if let (Value::Mapping(existing_map), Value::Mapping(new_map)) = (existing, &new_value)
             {
-                // Start with the struct's values (authoritative for modeled fields)
+                // The struct's values win for modeled fields.
                 let mut result = new_map.clone();
-                // Add back any top-level keys from the original that the struct doesn't have
+                // Top-level keys the struct does not know are kept.
                 for (key, val) in existing_map {
                     if !result.contains_key(&key) {
                         result.insert(key, val);
@@ -116,9 +113,9 @@ pub fn global_config_path() -> PathBuf {
 }
 
 /// Personal STATE base dir (logs, telemetry, caches that may be lost):
-/// `$XDG_STATE_HOME`, else on Windows `%LOCALAPPDATA%` (fallback
-/// `%USERPROFILE%\AppData\Local`), else on Unix `$HOME/.local/state`.
-/// The telemetry file sink writes under `<state>/joy/` (JOY-0266-CA).
+/// `$XDG_STATE_HOME`, else `%LOCALAPPDATA%` on Windows (fallback
+/// `%USERPROFILE%\AppData\Local`), else `$HOME/.local/state`. The telemetry
+/// file sink writes under `<state>/joy/`.
 pub fn state_base_dir() -> Option<PathBuf> {
     resolve_base_dir(
         std::env::var("XDG_STATE_HOME").ok(),
@@ -159,15 +156,10 @@ pub fn project_defaults_path(root: &Path) -> PathBuf {
     joy_dir(root).join(PROJECT_DEFAULTS_FILE)
 }
 
-/// Cross-platform base-directory resolver. Pure (no env access) so the
-/// Windows branches are unit-testable on any host OS. See JOY-01A2-96.
-///
-/// `xdg` (the relevant `XDG_*_HOME` value) wins on every platform when set.
-/// On Windows the base is `win_app_data` (`%LOCALAPPDATA%` for state,
-/// `%APPDATA%` for config), falling back to
-/// `<USERPROFILE|HOME>\AppData\<win_fallback>`. On Unix the base is
-/// `<HOME>/<unix_subdir>`. Empty env values are ignored. Returns `None`
-/// only when nothing resolves.
+/// Pure (no env access). `xdg` (the `XDG_*_HOME` value) wins when set. Windows:
+/// `win_app_data` (`%LOCALAPPDATA%` for state, `%APPDATA%` for config), else
+/// `<USERPROFILE|HOME>\AppData\<win_fallback>`. Unix: `<HOME>/<unix_subdir>`.
+/// Empty env values are ignored; `None` when nothing resolves.
 pub(crate) fn resolve_base_dir(
     xdg: Option<String>,
     win_app_data: Option<String>,
@@ -311,7 +303,6 @@ mod platform_dir_tests {
 
 /// Recursively merge `overlay` into `base`. Object keys are merged; all other
 /// types are replaced.
-/// Recursively merge `overlay` into `base` (public for use by config validation).
 pub fn deep_merge_value(base: &mut serde_json::Value, overlay: &serde_json::Value) {
     deep_merge(base, overlay);
 }
@@ -353,21 +344,17 @@ pub fn load_config() -> crate::model::Config {
         None => return crate::model::Config::default(),
     };
 
-    // Layer 4: code defaults
     let mut merged: serde_json::Value =
         serde_json::to_value(crate::model::Config::default()).unwrap_or_default();
 
-    // Layer 3: project defaults (.joy/config.defaults.yaml)
     if let Some(defaults) = read_yaml_value(&defaults_config_path(&root)) {
         deep_merge(&mut merged, &defaults);
     }
 
-    // Layer 2: global personal (~/.config/joy/config.yaml)
     if let Some(global) = read_yaml_value(&global_config_path()) {
         deep_merge(&mut merged, &global);
     }
 
-    // Layer 1: local personal (.joy/config.yaml)
     if let Some(local) = read_yaml_value(&local_config_path(&root)) {
         deep_merge(&mut merged, &local);
     }
@@ -446,11 +433,10 @@ pub(crate) fn yaml_from_bytes<T: DeserializeOwned>(
     path: &Path,
     bytes: Vec<u8>,
 ) -> Result<T, JoyError> {
-    // ADR-040: item / file content can be a JOYCRYPT blob on disk.
-    // The active session's zone keys live in a thread-local context
-    // populated by joy-cli after passphrase verification. If the
-    // blob's zone is not in that context, surface ZoneAccessDenied
-    // rather than a YAML parse error.
+    // Item and file content can be a JOYCRYPT blob on disk. The active
+    // session's zone keys live in a thread-local context that joy-cli fills
+    // after passphrase verification. A blob whose zone is not in that context
+    // surfaces as ZoneAccessDenied, not as a YAML parse error.
     let plaintext = if joy_crypt::zone::looks_like_blob(&bytes) {
         let (_zone, plain) = joy_crypt::zone::decrypt_blob(crate::crypt::active_zone_key, &bytes)?;
         plain
@@ -463,16 +449,10 @@ pub(crate) fn yaml_from_bytes<T: DeserializeOwned>(
     })
 }
 
-/// Read project.yaml from an explicit path, applying schema migrations.
-///
-/// All Project deserialisation paths must funnel through this function
-/// (or [`load_project`]) so legacy auth-field renames are picked up
-/// uniformly. When a migration changes the parsed value, a one-line
-/// deprecation warning is emitted to stderr pointing at `joy update`.
-/// The on-disk file is not rewritten - persistence is explicit (per
-/// ADR-035). The warning is emitted at most once per process so a
-/// single command run does not flood stderr even when multiple code
-/// paths load project.yaml.
+/// Read project.yaml from an explicit path, applying schema migrations. All
+/// Project deserialisation goes through this (or [`load_project`]) so legacy
+/// auth-field renames are picked up. Migrations are silent; the file is not
+/// rewritten until `joy update`.
 pub fn read_project(
     project_path: &Path,
 ) -> Result<crate::model::project::Project, crate::error::JoyError> {
@@ -493,10 +473,9 @@ pub fn read_project(
     Ok(project)
 }
 
-/// Parse the content of a project.yaml that did not come from a file on
-/// disk, for example the one a forge answers without a clone. The same
-/// silent migrations as [`read_project`] apply; `origin` only names where
-/// the content came from in a parse error.
+/// Parse project.yaml content that did not come from a file (for example a
+/// forge answer without a clone), with the same silent migrations as
+/// [`read_project`]; `origin` only names the source in a parse error.
 pub fn parse_project(
     content: &str,
     origin: &Path,
@@ -504,65 +483,35 @@ pub fn parse_project(
     parse_project_and_member_ids(content, origin).map(|(project, _)| project)
 }
 
-/// [`parse_project`], and the member ids project.yaml lists when the
-/// members are kept in files of their own (JI-019D-46). The project then
-/// comes back without members: reading the files is the caller's part,
-/// because only a caller with a checkout has them.
-/// The format of `.joy` this joy reads and writes, said in project.yaml
-/// as `format`. A project without the field is format 1.
+/// The format of `.joy` this joy reads and writes, said in project.yaml as
+/// `format`; 1 when absent.
 ///
-/// 1: the member map inside project.yaml (joy up to 0.22).
-/// 2: one file per member under `.joy/members/`, project.yaml lists them
-///    (JI-019D-46).
-/// 3: a job's window ends at `until`, no longer at `deadline`
-///    (JOY-02C9-70).
-/// 4: a member file says its `type` and keeps the name its member goes
-///    by as the one key under `identity` (JOY-02DB-09).
+/// 1: the member map inside project.yaml. 2: one file per member under
+/// `.joy/members/`, project.yaml lists them. 3: a job's window ends at `until`.
+/// 4: a member file says its `type` and keeps the name its member goes by as
+/// the one key under `identity`. 5: a job names its platform or carries a
+/// token. 6: an item is written without `updated`, or says `from` or `until`.
 ///
-/// Raise it whenever a change makes a project unreadable for the joy
-/// before, in any file under `.joy`, OR lets that joy read it wrong. An
-/// older joy then meets the number before it meets the change, and says
-/// one sentence instead of a parse error or a silent loss: 0.22 died on
-/// "invalid type: sequence, expected a map" when a project shared on a
-/// forge was brought over to member files by a newer joy (2026-10-09);
-/// and the joy that read 2 showed a job without its `until` and dropped
-/// the end at its next write of the job (JOY-02CA-EE). Nothing is read
-/// before this number is checked.
-///
-/// This constant is the highest format this joy reads. What a
-/// project.yaml SAYS is what the project's data needs, and no more: 2
-/// once its members are in files, 3 from the first job that says
-/// `until` (a job then, any item from 6), 4 once its member files say their type, 5 from the first job
-/// that names its platform or carries a token, 6 from the first item
-/// written without `updated`, which is every item since joy 0.25, and
-/// from the first that says `from` or `until`. So a project is closed to
-/// an older joy exactly when it holds something that joy would get
-/// wrong, and not because a newer joy touched it.
+/// Raise it whenever a change makes a project unreadable for an older joy, in
+/// any file under `.joy`, or lets that joy read it wrong: it then stops at the
+/// number with one sentence.
 pub const PROJECT_FORMAT: u32 = 6;
 
-/// The format a project needs once its members are in files.
 const FORMAT_MEMBER_FILES: u32 = 2;
 
-/// The format a project needs once its member files say their type.
 const FORMAT_MEMBER_IDENTITY: u32 = 4;
 
-/// The format a project needs from the first item that says `from` or
-/// `until` (JOY-02E9-C5). Before, only a job said `until`, inside its
-/// window, and a project of that kind needed format 3.
+/// The format a project needs from the first item that says `from` or `until`.
 pub const FORMAT_ITEM_FROM_UNTIL: u32 = 6;
 
-/// The format a project needs from the first item file without `updated`
-/// (JOY-02FF-73): a joy before 0.25 cannot read it and stopped on
-/// "missing field `updated`" instead of naming the update. Every joy from
-/// 0.25.0 on reads 6, so the number shuts out exactly those that fail.
+/// The format a project needs from the first item file without `updated`: a joy
+/// before 0.25 cannot read it. Every joy from 0.25.0 on reads 6.
 pub const FORMAT_ITEM_UPDATED: u32 = 6;
 
-/// The format a project needs from the first job that names the platform
-/// it runs on or carries a token (JI-01A7-0F). A joy before would drop
-/// both at its next write of the job and open a job without a token,
-/// which no platform takes. Such a job exists only where the member
-/// files say their type ([`crate::auth::platform::fits`]), so this
-/// number is never said over files in the older shape.
+/// The format a project needs from the first job that names its platform or
+/// carries a token. A joy before would drop both at its next write. Such a job
+/// exists only where member files say their type
+/// ([`crate::auth::platform::fits`]).
 pub const FORMAT_JOB_TOKEN: u32 = 5;
 
 /// The `format` a project.yaml says, 1 when it says none.
@@ -574,8 +523,7 @@ fn format_of(value: &serde_yaml_ng::Value) -> u32 {
         .unwrap_or(1)
 }
 
-/// Say `format` in a project.yaml, as its first key, so that whoever
-/// opens the file reads it first too.
+/// Say `format` in a project.yaml as its first key.
 fn put_format_first(value: &mut serde_yaml_ng::Value, format: u32) {
     if let Some(map) = value.as_mapping_mut() {
         let rest = std::mem::take(map);
@@ -588,13 +536,10 @@ fn put_format_first(value: &mut serde_yaml_ng::Value, format: u32) {
     }
 }
 
-/// Refuse where lifting the format would make the member files unreadable.
-/// Member files without a type (a project of joy 0.23, format 2 or 3) are
-/// read as such only below format 4, so a project in that shape cannot say
-/// 6 until `joy update` has brought it over. `what` is the feature that
-/// asks, as in [`crate::migrations::needs_an_update`]. The command line asks
-/// for the update before it gets here (`migrations::needed_for`), so this
-/// says only what needs it, as `auth::grants` does.
+/// Refuse where lifting the format would make member files unreadable: files
+/// without a type (format 2 or 3) are read as such only below format 4, so such
+/// a project cannot say 6 until `joy update`. `what` is the asking feature, as
+/// in [`crate::migrations::needs_an_update`].
 pub fn ensure_member_files_current(root: &Path, what: &str) -> Result<(), crate::error::JoyError> {
     let Ok(text) = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)) else {
         return Ok(());
@@ -612,15 +557,12 @@ pub fn ensure_member_files_current(root: &Path, what: &str) -> Result<(), crate:
     Ok(())
 }
 
-/// Lift the format project.yaml says to `needed`, when it says less, and
-/// stage the file. Called BEFORE the write that needs it (an item that
-/// says `from` or `until`, [`FORMAT_ITEM_FROM_UNTIL`]), so the number and what it stands
-/// for land in the same commit and reach the forge together: there is no
-/// moment at which an older joy finds the new field under the old number.
-/// A project.yaml that already says enough is left alone.
+/// Lift the format project.yaml says to `needed` when it says less, and stage
+/// the file. Called BEFORE the write that needs it, so number and data land in
+/// one commit. Already sufficient: left alone.
 pub fn raise_format(root: &Path, needed: u32) -> Result<(), crate::error::JoyError> {
     let project_path = joy_dir(root).join(PROJECT_FILE);
-    // No project file: nothing to mark (a bare store in a test).
+    // No project file: nothing to mark.
     let Ok(text) = std::fs::read_to_string(&project_path) else {
         return Ok(());
     };
@@ -643,9 +585,8 @@ pub fn raise_format(root: &Path, needed: u32) -> Result<(), crate::error::JoyErr
 }
 
 /// Whether the project says less than its item files need
-/// ([`FORMAT_ITEM_UPDATED`]). Not asked of member files without a type
-/// (joy 0.23): they are read as such only below format 4, so that project
-/// keeps its number until a person has updated it.
+/// ([`FORMAT_ITEM_UPDATED`]). Member files without a type are read as such only
+/// below format 4, so that project keeps its number until updated.
 pub fn item_format_missing(root: &Path) -> bool {
     std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE))
         .ok()
@@ -692,13 +633,8 @@ fn parse_project_and_member_ids(
         }
         _ => None,
     };
-    // Migrations run implicitly and SILENTLY (JOY-0240-97): the person is
-    // never sent to project.yaml — they are not supposed to see that file
-    // at all. `joy update` persists the migrated form when it runs; until
-    // then every read serves the migrated view without a word. The former
-    // read-time warning also fired on fresh projects whose AI member
-    // merely got its adapter pin backfilled, nagging about "legacy auth
-    // field names" that never existed.
+    // Migrations run implicitly and silently. `joy update` persists the
+    // migrated form; until then every read serves the migrated view.
     let (value, _migrated) = crate::migrations::project_yaml::apply(value);
     let mut project: crate::model::project::Project =
         serde_yaml_ng::from_value(value).map_err(yaml_err)?;
@@ -719,10 +655,9 @@ pub fn load_project(root: &Path) -> Result<crate::model::project::Project, crate
     read_project(&joy_dir(root).join(PROJECT_FILE))
 }
 
-/// The top-level keys of project.yaml that [`Project`] models. What it
-/// says about them is the whole truth: one it leaves out is gone from
-/// the file. Every other top-level key (gates, defaults a newer joy
-/// wrote) is carried over untouched.
+/// The top-level keys of project.yaml that [`Project`] models. A modeled key it
+/// leaves out is removed from the file; every other top-level key is carried
+/// over untouched.
 ///
 /// [`Project`]: crate::model::project::Project
 const MODELED_PROJECT_KEYS: &[&str] = &[
@@ -739,13 +674,10 @@ const MODELED_PROJECT_KEYS: &[&str] = &[
     "created",
 ];
 
-/// Write the project back and stage what was written.
-///
-/// THE way a changed [`Project`](crate::model::project::Project) reaches
-/// the disk: every caller hands over the root and the project, and where
-/// the project lives under `.joy/` is this module's business alone. The
-/// written paths are staged like every other joy write (`auto_git_add`,
-/// which the `workflow.auto-git` setting governs).
+/// Write the project back and stage what was written. Every changed
+/// [`Project`](crate::model::project::Project) reaches the disk this way; the
+/// location under `.joy/` is this module's business. Staged like every joy
+/// write (`auto_git_add`, `workflow.auto-git`).
 pub fn save_project(
     root: &Path,
     project: &crate::model::project::Project,
@@ -758,10 +690,8 @@ pub fn save_project(
     let existing: Option<Value> = std::fs::read_to_string(&project_path)
         .ok()
         .and_then(|text| serde_yaml_ng::from_str(&text).ok());
-    // What the file says already stays said (a job with `until` lifted it
-    // to 3, and saving the project must not take that back); member files
-    // need 2, and 4 once they say their type. A project in format 1 says
-    // nothing, as it always did.
+    // A format the file already says stays said. Member files need 2, and 4
+    // once they say their type. A project in format 1 says nothing.
     let said = existing.as_ref().map(format_of).unwrap_or(1);
     let shape = project.member_file_shape();
     let needed = match (in_files, shape) {
@@ -820,7 +750,6 @@ pub fn load_interaction_level_defaults(
         .and_then(|v| v.get("interaction-level").cloned())
         .unwrap_or(serde_json::json!({}));
 
-    // Overlay from project.yaml interaction-level section
     let project_path = joy_dir(root).join(PROJECT_FILE);
     if let Some(overlay) =
         read_yaml_value(&project_path).and_then(|v| v.get("interaction-level").cloned())
@@ -834,11 +763,9 @@ pub fn load_interaction_level_defaults(
 /// Load AI defaults (capabilities granted to AI members) from project.defaults.yaml,
 /// with project.yaml ai-defaults overlay.
 pub fn load_ai_defaults(root: &Path) -> crate::model::project::AiDefaults {
-    // The defaults file is joy's own recommendation, written at `joy
-    // init` and not committed. A checkout that never saw an init (a
-    // clone, the platform's) has none, and gets the same recommendation
-    // from the copy joy carries: an AI member registered there may do
-    // what one registered at home may, create and assign included.
+    // The defaults file is written at `joy init` and not committed. A checkout
+    // that never saw an init (a clone, the platform's) has none and gets the
+    // recommendation from the copy joy carries.
     let defaults_path = project_defaults_path(root);
     let mut base = read_yaml_value(&defaults_path)
         .or_else(|| serde_yaml_ng::from_str::<serde_json::Value>(EMBEDDED_PROJECT_DEFAULTS).ok())
@@ -855,7 +782,6 @@ pub fn load_ai_defaults(root: &Path) -> crate::model::project::AiDefaults {
     serde_json::from_value(base).unwrap_or_default()
 }
 
-/// Load the project acronym from project.yaml.
 pub fn load_acronym(root: &Path) -> Result<String, crate::error::JoyError> {
     let project = load_project(root)?;
     project.acronym.ok_or_else(|| {
@@ -867,8 +793,6 @@ pub fn load_acronym(root: &Path) -> Result<String, crate::error::JoyError> {
 
 #[cfg(test)]
 mod tests {
-    /// A project from a joy newer than this one is named before it is
-    /// read, in one sentence that says what to do.
     #[test]
     fn a_project_from_a_newer_joy_says_so_before_anything_is_read() {
         let newer = format!(
@@ -884,7 +808,6 @@ mod tests {
             err.to_string(),
             "this project needs a newer joy: install the update"
         );
-        // the formats this joy knows read as ever
         let created = "created: 2026-10-10T00:00:00Z\n";
         for format in [
             FORMAT_MEMBER_FILES,
@@ -904,8 +827,6 @@ mod tests {
         .unwrap();
     }
 
-    /// A project kept in member files says its format, first thing in
-    /// the file; one kept the old way says nothing, as it always did.
     #[test]
     fn a_project_in_member_files_says_its_format_first() {
         let dir = tempfile::tempdir().unwrap();
@@ -951,13 +872,6 @@ mod tests {
         format_of(&serde_yaml_ng::from_str(&text).unwrap())
     }
 
-    /// The number a project says is what its data needs (JOY-02CA-EE,
-    /// JOY-02E9-C5). An item that says `from` or `until` is read wrong by
-    /// a joy before (the date is dropped at its next write), so writing
-    /// one lifts the number to 6 in the same write, whatever the item's
-    /// type. So does every other item: its file is without `updated`,
-    /// which a joy before 0.25 cannot read (JOY-02FF-73). And once lifted
-    /// the number stays, also when the project itself is saved.
     #[test]
     fn an_item_lifts_the_projects_format() {
         use crate::model::item::{ItemType, JobSpec};
@@ -982,13 +896,11 @@ mod tests {
             job
         };
 
-        // the first item, a job or a task, without either date
         let task = crate::templates::render_item(&ItemType::Task, "NW-0002-AA", "A task").unwrap();
         crate::items::save_item(root, &task).unwrap();
         assert_eq!(said_in(root), FORMAT_ITEM_UPDATED);
         crate::items::save_item(root, &job("NW-JOB-0001-AA")).unwrap();
 
-        // the first item that says `from`, a task as well as a job
         let mut starts = task.clone();
         starts.id = "NW-0003-AA".into();
         starts.from = Some(When::Date(
@@ -999,23 +911,17 @@ mod tests {
         let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
         assert!(text.starts_with("format: 6\n"), "{text}");
 
-        // saving the project does not take the number back, and the
-        // project reads as before
         let project = load_project(root).unwrap();
         save_project(root, &project).unwrap();
         assert_eq!(said_in(root), FORMAT_ITEM_FROM_UNTIL);
         assert_eq!(load_project(root).unwrap().name, "Now");
 
-        // a job that says `until` is just as well written
         let mut ends = job("NW-JOB-0004-AA");
         ends.until = Some(When::DateTime(chrono::Utc::now()));
         crate::items::save_item(root, &ends).unwrap();
         assert_eq!(said_in(root), FORMAT_ITEM_FROM_UNTIL);
     }
 
-    /// Member files without a type are read as such below format 4, so a
-    /// project of joy 0.23 cannot say 6 over them: the item is refused
-    /// with the update sentence and the project is left as it was.
     #[test]
     fn a_project_not_yet_updated_does_not_take_from_and_until() {
         use crate::model::item::ItemType;
@@ -1050,9 +956,6 @@ mod tests {
         assert!(load_project(root).is_ok());
     }
 
-    /// A project still kept the old way (members inside project.yaml)
-    /// says the number too once an item says `from` or `until`, and keeps it when it
-    /// is saved in that layout.
     #[test]
     fn a_project_kept_the_old_way_is_lifted_too() {
         let dir = tempfile::tempdir().unwrap();
@@ -1067,7 +970,6 @@ mod tests {
         let text = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap();
         assert!(text.starts_with("format: 6\n"), "{text}");
         assert!(text.contains("name: Before"), "{text}");
-        // a second lift changes nothing
         raise_format(root, FORMAT_ITEM_FROM_UNTIL).unwrap();
         assert_eq!(
             std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)).unwrap(),
@@ -1081,9 +983,6 @@ mod tests {
 
     use super::*;
 
-    /// What the project says about its own keys is the whole truth, and
-    /// what it does not model is left alone: a cleared description is
-    /// gone from the file, a gate written by hand stays.
     #[test]
     fn save_project_drops_a_cleared_modeled_key_and_keeps_an_unmodeled_one() {
         let dir = tempfile::tempdir().unwrap();
@@ -1140,10 +1039,8 @@ mod tests {
 
     #[test]
     fn write_yaml_preserve_keeps_unknown_top_level_fields() {
-        // Guards the schema-evolution contract for project.yaml: a binary
-        // whose `Project` struct does not model a top-level key (e.g. an
-        // older joy rewriting a file that carries the newer `platform`
-        // field, or any future addition) must not drop it on write.
+        // A binary whose `Project` struct does not model a top-level key must
+        // not drop it on write.
         let dir = tempdir().unwrap();
         let path = dir.path().join("project.yaml");
         let project = crate::model::project::Project::new("test".into(), Some("TST".into()));
@@ -1156,7 +1053,6 @@ mod tests {
             .push_str("unknown_future_field: keep-me\nunknown_future_map:\n  verify_key: abc123\n");
         std::fs::write(&path, &content).unwrap();
 
-        // A modeled-field rewrite must preserve both unknown keys.
         let mut reread: crate::model::project::Project = read_yaml(&path).unwrap();
         reread.description = Some("changed".into());
         write_yaml_preserve(&path, &reread).unwrap();
@@ -1241,10 +1137,6 @@ mod tests {
         assert!(read_yaml_value(&path).is_none());
     }
 
-    // -----------------------------------------------------------------------
-    // Loading the interaction-level defaults
-    // -----------------------------------------------------------------------
-
     use crate::model::config::InteractionLevel;
     use crate::model::item::Capability;
 
@@ -1308,7 +1200,6 @@ interaction-level:
         )
         .unwrap();
 
-        // project.yaml overrides implement to confirmed
         let project_content = r#"
 name: test
 acronym: TST
@@ -1327,10 +1218,6 @@ interaction-level:
         );
     }
 
-    /// A checkout that never saw `joy init` (a clone, the platform's) has
-    /// no defaults file; an AI member registered there gets joy's own
-    /// recommendation all the same, create and assign included, so it
-    /// can write an item or a comment like one registered at home.
     #[test]
     fn load_ai_defaults_without_a_file_is_joys_own_recommendation() {
         use crate::model::item::Capability;

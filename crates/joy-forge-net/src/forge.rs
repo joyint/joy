@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What every forge connector is, and what every call carries.
-//!
-//! One binary carries all three forges, so the forge is data the
-//! dispatcher picks, adapter registry style (JI-017A-85): the binary
-//! owns the protocol, the implementation owns the forge knowledge, and
-//! neither knows the other's business.
+//! What every forge connector is, and what every call carries. One binary
+//! carries all three forges, so the forge is data the dispatcher picks: the
+//! binary owns the protocol, the implementation owns the forge knowledge.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -72,7 +69,6 @@ pub enum Target {
 }
 
 impl Target {
-    /// The host this target names.
     pub fn host(&self) -> Option<String> {
         match self {
             Target::Remote(url) => crate::url::host_of(url),
@@ -91,7 +87,6 @@ impl Target {
         }
     }
 
-    /// The remote URL, where the target is one.
     pub fn url(&self) -> Option<&str> {
         match self {
             Target::Remote(url) => Some(url),
@@ -100,7 +95,6 @@ impl Target {
     }
 }
 
-/// What a `repositories` call asks for.
 #[derive(Debug, Clone, Default)]
 pub struct Listing {
     pub query: Option<String>,
@@ -112,7 +106,6 @@ pub struct Listing {
 /// well under the 64 KiB a pipe buffer holds.
 pub const DEFAULT_LIMIT: usize = 200;
 
-/// What a `create-repository` call asks for.
 #[derive(Debug, Clone, Default)]
 pub struct NewRepository {
     pub name: String,
@@ -120,7 +113,6 @@ pub struct NewRepository {
     pub private: bool,
 }
 
-/// What a `release` call asks for.
 #[derive(Debug, Clone)]
 pub struct ReleaseRequest {
     pub tag: String,
@@ -142,17 +134,12 @@ pub struct Account {
     pub scopes: Option<String>,
 }
 
-/// What asking the instance who a token speaks for produced.
-///
-/// Three answers and not two, because "the forge refused this token"
-/// and "the forge could not be reached" are two different facts for the
-/// person in front of the machine, and collapsing them told somebody on
-/// a train that their token had been rejected (JOY-02A8-F4). The
-/// refusal is a sign in problem; the silence is a network problem, and
-/// the only honest thing to do with the token is to leave it alone.
+/// What asking the instance who a token speaks for produced. Three answers,
+/// because "the forge refused this token" and "the forge could not be reached"
+/// are different facts for the person: the refusal is a sign in problem, the
+/// silence a network problem, and the token must be left alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountAnswer {
-    /// The instance answered and this is who the token speaks for.
     Known(Account),
     /// The instance answered and it does not accept this token. An
     /// answer joy could not read an account out of counts here too: the
@@ -165,8 +152,6 @@ pub enum AccountAnswer {
 }
 
 impl AccountAnswer {
-    /// The account, where there is one. For the callers that only have
-    /// the one branch.
     pub fn known(self) -> Option<Account> {
         match self {
             AccountAnswer::Known(account) => Some(account),
@@ -181,18 +166,15 @@ impl AccountAnswer {
 pub struct Reach {
     pub read: bool,
     pub push: bool,
-    /// The forge refused this login for an ORGANISATION's reason and
-    /// not for this login's: the OAuth application is not
-    /// approved for the owner organisation. No other login of this
-    /// machine will do better, so "sign in with the login that can" is
-    /// the wrong sentence and an approval page is the right one
-    /// (JOY-02A9-48).
+    /// The forge refused this login for an ORGANISATION's reason, not this
+    /// login's: the OAuth application is not approved for the owner
+    /// organisation. No other login of this machine does better, so an approval
+    /// page is the right answer and "sign in with the login that can" the wrong
+    /// one.
     pub wall: bool,
 }
 
 impl Reach {
-    /// The answer of a forge that refused this login for the
-    /// organisation's reason.
     pub fn org_wall() -> Reach {
         Reach {
             read: false,
@@ -202,7 +184,6 @@ impl Reach {
     }
 }
 
-/// One forge, as the dispatcher sees it.
 pub trait Forge: Sync {
     /// The id `project.yaml`'s `forge:` uses and the combined binary
     /// takes as its first argument.
@@ -237,8 +218,6 @@ pub trait Forge: Sync {
         ctx: &Ctx,
     ) -> anyhow::Result<Value>;
 
-    // -- the sign in half ---------------------
-
     /// The scope set this forge asks for at this level. The
     /// `--for` flag picks the level; the forge owns the words.
     fn scopes(&self, purpose: crate::auth::Purpose) -> &'static str;
@@ -253,10 +232,9 @@ pub trait Forge: Sync {
         ctx: &Ctx,
     ) -> Option<crate::auth::oauth::OAuth>;
 
-    /// Who this token speaks for, asked of the instance's own API.
-    /// `Refused` is what makes `token-store` a validation and not a
-    /// paste; `Unreachable` is the answer that must never be reported
-    /// as a refusal (JOY-02A8-F4).
+    /// Who this token speaks for, asked of the instance's own API. `Refused`
+    /// makes `token-store` a validation and not a paste; `Unreachable` must
+    /// never be reported as a refusal.
     fn account(&self, host: &str, token: &str, ctx: &Ctx) -> AccountAnswer;
 
     /// Whether this token reaches `owner/repo` (the probe).
@@ -264,26 +242,18 @@ pub trait Forge: Sync {
     /// forge did not answer at all.
     fn reaches(&self, host: &str, repo_path: &str, token: &str, ctx: &Ctx) -> Option<Reach>;
 
-    /// Where an owner approves this application for an organisation,
-    /// for the forges that have such a page. It is forge
-    /// knowledge: only the forge knows its own web base, which on a
-    /// self hosted instance is not the API base.
-    ///
-    /// `None` is the honest answer of a forge whose access model has no
-    /// such wall; the state is then never answered either.
+    /// Where an owner approves this application for an organisation, for the
+    /// forges that have such a page. Only the forge knows its web base, which
+    /// on a self hosted instance is not the API base. `None` for a forge whose
+    /// access model has no such wall.
     fn org_approval_url(&self, _host: &str, _owner: &str) -> Option<String> {
         None
     }
 
     /// Whether the OWNER organisation walls this application out of
-    /// `owner/repo`, asked with one login's token and only where no
-    /// login reached the repository at all.
-    ///
-    /// It is a second question and not part of [`Forge::reaches`]
-    /// because it costs a request: the probe spends one per
-    /// candidate, and a refusal that is simply the wrong login must not
-    /// double that bill. `false` is the answer of every forge that has
-    /// no such wall.
+    /// `owner/repo`, asked with one login's token and only where no login
+    /// reached the repository at all. It is separate from [`Forge::reaches`]
+    /// because it costs a request. `false` for every forge with no such wall.
     fn org_wall(&self, _host: &str, _repo_path: &str, _token: &str, _ctx: &Ctx) -> bool {
         false
     }
@@ -323,7 +293,6 @@ pub trait Forge: Sync {
     }
 }
 
-/// Everything one call carries besides its verb and its target.
 pub struct Ctx {
     pub host_kind: HostKind,
     pub login: Option<String>,
@@ -333,11 +302,9 @@ pub struct Ctx {
     /// The project the call runs in, when there is one. A connector
     /// call needs no project root.
     pub root: PathBuf,
-    /// The `forge:` override of that project.
     pub project_forge: Option<String>,
-    /// The remote this call is about, when the target is one. The login
-    /// order is per remote, so every `token` lookup inside a
-    /// verb needs it without every verb having to pass it along.
+    /// The remote this call is about, when the target is one. The login order
+    /// is per remote, so every `token` lookup inside a verb needs it.
     pub remote: Option<String>,
     git: GitConfig,
     /// Where this call keeps credentials. A library caller gets
@@ -348,16 +315,15 @@ pub struct Ctx {
     /// live. `None` is the person's own app state directory; a test
     /// names a temporary one so it takes no lock a person shares.
     state_dir: Option<PathBuf>,
-    /// The forge this call runs for, where the dispatcher named one.
-    /// It is what lets [`Ctx::token`] run the WHOLE login order of
-    /// The rule and not only the three steps that spend no request: the
-    /// candidate list and the reach call are forge knowledge.
+    /// The forge this call runs for, where the dispatcher named one. It lets
+    /// [`Ctx::token`] run the WHOLE login order, not only the three steps that
+    /// spend no request: the candidate list and the reach call are forge
+    /// knowledge.
     forge: Option<&'static dyn Forge>,
     clients: Mutex<HashMap<String, Arc<Http>>>,
     tokens: Mutex<HashMap<String, Option<crate::auth::Resolved>>>,
-    /// The remotes this call has already probed. The rule allows one
-    /// request per candidate per remote and never one per contact, and
-    /// several verbs ask for the same token.
+    /// The remotes this call has already probed: one request per candidate per
+    /// remote, never one per contact, and several verbs ask for the same token.
     probed: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -382,21 +348,12 @@ impl Ctx {
             root,
             project_forge,
             remote: None,
-            // Mechanism 5: every plugin call carries the host
-            // kind, and the plugin uses it to skip a step that can
-            // raise an operating system dialog.
+            // Every plugin call carries the host kind; the plugin skips a step
+            // that can raise an operating system dialog.
             //
-            // A DELEGATED session gets the same vault READ ONLY. G2 and
-            // The rule say the agent inherits everything through the joy
-            // CLI, and it runs on the person's own machine, so denying
-            // it the store would deny it every contact the person can
-            // make; `--token-env` is the caller's hand over and not the
-            // only way in. What it may never do is change what it
-            // inherited: no write, no `logout`, and no refresh, because
-            // a refresh where the forge rotates refresh tokens retires
-            // the one the person holds. The rule adds that it never
-            // prompts, and a read is the one access that cannot raise
-            // joy's own question.
+            // A DELEGATED session gets the same vault READ ONLY: it inherits
+            // the person's credentials through the joy CLI. It may never change
+            // them (no write, no `logout`, no refresh) and never prompts.
             vault: match host_kind {
                 HostKind::Delegated => crate::auth::store::Vault::real().read_only(),
                 _ => crate::auth::store::Vault::real(),
@@ -433,13 +390,10 @@ impl Ctx {
     }
 
     /// Name the forge this call runs for, so that every verb reaches a
-    /// credential through the whole login order and not only
-    /// through the steps that spend no request (and the
-    /// `store`, `files`, `release`, `repositories` and
-    /// `create-repository` verbs that all ask [`Ctx::token`]).
-    ///
-    /// `'static` because a forge is a unit value the binary holds for
-    /// its whole run; nothing here keeps state.
+    /// credential through the whole login order (used by `store`, `files`,
+    /// `release`, `repositories` and `create-repository` via [`Ctx::token`]).
+    /// `'static` because a forge is a unit value the binary holds for its whole
+    /// run.
     pub fn with_forge(mut self, forge: &'static dyn Forge) -> Self {
         self.forge = Some(forge);
         self
@@ -478,7 +432,6 @@ impl Ctx {
         self
     }
 
-    /// Where this call keeps credentials.
     pub fn vault(&self) -> &crate::auth::store::Vault {
         &self.vault
     }
@@ -496,10 +449,9 @@ impl Ctx {
         self.state_dir.as_deref()
     }
 
-    /// Whether this call may probe this remote, and record that it did.
-    /// `false` means the probe already ran in this process: the
-    /// budget is one request per candidate per remote, and the `token`
-    /// verb and [`Ctx::token`] ask the same question.
+    /// Whether this call may probe this remote, and record that it did. `false`
+    /// means the probe already ran in this process: the budget is one request
+    /// per candidate per remote.
     pub(crate) fn first_probe(&self, host: &str, repo_path: &str) -> bool {
         self.probed
             .lock()
@@ -507,12 +459,10 @@ impl Ctx {
             .insert(format!("{host}/{repo_path}"))
     }
 
-    /// The project root of this call.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The instance an operator configured for this host.
     pub fn instance(&self, host: &str) -> Option<&Instance> {
         self.instances.for_host(host)
     }
@@ -548,11 +498,9 @@ impl Ctx {
     /// granted set and the lifetime.
     pub fn resolved_token(&self, forge: &str, host: &str) -> Option<crate::auth::Resolved> {
         let key = format!("{forge}@{host}");
-        // The lock is NOT held across the lookup. The lookup may spawn
-        // a forge CLI and may ask the forge itself (the probe),
-        // and neither of those may end up waiting for a mutex
-        // this same call is holding. Two calls racing cost one extra
-        // lookup and nothing else.
+        // The lock is NOT held across the lookup: it may spawn a forge CLI and
+        // ask the forge (the probe), and neither may wait on a mutex this call
+        // holds. Two racing calls cost one extra lookup.
         if let Some(resolved) = self
             .tokens
             .lock()
@@ -569,19 +517,14 @@ impl Ctx {
         resolved
     }
 
-    /// The source order: the connector's own entry, then the
-    /// forge CLI, spawned. Two sources sit outside that list and before
-    /// it, for these reasons:
+    /// The source order: the connector's own entry, then the forge CLI,
+    /// spawned. Two sources sit outside that list:
     ///
-    /// - the variable the CALLER named (`--token-env`) is the
-    ///   platform's per call hand over and the whole answer when it is
-    ///   given, because a multi account host whose variable happens to
-    ///   be empty must never end up acting as the machine's own
+    /// - the variable the CALLER named (`--token-env`) is the whole answer when
+    ///   given, so an empty variable never falls back to the machine's own
     ///   account;
-    /// - the forge's own variables (`GH_TOKEN` and its siblings) come
-    ///   after the connector's own entry and before the forge CLI: they
-    ///   are what a CI runner has, and `joy release publish` names no
-    ///   variable of its own.
+    /// - the forge's own variables (`GH_TOKEN` and siblings) come after the
+    ///   connector's own entry and before the forge CLI: a CI runner has them.
     fn find_token(&self, forge: &str, host: &str) -> Option<crate::auth::Resolved> {
         use crate::auth::Source;
         if let Some(var) = self.token_env.as_deref() {
@@ -621,9 +564,9 @@ impl Ctx {
                 chose_by: None,
             });
         }
-        // Decision 19: a foreign credential is obtained by SPAWNING the
-        // CLI, never by reading its store, and that is also the only
-        // way the CLI's own refresh runs.
+        // A foreign credential is obtained by SPAWNING the CLI, never by
+        // reading its store; that is also the only way the CLI's own refresh
+        // runs.
         let (token, source) = match forge {
             "github" => (
                 crate::foreign::gh_token(host, self.login.as_deref()),
@@ -643,12 +586,10 @@ impl Ctx {
         })
     }
 
-    /// The granted scope set of the credential this call will use,
-    /// where the source knows it. The connector's own entry
-    /// carries it beside the token, so the local pre check
-    /// costs nothing: no request is spent to learn a set joy already
-    /// wrote down. `None` means "not known", and an unknown set is
-    /// never reported as a missing one.
+    /// The granted scope set of the credential this call will use, where the
+    /// source knows it. The connector's own entry carries it beside the token,
+    /// so the local pre check costs no request. `None` means "not known", and
+    /// an unknown set is never reported as a missing one.
     pub fn granted_scopes(&self, forge: &str, host: &str) -> Option<Vec<String>> {
         let resolved = self.resolved_token(forge, host)?;
         let scopes = resolved.scopes?;
@@ -656,8 +597,8 @@ impl Ctx {
         (!granted.is_empty()).then_some(granted)
     }
 
-    /// The git configuration this call reads (the proxy sources of
-    /// The rule and the Linux CA keys).
+    /// The git configuration this call reads (the proxy sources and the Linux
+    /// CA keys).
     pub fn git_config(&self) -> &GitConfig {
         &self.git
     }
@@ -716,8 +657,6 @@ mod tests {
         assert_eq!(host.repo_path(), None);
     }
 
-    /// The `env` source, split by host the way gh splits it: a
-    /// github.com token never travels to an Enterprise Server.
     #[test]
     fn the_forges_own_token_variables_are_read_per_host() {
         assert_eq!(
@@ -733,10 +672,6 @@ mod tests {
         assert!(token_variables("sourcehut", "sr.ht").is_empty());
     }
 
-    /// Two rules in one case: the forge's own variable answers a call
-    /// that named none (the `GH_TOKEN` case), and a call that
-    /// DID name one gets that variable and nothing else, even when it
-    /// holds nothing.
     #[test]
     fn a_named_variable_is_the_whole_answer_and_the_forges_own_fills_the_gap() {
         std::env::set_var("GH_TOKEN", "gho_from_the_environment");
@@ -746,20 +681,13 @@ mod tests {
             ambient.token("github", "github.com").as_deref(),
             Some("gho_from_the_environment")
         );
-        // which variable belongs to which host is the case above; no
-        // forge CLI is spawned here, because both answers are found
-        // before that step
+        // No forge CLI is spawned: both answers are found before that step.
         let named = Ctx::bare(std::env::temp_dir()).with_token_env("JOY_TEST_EMPTY_TOKEN");
         assert_eq!(named.token("github", "github.com"), None);
         std::env::remove_var("GH_TOKEN");
         std::env::remove_var("JOY_TEST_EMPTY_TOKEN");
     }
 
-    /// G2 and the rule: the agent inherits everything through the joy CLI,
-    /// so a `Delegated` call reads the person's credential store and
-    /// their 0600 file, and the "never prompts" is kept by never
-    /// writing, never renewing and never asking. Every other host kind
-    /// gets the same vault with the writes.
     #[test]
     fn a_delegated_call_gets_the_persons_vault_read_only() {
         let root = std::env::temp_dir();
@@ -775,7 +703,6 @@ mod tests {
             assert!(!ctx.vault().is_none(), "{kind:?}");
             assert!(!ctx.vault().is_read_only(), "{kind:?}");
         }
-        // and a library caller still touches nothing at all
         assert!(Ctx::bare(&root).vault().is_none());
     }
 

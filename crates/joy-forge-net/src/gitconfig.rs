@@ -1,20 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The handful of git config keys the connector's own HTTP client has
-//! to honour, read from the files themselves.
-//!
-//! Why not git2: the connector is a small binary that must stay small,
-//! and it needs four keys, not a configuration engine. Why not the git
-//! binary: joy never spawns one. So the three files git reads
-//! are read here, in git's own precedence (system, global, local, last
-//! value wins), for these keys only:
+//! The git config keys the connector's own HTTP client has to honour, read from
+//! the files themselves: no git2 (the connector must stay small) and no git
+//! binary (joy never spawns one). The files git reads are read in git's
+//! precedence (system, global, local, last value wins), for these keys only:
 //!
 //! - `http.proxy` and `http.<url>.proxy`;
 //! - `http.sslCAInfo` and `http.sslCAPath`, honoured on Linux only.
 //!
-//! Everything else git offers is deliberately not read, and the rule lists
-//! it so nobody expects it.
+//! Everything else git offers is deliberately not read.
 
 use std::path::{Path, PathBuf};
 
@@ -87,8 +82,8 @@ impl GitConfig {
 }
 
 /// The files git reads, in the order it applies them. `GIT_CONFIG_NOSYSTEM`
-/// drops the system file, exactly as git does, because the test harness
-/// sets it and a CI image with a system file must not change a verdict.
+/// drops the system file, as in git, so a CI image with a system file cannot
+/// change a result.
 fn files(repo_root: Option<&Path>) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if std::env::var_os("GIT_CONFIG_NOSYSTEM").is_none() {

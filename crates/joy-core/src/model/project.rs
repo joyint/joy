@@ -10,10 +10,10 @@ use super::config::InteractionLevel;
 use super::item::Capability;
 use crate::error::JoyError;
 
-/// Serialize the member map, resolving opaque ids to their display value when
-/// in presentation mode (`--json` output, ADR-042) and keeping the raw id for
-/// on-disk persistence. The map key stays a raw id in memory; only output is
-/// resolved, so an id never leaves Joy in `--json` either.
+/// Serialize the member map, resolving opaque ids to display values in
+/// presentation mode (`--json`) and keeping raw ids for persistence. The key
+/// stays a raw id in memory; only output is resolved, so an id never leaves Joy
+/// in `--json`.
 fn serialize_members<S>(
     members: &BTreeMap<String, Member>,
     serializer: S,
@@ -45,12 +45,11 @@ pub struct Project {
     pub language: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forge: Option<String>,
-    /// Member-PII privacy mode (ADR-042). Absent means `Open` (today's
-    /// behaviour: cleartext e-mail in the member entry). `Anonymous` moves
-    /// member e-mail into an encrypted members.yaml and keys members by an
-    /// opaque id plus an `email_tag` verifier. Read via `privacy_mode()`;
-    /// changed only by the dedicated mode-transition command, never by a
-    /// bare field write (the switch is an atomic migration).
+    /// Member-PII privacy mode; absent means `Open` (cleartext e-mail in the
+    /// member entry). `Anonymous` moves e-mail into an encrypted members.yaml
+    /// and keys members by an opaque id plus an `email_tag` verifier. Read via
+    /// `privacy_mode()`; changed only by the mode-transition command (an atomic
+    /// migration), never a bare field write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     privacy: Option<PrivacyMode>,
     #[serde(default, skip_serializing_if = "Docs::is_empty")]
@@ -62,10 +61,9 @@ pub struct Project {
         deserialize_with = "de_members"
     )]
     members: BTreeMap<String, Member>,
-    /// Crypt zone registry. Empty / absent means encryption is not in
-    /// use; `crypt_wraps` on members and `crypt_zone` on items only have
-    /// meaning relative to the zones declared here. See ADR-038 and
-    /// vision/guardianship/Crypt.md.
+    /// Crypt zone registry. Empty / absent means encryption is not in use;
+    /// `crypt_wraps` on members and `crypt_zone` on items only have meaning
+    /// relative to the zones declared here. See vision/guardianship/Crypt.md.
     #[serde(default, skip_serializing_if = "CryptConfig::is_empty")]
     pub crypt: CryptConfig,
     pub created: DateTime<Utc>,
@@ -84,9 +82,8 @@ pub struct Project {
 /// Where a project keeps its members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MemberLayout {
-    /// The whole member map inside project.yaml: every project written
-    /// before the member files (JI-019D-46), until a person brings it
-    /// over.
+    /// The whole member map inside project.yaml: every project written before
+    /// the member files, until a person brings it over.
     #[default]
     InProject,
     /// One file per member under `.joy/members/`; project.yaml lists
@@ -94,7 +91,6 @@ pub enum MemberLayout {
     Files,
 }
 
-/// The shape of the member files (JOY-02DB-09).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MemberFileShape {
     /// `type`, and the name a member goes by as the one key under
@@ -102,21 +98,21 @@ pub enum MemberFileShape {
     /// moment its members go into files.
     #[default]
     Identity,
-    /// The shape joy 0.23 writes (formats 2 and 3): a person's address
-    /// under `email`, an AI member's name under `name`, no `type`. Read
-    /// and written as it is until a person says yes to the update
+    /// The shape joy 0.23 writes (formats 2 and 3): a person's address under
+    /// `email`, an AI member's name under `name`, no `type`. Read and written
+    /// as is until a person says yes to the update
     /// ([`crate::migrations::m_2026_10_member_identity`]).
     Flat,
 }
 
-/// Per-project member-PII privacy mode (ADR-042). Stored in project.yaml
-/// (committed, project-wide); absent means `Open`. Inspected via
-/// `joy project get privacy`; the switch to `Anonymous` is an atomic
-/// migration owned by the mode-transition command, not a bare set.
+/// Per-project member-PII privacy mode, stored in project.yaml (committed,
+/// project-wide); absent means `Open`. Inspect via `joy project get privacy`;
+/// the switch to `Anonymous` is an atomic migration of the mode-transition
+/// command, not a bare set.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PrivacyMode {
-    /// Cleartext member e-mail in project.yaml (today's behaviour).
+    /// Cleartext member e-mail in project.yaml.
     #[default]
     Open,
     /// Member e-mail lives in an encrypted members.yaml; project.yaml
@@ -133,10 +129,9 @@ impl std::fmt::Display for PrivacyMode {
     }
 }
 
-/// Top-level Crypt configuration. Holds the zone registry; per-member
-/// wraps live on `Member.crypt_wraps`, per-item zone references live on
-/// `Item.crypt_zone`. The default zone uses the conventional name
-/// `"default"` and is auto-created on first `joy crypt add`.
+/// Top-level Crypt configuration: the zone registry. Per-member wraps live on
+/// `Member.crypt_wraps`, per-item zone references on `Item.crypt_zone`. The
+/// default zone is named `"default"`, auto-created on first `joy crypt add`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CryptConfig {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -149,11 +144,10 @@ impl CryptConfig {
     }
 }
 
-/// A single Crypt zone: marked paths and project-wide properties. The
-/// zone key itself is never stored in plaintext; it lives only as
-/// per-member wraps under `Member.crypt_wraps[<zone-name>]` (humans) and
-/// per-(operator, AI) wraps under `delegations[<ai-member>][<operator>]`
-/// (AI Tool, ADR-041).
+/// A Crypt zone: marked paths and project-wide properties. The zone key is
+/// never stored in plaintext, only as per-member wraps
+/// (`Member.crypt_wraps[<zone-name>]`, humans) and per-(operator, AI) wraps
+/// (`delegations[<ai-member>][<operator>]`, AI Tool).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CryptZone {
     /// Path patterns (gitattributes-style globs) that belong to this
@@ -161,16 +155,12 @@ pub struct CryptZone {
     /// come from items via `crypt_zone`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
-    /// Per-(operator, AI) zone-key wraps for AI Tool delegations
-    /// (ADR-041 §3-4). Outer key is the AI member (`claude`); inner key
-    /// is the operator email; value is the
-    /// hex-encoded X25519 wrap of the zone key against the operator's
-    /// stable delegation public key.
-    ///
-    /// One wrap per (operator, AI) pair, regardless of how many tokens
-    /// the operator has issued. Token issuance writes nothing here; the
-    /// embedded delegation private key in `--crypt` tokens is what the
-    /// AI uses to unwrap (ADR-041 §5).
+    /// Per-(operator, AI) zone-key wraps for AI Tool delegations: outer key the
+    /// AI member (`claude`), inner key the operator e-mail, value the hex
+    /// X25519 wrap of the zone key against the operator's stable delegation
+    /// public key. One wrap per pair regardless of issued tokens; token
+    /// issuance writes nothing here, the AI unwraps with the delegation private
+    /// key embedded in `--crypt` tokens.
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
@@ -201,19 +191,16 @@ impl Docs {
         self.architecture.is_none() && self.vision.is_none() && self.contributing.is_none()
     }
 
-    /// Configured architecture path or the default if unset.
     pub fn architecture_or_default(&self) -> &str {
         self.architecture
             .as_deref()
             .unwrap_or(Self::DEFAULT_ARCHITECTURE)
     }
 
-    /// Configured vision path or the default if unset.
     pub fn vision_or_default(&self) -> &str {
         self.vision.as_deref().unwrap_or(Self::DEFAULT_VISION)
     }
 
-    /// Configured contributing path or the default if unset.
     pub fn contributing_or_default(&self) -> &str {
         self.contributing
             .as_deref()
@@ -221,10 +208,9 @@ impl Docs {
     }
 }
 
-/// What a member is (JOY-02DB-09). Said by `type` in its member file
-/// and the one thing joy decides by where the project is loaded; the
-/// shape of a key ([`is_ai_member`]) is only the fallback where nothing
-/// but a key is at hand.
+/// What a member is. Said by `type` in its member file and the one thing joy
+/// decides by where the project is loaded; the shape of a key
+/// ([`is_ai_member`]) is only the fallback where nothing but a key is at hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MemberKind {
@@ -233,15 +219,14 @@ pub enum MemberKind {
     Person,
     /// Acts on behalf of a person who delegated to it.
     Ai,
-    /// A platform instance that runs jobs. Read and written, not used
-    /// yet: nothing is assigned or delegated to one.
+    /// A platform instance that runs jobs. Read and written; nothing is
+    /// assigned or delegated to one.
     Platform,
 }
 
-/// The members map of a project.yaml of format 1, with every member's
-/// kind set from its key: that file has no word for the kind, and its
-/// keys were written by the one rule there was
-/// ([`crate::migrations::m_2026_10_member_identity::kind_of_key`]).
+/// The members map of a project.yaml of format 1 with every member's kind set
+/// from its key (the file has no word for kind; keys follow
+/// [`crate::migrations::m_2026_10_member_identity::kind_of_key`]).
 fn de_members<'de, D>(deserializer: D) -> Result<BTreeMap<String, Member>, D::Error>
 where
     D: Deserializer<'de>,
@@ -271,8 +256,8 @@ impl MemberKind {
 }
 
 /// A member as joy holds it. Its serde form is the member entry of a
-/// project.yaml of format 1, the only file it is still written to that
-/// way; a member file has its own shape ([`crate::member_files`]).
+/// project.yaml of format 1, the only file it is written to that way; a member
+/// file has its own shape ([`crate::member_files`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Member {
     /// What this member is. A project.yaml of format 1 has no word for
@@ -280,44 +265,42 @@ pub struct Member {
     #[serde(skip, default = "MemberKind::unread")]
     pub kind: MemberKind,
     pub capabilities: MemberCapabilities,
-    /// An AI member's ONE interaction level: the most the project allows
-    /// it to do on its own, part of what a manager signs for it
-    /// (JI-019D-46, [`Granted`]). A person has none. In a project from
-    /// before the member files this was the member's default level.
+    /// An AI member's ONE interaction level: the most the project allows it on
+    /// its own, part of what a manager signs ([`Granted`]). A person has none.
+    /// A project from before the member files carries the member's default
+    /// level here.
     #[serde(
         default,
         rename = "interaction-level",
         skip_serializing_if = "Option::is_none"
     )]
     pub interaction_level: Option<InteractionLevel>,
-    /// The ACP adapter that runs an AI member. Since JOY-0231-74 the id is
-    /// the tool name itself (claude | vibe | qwen | mock); first-generation
-    /// pins (claude-code, mistral-vibe, qwen-code) are rewritten by the
-    /// silent migration. Only meaningful on AI members. Set when the AI
-    /// member is added; the rest of its key-bound ACP config (key, model,
-    /// budget, guardrail) lives in the platform DB, not the repo (JI-0164 as
-    /// revised by JI-0166-D8: no agent mode is stored anywhere). None on human
-    /// members and on AI members with no adapter yet.
+    /// The ACP adapter that runs an AI member: the tool name (claude | vibe |
+    /// qwen | mock); first-generation pins (claude-code, mistral-vibe,
+    /// qwen-code) are rewritten by the silent migration. Only for AI members,
+    /// set when added. Its key-bound ACP config (key, model, budget, guardrail)
+    /// lives in the platform DB, not the repo; no agent mode is stored. None on
+    /// human members and AI members with no adapter yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adapter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kdf_nonce: Option<String>,
-    /// AES-256-GCM ciphertext of the member's identity seed, encrypted
-    /// under a KEK derived from passphrase + kdf_nonce via Argon2id
-    /// (ADR-039). Hex-encoded `nonce || ciphertext || tag`. A
-    /// project.yaml of format 1 calls it `seed_wrap_passphrase`.
+    /// AES-256-GCM ciphertext of the member's identity seed, encrypted under a
+    /// KEK derived from passphrase + kdf_nonce via Argon2id. Hex-encoded `nonce
+    /// || ciphertext || tag`. A project.yaml of format 1 calls it
+    /// `seed_wrap_passphrase`.
     #[serde(
         default,
         rename = "seed_wrap_passphrase",
         skip_serializing_if = "Option::is_none"
     )]
     pub seed_wrap: Option<String>,
-    /// AES-256-GCM ciphertext of the same seed, encrypted under a KEK
-    /// derived from a recovery key via Argon2id (ADR-039). The recovery
-    /// key itself is generated at `joy auth init`, displayed once, and
-    /// stored externally by the user. Hex-encoded.
+    /// AES-256-GCM ciphertext of the same seed, encrypted under a KEK derived
+    /// from a recovery key via Argon2id. The recovery key itself is generated
+    /// at `joy auth init`, displayed once, and stored externally by the user.
+    /// Hex-encoded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed_wrap_recovery: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,36 +311,33 @@ pub struct Member {
         deserialize_with = "joy_model::migrations::ai_member_name::de_map"
     )]
     pub ai_delegations: BTreeMap<String, AiDelegationEntry>,
-    /// Per-member Crypt zone-key wraps. Map from zone name to the
-    /// hex-encoded `nonce || ciphertext || tag` produced by
-    /// `joy_crypt::wrap::wrap` over the zone key. The KEK derives from
-    /// the member's identity seed via HKDF-SHA256 with a fixed
-    /// "crypt-member-kek" tag.
+    /// Per-member Crypt zone-key wraps: zone name -> hex `nonce || ciphertext
+    /// || tag` from `joy_crypt::wrap::wrap` over the zone key. The KEK derives
+    /// from the member's identity seed via HKDF-SHA256 with the fixed tag
+    /// "crypt-member-kek".
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub crypt_wraps: BTreeMap<String, String>,
-    /// Non-reversible e-mail tag (ADR-042 anonymous mode). Hex of
-    /// HKDF-SHA256 over normalize(email) keyed by `kdf_nonce`. Present only in
-    /// anonymous mode, where it replaces the cleartext e-mail map key. joy-core,
-    /// which the CLI, the app and the platform share, compares it against a
-    /// known address to find the member. A project.yaml of format 1 calls it
-    /// `email_match`.
+    /// Non-reversible e-mail tag: hex of HKDF-SHA256 over normalize(email)
+    /// keyed by `kdf_nonce`. Only in anonymous mode, where it replaces the
+    /// cleartext e-mail key; joy-core (shared by CLI, app, platform) compares
+    /// it against a known address to find the member. A format 1 project.yaml
+    /// calls it `email_match`.
     #[serde(
         default,
         rename = "email_match",
         skip_serializing_if = "Option::is_none"
     )]
     pub email_tag: Option<String>,
-    /// Wrap of the members.yaml zone key for this member (ADR-042 anonymous
-    /// mode). Pairwise X25519 wrap (`crypt::wrap_for_member`), unwrappable with
-    /// the member's identity seed. Present only in anonymous mode.
+    /// Wrap of the members.yaml zone key for this member (anonymous mode).
+    /// Pairwise X25519 wrap (`crypt::wrap_for_member`), unwrappable with the
+    /// member's identity seed. Present only in anonymous mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members_wrap: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation: Option<Attestation>,
-    /// The model an AI member runs on for everybody, as its adapter
-    /// names it, picked by a manager. None leaves the choice to each
-    /// person (`AiDelegationEntry::model`). Member files only
-    /// (JI-019D-46).
+    /// The model an AI member runs on for everybody, as its adapter names it,
+    /// picked by a manager. None leaves the choice to each person
+    /// (`AiDelegationEntry::model`). Member files only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The signature a manager put under an AI member's capabilities and
@@ -374,9 +354,8 @@ pub struct Member {
     pub file_id: Option<String>,
 }
 
-/// The signature under an AI member's project maximum (JI-019D-46): a
-/// person with the manage capability signed the member's capabilities
-/// and level.
+/// The signature under an AI member's project maximum: a person with the manage
+/// capability signed the member's capabilities and level.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Granted {
     pub by: crate::member_ref::MemberRef,
@@ -385,9 +364,9 @@ pub struct Granted {
     pub signature: String,
 }
 
-/// Who brought a person into the project and when (JI-019D-46). It is
-/// made once, when the invitation is issued, and never touched again:
-/// what the person may do is not part of it.
+/// Who brought a person into the project and when. It is made once, when the
+/// invitation is issued, and never touched again: what the person may do is not
+/// part of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Origin {
     pub attester: crate::member_ref::MemberRef,
@@ -417,11 +396,10 @@ pub struct DelegationGrant {
     pub signature: String,
 }
 
-/// The text a grant signature covers: the AI member's name, its
-/// capabilities in their fixed order, the level, whose grant it is
-/// (`project` for the maximum, else the delegating member's id) and the
-/// project. A text, and not the YAML, so that no change to the file
-/// format ever touches a signature.
+/// The text a grant signature covers: the AI member's name, its capabilities in
+/// fixed order, the level, whose grant it is (`project` for the maximum, else
+/// the delegating member's id) and the project. A text, not the YAML, so file
+/// format changes never touch a signature.
 pub fn grant_text(
     name: &str,
     capabilities: &[Capability],
@@ -442,12 +420,11 @@ pub fn origin_text(project_id: &str, member: &str, otp_hash: &str) -> String {
     format!("{project_id}|{member}|{otp_hash}")
 }
 
-/// Per-member attestation: a signature by a manage member over a stable
-/// subset of the member's fields (email, capabilities, enrollment_verifier).
-/// Verified locally against project.yaml by looking up the attester's
-/// verify_key in the same file. The founder is the sole member allowed to
-/// have no attestation in a fresh project; once any additional manage
-/// member is added, that member implicitly reverse-attests the founder.
+/// Per-member attestation: a signature by a manage member over a stable subset
+/// of the member's fields (email, capabilities, enrollment_verifier), verified
+/// locally against the attester's verify_key in the same file. The founder is
+/// the only member allowed no attestation in a fresh project; once another
+/// manage member is added, that member implicitly reverse-attests the founder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attestation {
     /// The member who produced the signature (must be manage-capable at signing
@@ -457,20 +434,17 @@ pub struct Attestation {
     /// excluded so that passphrase changes do not break existing
     /// attestations.
     pub signed_fields: AttestationSignedFields,
-    /// When the attestation was produced.
     pub signed_at: chrono::DateTime<chrono::Utc>,
     /// Hex-encoded Ed25519 signature over the canonical serialization of
     /// `signed_fields`.
     pub signature: String,
 }
 
-/// The exact subset of a member's state covered by the attestation
-/// signature. Changes to any of these fields invalidate the signature.
-///
-/// The serde key for `enrollment_verifier` is pinned to the historical
-/// name `otp_hash` (per ADR-035) so signatures created before the field
-/// rename remain bit-identically valid. Do not change the rename pin
-/// without coordinating an attestation re-signing pass.
+/// The exact subset of a member's state covered by the attestation signature;
+/// changing any field invalidates it. The serde key for `enrollment_verifier`
+/// is pinned to the historical name `otp_hash` so earlier signatures stay
+/// bit-identically valid; do not change the pin without coordinating an
+/// attestation re-signing pass.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttestationSignedFields {
     pub email: String,
@@ -480,47 +454,42 @@ pub struct AttestationSignedFields {
 }
 
 impl AttestationSignedFields {
-    /// Produce a deterministic byte sequence for signing/verification.
-    /// Stability relies on: (a) BTreeMap ordering in MemberCapabilities::Specific,
-    /// (b) struct field declaration order via serde_json, (c) skip-empty rules
-    /// being identical on write and read.
+    /// A deterministic byte sequence for signing/verification. Stability relies
+    /// on (a) BTreeMap ordering in MemberCapabilities::Specific, (b) struct
+    /// field order via serde_json, (c) identical skip-empty rules on write and
+    /// read.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("AttestationSignedFields canonicalization")
     }
 }
 
-/// A stable per-(human, AI) delegation key.
+/// A stable per-(human, AI) delegation key. The seed derives deterministically
+/// from the human's Argon2id identity material (`derive_key(passphrase,
+/// kdf_nonce)`) plus the `delegation_salt` recorded here, so any of the human's
+/// machines yields the same Ed25519 keypair without per-machine state in
+/// project.yaml. The private seed is cached at
+/// `~/.local/state/joy/delegations/<project>/<ai-member>.key` (0600) and
+/// regenerated from passphrase + salt when missing.
 ///
-/// Under ADR-037 the delegation seed is deterministically derived from the
-/// human's Argon2id-derived identity material (`derive_key(passphrase, kdf_nonce)`)
-/// plus the per-(human, AI) `delegation_salt` recorded here. Identical inputs
-/// on any of the human's machines yield the same Ed25519 keypair, so the same
-/// delegation is reachable from anywhere without per-machine state in
-/// `project.yaml`. The matching private seed is cached at
-/// `~/.local/state/joy/delegations/<project>/<ai-member>.key` (0600); a missing
-/// cache is regenerated transparently from passphrase + salt at next use.
-///
-/// An entry without a `delegation_salt` cannot re-derive its key and counts
-/// as NOT delegated everywhere ([`Member::delegation_usable`]); delegating
-/// again (`joy ai rotate`, or the app's Delegate action) records the salt.
+/// An entry without `delegation_salt` cannot re-derive its key and counts as
+/// NOT delegated ([`Member::delegation_usable`]); delegating again (`joy ai
+/// rotate`, or the app's Delegate) records the salt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiDelegationEntry {
     /// Public verifier of the stable delegation keypair (hex-encoded Ed25519).
     /// Used to verify the binding signature on delegation tokens.
     pub delegation_verifier: String,
-    /// 32-byte hex salt feeding HKDF-SHA256 over the human's identity material
-    /// (ADR-037). Every fresh delegation records it; an entry still without
-    /// one (written before ADR-037 existed) counts as NOT delegated until a
-    /// new delegation fills it in.
+    /// 32-byte hex salt feeding HKDF-SHA256 over the human's identity material.
+    /// Every fresh delegation records it; an entry without one counts as NOT
+    /// delegated until a new delegation fills it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation_salt: Option<String>,
-    /// When this delegation was first issued.
     pub created: chrono::DateTime<chrono::Utc>,
     /// When this delegation was last rotated, if ever.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotated: Option<chrono::DateTime<chrono::Utc>>,
-    /// What the delegating person allows this AI member (JI-019D-46).
-    /// None means the project maximum applies as it stands.
+    /// What the delegating person allows this AI member. None means the project
+    /// maximum applies as it stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<DelegationGrant>,
     /// The model this person runs the AI member on, where the project
@@ -550,11 +519,10 @@ impl MemberCapabilities {
     }
 }
 
-/// What hung on a single capability of a member in a project from before
-/// the member files. Nothing hangs on a capability any more (JI-019D-46):
-/// a member holds it or not. The two fields are read from such a project
-/// and from nowhere else: the migration takes the most careful floor as
-/// the AI member's one level and then empties them.
+/// What hung on a single capability in a project from before the member files;
+/// a member now holds it or not. The two fields are read only from such a
+/// project: the migration takes the most careful floor as the AI member's one
+/// level and empties them.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CapabilityConfig {
     /// The per-capability default level of the older layout.
@@ -573,10 +541,6 @@ pub struct CapabilityConfig {
     )]
     pub max_interaction_level: Option<InteractionLevel>,
 }
-
-// ---------------------------------------------------------------------------
-// Interaction defaults (from project.defaults.yaml, overridable in project.yaml)
-// ---------------------------------------------------------------------------
 
 /// Interaction-level defaults: a global default plus optional per-capability overrides.
 /// Deserializes from flat YAML like: `{ default: proposing, implement: confirmed }`.
@@ -626,35 +590,27 @@ impl<'de> Deserialize<'de> for MemberCapabilities {
 }
 
 impl Member {
-    /// Whether this member's delegation to `ai` is USABLE: the entry can
-    /// re-derive its delegation key from the member's passphrase (it
-    /// carries the ADR-037 salt). An entry without one is a broken
-    /// artifact — `joy ai init` never writes such a thing — and counts
-    /// as NOT delegated (operator rule 2026-08-02): the UI greys the
-    /// member and offers Delegate, which rewrites the entry properly.
-    /// THE one predicate for every surface; hosts never re-derive it.
+    /// Whether this member's delegation to `ai` is USABLE: the entry carries
+    /// the salt to re-derive its key from the passphrase. Without it the
+    /// delegation counts as NOT delegated; the UI greys the member and offers
+    /// Delegate, which rewrites it. THE one predicate for every surface.
     pub fn delegation_usable(&self, ai: &str) -> bool {
         self.delegation_to(ai)
             .is_some_and(|entry| entry.delegation_salt.is_some())
     }
 
-    /// This member's delegation to the AI member `ai`.
     pub fn delegation_to(&self, ai: &str) -> Option<&AiDelegationEntry> {
         self.ai_delegations.get(ai_member_name::read(ai).as_ref())
     }
 
-    /// [`Member::delegation_to`], to change the entry.
     pub fn delegation_to_mut(&mut self, ai: &str) -> Option<&mut AiDelegationEntry> {
         self.ai_delegations
             .get_mut(ai_member_name::read(ai).as_ref())
     }
 
-    /// Record this member's delegation to `ai`, in place of the one they
-    /// had.
-    ///
-    /// The model the person picked stays with them across a new
-    /// delegation: it hangs on no key, so delegating again is no reason
-    /// to lose it.
+    /// Record this member's delegation to `ai`, replacing the old one. The
+    /// model the person picked is kept across a new delegation (it hangs on no
+    /// key).
     pub fn put_delegation(
         &mut self,
         ai: impl Into<String>,
@@ -667,7 +623,6 @@ impl Member {
         self.ai_delegations.insert(key, entry)
     }
 
-    /// Take this member's delegation to `ai` away.
     pub fn drop_delegation(&mut self, ai: &str) -> Option<AiDelegationEntry> {
         self.ai_delegations
             .remove(ai_member_name::read(ai).as_ref())
@@ -707,7 +662,6 @@ impl Member {
         }
     }
 
-    /// Check whether this member has a specific capability.
     pub fn has_capability(&self, cap: &Capability) -> bool {
         match &self.capabilities {
             MemberCapabilities::All => true,
@@ -715,15 +669,11 @@ impl Member {
         }
     }
 
-    /// Replace the whole capability set. Capabilities present in both the
-    /// old and new set keep their existing [`CapabilityConfig`]
-    /// (interaction-level default, max-interaction-level / max-cost floors);
-    /// newly granted capabilities start from the default (no floors).
-    /// Switching to or from [`MemberCapabilities::All`]
-    /// replaces the set wholesale.
-    ///
-    /// Editing capabilities invalidates any stored attestation; callers
-    /// must re-sign (see `joy project member edit`).
+    /// Replace the whole capability set. Capabilities in both old and new keep
+    /// their [`CapabilityConfig`]; newly granted start from defaults (no
+    /// floors). Switching to or from [`MemberCapabilities::All`] replaces
+    /// wholesale. Invalidates any stored attestation; callers must re-sign
+    /// (`joy project member edit`).
     pub fn set_capabilities(&mut self, caps: MemberCapabilities) {
         self.capabilities = match (&self.capabilities, caps) {
             (MemberCapabilities::Specific(old), MemberCapabilities::Specific(mut next)) => {
@@ -742,10 +692,9 @@ impl Member {
 use crate::migrations::ai_member_name;
 pub use joy_model::is_ai_member;
 
-/// One-line description for a `joy project get` key. Returned by
-/// `--describe` so the CLI is the single source of truth for what
-/// each project field means. Mirrors `crate::model::config::describe_value`
-/// for the config tree.
+/// One-line description for a `joy project get` key, returned by `--describe`:
+/// the single source of truth for what each field means (like
+/// `crate::model::config::describe_value`).
 pub fn describe_value(key: &str, _value: &serde_json::Value) -> Option<String> {
     let text = match key {
         "name" => "human-readable project name",
@@ -792,7 +741,6 @@ impl Project {
         }
     }
 
-    /// How the members are kept on disk.
     pub fn member_layout(&self) -> MemberLayout {
         self.layout
     }
@@ -803,7 +751,6 @@ impl Project {
         self.layout = layout;
     }
 
-    /// The shape of the member files on disk.
     pub fn member_file_shape(&self) -> MemberFileShape {
         self.file_shape
     }
@@ -814,7 +761,7 @@ impl Project {
         self.file_shape = shape;
     }
 
-    /// The effective privacy mode: `Open` when unset (ADR-042).
+    /// The effective privacy mode: `Open` when unset.
     pub fn privacy_mode(&self) -> PrivacyMode {
         self.privacy.unwrap_or_default()
     }
@@ -826,13 +773,11 @@ impl Project {
         self.privacy
     }
 
-    /// Set the privacy field to a non-anonymous value (`open` or unset). This is
-    /// the only public privacy writer: it refuses to set `Anonymous` and refuses
-    /// to write when the project is already anonymous, because both directions of
-    /// the anonymous boundary are atomic migrations
-    /// ([`crate::privacy::switch_to_anonymous`] / [`switch_to_open`]), never a
-    /// bare field write. Used by `joy project set privacy open|none` on an
-    /// already-open project.
+    /// Set privacy to `open` or unset. The only public privacy writer: refuses
+    /// `Anonymous` and refuses when the project is already anonymous, because
+    /// both directions are atomic migrations
+    /// ([`crate::privacy::switch_to_anonymous`] / [`switch_to_open`]). For `joy
+    /// project set privacy open|none` on an open project.
     pub fn set_privacy_non_anonymous(&mut self, mode: Option<PrivacyMode>) -> Result<(), JoyError> {
         if matches!(mode, Some(PrivacyMode::Anonymous)) {
             return Err(JoyError::Other(
@@ -848,21 +793,16 @@ impl Project {
         Ok(())
     }
 
-    // --- Member access (ADR-042) -------------------------------------------
-    //
-    // The member map is keyed by a value that depends on the privacy mode: the
-    // cleartext e-mail in `open` mode, an opaque id in `anonymous` mode. The map
-    // itself is private so no call site can index it by a raw e-mail (which only
-    // works in `open` mode and silently fails in `anonymous` mode). All access
-    // goes through the methods below, which state in their name which key space
-    // the caller holds. This is the lookup-direction counterpart to `MemberRef`
-    // guarding the display direction: the privacy guarantee is bound to the
-    // type, not to each call site remembering to resolve.
+    // The member map is keyed by the cleartext e-mail in `open` mode and an
+    // opaque id in `anonymous` mode. It is private so no call site indexes it
+    // by a raw e-mail (works only in `open` mode, silently fails in
+    // `anonymous`); the methods below name the key space the caller holds. The
+    // lookup-direction counterpart to `MemberRef` guarding display: the privacy
+    // guarantee is bound to the type.
 
-    /// Resolve the member-map key for a git e-mail, honoring the privacy mode.
-    /// `open`: the key is the e-mail itself; `anonymous`: the opaque id whose
-    /// stored `email_tag` verifies against the e-mail. `None` when the e-mail
-    /// is not a member.
+    /// Resolve the member-map key for a git e-mail: in `open` mode the e-mail
+    /// itself, in `anonymous` the opaque id whose `email_tag` verifies against
+    /// it; `None` when not a member.
     pub fn member_key_for_email(&self, email: &str) -> Option<String> {
         if self.privacy_mode() != PrivacyMode::Anonymous {
             return self.members.contains_key(email).then(|| email.to_string());
@@ -879,24 +819,20 @@ impl Project {
         None
     }
 
-    /// Look up a member by their git e-mail, honoring the privacy mode.
     pub fn member_by_email(&self, email: &str) -> Option<&Member> {
         let key = self.member_key_for_email(email)?;
         self.members.get(&key)
     }
 
-    /// Mutable lookup by git e-mail, honoring the privacy mode.
     pub fn member_by_email_mut(&mut self, email: &str) -> Option<&mut Member> {
         let key = self.member_key_for_email(email)?;
         self.members.get_mut(&key)
     }
 
-    /// The member work is assigned to when a person names `member`, in
-    /// as this project keeps them, or in words why work cannot be
-    /// assigned to them. A person is named by an address (or, in an
-    /// anonymous project, by their id) and need not be a member yet; an
-    /// AI member is named by its name and has to be one of this
-    /// project's.
+    /// The member work is assigned to when a person names `member`, as this
+    /// project keeps them, or why it cannot be assigned. A person is named by
+    /// address (anonymous: by id) and need not be a member yet; an AI member is
+    /// named by name and must be one of the project's.
     pub fn assignee(&self, member: &str) -> Result<String, String> {
         if let Some(key) = self.member_key(member) {
             return match self.kind_of(&key) {
@@ -945,7 +881,6 @@ impl Project {
         self.members.get(&key)
     }
 
-    /// Mutable lookup by at-rest map key.
     pub fn member_by_key_mut(&mut self, key: &str) -> Option<&mut Member> {
         let key = self.member_key(key)?;
         self.members.get_mut(&key)
@@ -962,12 +897,10 @@ impl Project {
         }
     }
 
-    /// Whether the member under `key` is an AI member: [`Project::kind_of`].
     pub fn is_ai(&self, key: &str) -> bool {
         self.kind_of(key) == MemberKind::Ai
     }
 
-    /// Whether a member with this at-rest map key exists.
     pub fn has_member_key(&self, key: &str) -> bool {
         self.member_key(key).is_some()
     }
@@ -978,36 +911,28 @@ impl Project {
         self.members.iter()
     }
 
-    /// Iterate the at-rest member keys.
     pub fn member_keys(&self) -> impl Iterator<Item = &String> {
         self.members.keys()
     }
 
-    /// Iterate the member entries.
     pub fn member_values(&self) -> impl Iterator<Item = &Member> {
         self.members.values()
     }
 
-    /// Number of registered members.
     pub fn member_count(&self) -> usize {
         self.members.len()
     }
 
-    /// Whether the project has any members.
     pub fn has_members(&self) -> bool {
         !self.members.is_empty()
     }
 
-    /// Register a brand-new member, placing it correctly for the privacy mode.
-    ///
-    /// `id` is the caller-facing identity: an AI member's name (no PII,
-    /// identical in both modes) or a cleartext e-mail for a human. AI members
-    /// are inserted under their name in either mode; human members under
-    /// their e-mail in `open` mode. Adding a *human* to an `anonymous` project is
-    /// refused: the opaque id derives from a verify_key the new member does not
-    /// have yet, and a naive e-mail insert would leak cleartext PII into the
-    /// committed project.yaml. That onboarding flow is tracked separately
-    /// (JOY-01C3-A7). The caller owns any duplicate-key policy.
+    /// Register a brand-new member for the privacy mode. `id` is an AI member's
+    /// name (no PII, same in both modes) or a human's cleartext e-mail. AI
+    /// members go in under their name, humans under e-mail in `open` mode. A
+    /// *human* in an `anonymous` project is refused: the opaque id derives from
+    /// a verify_key the new member lacks, and an e-mail insert would leak PII
+    /// into the committed project.yaml. The caller owns duplicate-key policy.
     pub fn register_member(&mut self, id: &str, member: Member) -> Result<(), JoyError> {
         if member.kind == MemberKind::Person && self.privacy_mode() == PrivacyMode::Anonymous {
             return Err(JoyError::Other(format!(
@@ -1015,10 +940,10 @@ impl Project {
                  anonymous human onboarding is not yet supported"
             )));
         }
-        // An AI member never holds manage, whichever host adds it and
-        // however its capabilities were named (`all` included): the guard
-        // refuses it every manage action anyway, and a capability that
-        // can never be used must not stand in the project.
+        // An AI member never holds manage, whichever host adds it and however
+        // its capabilities were named (`all` included): the guard refuses it
+        // every manage action anyway, and an unusable capability must not
+        // stand.
         if member.kind == MemberKind::Ai && member.has_capability(&Capability::Manage) {
             return Err(JoyError::Other(
                 "an AI member never holds the manage capability: name what it may do".into(),
@@ -1033,17 +958,15 @@ impl Project {
         Ok(())
     }
 
-    /// Put a member into the project as a file read from disk would:
-    /// no rule of [`Project::register_member`] is asked. For tests of
-    /// what joy does with a project written before a rule existed (an AI
-    /// member that holds manage, say).
+    /// Put a member in as a file read from disk would: no
+    /// [`Project::register_member`] rule applies. For tests of projects written
+    /// before a rule existed (e.g. an AI member holding manage).
     #[cfg(test)]
     pub(crate) fn insert_as_read(&mut self, id: &str, member: Member) {
         self.members
             .insert(ai_member_name::read(id).into_owned(), member);
     }
 
-    /// Remove a member by at-rest map key, returning the removed entry.
     pub fn remove_member(&mut self, key: &str) -> Option<Member> {
         let key = self.member_key(key)?;
         self.members.remove(&key)
@@ -1074,12 +997,9 @@ impl Project {
     }
 }
 
-/// Validate and normalize a project acronym.
-///
-/// Acronyms drive item ID prefixes (`ACRONYM-XXXX`) and must therefore be
-/// ASCII, filesystem-safe, and short. Rules: ASCII uppercase letters (A-Z) or
-/// digits (0-9), length 2-8 after trimming. Input is trimmed and uppercased;
-/// the normalized form is returned on success so callers can store it as-is.
+/// Validate and normalize a project acronym (drives item ID prefixes
+/// `ACRONYM-XXXX`): ASCII uppercase letters or digits, length 2-8 after
+/// trimming; input is trimmed and uppercased, the normalized form returned.
 pub fn validate_acronym(value: &str) -> Result<String, String> {
     let normalized = value.trim().to_uppercase();
     if normalized.len() < 2 || normalized.len() > 8 {
@@ -1142,9 +1062,6 @@ mod tests {
 
     #[test]
     fn a_delegation_without_its_salt_counts_as_not_delegated() {
-        // Operator rule 2026-08-02: an entry whose key cannot re-derive
-        // is a broken artifact, not a delegation — every surface greys it
-        // and offers Delegate. THE one predicate lives here.
         let mut member = Member::person(MemberCapabilities::All);
         assert!(!member.delegation_usable("claude"));
         member.ai_delegations.insert(
@@ -1252,10 +1169,6 @@ mod tests {
         assert!(describe_value("unknown", &dummy).is_none());
     }
 
-    // -----------------------------------------------------------------------
-    // ai_delegations tests
-    // -----------------------------------------------------------------------
-
     #[test]
     fn ai_delegations_omitted_when_empty() {
         let mut m = Member::person(MemberCapabilities::All);
@@ -1265,7 +1178,6 @@ mod tests {
             !yaml.contains("ai_delegations"),
             "empty ai_delegations should be skipped, got: {yaml}"
         );
-        // sanity: round-trips empty
         m.verify_key = Some("aa".repeat(32));
         let yaml = serde_yaml_ng::to_string(&m).unwrap();
         let parsed: Member = serde_yaml_ng::from_str(&yaml).unwrap();
@@ -1333,10 +1245,6 @@ mod tests {
         assert_eq!(m.ai_delegations["claude"].rotated, Some(rotated));
         assert_eq!(parsed, m);
     }
-
-    // -----------------------------------------------------------------------
-    // attestation (JOY-00FA-A5) tests
-    // -----------------------------------------------------------------------
 
     #[test]
     fn attestation_omitted_when_none() {
@@ -1420,10 +1328,6 @@ ai_delegations:
         );
     }
 
-    // -----------------------------------------------------------------------
-    // Docs tests
-    // -----------------------------------------------------------------------
-
     #[test]
     fn docs_defaults_when_unset() {
         let docs = Docs::default();
@@ -1504,10 +1408,6 @@ created: 2026-01-01T00:00:00Z
         assert_eq!(derive_acronym("Platform"), "PLA");
     }
 
-    // -----------------------------------------------------------------------
-    // validate_acronym tests
-    // -----------------------------------------------------------------------
-
     #[test]
     fn validate_language_takes_two_letters() {
         assert_eq!(validate_language(" DE "), Ok("de".to_string()));
@@ -1562,10 +1462,6 @@ created: 2026-01-01T00:00:00Z
         assert!(validate_acronym("ABC").is_ok());
         assert!(validate_acronym("\u{00c4}BC").is_err());
     }
-
-    // -----------------------------------------------------------------------
-    // InteractionLevelDefaults deserialization tests
-    // -----------------------------------------------------------------------
 
     #[test]
     fn level_defaults_flat_yaml_roundtrip() {
@@ -1623,7 +1519,6 @@ capabilities:
         let parsed: Member = serde_yaml_ng::from_str(&yaml).unwrap();
         assert_eq!(parsed.interaction_level, Some(InteractionLevel::Confirmed));
 
-        // Absent when unset.
         let bare = Member::person(MemberCapabilities::All);
         let yaml = serde_yaml_ng::to_string(&bare).unwrap();
         assert!(!yaml.contains("interaction-level"));
@@ -1676,10 +1571,6 @@ capabilities:
         m.set_capabilities(MemberCapabilities::All);
         assert!(matches!(m.capabilities, MemberCapabilities::All));
     }
-
-    // -----------------------------------------------------------------------
-    // Item interaction-level serialization
-    // -----------------------------------------------------------------------
 
     #[test]
     fn item_interaction_level_field_roundtrip() {
@@ -1739,8 +1630,4 @@ updated: "2026-01-01T00:00:00+00:00"
         let item: crate::model::item::Item = serde_yaml_ng::from_str(yaml).unwrap();
         assert_eq!(item.interaction_level, Some(InteractionLevel::Confirmed));
     }
-
-    // -----------------------------------------------------------------------
-    // Full resolution scenario
-    // -----------------------------------------------------------------------
 }

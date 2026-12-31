@@ -1,17 +1,8 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `joy crypt` - manage Crypt zones, items, paths, and grants.
-//!
-//! Implements the default-zone CLI surface from Crypt.md / ADR-038.
-//! `--zone <name>` (JOY-0149-8D), `--all` (JOY-014A-F9), and the Git
-//! filter integration (JOY-014B-09) extend the same vocabulary.
-//!
-//! Cross-member `grant` requires a pairwise wrap (X25519 ECDH over the
-//! Ed25519 verify_key), which is tracked separately. Until that lands,
-//! this CLI delivers single-member zone management plus `revoke`,
-//! `list`, and `status` so the data-model and Git-filter work can land
-//! in parallel.
+//! `joy crypt`: manage Crypt zones, items, paths and grants. `--zone <name>`,
+//! `--all` and the Git filter integration extend the same vocabulary.
 
 use anyhow::{bail, Result};
 use clap::{Args, Subcommand};
@@ -154,16 +145,11 @@ pub fn run(args: CryptArgs) -> Result<()> {
     }
 }
 
-/// The root, the project, and the at-rest key of the member acting here.
-/// The member comes from [`joy_core::identity::acting_human_key`] and
-/// therefore from the session, then this device's pin, then git config as
-/// a prefill; it is a member map key, so every lookup below is by
-/// key and an anonymous project (ADR-042) needs no special case.
-///
-/// The HUMAN, not the AI: every caller here unwraps a zone with a
-/// passphrase, and under a delegation session that passphrase belongs to
-/// the operator the session names. The AI's own door to a zone is its
-/// delegation wrap, which `crypt_session` opens without a passphrase.
+/// The root, the project and the at-rest member map key of the acting member
+/// (from [`joy_core::identity::acting_human_key`]). The HUMAN, not the AI:
+/// callers unwrap a zone with a passphrase, which under a delegation session
+/// belongs to the named operator. The AI's own door is its delegation wrap,
+/// opened by `crypt_session`.
 fn load_context() -> Result<(std::path::PathBuf, Project, String)> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
@@ -172,24 +158,10 @@ fn load_context() -> Result<(std::path::PathBuf, Project, String)> {
     Ok((root, project, acting))
 }
 
-/// The rights question for a crypt verb that changes who can READ a zone.
-///
-/// `joy crypt grant`, `joy crypt revoke` and `joy crypt zone rm` write
-/// `project.yaml` and change what a member can decrypt, so they ask the
-/// same question `joy project member add` asks
-/// ([`joy_core::guard::Action::ManageProject`], and therefore the
-/// `manage` capability): an AI member never performs a manage action,
-/// whatever its capability list says, and a human without `manage` is
-/// refused too.
-///
-/// Identity and rights are two questions. Identity resolution answered the first
-/// one from the session and the device pin, which is why this one has to
-/// be asked out loud here: before it, a machine with no git config
-/// refused these verbs by accident, with git2's "user.email is empty",
-/// and an accident is not an authorization check. The verbs that only
-/// encrypt or decrypt the caller's own content (`add`, `rm`, `read`,
-/// `write`, `edit`, `lock`, `unlock`) are not manage actions and are not
-/// gated here; they are gated by the zone wrap they need.
+/// Rights check for crypt verbs that change who can READ a zone (`grant`,
+/// `revoke`, `zone rm`): the `ManageProject` action, so an AI member never
+/// passes and a human needs `manage`. Verbs on the caller's own content are
+/// gated by the zone wrap instead.
 fn enforce_zone_rights() -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
@@ -247,10 +219,9 @@ struct UnlockedZone {
 }
 
 impl UnlockedZone {
-    /// Persist the zone wrap into project.yaml. Splits out from the
-    /// later git_add/post_command so callers can encrypt items in
-    /// between - if the process dies after this call, the wrap is on
-    /// disk and the still-plaintext item is recoverable on retry.
+    /// Writes the zone wrap to project.yaml before items are encrypted: if the
+    /// process dies afterwards, the wrap is on disk and the still-plaintext
+    /// item is recoverable on retry.
     fn persist_wrap(&mut self) -> Result<()> {
         self.project
             .crypt
@@ -266,8 +237,8 @@ impl UnlockedZone {
         Ok(())
     }
 
-    /// Make the zone key available to joy-core's encrypt/decrypt
-    /// thread-local context. Called before encrypting an item file.
+    /// Makes the zone key available to joy-core's thread-local encrypt/decrypt
+    /// context.
     fn install_zone_key(&self) {
         let mut keys = std::collections::BTreeMap::new();
         keys.insert(self.zone.clone(), *self.zone_key.as_bytes());
@@ -293,9 +264,8 @@ fn run_add(zone: &str, target: &str) -> Result<()> {
             println!("{} is already in zone '{}'.", target, zone);
             return Ok(());
         }
-        // Persist the wrap to project.yaml first; if encryption fails
-        // afterwards the item file is still plaintext on disk and a
-        // retry can complete the operation.
+        // Wrap first: if encryption fails afterwards, the item file is still
+        // plaintext and a retry completes the operation.
         unlocked.persist_wrap()?;
         item.crypt_zone = Some(zone.to_string());
         unlocked.install_zone_key();
@@ -309,7 +279,7 @@ fn run_add(zone: &str, target: &str) -> Result<()> {
     } else {
         let resolved = resolve_target_paths(&unlocked.root, target)?;
         let mut count = 0usize;
-        // Persist wrap first for the same crash-safety reason.
+        // The wrap is persisted first: crash safety.
         unlocked.persist_wrap()?;
         let zone_entry = unlocked
             .project
@@ -320,9 +290,8 @@ fn run_add(zone: &str, target: &str) -> Result<()> {
         if !zone_entry.paths.iter().any(|p| p == target) {
             zone_entry.paths.push(target.to_string());
         }
-        // Re-write project.yaml after we've added the path to the
-        // zones registry. Wrap was already persisted above; this
-        // adds the registry entry.
+        // Saves again with the path added to the zones registry; the wrap was
+        // persisted above.
         store::save_project(&unlocked.root, &unlocked.project)?;
         unlocked.install_zone_key();
         for file in &resolved {
@@ -341,17 +310,15 @@ fn run_add(zone: &str, target: &str) -> Result<()> {
     }
 }
 
-/// The folders that are joy's and git's own: a zone never covers them
-/// (the zone key's wrap lives in `.joy/project.yaml`, the objects in
-/// `.git`; encrypting them makes the project unreadable).
+/// The folders that are joy's and git's own: a zone never covers them (the zone
+/// key's wrap lives in `.joy/project.yaml`, the objects in `.git`; encrypting
+/// them makes the project unreadable).
 const CONTROL_DIRS: [&str; 2] = [".git", ".joy"];
 
-/// Resolve a user-provided target into a list of concrete file
-/// paths. A single file resolves to itself; a directory resolves to
-/// every regular file under it (recursive). The path is interpreted
-/// relative to the project root. A target outside the project, one
-/// inside `.git` or `.joy`, and a symlink are refused; a walk leaves
-/// `.git`, `.joy` and symlinks out (CLI-05).
+/// Resolves a target to concrete file paths, relative to the project root: a
+/// file to itself, a directory to every regular file under it. Targets outside
+/// the project, inside `.git` or `.joy`, and symlinks are refused; a walk skips
+/// them.
 fn resolve_target_paths(root: &std::path::Path, target: &str) -> Result<Vec<std::path::PathBuf>> {
     let absolute = if std::path::Path::new(target).is_absolute() {
         std::path::PathBuf::from(target)
@@ -381,9 +348,8 @@ fn resolve_target_paths(root: &std::path::Path, target: &str) -> Result<Vec<std:
     {
         bail!("'{target}' is inside {own}, which belongs to joy and git and is never encrypted");
     }
-    // The canonical form only decides containment; the paths handed back
-    // lie under the caller's root, so the callers can strip it to stage
-    // them (JOY-0308-95).
+    // The canonical form only decides containment; the paths handed back lie
+    // under the caller's root, so the callers can strip it to stage them.
     let under_root = root.join(inside);
     if meta.is_file() {
         return Ok(vec![under_root]);
@@ -419,9 +385,8 @@ fn walk_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> Resul
     Ok(())
 }
 
-/// Read a file, encrypt it under the given zone key, write the blob
-/// back atomically. No-op when the file is already a JOYCRYPT blob
-/// (idempotent re-encryption protection).
+/// Read a file, encrypt it under the given zone key, write the blob back
+/// atomically. No-op when the file is already a JOYCRYPT blob.
 fn encrypt_file_in_place(
     path: &std::path::Path,
     zone: &str,
@@ -509,11 +474,9 @@ fn unlock_for_file(
         .member_by_key(&acting_key)
         .ok_or_else(|| anyhow::anyhow!("{} is not a registered project member", acting_key))?;
 
-    // Determine the zone: either from the blob magic on disk or from
-    // the project's zones[].paths registry.
     let zone_name = match std::fs::read(abs_path) {
         Ok(bytes) if joy_crypt::zone::looks_like_blob(&bytes) => {
-            // Peek the zone-name from the header.
+            // Header: zone name length at byte 9, name from byte 10.
             let zone_len = bytes.get(9).copied().unwrap_or(0) as usize;
             let end = 10 + zone_len;
             std::str::from_utf8(bytes.get(10..end).unwrap_or(&[]))
@@ -563,7 +526,6 @@ fn run_read(file: &str) -> Result<()> {
     let abs = resolve_file_path(&root, file)?;
     let bytes = std::fs::read(&abs)?;
     if !joy_crypt::zone::looks_like_blob(&bytes) {
-        // Already plaintext - just stream it.
         use std::io::Write;
         std::io::stdout().write_all(&bytes)?;
         return Ok(());
@@ -688,7 +650,7 @@ fn run_edit(file: &str) -> Result<()> {
         abs.file_name().and_then(|s| s.to_str()).unwrap_or("file")
     ));
     // The plaintext of an encrypted file, in the shared temp directory:
-    // owner-only from its first byte (JOY-02FE-EF).
+    // owner-only from its first byte.
     joy_core::util::private_file::write_private(&tmp, &plaintext)?;
 
     // Whatever the editor does, the plaintext does not stay behind.
@@ -770,7 +732,6 @@ fn run_rm(zone: &str, target: &str) -> Result<()> {
             }
         }
         joy_core::crypt::clear_active_zone_keys();
-        // Persist the registry change.
         store::save_project(&unlocked.root, &unlocked.project)?;
         if removed_from_registry {
             println!("Removed path '{}' from zone '{}'.", target, zone);
@@ -782,9 +743,8 @@ fn run_rm(zone: &str, target: &str) -> Result<()> {
 
 fn run_add_all(zone: &str) -> Result<()> {
     let mut unlocked = unlock_zone(zone, true)?;
-    // Persist wrap before encrypting any items - if encryption fails
-    // mid-way, items still on plaintext are recoverable; the wrap
-    // ensures the zone key survives.
+    // Wrap first: if encryption fails midway, the items still plaintext are
+    // recoverable and the zone key survives.
     unlocked.persist_wrap()?;
     unlocked.install_zone_key();
     let items = joy_core::items::load_items(&unlocked.root)?;
@@ -912,16 +872,14 @@ fn run_zone_rm(name: &str) -> Result<()> {
 }
 
 fn run_grant(zone: &str, target_member: &str) -> Result<()> {
-    // Who acts here, then whether they may: the refusal comes before the
-    // passphrase prompt, so a member without `manage` is not asked for a
-    // secret it will not use.
+    // The refusal comes before the passphrase prompt, so a member without
+    // `manage` is not asked for a secret it will not use.
     let (_root, _project, _acting) = load_context()?;
     enforce_zone_rights()?;
     let unlocked = unlock_zone(zone, false)?;
-    // `target_member` is a user-supplied identifier that is polymorphic by
-    // kind: the name of an AI member (always the at-rest map key),
-    // or a git e-mail for humans (privacy-dependent map key). Resolve each via
-    // the matching accessor so anonymous-mode lookups stay correct (ADR-042).
+    // `target_member` is an AI member's name (the at-rest key) or, for humans,
+    // a git e-mail (privacy-dependent key). Resolve each through its accessor
+    // so anonymous-mode lookups stay correct.
     let target = if unlocked.project.is_ai(target_member) {
         unlocked.project.member_by_key(target_member)
     } else {
@@ -936,10 +894,10 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("granter has no verify_key registered"))?;
     let granter_verify_key = joy_core::auth::PublicKey::from_hex(&granter_verify_hex)?;
 
-    // ADR-041 §4: AI Tool grants target one wrap per (operator, AI),
-    // stored zone-major under crypt.zones.<zone>.delegations.<ai>.<op>.
-    // Human grants stay member-major under members.<who>.crypt_wraps as
-    // before; the wrap layouts coexist in the same `project.yaml`.
+    // AI Tool grants target one wrap per (operator, AI), stored zone-major
+    // under crypt.zones.<zone>.delegations.<ai>.<op>. Human grants stay
+    // member-major under members.<who>.crypt_wraps; both layouts coexist in the
+    // same `project.yaml`.
     let target_is_ai = unlocked.project.is_ai(target_member);
 
     let mut project = store::load_project(&unlocked.root)?;
@@ -950,11 +908,10 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
         .or_default();
 
     if target_is_ai {
-        // Walk every operator who has a delegation entry for this AI and
-        // write a wrap targeting their delegation_verifier. Per ADR-041
-        // §1, the delegation pubkey is stable per (operator, AI); the
-        // wrap therefore covers every token that operator has issued and
-        // every token they will issue until they rotate.
+        // Writes a wrap for every operator with a delegation entry for this AI,
+        // targeting their delegation_verifier. The pubkey is stable per
+        // (operator, AI), so it covers all tokens that operator issues until
+        // they rotate.
         let ai_id = target_member;
         let _ = target; // target lookup was for existence check; not used further on AI path
         let mut delegations: Vec<(String, joy_core::auth::PublicKey)> = Vec::new();
@@ -965,7 +922,6 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
             let delegation_pk = joy_core::auth::PublicKey::from_hex(&entry.delegation_verifier)?;
             delegations.push((operator_email.clone(), delegation_pk));
         }
-        // the one grant computation of every caller (CRYPT-001C-FF)
         let grant = joy_crypt::zone::grant(
             &unlocked.zone_key,
             &unlocked.zone,
@@ -993,8 +949,8 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
             delegations_for_ai.insert(op, wrap);
         }
 
-        // Ensure the granter's own (human) wrap is also present so they
-        // do not lose access by being the first in the zone.
+        // Ensure the granter's own (human) wrap is also present so they do not
+        // lose access by being the first in the zone.
         let g = project.member_by_key_mut(&unlocked.acting_member).unwrap();
         g.crypt_wraps
             .entry(unlocked.zone.clone())
@@ -1026,10 +982,8 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
     })?;
     let target_verify_key = joy_core::auth::PublicKey::from_hex(target_verify_hex)?;
 
-    // Wrap the zone key for the target, by the one grant computation of
-    // every caller (CRYPT-001C-FF). The granter's verify_key travels in
-    // the wrap header so the target can locate the right X25519 public
-    // for ECDH.
+    // Wrap the zone key for the target. The granter's verify_key travels in the
+    // wrap header so the target can locate the right X25519 public for ECDH.
     let grant = joy_crypt::zone::grant(
         &unlocked.zone_key,
         &unlocked.zone,
@@ -1047,8 +1001,8 @@ fn run_grant(zone: &str, target_member: &str) -> Result<()> {
         .expect("target member existed at unwrap time");
     m.crypt_wraps.insert(unlocked.zone.clone(), wrap_hex);
 
-    // Ensure the granter's own wrap is also present (auto-create path
-    // when this is the first add+grant in the same session).
+    // Ensure the granter's own wrap is also present (auto-create path when this
+    // is the first add+grant in the same session).
     let g = project.member_by_key_mut(&unlocked.acting_member).unwrap();
     g.crypt_wraps
         .entry(unlocked.zone.clone())
@@ -1072,7 +1026,7 @@ fn run_revoke(zone: &str, target_member: &str) -> Result<()> {
     let (root, mut project, acting) = load_context()?;
     enforce_zone_rights()?;
     // `target_member` is polymorphic (see run_grant): resolve AI ids by at-rest
-    // key, human identifiers by privacy-aware e-mail lookup (ADR-042).
+    // key, human identifiers by privacy-aware e-mail lookup.
     let target_exists = if project.is_ai(target_member) {
         project.has_member_key(target_member)
     } else {
@@ -1082,9 +1036,9 @@ fn run_revoke(zone: &str, target_member: &str) -> Result<()> {
         bail!("member '{}' not found", target_member);
     }
 
-    // ADR-041 §5: AI Tool revoke removes the entire delegations.<ai> map
-    // under the zone (all operator-keyed wraps for that AI). Human
-    // revoke continues to remove from members.<who>.crypt_wraps.
+    // AI Tool revoke removes the entire delegations.<ai> map under the zone
+    // (all operator-keyed wraps for that AI). Human revoke removes from
+    // members.<who>.crypt_wraps.
     let removed = if project.is_ai(target_member) {
         let zone_entry = project.crypt.zones.get_mut(zone);
         match zone_entry {
@@ -1291,7 +1245,6 @@ mod target_tests {
             .to_string()
             .contains("not a file or directory"));
         let up = format!("../{}", dir.path().file_name().unwrap().to_string_lossy());
-        // the project reached through its parent is still the project
         assert!(resolve_target_paths(dir.path(), &up).is_ok());
         assert!(resolve_target_paths(dir.path(), "..")
             .unwrap_err()
@@ -1308,12 +1261,9 @@ mod target_tests {
         std::os::unix::fs::symlink(other.path(), dir.path().join("link")).unwrap();
         std::os::unix::fs::symlink(other.path().join("foreign.md"), dir.path().join("f.md"))
             .unwrap();
-        // named directly: refused
         assert!(resolve_target_paths(dir.path(), "link").is_err());
         assert!(resolve_target_paths(dir.path(), "f.md").is_err());
-        // a folder through the link: its canonical place is outside
         assert!(resolve_target_paths(dir.path(), "link/foreign.md").is_err());
-        // met inside a walk: left out
         let mut found = resolve_target_paths(dir.path(), ".").unwrap();
         found.sort();
         let root = dir.path();
@@ -1324,7 +1274,7 @@ mod target_tests {
     #[test]
     fn the_paths_lie_under_the_root_as_given_not_its_canonical_form() {
         // the callers strip the root they hold to stage each file, and that
-        // root is not canonical (JOY-0308-95)
+        // root is not canonical
         let dir = project();
         let other = tempfile::tempdir().unwrap();
         std::fs::write(other.path().join("foreign.md"), "x").unwrap();

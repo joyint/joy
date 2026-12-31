@@ -1,16 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The GitLab knowledge: host matching, the alias address form, glab's
-//! config, the REST API. Everything a read query cannot answer degrades
-//! to "unknown".
+//! The GitLab knowledge: host matching, the alias address form, glab's config,
+//! the REST API. Everything a read query cannot answer degrades to "unknown".
 //!
-//! Since JOY-0298-E4 every API call is made in process
-//! over the connector's own HTTP client, and it goes to the INSTANCE's
-//! own base. The bug that fixes: `verified_emails` asked
-//! `https://gitlab.com/api/v4/user/emails` even for a self hosted
-//! instance, so a self hosted person's addresses came from a server
-//! they had never signed in to, or from nowhere.
+//! Every API call is made in process over the connector's own HTTP client, to
+//! the INSTANCE's own base.
 
 use joy_forge_net::auth::oauth::{Flow, OAuth};
 use joy_forge_net::auth::Purpose;
@@ -33,11 +28,9 @@ const MAINTAINER: i64 = 40;
 const TREE_PAGE: usize = 100;
 const TREE_PAGES: usize = 30;
 
-/// Does this host belong to GitLab? The product's own domain, plus every
-/// host glab is signed in to: that is how a self-hosted GitLab on any
-/// domain becomes reachable without putting somebody's instance into
-/// this code. `forges.yaml` is the other way, and the dispatcher
-/// consults it.
+/// Whether this host belongs to GitLab: the product's own domain, plus every
+/// host glab is signed in to. `forges.yaml` is the other way, consulted by the
+/// dispatcher.
 pub fn claims_host(host: &str, configured: &[String]) -> bool {
     host == "gitlab.com"
         || host.ends_with(".gitlab.com")
@@ -64,10 +57,9 @@ pub struct Alias {
     pub user_id: Option<String>,
 }
 
-/// Parse an address as a GitLab noreply alias, if it is one. The local
-/// part is `<numeric id>-<username>`; usernames may contain `-`, so the
-/// split is at the FIRST dash after the digits. gitlab.com and every
-/// self-hosted instance share the shape, the domain is the instance's.
+/// Parse an address as a GitLab noreply alias, if it is one. The local part is
+/// `<numeric id>-<username>`; usernames may contain `-`, so the split is at the
+/// FIRST dash after the digits. The domain is the instance's.
 pub fn parse_alias(email: &str) -> Option<Alias> {
     let (local, domain) = email.trim().split_once('@')?;
     if !domain.to_ascii_lowercase().starts_with("users.noreply.") || local.is_empty() {
@@ -132,9 +124,8 @@ pub fn parse_hosts(text: &str) -> Vec<(String, String)> {
     hosts
 }
 
-/// The API root of the instance a host runs: what an operator
-/// configured, else the host's own `/api/v4`. Never gitlab.com's,
-/// which is the bug.
+/// The API root of the instance a host runs: what an operator configured, else
+/// the host's own `/api/v4`.
 pub fn api_base(host: &str, ctx: &Ctx) -> String {
     if let Some(base) = ctx.instance(host).and_then(|i| i.api_base.clone()) {
         return base;
@@ -232,8 +223,8 @@ fn verified_emails(ctx: &Ctx, host: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The ACTOR answer (`identity`), same shape as the
-/// GitHub twin: handed-in caller facts win over glab's config.
+/// The ACTOR answer (`identity`): handed-in caller facts win over glab's
+/// config.
 pub fn identity_answer(target: &Target, ctx: &Ctx) -> Value {
     let host = target.host().unwrap_or_else(|| "gitlab.com".to_string());
     let Some(login) = ctx.login.clone().or_else(|| glab_login(&host)) else {
@@ -261,10 +252,8 @@ pub fn resolve_answer(email: &str) -> Value {
     }
 }
 
-// -- the store query (JP-013C-11) ---------------------------------------------
-//
-// GitLab names an access level instead of a push flag, so a Developer's
-// push permission also depends on the default branch's protection.
+// GitLab names an access level instead of a push flag, so a Developer's push
+// permission also depends on the default branch's protection.
 
 /// The STORE answer for a remote. The instance is the remote's own host.
 pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
@@ -286,10 +275,9 @@ pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
     );
     store_verdict(
         file,
-        // `statistics=true` is what carries `repository_size`, and
-        // GitLab answers it in BYTES for a caller with at least the
-        // Reporter role; for everyone else the field is simply absent
-        // and its absence is not an error.
+        // `statistics=true` carries `repository_size`, which GitLab answers in
+        // BYTES for a caller with at least the Reporter role; for everyone else
+        // the field is absent, which is not an error.
         || api_get(ctx, &host, &format!("{project_url}?statistics=true")),
         || {
             api_get(
@@ -304,16 +292,11 @@ pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
     )
 }
 
-/// Whether a 404 is a verdict: "404 is `gone` only when the set
-/// contains `read_api` or `api`".
-///
-/// GitLab answers 404, not 403, for a private project the caller may
-/// not see, and `write_repository` "Uses Git-over-HTTP. Does not
-/// support API authentication.", so a token with that scope alone meets
-/// the API as an anonymous caller and sees the same 404. Reporting it
-/// as "gone" would tell a read only member their repository is deleted.
-/// A set the instance will not name stays "not known", and an unknown
-/// set is never taken for a wide one.
+/// Whether a 404 is a verdict: `gone` only when the set contains `read_api` or
+/// `api`. GitLab answers 404 for a private project the caller may not see, and
+/// `write_repository` "Uses Git-over-HTTP. Does not support API
+/// authentication.", so a token with only that scope sees the same 404. An
+/// unknown set is never taken for a wide one.
 fn may_see_private(ctx: &Ctx, host: &str) -> bool {
     if ctx.token("gitlab", host).is_none() {
         return false;
@@ -424,9 +407,6 @@ fn rule_matches(rule: &str, branch: &str) -> bool {
     }
 }
 
-// -- the files query (JAPP-0293-A7) --------------------------------------------
-
-/// The FILES answer for a remote.
 pub fn files_answer(target: &Target, ctx: &Ctx) -> Value {
     let (Some(host), Some(path)) = (target.host(), target.repo_path()) else {
         return unknown_state();
@@ -478,9 +458,6 @@ fn files_verdict(mut page: impl FnMut(usize) -> Option<Answer>) -> Value {
     json!({ "state": "files", "paths": paths, "truncated": true })
 }
 
-// -- the repository list ------------------------------------------------
-
-/// The REPOSITORIES answer: the projects this account is a member of.
 pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Value {
     let Some(host) = target.host() else {
         return unknown_state();
@@ -495,9 +472,8 @@ pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Val
         .and_then(|p| p.parse().ok())
         .unwrap_or(1);
     let limit = listing.limit.max(1);
-    // The page size is bounded by the caller's limit too, so no page has
-    // to be cut in half: a cursor is a page number, and the rest of a
-    // half read page would be lost to every later answer.
+    // The page size is bounded by the caller's limit too, so no page is cut in
+    // half: a cursor is a page number.
     let per_page = limit.clamp(1, TREE_PAGE);
     let mut repositories: Vec<Value> = Vec::new();
     let mut more = false;
@@ -528,7 +504,6 @@ pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Val
         repositories.extend(rows);
         page += 1;
         if !full_page {
-            // the instance had nothing more to give
             break;
         }
         if repositories.len() >= limit {
@@ -556,14 +531,10 @@ fn repository_row(entry: &Value) -> Value {
     })
 }
 
-// -- creating a repository ---------------------------------
-
-/// The CREATE-REPOSITORY answer.
-///
-/// This is where the resolution shows: `write_repository` "Uses
-/// Git-over-HTTP. Does not support API authentication.", so a read
-/// write member is answered locally with `scope_missing` naming `api`
-/// instead of spending a request that GitLab would refuse.
+/// The CREATE-REPOSITORY answer. `write_repository` "Uses Git-over-HTTP. Does
+/// not support API authentication.", so a read write member is answered locally
+/// with `scope_missing` naming `api` instead of spending a request GitLab would
+/// refuse.
 pub fn create_repository_answer(target: &Target, new: &NewRepository, ctx: &Ctx) -> Value {
     let Some(host) = target.host() else {
         return unknown_state();
@@ -673,10 +644,7 @@ fn message_of(answer: &Answer) -> String {
         .unwrap_or_else(|| format!("GitLab answered {}", answer.status))
 }
 
-// -- the sign in half --------------------------------
-
-/// The three scope sets. v2's single set was wrong in both
-/// directions and this is the replacement:
+/// The three scope sets:
 ///
 /// | Set | Scopes | Covers |
 /// | --- | --- | --- |
@@ -685,10 +653,10 @@ fn message_of(answer: &Answer) -> String {
 /// | full | `api write_repository` | A to G |
 ///
 /// `write_repository` "Uses Git-over-HTTP. Does not support API
-/// authentication.", so `create-repository` (POST /projects) and the
-/// Releases API need `api`. The registered application carries the
-/// union `api write_repository`, because since the fix for issue 543138
-/// a device request may narrow but never widen.
+/// authentication.", so `create-repository` (POST /projects) and the Releases
+/// API need `api`. The registered application carries the union `api
+/// write_repository`, because a device request may narrow but never widen
+/// (GitLab issue 543138).
 pub fn scopes_for(purpose: Purpose) -> &'static str {
     match purpose {
         Purpose::Read => "read_api read_repository",
@@ -739,13 +707,13 @@ fn instance_root(host: &str, ctx: &Ctx) -> String {
         .unwrap_or_else(|| format!("https://{host}"))
 }
 
-/// One API GET with a NAMED token, for the calls that validate a token
-/// the context does not hold yet.
+/// One API GET with a NAMED token, for calls that validate a token the context
+/// does not hold yet.
 ///
-/// The error half is a sentence and not a bare `None`, because a caller
-/// has to be able to tell "the instance said no" from "the instance
-/// said nothing at all" (JOY-02A8-F4). It is the client's own text,
-/// which never carries a header value, so no token can travel in it.
+/// The error half is a sentence and not a bare `None`, so a caller can tell
+/// "the instance said no" from "the instance said nothing at all". It is the
+/// client's own text, which never carries a header value, so no token can
+/// travel in it.
 fn api_get_as(ctx: &Ctx, host: &str, url: &str, token: &str) -> Result<Answer, String> {
     let http = ctx.http(host).map_err(|error| error.to_string())?;
     match http
@@ -759,10 +727,9 @@ fn api_get_as(ctx: &Ctx, host: &str, url: &str, token: &str) -> Result<Answer, S
     }
 }
 
-/// [`api_get_as`] for a caller with nowhere to put the reason. The
-/// sentence is printed HERE, because this is where it would otherwise
-/// be lost; a caller that carries it onward must not print it as well,
-/// or the person reads the same failure twice (JOY-02A8-F4).
+/// [`api_get_as`] for a caller with nowhere to put the reason. The sentence is
+/// printed HERE, where it would otherwise be lost; a caller that carries it
+/// onward must not print it as well.
 fn api_get_as_or_say(ctx: &Ctx, host: &str, url: &str, token: &str) -> Option<Answer> {
     match api_get_as(ctx, host, url, token) {
         Ok(answer) => Some(answer),
@@ -920,9 +887,6 @@ mod tests {
         assert!(!claims_host("gitlab.com.evil.example", &[]));
     }
 
-    /// A self-hosted GitLab lives on the customer's own domain, so a
-    /// host is claimed when glab is signed in to it. No instance
-    /// belongs in this code.
     #[test]
     fn a_self_hosted_host_is_claimed_once_glab_knows_it() {
         let configured = vec!["gitlab.acme.test".to_string()];
@@ -960,8 +924,6 @@ mod tests {
         assert_eq!(parse_config_yml(""), None);
     }
 
-    /// The first hardcoded base: a self hosted instance must be
-    /// asked about its own people, not gitlab.com.
     #[test]
     fn a_self_hosted_instance_is_asked_its_own_api_v4() {
         let ctx = Ctx::bare(std::env::temp_dir());
@@ -1043,18 +1005,12 @@ mod store_tests {
             assert_eq!(verdict["state"], "missing");
             verdict["size_bytes"].clone()
         };
-        // GitLab counts bytes already
         assert_eq!(size(r#"{"statistics": {"repository_size": 4096}}"#), 4096);
-        // a Reporter role is needed for statistics; without it the
-        // field is absent and that is not an error
         assert_eq!(size("{}"), Value::Null);
     }
 
     #[test]
     fn a_404_asks_the_project_whether_it_is_gone_or_only_storeless() {
-        // The same pair is "gone" only for a caller whose set
-        // could have seen a private project, and "not known" for
-        // everybody else, an anonymous caller included.
         assert_eq!(
             store_verdict(answer(404, "{}"), || answer(404, "{}"), || None, || true),
             json!({ "state": "gone" })
@@ -1178,9 +1134,6 @@ mod sign_in_tests {
         Ctx::bare(std::env::temp_dir())
     }
 
-    /// the three sets, and the one contradiction they resolve:
-    /// `write_repository` "Does not support API authentication", so
-    /// creating a repository and publishing a release need `api`.
     #[test]
     fn the_three_scope_sets_are_the_ones_the_design_tabulates() {
         assert_eq!(scopes_for(Purpose::Read), "read_api read_repository");
@@ -1189,9 +1142,6 @@ mod sign_in_tests {
         assert_eq!(scopes_for(Purpose::Release), "api write_repository");
     }
 
-    /// GitLab has the device grant from 17.3, and gitlab.com's
-    /// OIDC discovery does not advertise the endpoint, so the path is
-    /// written down.
     #[test]
     fn the_device_endpoint_is_the_instances_own_oauth_path() {
         let ctx = ctx();
@@ -1210,8 +1160,6 @@ mod sign_in_tests {
         assert!(oauth_for("gitlab.acme.test", Purpose::Write, &ctx).is_none());
     }
 
-    /// A relative URL install keeps its sub path: the OAuth endpoints
-    /// sit beside `/api/v4` and not under it.
     #[test]
     fn a_relative_url_install_keeps_its_sub_path_on_the_oauth_endpoints() {
         let ctx = ctx().with_instances(

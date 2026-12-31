@@ -1,19 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The remote URL, taken apart once for everyone who needs a piece of
-//! it: the credential helper runner needs protocol, host, port and
-//! path, the ssh chain needs user, host and port, and the credential
-//! shape needs the host alone.
-//!
-//! joy parses this itself rather than reaching for a URL crate,
-//! because the form git remotes use most is not a URL at all: the
-//! scp-like `git@github.com:owner/repo.git` has no scheme and its
-//! colon separates a PATH, not a port. Getting that wrong turns
-//! `owner/repo.git` into a port number and the host into a nonsense
-//! key for the throttle, the transport memory and the helper lookup.
+//! The remote URL taken apart once for every consumer: the helper runner needs
+//! protocol, host, port and path, the ssh chain user, host and port, the
+//! credential shape the host. joy parses it itself because the scp-like
+//! `git@github.com:owner/repo.git` has no scheme and its colon separates a
+//! PATH, not a port.
 
-/// How a remote is reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
     Https,
@@ -45,22 +38,18 @@ impl Transport {
     }
 }
 
-/// A remote URL in pieces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteUrl {
     pub transport: Transport,
-    /// The user name in front of the host, if the URL carries one.
     pub user: Option<String>,
-    /// The bare host, without brackets for an IPv6 literal and
-    /// lowercased, because host names are case-insensitive and every
-    /// key joy builds from them (throttle, memory, cache) must match.
+    /// The bare host, lowercased, without brackets for an IPv6 literal, so
+    /// every key built from it (throttle, memory, cache) matches.
     pub host: String,
     /// The port the URL names, if any. A scp-like remote never has
     /// one: its colon introduces the path.
     pub port: Option<u16>,
     /// The path, without its leading slash.
     pub path: String,
-    /// Whether the host was written as an IP literal in brackets.
     pub bracketed: bool,
 }
 
@@ -102,11 +91,10 @@ impl RemoteUrl {
         })
     }
 
-    /// The host the way the credential helper protocol wants it: with
-    /// the port when the URL carried one, in brackets when it is an
-    /// IPv6 literal. git2 leaves an IP literal host out entirely
-    /// (cred.rs:214-220), which makes a helper answer for the wrong
-    /// entry or for none.
+    /// The host as the credential helper protocol wants it: with the port if
+    /// the URL had one, in brackets for an IPv6 literal. git2 leaves an IP
+    /// literal host out (cred.rs:214-220), so a helper would answer for the
+    /// wrong entry or none.
     pub fn host_field(&self) -> String {
         let host = if self.bracketed {
             format!("[{}]", self.host)
@@ -119,18 +107,16 @@ impl RemoteUrl {
         }
     }
 
-    /// `<protocol>://<host>[:<port>]`, the middle config key of
-    /// The rule and the key of the per-host credential cache.
+    /// `<protocol>://<host>[:<port>]`, the key of the per-host credential
+    /// cache.
     pub fn host_key(&self) -> String {
         format!("{}://{}", self.transport.protocol(), self.host_field())
     }
 }
 
-/// The transport a URL's SCHEME names, for a text [`RemoteUrl::parse`]
-/// refused: `https://host:99999/o/r.git` carries no readable authority,
-/// but it is still an https remote, and every caller that only needs
-/// the branch should hear that rather than "local". `None` for
-/// a text with no scheme and for a scheme joy does not speak.
+/// The transport a URL's SCHEME names, for a text [`RemoteUrl::parse`] refused
+/// (`https://host:99999/o/r.git` is still https). `None` for no scheme or a
+/// scheme joy does not speak.
 pub fn scheme_transport(url: &str) -> Option<Transport> {
     match split_scheme(url.trim())? {
         ("https", _) => Some(Transport::Https),
@@ -179,18 +165,10 @@ fn split_scheme(url: &str) -> Option<(&str, &str)> {
     Some((lowered, rest))
 }
 
-/// The scp-like form `[user@]host:path`, which is ssh. A Windows drive
-/// letter (`C:\repo`) and a plain path are not.
-///
-/// Two shapes carry a bracket, and libgit2 reads both
-/// (`git_net_url_parse_scp`, net.c:661-806), so joy reads both:
-/// `git@[::1]:owner/repo.git`, where the bracket holds an IPv6
-/// address, and `[git@host:2222]:owner/repo.git`, the only scp-like
-/// shape that carries a PORT, which the rule names by name. Read as
-/// a plain `host:path` the second one yields the host `host` and the
-/// path `2222]:owner/repo.git`, and every key joy builds from a remote
-/// (the throttle, the twin, the helper lookup) is then built from
-/// nonsense.
+/// The scp-like form `[user@]host:path`, which is ssh. A drive letter
+/// (`C:\repo`) and a plain path are not. libgit2 reads two bracket shapes
+/// (net.c:661-806): `git@[::1]:owner/repo.git` (IPv6) and
+/// `[git@host:2222]:owner/repo.git`, the only scp-like shape with a port.
 fn scp_like(url: &str) -> Option<RemoteUrl> {
     if url.starts_with('/') || url.starts_with('.') || url.starts_with('~') {
         return None;
@@ -204,10 +182,8 @@ fn scp_like(url: &str) -> Option<RemoteUrl> {
     if authority.len() == 1 && authority.chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
     }
-    // `[user@host:port]` wraps user, host and port together; a bracket
-    // holding an IPv6 address and nothing else is the address itself,
-    // which is how libgit2 tells the two apart (`is_ipv6`,
-    // net.c:621-644).
+    // `[user@host:port]` wraps user, host and port; a bracket holding only an
+    // IPv6 address is the address (libgit2's `is_ipv6`, net.c:621-644).
     let (authority, ported) = match authority
         .strip_prefix('[')
         .and_then(|inside| inside.strip_suffix(']'))
@@ -235,11 +211,9 @@ fn scp_like(url: &str) -> Option<RemoteUrl> {
     })
 }
 
-/// The authority and the path of an scp-like remote, split at the
-/// colon that introduces the path: the first one OUTSIDE every
-/// bracket. A colon inside a bracket belongs to an IPv6 address or to
-/// the port of the bracketed form, and libgit2 skips those the same
-/// way, with a bracket counter (net.c:661-806).
+/// The authority and path of an scp-like remote, split at the first colon
+/// OUTSIDE every bracket. A colon inside a bracket belongs to an IPv6 address
+/// or the bracketed port (libgit2 counts brackets too, net.c:661-806).
 fn split_authority(url: &str) -> Option<(&str, &str)> {
     let mut depth = 0usize;
     for (at, byte) in url.bytes().enumerate() {
@@ -253,8 +227,8 @@ fn split_authority(url: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Whether the text between brackets is an IPv6 address: hex digits
-/// and colons, more than one colon. libgit2's own test (net.c:621-644).
+/// Whether the text between brackets is an IPv6 address: more than one colon
+/// (libgit2's own test, net.c:621-644).
 fn is_ipv6_text(inside: &str) -> bool {
     inside.chars().filter(|c| *c == ':').count() > 1
         && inside.chars().all(|c| c == ':' || c.is_ascii_hexdigit())
@@ -298,10 +272,8 @@ mod tests {
         assert_eq!(parsed.path, "owner/repo.git");
     }
 
-    /// The bracketed form the rule names by name. Read as a plain
-    /// `host:path` it yields the host `git.example.com` with the path
-    /// `2222]:owner/repo.git`, and every key joy builds from a remote
-    /// is then built from nonsense.
+    /// Read as a plain `host:path` the bracketed form would yield the path
+    /// `2222]:owner/repo.git`.
     #[test]
     fn the_bracketed_scp_form_carries_a_port_and_the_path_after_it() {
         let parsed = RemoteUrl::parse("[git@git.example.com:2222]:owner/repo.git").unwrap();
@@ -311,7 +283,6 @@ mod tests {
         assert_eq!(parsed.port, Some(2222));
         assert_eq!(parsed.path, "owner/repo.git");
         assert_eq!(parsed.host_key(), "ssh://git.example.com:2222");
-        // Without a user, and with an IPv6 address inside.
         let bare = RemoteUrl::parse("[git.example.com:2222]:o/r.git").unwrap();
         assert_eq!(bare.host, "git.example.com");
         assert_eq!(bare.port, Some(2222));
@@ -323,10 +294,6 @@ mod tests {
         assert_eq!(v6.host_field(), "[2001:db8::1]:2222");
     }
 
-    /// A bracket that holds an address and nothing else is the
-    /// address, and the colon after it is the path separator, which is
-    /// how libgit2 tells the two bracketed shapes apart (`is_ipv6`,
-    /// net.c:621-644).
     #[test]
     fn an_ipv6_address_in_the_scp_form_is_an_address_and_not_a_port() {
         let parsed = RemoteUrl::parse("[2001:db8::1]:owner/repo.git").unwrap();
@@ -403,9 +370,6 @@ mod tests {
         assert_eq!(parsed.host, "gitlab.com");
     }
 
-    /// The scheme alone still names a transport for a URL the full
-    /// parser refuses, so a broken remote keeps the branch it belongs
-    /// to instead of falling to "local".
     #[test]
     fn the_scheme_names_a_transport_even_when_the_rest_is_unreadable() {
         assert_eq!(
@@ -428,7 +392,6 @@ mod tests {
             scheme_transport("file:///srv/repo.git"),
             Some(Transport::Local)
         );
-        // A scheme joy does not speak, and a text with no scheme.
         assert_eq!(scheme_transport("ftps://host.example.com/o/r"), None);
         assert_eq!(scheme_transport("git@github.com:o/r.git"), None);
         assert_eq!(scheme_transport("/srv/repo.git"), None);

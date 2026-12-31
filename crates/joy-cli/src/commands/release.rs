@@ -123,10 +123,9 @@ pub fn run(args: ReleaseArgs) -> Result<()> {
     }
 }
 
-/// joy_core::releases::resolve_version with the tag fallback this CLI
-/// has always had (`git describe --tags --abbrev=0 --match v*`, on
-/// libgit2 since the rule) and its errors mapped onto anyhow (same Display
-/// output as before the move).
+/// joy_core::releases::resolve_version with a tag fallback (`git describe
+/// --tags --abbrev=0 --match v*`, on libgit2); its errors are mapped onto
+/// anyhow.
 fn resolve_version(
     root: &std::path::Path,
     arg: Option<&str>,
@@ -315,28 +314,14 @@ fn record(args: RecordArgs) -> Result<()> {
         &log_user,
     );
 
-    // Git: stage + commit + local tag. No push, no forge call.
-    //
-    // Only what joy wrote: its own directory and the version
-    // files `joy release bump` patched. This used to be `git add -A`
-    // followed by a commit of the whole index, so a half finished
-    // `git add -p` of the person's went up inside a "bump to vX"
-    // commit; after the git2 only move no pre-commit hook stands in
-    // the way of that either.
+    // Stage, commit and tag locally; no push, no forge call. Only what joy
+    // wrote is staged: its own directory and the version files `joy release
+    // bump` patched.
     let message = format!("bump to {version} [no-item]");
-    // A person ran this command, so the item rule REFUSES here rather
-    // than warning. Two things about that are worth saying
-    // plainly, because the acceptance leans on them.
-    // This is the ONLY refusing call site in the product, and the
-    // message it validates is joy's own and carries the `[no-item]`
-    // bypass the rule names, so it cannot fire as the message stands:
-    // the guard is here so a later change to that constant cannot
-    // write an unreferenced commit, and
-    // `crates/joy-core/tests/components/commit_msg_rule.rs` pins that it would. And no
-    // joy command takes a commit message from a person, so on a machine
-    // without git this half has nothing else to refuse; a
-    // person's own `git commit` is refused by the installed hook, which
-    // `tests/end-to-end/rust/joy/hooks_chain.rs` drives end to end.
+    // A person ran this, so the item rule REFUSES here instead of warning (the
+    // only refusing call site). The message is joy's own with the `[no-item]`
+    // bypass, so it cannot fire today; it guards against that constant
+    // changing.
     joy_core::commit_msg::validate(&message, acronym).map_err(|e| anyhow::anyhow!("{e}"))?;
     let paths = joy_owned_paths(&ctx.root);
     let specs: Vec<&str> = paths.iter().map(String::as_str).collect();
@@ -348,13 +333,9 @@ fn record(args: RecordArgs) -> Result<()> {
     {
         println!("Nothing of joy's changed since the last commit; no release commit written.");
     } else if !joy_core::vcs::forge::changes_outside(&ctx.root, &paths).is_empty() {
-        // Said once, because it is a real change from `git add -A`:
-        // what the person had lying around is still lying around. Said
-        // only when something of theirs really was skipped, which is a
-        // tracked change outside joy's own paths - not `is_clean`,
-        // which counts untracked files and answers dirty on an
-        // unreadable checkout, and so said this in nearly every real
-        // repository.
+        // Said only when something of the person's was skipped, which is a
+        // tracked change outside joy's own paths: not `is_clean`, which counts
+        // untracked files and answers dirty on an unreadable checkout.
         println!(
             "Other changes in this checkout stay uncommitted; joy commits only what it wrote."
         );
@@ -368,10 +349,9 @@ fn record(args: RecordArgs) -> Result<()> {
     Ok(())
 }
 
-/// The paths a release commit may touch: joy's own directory, plus the
-/// files `release.version-files` names, which are the ones
-/// `joy release bump` patched. Repository relative, with forward
-/// slashes, the way an index entry spells them.
+/// Paths a release commit may touch: joy's own directory and the files named by
+/// `release.version-files` that `joy release bump` patched. Repository
+/// relative, forward slashes, as an index entry spells them.
 fn joy_owned_paths(root: &std::path::Path) -> Vec<String> {
     let mut paths = vec![store::JOY_DIR.to_string()];
     for file in read_version_files(root) {
@@ -389,17 +369,9 @@ fn joy_owned_paths(root: &std::path::Path) -> Vec<String> {
     paths
 }
 
-/// A line `joy release publish` says on its way: the forge it resolved,
-/// the push it is about to make, the release it created.
-///
-/// In `--json` mode stdout carries exactly ONE object and nothing else,
-/// and this command's one object is the refusal envelope of
-/// [`crate::contact_report::Refusal::fail`]. A progress line on stdout
-/// beside it is not slightly wrong, it is unparsable: the agent reads
-/// `Pushing to origin...{"version":1,...}`. So in that mode the
-/// progress goes to stderr, which is where the rule puts progress and
-/// diagnostics anyway; a person at a terminal keeps the lines they
-/// have always had.
+/// A progress line of `joy release publish`. In `--json` mode stdout carries
+/// exactly ONE object (the refusal envelope of
+/// [`crate::contact_report::Refusal::fail`]), so progress goes to stderr.
 fn say(line: &str) {
     if crate::output::is_json() {
         eprintln!("{line}");
@@ -431,10 +403,9 @@ fn publish(args: PublishArgs) -> Result<()> {
         anyhow::anyhow!("no release record for {version} (run `joy release record` first)")
     })?;
 
-    // Resolve the forge before pushing. Push + tag-push are not
-    // trivially reversible, so we fail early if we can't decide which
-    // forge to talk to. The publish step is still idempotent on retry
-    // because gh release create dedupes by tag.
+    // Resolve the forge before pushing. Push and tag-push are not trivially
+    // reversible, so fail early if the forge cannot be decided. The publish
+    // step is idempotent on retry.
     let forge_choice = forge::resolve(&ctx.root, project.forge.as_deref(), args.forge.as_deref())?;
     if let Some(note) = &forge_choice.note {
         say(note);
@@ -442,9 +413,8 @@ fn publish(args: PublishArgs) -> Result<()> {
 
     let remote = git.default_remote(&ctx.root)?;
     say(&format!("Pushing to {remote}..."));
-    // The one failure vocabulary: a refused push says the
-    // state, the plain sentence and the one next step, in `--json` mode
-    // as the envelope this command's caller reads.
+    // A refused push says the state, the plain sentence and the one next step,
+    // in `--json` mode as the envelope this command's caller reads.
     let host = crate::contact_report::host_of_checkout(&ctx.root);
     git.push(&ctx.root, &remote)
         .map_err(|e| crate::contact_report::Refusal::of(&host, &e).fail())?;
@@ -585,10 +555,8 @@ fn ls() -> Result<()> {
 }
 
 /// Read release.version-files from project.yaml via joy-core's raw-YAML
-/// helpers (one parser for the mapping-form contract instead of a second
-/// re-parse here). Errors collapse to an empty list on purpose: the
-/// release path has always treated a missing or unreadable project.yaml
-/// as "nothing configured" rather than failing.
+/// helpers. Errors collapse to an empty list on purpose: a missing or
+/// unreadable project.yaml means "nothing configured" rather than a failure.
 fn read_version_files(root: &std::path::Path) -> Vec<version_bump::VersionFile> {
     joy_core::version_files::version_files_get(root)
         .unwrap_or_default()
@@ -615,7 +583,7 @@ fn print_release(release: &Release) {
         println!("{}", color::label("Contributors:"));
         for c in &release.contributors {
             // Local terminal view: color::user resolves the opaque id to
-            // name/e-mail (ADR-042). render_release_markdown keeps the raw id so
+            // name/e-mail. render_release_markdown keeps the raw id so
             // published notes stay anonymous.
             println!(
                 "  {} ({} events on {} items)",
@@ -741,7 +709,7 @@ fn print_release_markdown(release: &Release) {
         println!();
         for c in &release.contributors {
             // Published markdown stays anonymous: raw id, never the resolved
-            // value that Display would emit (ADR-042).
+            // value that Display would emit.
             println!("- {} ({} events on {} items)", c.id.id(), c.events, c.items);
         }
     }

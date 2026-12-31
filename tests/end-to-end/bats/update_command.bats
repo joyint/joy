@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JOY-0164-B5: joy update + per-clone version marker + auto-sync.
 
 load setup
 
@@ -44,22 +43,17 @@ load setup
 @test "auto-sync prints a 'synced this repo' line when version marker is stale" {
     joy init --name "Test"
     git add -A && git commit -m "init [no-item]" --quiet
-    # First invocation stamps the current version.
     joy ls >/dev/null
     # Force the marker to a stale value to simulate a binary upgrade.
     git config --local joy.last-sync-version "0.0.0-stale"
-    # Next joy invocation should detect the mismatch and resync.
     run joy ls
     [[ "$output" == *"synced this repo"* ]] || [[ "$stderr" == *"synced this repo"* ]] || \
         bats_lib_diag "expected 'synced this repo' message in stderr; got: $output"
-    # And the marker must be brought back to the binary version.
     stamped=$(git config --local --get joy.last-sync-version)
     [ "$stamped" != "0.0.0-stale" ]
 }
 
 @test "the hint about a newer joy comes after the output, where it is seen" {
-    # operator, 2026-10-14: the hint stood above the list of a `joy ls`
-    # and scrolled away with it
     joy init --name "Test"
     joy add task "the one item"
     git add -A && git commit -m "init [no-item]" --quiet
@@ -70,7 +64,6 @@ load setup
     [[ "$output" == *"the one item"* ]]
     [[ "${lines[${#lines[@]}-2]}" == *"this repo was last synced with joy 99.0.0"* ]]
     [[ "${lines[${#lines[@]}-1]}" == *"Update joy before continuing"* ]]
-    # after an error too
     run joy show NOPE-0000
     [ "$status" -ne 0 ]
     [[ "${lines[0]}" == *"item not found"* ]]
@@ -88,7 +81,6 @@ load setup
     [ "${out:0:1}" = "{" ]
     [ "${out: -1}" = "}" ]
     [[ "$out" != *"version marker"* ]] || bats_lib_diag "sync summary leaked to --json stdout: $out"
-    # The sync still ran (marker refreshed), just without the stdout table.
     [ "$(git config --local joy.last-sync-version)" != "0.0.0-stale" ]
 }
 
@@ -101,7 +93,6 @@ load setup
     run joy update --check
     # --check is allowed to exit 2 (stale binary or repo); just must not write.
     [ -z "$(git status --porcelain)" ]
-    # Marker must still be the stale value -- nothing was synced.
     [ "$(git config --local joy.last-sync-version)" = "0.0.0-stale" ]
 }
 
@@ -109,22 +100,18 @@ load setup
     joy init --name "Test"
     git add -A && git commit -m "init [no-item]" --quiet
     joy ls >/dev/null  # initial stamp
-    # Disable auto-sync.
     cat > .joy/config.yaml <<EOF
 version: 1
 auto-sync: false
 EOF
     git config --local joy.last-sync-version "0.0.0-stale"
     joy ls >/dev/null 2>/dev/null
-    # Marker stays stale because auto-sync is off.
     stamped=$(git config --local --get joy.last-sync-version)
     [ "$stamped" = "0.0.0-stale" ]
 }
 
-# What a sync changes is committed as one commit.
-
-# A project whose files are committed and whose clone an older joy synced
-# last, with SECURITY.md as that joy left it and a file of the person's.
+# A committed project last synced by an older joy, with SECURITY.md as that joy
+# left it and a file of the person's.
 stale_project() {
     joy init --name "Test"
     joy ls >/dev/null 2>&1
@@ -144,7 +131,6 @@ stale_project() {
     [ "$(git rev-list --count HEAD)" -eq $((commits + 1)) ]
     [[ "$(git log -1 --format=%s)" == "chore(joy): project files refreshed by joy "*" [no-item]" ]]
     [[ "$(git show --stat --format= HEAD)" == *"SECURITY.md"* ]]
-    # the person's file is not in the commit and still theirs
     [[ "$(git show --stat --format= HEAD)" != *"notes.txt"* ]]
     [ "$(git status --porcelain)" = "?? notes.txt" ]
 }
@@ -173,14 +159,13 @@ stale_project() {
     run joy update --force
     [ "$status" -eq 0 ]
     [[ "$output" == *"Left for you to commit, changed before the sync: SECURITY.md"* ]]
-    # whatever else the update committed, this file is not in it
     [[ "$(git diff --name-only "$head" HEAD)" != *"SECURITY.md"* ]]
     [[ "$(git status --porcelain)" == *"SECURITY.md"* ]]
 }
 
 @test "joy update commits nothing with workflow.auto-git off" {
     stale_project
-    # written by hand: a joy call here would run the sync before the switch
+    # Written by hand: a joy call here would run the sync before the switch.
     printf 'version: 1\nworkflow:\n  auto-git: "off"\n' > .joy/config.yaml
     commits=$(git rev-list --count HEAD)
     run joy update --force
@@ -198,7 +183,6 @@ stale_project() {
     [ "$(git rev-list --count HEAD)" -eq $((commits + 1)) ]
     [[ "$(git log -1 --format=%s)" == "chore(joy): project files refreshed by joy "* ]]
     [ "$(git status --porcelain)" = "?? notes.txt" ]
-    # and the next call finds nothing to do
     run --separate-stderr joy ls
     [[ "$stderr" != *"synced this repo"* ]]
     [ "$(git rev-list --count HEAD)" -eq $((commits + 1)) ]
@@ -206,8 +190,7 @@ stale_project() {
 
 @test "joy update commits nothing before the person's first commit" {
     joy init --name "Test"
-    # a file of joy's own as an older joy left it, in a repository that
-    # has no commit at all
+    # A joy file as an older joy left it, in a repository with no commit at all.
     echo "# what an older joy wrote" >> .joy/config.defaults.yaml
     run joy update --force
     [ "$status" -eq 0 ]

@@ -1,29 +1,21 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-07 `mode` -> `interaction` key rename reconcile.
+//! `mode` -> `interaction` key rename reconcile: `modes:` becomes
+//! `interaction:` and per-capability `max-mode:` becomes `max-interaction:`.
+//! The embedded default template re-syncs itself, persisted keys do not, so
+//! this rewrites them in place.
 //!
-//! The interaction-level config was historically stored under a `modes:`
-//! section and a per-capability `max-mode:` floor. Both keys were renamed
-//! to `interaction:` / `max-interaction:` across proto, Rust, CLI and the
-//! shipped `project.defaults.yaml` template. The embedded default template
-//! re-syncs itself, but keys a project already persisted do not: this
-//! reconcile rewrites them in place so old repos load losslessly under the
-//! new names. It replaces the transient on-read fallback that briefly
-//! folded a stray `modes:` back into `interaction:`.
+//! Files under `.joy/`:
+//! - `config.yaml` / `config.defaults.yaml`: top-level `modes:` ->
+//!   `interaction:`.
+//! - `project.yaml`: top-level `modes:` -> `interaction:`, every member
+//!   capability's `max-mode:` -> `max-interaction:`.
 //!
-//! Files touched under `.joy/`:
-//! - `config.yaml` / `config.defaults.yaml`: top-level `modes:` -> `interaction:`.
-//! - `project.yaml`: top-level `modes:` -> `interaction:`, and every
-//!   member capability's `max-mode:` -> `max-interaction:`.
-//!
-//! Unlike the pure on-read project_yaml schema migrations, this is a
-//! filesystem-aware, one-shot reconcile run at sync time (`joy update` /
-//! auto-sync). It edits the raw YAML value so unknown fields round-trip
-//! untouched. Idempotent: a document already on the new names is a no-op,
-//! and if both the old and new key are present the old one is dropped
-//! (the new name wins). Remove this module and its entry in `repo::apply`
-//! / `repo::pending` after the deprecation window.
+//! Filesystem-aware one-shot reconcile at sync time (`joy update` / auto-sync)
+//! on the raw YAML value, so unknown fields round-trip. Idempotent; when both
+//! old and new key exist the old is dropped. Remove with its entry in
+//! `repo::apply` / `repo::pending` after the deprecation window.
 
 use std::path::{Path, PathBuf};
 
@@ -279,7 +271,6 @@ mod tests {
             cfg.get("max-interaction").unwrap().as_str(),
             Some("supervised")
         );
-        // Unrelated fields survive.
         assert_eq!(cfg.get("max-cost-per-job").unwrap().as_f64(), Some(5.0));
     }
 
@@ -317,7 +308,6 @@ mod tests {
         );
         let p = pending(dir.path()).unwrap();
         assert_eq!(p.len(), 1);
-        // File is untouched.
         let v = read(dir.path(), store::CONFIG_FILE);
         assert!(v.get("modes").is_some());
     }
@@ -333,7 +323,6 @@ mod tests {
         migrate(dir.path()).unwrap();
         let v = read(dir.path(), store::CONFIG_FILE);
         assert!(v.get("modes").is_none());
-        // The pre-existing interaction section wins.
         assert_eq!(
             v.get("interaction")
                 .unwrap()

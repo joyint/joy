@@ -164,7 +164,7 @@ fn has_key(value: &serde_json::Value, path: &[&str]) -> bool {
 fn get_value(key: &str, describe: bool) -> anyhow::Result<()> {
     let value = store::load_config_value();
 
-    // Wildcard form: `modes.*` lists every leaf under that prefix.
+    // `modes.*` lists every leaf under that prefix.
     if let Some(prefix) = wildcard_prefix(key) {
         return get_wildcard(&value, key, prefix, describe);
     }
@@ -192,7 +192,7 @@ fn get_value(key: &str, describe: bool) -> anyhow::Result<()> {
     }
 
     let Some(result) = result else {
-        // Exit silently with code 1 -- callers check the exit code
+        // Exits 1 without output; callers check the exit code.
         std::process::exit(1);
     };
 
@@ -315,7 +315,6 @@ fn scalar_str(v: &serde_json::Value) -> String {
 fn set_value(root: &std::path::Path, key: &str, raw_value: &str) -> anyhow::Result<()> {
     let local_path = store::local_config_path(root);
 
-    // Read existing local override file, or start with empty object
     let mut value: serde_json::Value = if local_path.is_file() {
         let content = fs::read_to_string(&local_path)?;
         let parsed: serde_json::Value = serde_yaml_ng::from_str(&content)?;
@@ -331,8 +330,8 @@ fn set_value(root: &std::path::Path, key: &str, raw_value: &str) -> anyhow::Resu
     let parsed = parse_value(raw_value);
     set_nested(&mut value, key, parsed)?;
 
-    // Validate by round-tripping through YAML (same path as load_config),
-    // which correctly handles hyphen/underscore key variants.
+    // Validates by round-tripping through YAML, as load_config does; this
+    // handles hyphen/underscore key variants.
     let yaml = serde_yaml_ng::to_string(&value)?;
     let defaults_yaml = serde_yaml_ng::to_string(&joy_core::model::Config::default())?;
     let mut merged: serde_json::Value = serde_yaml_ng::from_str(&defaults_yaml)?;
@@ -370,14 +369,12 @@ fn set_nested(
 
     for (i, part) in parts.iter().enumerate() {
         if i == parts.len() - 1 {
-            // Last part: set the value
             current
                 .as_object_mut()
                 .ok_or_else(|| anyhow::anyhow!("cannot set '{}': parent is not an object", key))?
                 .insert(part.to_string(), new_val.clone());
             return Ok(());
         }
-        // Navigate or create intermediate objects
         if !current.get(*part).is_some_and(|v| v.is_object()) {
             current
                 .as_object_mut()

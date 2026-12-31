@@ -1,32 +1,22 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! THE lane-and-session machine (JI-017A-85, decided 2026-07-29): one
-//! code for every ACP use case — chat turns on the desktop, chat turns on
-//! the platform, and job rounds. It grew as two near-identical bodies
-//! (the desktop's chat lane and the platform's SessionManager) plus a
-//! second copy of the notification collector, and they drifted exactly
-//! the way the adapter facts did.
+//! The lane-and-session machine: one code for chat turns (desktop and platform)
+//! and job rounds.
 //!
-//! The shape, unchanged from what both hosts converged on:
-//!
-//! * A LANE is one long-lived agent process with one ACP connection,
-//!   keyed by the host (the platform keys per project+adapter, the
-//!   desktop per project root+entrypoint). The lane carries a config
-//!   FINGERPRINT (key, model, adapter): a change respawns it so no turn
-//!   runs with a stale secret.
-//! * Inside a lane, ONE SESSION PER CHAT. A live session gets only the
-//!   DELTA prompt; a fresh session replays the full transcript —
-//!   `.joy/chats` stays the only truth, the agent session is a cache.
+//! * A LANE is one long-lived agent process with one ACP connection, keyed by
+//!   the host (platform: project+adapter, desktop: project root+entrypoint).
+//!   Its config FINGERPRINT (key, model, adapter) is checked: a change respawns
+//!   the lane so no turn runs with a stale secret.
+//! * ONE SESSION PER CHAT inside a lane. A live session gets only the DELTA
+//!   prompt, a fresh one replays the full transcript (`.joy/chats` is the
+//!   truth, the agent session a cache).
 //! * A dead lane (container stop, process exit) is normal: the next turn
 //!   respawns once and replays.
 //!
-//! What stays with the hosts is what really differs: HOW the process
-//! starts (the registry entrypoint locally, or bridged through a
-//! long-lived `docker exec`), and what surrounds it (container health,
-//! budgets, delegation checks). Those arrive here as data — the command
-//! line, a prepare hook for the spawn descriptor, a preamble for fresh
-//! sessions — never as a second code path.
+//! Hosts supply what differs as data: the spawn command (registry entrypoint,
+//! or bridged through a long-lived `docker exec`), a prepare hook for the spawn
+//! descriptor, a preamble for fresh sessions.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -47,22 +37,16 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::turn_engine::{TurnActivity, TurnOutcome, TurnSink, WireActivity};
 
-// The questions a turn puts to its present person (JOY-028A-DC): the
-// registry and the answer vocabulary, in their own file.
+// The questions a turn puts to its present person: the registry and the answer
+// vocabulary, in their own file.
 mod gate;
 mod wire;
 pub use gate::{answer_from_person, GateChoice, OpenGate, PresentPerson, TurnGate};
 use gate::{gate_question, offers_allow};
 
-// ---------------------------------------------------------------------------
-// The collector: one ACP notification stream folded into one record.
-// ---------------------------------------------------------------------------
-
-/// What the `tool_call` notification told us about a call, kept so the
-/// permission request that follows can be judged on facts instead of on
-/// the nulls it carries itself (vibe sends title, kind and rawInput all
-/// null there and names them only in the notification; measured against
-/// vibe-acp 2.22, JAPP-0152-81).
+/// What the `tool_call` notification said about a call, so the permission
+/// request that follows can be judged on facts: vibe sends title, kind and
+/// rawInput null in the request and names them only in the notification.
 #[derive(Default, Clone)]
 pub struct KnownCall {
     pub title: Option<String>,
@@ -75,10 +59,9 @@ pub struct KnownCall {
     pub content: Vec<String>,
 }
 
-/// The value the spawn descriptor sets for `var` (the adapter's state
-/// directory variable), whether as an environment entry or, behind
-/// `docker exec`, as a `--env VAR=value` argument. None when the host
-/// leaves the tool its own home.
+/// The value the spawn descriptor sets for `var` (the adapter's state directory
+/// variable), as environment entry or, behind `docker exec`, as `--env
+/// VAR=value`. None when the host leaves the tool its own home.
 fn state_dir_of(agent: &AcpAgent, var: &str) -> Option<PathBuf> {
     let agent_client_protocol::schema::v1::McpServer::Stdio(server) = agent.server() else {
         return None;
@@ -99,11 +82,9 @@ fn state_dir_of(agent: &AcpAgent, var: &str) -> Option<PathBuf> {
         .filter(|dir| !dir.as_os_str().is_empty())
 }
 
-/// The directory the lane's tool keeps its state in: what the host set,
-/// else, when the host leaves the tool its own home (the desktop does,
-/// JAPP-01A0-1C), the home the tool itself uses: `var` of this process,
-/// which the tool inherits, else the tool's default under the person's
-/// home (vibe: `~/.vibe`).
+/// The tool's state directory: what the host set, else (host leaves the tool
+/// its own home) `var` of this process, else the tool's default under the
+/// person's home (vibe: `~/.vibe`).
 fn lane_state_dir(agent: &AcpAgent, adapter: &str, var: &str) -> Option<PathBuf> {
     state_dir_of(agent, var)
         .or_else(|| {
@@ -125,26 +106,20 @@ pub fn wire_kind(kind: impl Into<Option<ToolKind>>) -> Option<String> {
         .and_then(|v| v.as_str().map(str::to_string))
 }
 
-// The live view of a running turn rides the shared TurnSink
-// (turn_engine): streamed activity (chunks, thoughts, tools, content,
-// plan) and the questions the lane puts to the turn's present person
-// (gates, JOY-028A-DC). The lane owns the ordered delivery and the drain,
-// the host owns only the transport of one WireActivity (JOY-0249-D2).
-// The waiting state is the client's persisted turn message, never a wire
-// event (JAPP-0268-E8).
+// The live view rides the shared TurnSink: streamed activity and the questions
+// to the present person (gates). The lane owns ordered delivery and the drain;
+// the host owns only the transport of one WireActivity. The waiting state is
+// the client's persisted turn message, never a wire event.
 
 /// How a turn ends when the agent refused it until its login (ACP
-/// `AuthRequired`, -32000; JAPP-02C8-56): no reply, and the record names
-/// the cause, so the client can say what the person has to do instead of
-/// a failure line.
+/// `AuthRequired`, -32000): no reply, and the record names the cause, so the
+/// client can say what the person has to do instead of a failure line.
 pub const ENDED_AUTH_REQUIRED: &str = "auth-required";
 
-/// Whether the agent answered a request with "sign in first".
 fn wants_login(error: &agent_client_protocol::Error) -> bool {
     error.code == agent_client_protocol::schema::v1::ErrorCode::AuthRequired
 }
 
-/// The outcome of a turn the agent would not run until its login.
 fn login_required_outcome() -> TurnOutcome {
     Collected {
         ended: Some(ENDED_AUTH_REQUIRED.to_string()),
@@ -160,10 +135,9 @@ pub struct Collected {
     pub thoughts: String,
     /// One row per tool call, in call order, gate answer included.
     pub tools: Vec<crate::activity::ToolStep>,
-    /// toolCallId -> its row in `tools`. An agent sends several
-    /// notifications for ONE call (vibe announces a bare "bash" and names
-    /// the command in a second one, same id); keyed, a later notification
-    /// UPDATES its row wherever it sits.
+    /// toolCallId -> its row in `tools`. One call can arrive in several
+    /// notifications (vibe announces a bare "bash", then names the command
+    /// under the same id); a later one UPDATES its row.
     pub tool_rows: HashMap<String, usize>,
     /// Answered permissions that matched no call (an agent that asks
     /// without announcing first). Normally empty.
@@ -172,14 +146,14 @@ pub struct Collected {
     pub tool_calls: HashMap<String, KnownCall>,
     /// How the host ended the turn, if it had to (see `Activity::ended`).
     pub ended: Option<String>,
-    /// The newest ACP UsageUpdate cost (CUMULATIVE per session,
-    /// JP-0089-18). A chat lane turns it into a per-turn delta; a job
-    /// round is one fresh session, so there it IS the round total.
+    /// The newest ACP UsageUpdate cost (CUMULATIVE per session). A chat lane
+    /// turns it into a per-turn delta; a job round is one fresh session, so
+    /// there it IS the round total.
     pub cost: Option<Cost>,
     /// Tokens used, same UsageUpdate, same cumulative semantics.
     pub used: u64,
-    /// Non-text content blocks the agent sent (JOY-024B-AC interim):
-    /// recorded as facts, never dropped.
+    /// Non-text content blocks the agent sent: recorded as facts, never
+    /// dropped.
     pub contents: Vec<crate::activity::ContentInfo>,
     /// The newest protocol plan (ACP `plan` update): the whole list each
     /// time, so the newest replaces the last.
@@ -189,11 +163,9 @@ pub struct Collected {
     pub plan: Option<String>,
 }
 
-/// Cents to bill for a turn, given the session's CUMULATIVE cost amount
-/// and the cents earlier turns already billed (JP-0089-18, JP-00C0-25).
-/// Rounding the cumulative instead of each turn's delta lets sub-cent
-/// turns accumulate: every turn's remainder carries into the next, and
-/// the loss is bounded by half a cent per SESSION, not per turn.
+/// Cents to bill for a turn: the session's CUMULATIVE cost in rounded cents
+/// minus the cents already billed. Remainders of sub-cent turns carry forward;
+/// the loss is at most half a cent per SESSION.
 fn turn_cents(cumulative_amount: f64, billed_cents: u64) -> u64 {
     ((cumulative_amount.max(0.0) * 100.0).round() as u64).saturating_sub(billed_cents)
 }
@@ -235,13 +207,11 @@ impl Collected {
             .collect()
     }
 
-    /// Record an answered permission: it belongs to the CALL it opens, and
-    /// only an answer with no call to sit on keeps its own row (operator
-    /// 2026-07-27).
+    /// Record an answered permission on the CALL it opens; only an answer with
+    /// no call keeps its own row.
     ///
     /// PAIRED with the app shell's gatedSteps
-    /// (packages/app/shell/src/shell/liveGates.ts, JAPP-01A4-6E): change
-    /// both or neither.
+    /// (packages/app/shell/src/shell/liveGates.ts): change both or neither.
     pub fn record_permission(&mut self, call_id: &str, title: String, answered: &str) {
         match self.tool_rows.get(call_id).copied() {
             Some(at) => self.tools[at].answered = Some(answered.to_string()),
@@ -249,15 +219,12 @@ impl Collected {
         }
     }
 
-    /// The finished record: reply, denied count and the persisted
-    /// activity block, through THE one producer (`crate::activity`,
-    /// JI-0179-4F step 3). Cost and tokens are the caller's business —
-    /// a lane turns the cumulative usage into a per-turn delta, a round
-    /// takes it whole, a local desktop turn has none.
+    /// The finished record: reply, denied count and the persisted activity
+    /// block via `crate::activity`. Cost and tokens are the caller's: a lane
+    /// turns the cumulative usage into a per-turn delta, a round takes it
+    /// whole, a local desktop turn has none.
     pub fn into_outcome(self) -> TurnOutcome {
         let tool_steps = self.tools.len() as u32;
-        // Refused steps, so a turn that ends silently can say why
-        // (JAPP-0152-81).
         let denied = self
             .tools
             .iter()
@@ -285,9 +252,9 @@ impl Collected {
     }
 }
 
-/// What a non-text content block IS, as record and live view show it
-/// (JOY-024B-AC interim): kind for the icon, one human label with
-/// name/MIME/size. The payload itself waits for content v2.
+/// What a non-text content block IS, as record and live view show it: kind for
+/// the icon, one human label with name/MIME/size. The payload itself is not
+/// carried.
 fn content_info(block: &ContentBlock) -> crate::activity::ContentInfo {
     fn human_size(bytes: usize) -> String {
         if bytes >= 1_000_000 {
@@ -363,10 +330,9 @@ fn content_info(block: &ContentBlock) -> crate::activity::ContentInfo {
     }
 }
 
-/// Fold one session notification into the collected state and return
-/// the live activity it produced. The CALLER routes the events: a chat
-/// turn queues them onto its ordered delivery wire, a job round drops
-/// them (nobody watches a round live).
+/// Fold one session notification into the collected state and return the live
+/// activity it produced. The CALLER routes the events: a chat turn queues them
+/// on its ordered wire, a job round drops them.
 pub fn collect_notification(state: &mut Collected, update: SessionUpdate) -> Vec<TurnActivity> {
     let mut events = Vec::new();
     let mut stream = |event: TurnActivity| events.push(event);
@@ -377,8 +343,7 @@ pub fn collect_notification(state: &mut Collected, update: SessionUpdate) -> Vec
                 stream(TurnActivity::Chunk { text: text.text });
             }
             other => {
-                // Never dropped (operator 2026-08-02): until content v2
-                // carries the payload, the FACT goes on record and wire.
+                // Never dropped: the FACT goes on record and wire.
                 let info = content_info(&other);
                 state.contents.push(info.clone());
                 stream(TurnActivity::Content {
@@ -446,7 +411,6 @@ pub fn collect_notification(state: &mut Collected, update: SessionUpdate) -> Vec
                     state.tools[at].title = title;
                 }
             }
-            // Merge any newly revealed detail by id.
             let entry = state.tool_calls.entry(row_id.clone()).or_default();
             if update.fields.title.is_some() {
                 entry.title = update.fields.title.clone();
@@ -477,9 +441,9 @@ pub fn collect_notification(state: &mut Collected, update: SessionUpdate) -> Vec
                     .unwrap_or_else(|| "update".into()),
             });
         }
-        // The session's cumulative spend (JP-0089-18): keep the newest.
-        // Cost is optional per adapter, tokens are not, so an update that
-        // omits the cost must not erase the last one.
+        // The session's cumulative spend: keep the newest. Cost is optional per
+        // adapter, tokens are not, so an update that omits the cost must not
+        // erase the last one.
         SessionUpdate::UsageUpdate(usage) => {
             if usage.cost.is_some() {
                 state.cost = usage.cost;
@@ -528,12 +492,11 @@ fn queue_live(
 ) {
     if let Some(wire) = live.lock().unwrap_or_else(|e| e.into_inner()).get(sid) {
         // queue only: the turn loop delivers in order and drains before it
-        // responds (JOY-0249-D2)
+        // responds
         let _ = wire.send(event);
     }
 }
 
-/// The text blocks of a tool call's content, in order.
 fn content_texts(content: &[agent_client_protocol::schema::v1::ToolCallContent]) -> Vec<String> {
     use agent_client_protocol::schema::v1::ToolCallContent;
     content
@@ -548,11 +511,6 @@ fn content_texts(content: &[agent_client_protocol::schema::v1::ToolCallContent])
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Permission answers: the shared policy, spoken in ACP.
-// ---------------------------------------------------------------------------
-
-/// The machine's answer to one permission request.
 pub struct PermissionAnswer {
     /// The option to select; None answers Cancelled.
     pub selected: Option<PermissionOptionId>,
@@ -603,11 +561,9 @@ fn reject_option(request: &RequestPermissionRequest) -> Option<PermissionOptionI
     .or_else(|| request.options.first().map(|o| o.option_id.clone()))
 }
 
-/// The option joy selects when it allows a call itself (AI-05): only
-/// "allow once", never "allow always", which the tool would remember
-/// beyond the turn and the level that allowed it. An agent that words its
-/// options oddly gets its first option, unless that one is "allow
-/// always"; with nothing left the answer is Cancelled (None).
+/// joy allows a call itself with "allow once" only, never "allow always" (the
+/// tool would remember it beyond the turn and level). Without an allow-once
+/// option: the first option unless it is "allow always", else Cancelled (None).
 fn allow_option(request: &RequestPermissionRequest) -> Option<PermissionOptionId> {
     pick_option(request, [PermissionOptionKind::AllowOnce]).or_else(|| {
         request
@@ -618,25 +574,21 @@ fn allow_option(request: &RequestPermissionRequest) -> Option<PermissionOptionId
     })
 }
 
-/// A CHAT turn's permission: THE shared policy (JI-0179-4F step 2,
-/// `joy_chat::model::permission`) under the turn's mode. joy is ALWAYS
-/// allowed, even in plan mode (operator 2026-07-21): it is the agents'
-/// governed item interface and enforces its own capability/mode rules.
-/// The request may not carry the command, so facts are recovered from the
-/// correlated notification (`known`). A Deny rejects on a turn with no
-/// present person. When the turn carries one (`TurnRequest.present`),
-/// the lane puts the question to them and awaits the answer until the
-/// turn is cancelled (`TurnGate`, JOY-028A-DC).
+/// A CHAT turn's permission: the shared policy under the turn's mode. joy is
+/// ALWAYS allowed, even in plan mode. Facts missing from the request come from
+/// the correlated notification. A Deny rejects without a present person; with
+/// `TurnRequest.present` the lane asks them (`TurnGate`) until the turn is
+/// cancelled.
 pub fn answer_chat_permission(
     mode: joy_chat::model::AgentMode,
     request: &RequestPermissionRequest,
     known: &KnownCall,
 ) -> PermissionAnswer {
     use joy_chat::model::permission::{self, Decision, ToolAction};
-    // The KIND decides read vs. edit vs. mutating, and an absent kind
-    // means "mutating" — so falling back to the notification is not a
-    // nicety: without it every vibe tool call, a plain file read
-    // included, is refused at the proposing level (JAPP-0152-81).
+    // The KIND decides read vs. edit vs. mutating, and an absent kind means
+    // "mutating", so falling back to the notification is required: without it
+    // every vibe tool call, a plain file read included, is refused at the
+    // proposing level.
     let wire = wire_kind(request.tool_call.fields.kind).or_else(|| known.kind.clone());
     let (cmd_title, cmd_raw) = {
         let req_title = request.tool_call.fields.title.clone();
@@ -679,13 +631,10 @@ pub fn answer_chat_permission(
     }
 }
 
-/// A JOB round's permission. The job runs at its own level, and that
-/// level answers here exactly as it answers a chat turn nobody attends
-/// (`answer_chat_permission`): what the level allows is allowed, what it
-/// does not is refused to the agent, and joy itself is always allowed,
-/// its guard bounds the item writes. A request WITHOUT an allow option
-/// is a gate escalation: a human must decide, the round ends cleanly and
-/// the question rides back to the operator.
+/// A JOB round's permission: the job's level answers as for an unattended chat
+/// turn (`answer_chat_permission`); joy itself is always allowed. A request
+/// WITHOUT an allow option is a gate escalation: the round ends cleanly and the
+/// question goes to the operator.
 pub fn answer_job_permission(
     mode: joy_chat::model::AgentMode,
     request: &RequestPermissionRequest,
@@ -710,20 +659,15 @@ pub fn answer_job_permission(
     }
 }
 
-// ---------------------------------------------------------------------------
-// The lane machine.
-// ---------------------------------------------------------------------------
-
 /// How a lane's agent process comes to life. Everything here is DATA the
 /// host supplies; the machine never guesses.
 pub struct LaneConfig {
     /// The full command line (the registry entrypoint, locally or behind
     /// `docker exec`), parsed by `AcpAgent::from_str`.
     pub command: String,
-    /// The registry id of the tool behind the command ("vibe", "claude",
-    /// …): picks the behaviour that normalises what the tool does
-    /// differently from the protocol (`crate::adapter_behaviour`). An
-    /// unknown or empty id gets the protocol's own behaviour.
+    /// The registry id of the tool behind the command ("vibe", "claude", …):
+    /// picks the behaviour that normalises the tool's deviations
+    /// (`crate::adapter_behaviour`). Unknown or empty gets the protocol's own.
     pub adapter: String,
     /// Working directory for new sessions (the repo checkout).
     pub cwd: PathBuf,
@@ -735,45 +679,41 @@ pub struct LaneConfig {
     /// leads with its in-app posture; the platform's agents read theirs
     /// from the repo).
     pub fresh_preamble: Option<String>,
-    /// The pinned model, set on every session this lane creates via
-    /// `session/set_config_option` (config id `model`). The env default
-    /// alone is not enough: an agent with persisted per-chat state keeps
-    /// its previously active model across spawns, so only the explicit
-    /// session-level set makes a changed pin actually run (JP-00B8-4B).
-    /// None = the agent's own default.
+    /// The pinned model, set on every session via `session/set_config_option`
+    /// (config id `model`); the env default is not enough, because an agent
+    /// with persisted per-chat state keeps its previous model. None = the
+    /// agent's default.
     pub model: Option<String>,
-    /// Host hook over the parsed agent before it connects — the desktop
-    /// injects the delegated JOY_SESSION, the git identity and the tool's
-    /// state directory into the spawn descriptor.
+    /// Host hook over the parsed agent before it connects: the desktop injects
+    /// the delegated JOY_SESSION, the git identity and the tool's state
+    /// directory into the spawn descriptor.
     pub prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
 }
 
-/// One turn requested from a lane.
 pub struct TurnRequest {
     pub chat_id: String,
-    /// The message id of the turn: every event this turn streams names it
-    /// (JAPP-0278-A2), so the client attaches by identity, not arrival.
+    /// The message id of the turn: every event this turn streams names it, so
+    /// the client attaches by identity, not arrival.
     pub turn_id: String,
     pub prompt_full: String,
     pub prompt_delta: Option<String>,
     pub mode: joy_chat::model::AgentMode,
-    /// Per-message spend cap in cents (JI-014A); 0 disables it. The lane
-    /// watches the turn's cumulative ACP cost and cancels the session once
-    /// this turn's delta crosses the cap.
+    /// Per-message spend cap in cents; 0 disables it. The lane watches the
+    /// turn's cumulative ACP cost and cancels the session once this turn's
+    /// delta crosses the cap.
     pub max_price_cents: u64,
-    /// Live activity out (JI-0172-EE) while the turn runs: the shared
-    /// delivery contract (ordered, drained before the result returns).
+    /// Live activity out while the turn runs: the shared delivery contract
+    /// (ordered, drained before the result returns).
     pub activity: Option<Arc<dyn TurnSink>>,
-    /// The person the turn runs for, when the host has them attached: a
-    /// tool call the policy does not grant is put to them over the live
-    /// wire and awaited (JOY-028A-DC). None asks nobody, and every Deny
-    /// rejects.
+    /// The person the turn runs for, when the host has them attached: a tool
+    /// call the policy does not grant is put to them over the live wire and
+    /// awaited. None asks nobody, and every Deny rejects.
     pub present: Option<PresentPerson>,
 }
 
-/// What a lane answers a queued turn. The reason a lane failed travels
-/// with the answer to the turns that waited on THAT lane, never through
-/// state shared between lanes (JOY-02ED-B4).
+/// What a lane answers a queued turn. The reason a lane failed travels with the
+/// answer to the turns that waited on THAT lane, never through state shared
+/// between lanes.
 enum Answer {
     /// The turn ran: its outcome or its own error, returned as is.
     Turn(anyhow::Result<TurnOutcome>),
@@ -785,32 +725,25 @@ enum Answer {
 struct QueuedTurn {
     request: TurnRequest,
     respond: oneshot::Sender<Answer>,
-    /// The longest silence the agent may keep once the lane has taken
-    /// the turn (JP-0133-82); the lane measures it, not the waiter.
+    /// The longest silence the agent may keep once the lane has taken the turn;
+    /// the lane measures it, not the waiter.
     idle: std::time::Duration,
 }
 
-/// A running turn's pulse. Silence, not the wall clock, ends a turn: a
-/// live analysis streaming tool calls ran past a fixed 180 s and was cut
-/// off with its result thrown away, while an agent stuck on a decision
-/// sat equally silent for 180 s -- only the second is a timeout. The LANE
-/// makes it when it takes the turn from its queue and measures it across
-/// every step of the turn (JOY-02ED-B4): initialize on a fresh lane,
-/// session/new, model and mode (each step's answer touches it), then the
-/// prompt, during which every notification and request of the agent's
-/// session touches it. Notifications during the setup steps do NOT touch
-/// it: they are matched to a turn by session id, and a new chat has none
-/// before session/new answers. Waiting in the queue is never silence.
-/// Deliveries to the live view are bounded on their own: each one in the
-/// prompt within one idle span, the whole tail after the prompt (drain
-/// and plan) within one idle span, never past TURN_HARD_LIMIT.
+/// A running turn's pulse: silence, not wall clock, ends a turn. The LANE
+/// creates it when it takes the turn and measures every step: initialize on a
+/// fresh lane, session/new, model and mode (each answer touches it), then the
+/// prompt (every notification and request of the session touches it).
+/// Setup-step notifications do NOT touch it: they are matched by session id and
+/// a new chat has none before session/new answers. Queue waiting is never
+/// silence. Live-view deliveries are bounded separately: one idle span each in
+/// the prompt, one for the whole tail after it, never past TURN_HARD_LIMIT.
 pub struct Liveness {
     taken: std::time::Instant,
     last: Mutex<std::time::Instant>,
-    /// Flipped once the lane cancels the agent's turn (idle span or spend
-    /// cap), so a question waiting for its person ends with it. A watch:
-    /// any number of waiters read it, late ones included. One Liveness
-    /// per taken turn, so it never carries over.
+    /// Flipped once the lane cancels the agent's turn (idle span or spend cap),
+    /// so a question waiting for its person ends with it. A watch, so late
+    /// waiters read it too. One per taken turn.
     cancelled: tokio::sync::watch::Sender<bool>,
 }
 
@@ -858,10 +791,9 @@ impl Liveness {
     }
 }
 
-/// Work of a turn awaited while the lane's deadline for it holds: None
-/// once `deadline` has passed, the work dropped. The deadline is read
-/// again whenever it was reached, so a touch in between moves it. Work
-/// that is ready wins over a deadline that passed meanwhile.
+/// Await work while the lane's deadline holds: None once `deadline` has passed
+/// (work dropped). The deadline is re-read when reached, so a touch in between
+/// moves it. Ready work wins over a deadline that passed meanwhile.
 async fn before<T>(
     deadline: impl Fn() -> tokio::time::Instant,
     work: impl std::future::Future<Output = T>,
@@ -880,10 +812,9 @@ async fn before<T>(
     }
 }
 
-/// One setup step of a turn (initialize, session/new, model, mode),
-/// awaited while the agent is heard: None once it has been silent for
-/// `idle` (or the turn ran past TURN_HARD_LIMIT). The answer counts as
-/// the agent speaking.
+/// One setup step (initialize, session/new, model, mode) awaited while the
+/// agent is heard: None once silent for `idle` or past TURN_HARD_LIMIT. The
+/// answer counts as the agent speaking.
 async fn while_heard<T>(
     liveness: &Liveness,
     idle: std::time::Duration,
@@ -909,10 +840,9 @@ struct Lane {
     tx: mpsc::UnboundedSender<QueuedTurn>,
 }
 
-/// The per-process lane registry, keyed however the host scopes lanes
-/// (the platform: project+adapter; the desktop: root+entrypoint). Lanes
-/// die with their child process; entries clean up lazily on the next
-/// turn.
+/// Per-process lane registry, keyed as the host scopes lanes (platform:
+/// project+adapter; desktop: root+entrypoint). Dead lanes are cleaned up lazily
+/// on the next turn.
 pub struct LaneSet<K: std::hash::Hash + Eq + Clone> {
     lanes: Mutex<HashMap<K, Lane>>,
 }
@@ -926,19 +856,11 @@ impl<K: std::hash::Hash + Eq + Clone> Default for LaneSet<K> {
 }
 
 impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
-    /// Run one chat turn through the keyed lane, spawning or respawning
-    /// it as needed. One respawn attempt: a dead lane (stopped container,
-    /// exited process) is normal, the second failure is a real error.
-    ///
-    /// `idle` is the longest SILENCE a turn may have, not its length: as
-    /// long as the agent sends anything (thoughts, tool calls, usage), the
-    /// turn is alive. The lane measures it from the moment it takes the
-    /// turn, across every step. Past the idle span in the prompt the lane
-    /// cancels the agent's turn and returns what streamed, marked `ended:
-    /// idle-timeout` in the record; an agent that does not answer the
-    /// cancel within the grace, or stays silent in a setup step, ends the
-    /// lane, and the turns queued behind it move on (JP-0133-82,
-    /// JOY-02ED-B4).
+    /// Run one chat turn through the keyed lane, respawning once (a dead lane
+    /// is normal, the second failure real). `idle` is the longest SILENCE, not
+    /// the length: past it in the prompt the lane cancels and returns what
+    /// streamed (`ended: idle-timeout`); no answer to the cancel, or silence in
+    /// a setup step, ends the lane.
     pub async fn turn(
         &self,
         key: K,
@@ -947,8 +869,7 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
         request: TurnRequest,
         idle: std::time::Duration,
     ) -> anyhow::Result<TurnOutcome> {
-        // why the latest attempt's lane failed, from that lane's own
-        // answer (JAPP-01A0-1C: never "could not be established" alone)
+        // why the latest attempt's lane failed, from that lane's own answer
         let mut reason = String::new();
         for _attempt in 0..2 {
             let (respond, rx) = oneshot::channel();
@@ -970,11 +891,11 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                 reason = why;
                 continue;
             }
-            // The lane owns the clock: it cancels a silent agent, and ends
-            // itself on one that does not answer, answering this turn
-            // either way. A failed lane closes its queue BEFORE it
-            // answers, so the next attempt never joins the dying lane: it
-            // replaces it, or joins the one another turn already started.
+            // The lane owns the clock: it cancels a silent agent, ends itself
+            // on one that does not answer, and answers this turn either way. A
+            // failed lane closes its queue BEFORE answering, so the next
+            // attempt replaces it or joins one another turn started, never the
+            // dying lane.
             match rx.await {
                 Ok(Answer::Turn(result)) => return result,
                 Ok(Answer::LaneDown(why)) => reason = why,
@@ -995,13 +916,11 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
             .retain(|key, _| keep(key));
     }
 
-    /// Put the turn on the keyed lane, spawning a new one only when it is
-    /// absent, stale-keyed or closed: a failed lane closes its queue
-    /// before it answers, so a retry never replaces a healthy lane that
-    /// another turn just started. A fresh lane gets the turn into its
-    /// queue BEFORE its thread starts, so a lane that fails at once still
-    /// answers it with its reason. Err is a thread that could not even be
-    /// started, and why.
+    /// Put the turn on the keyed lane, spawning a new one only when absent,
+    /// stale-keyed or closed (a failed lane closes its queue first, so a retry
+    /// never replaces a healthy lane). A fresh lane gets the turn queued BEFORE
+    /// its thread starts, so a lane failing at once still answers with its
+    /// reason. Err: the thread could not start.
     fn enqueue(
         &self,
         key: K,
@@ -1030,14 +949,11 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
     }
 }
 
-/// The lane lives on its own thread with its own single-threaded runtime,
-/// so the machine works identically under the platform's tokio runtime
-/// and the desktop's Tauri process — no executor assumption leaks out.
-/// Every way the lane ends answers the running turn and every queued one
-/// with the lane's reason (JOY-02ED-B4), a panic and a runtime that
-/// cannot be made included; a thread that cannot be started is the Err.
-/// The runtime is made and dropped on the lane thread only: dropping one
-/// inside the caller's async context panics.
+/// The lane runs on its own thread and single-threaded runtime, so it works
+/// under any caller's executor. Every way it ends (panic, failed runtime)
+/// answers the running and queued turns with the reason; a thread that cannot
+/// start is the Err. Make and drop the runtime on this thread only: dropping it
+/// in an async context panics.
 fn spawn_lane_thread(
     config: &LaneConfig,
     mut rx: mpsc::UnboundedReceiver<QueuedTurn>,
@@ -1089,10 +1005,9 @@ fn spawn_lane_thread(
                     reason
                 }
             };
-            // closed BEFORE anyone is answered: a turn that learns the lane
-            // failed and retries can no longer reach this queue, its send
-            // fails and it goes to a fresh lane. Then drained to the end:
-            // a turn sent before the close is answered here.
+            // closed BEFORE anyone is answered: a retrying turn cannot reach
+            // this queue and goes to a fresh lane. Then drained: a turn sent
+            // before the close is answered here.
             rx.close();
             if let Some(respond) = answering.take() {
                 let _ = respond.send(Answer::LaneDown(reason.clone()));
@@ -1105,10 +1020,9 @@ fn spawn_lane_thread(
         .map_err(|e| format!("lane thread: {e} (agent '{shown}')"))
 }
 
-/// The lane body: one ACP connection, sessions per chat, turns in
-/// arrival order. Ends when the turn channel closes or the transport
-/// dies; the Err is the reason, which the lane thread hands to the
-/// running turn and every queued one.
+/// The lane body: one ACP connection, sessions per chat, turns in arrival
+/// order. Ends when the turn channel closes or the transport dies; the Err is
+/// the reason handed to the running and queued turns.
 #[allow(clippy::too_many_arguments)]
 async fn run_lane(
     command: String,
@@ -1143,7 +1057,6 @@ async fn run_lane(
         .and_then(|spec| spec.state_env)
         .and_then(|var| lane_state_dir(&agent, &adapter, var));
     // what goes over the wire, for the turn that ends without an answer
-    // (JP-0166-48)
     let wire = Arc::new(wire::Wire::new());
     let agent = {
         let wire = wire.clone();
@@ -1155,34 +1068,33 @@ async fn run_lane(
     // requests carry the session id, so concurrent chats never mix
     let buffers: Arc<Mutex<HashMap<String, Collected>>> = Arc::default();
     let modes: Arc<Mutex<HashMap<String, joy_chat::model::AgentMode>>> = Arc::default();
-    // per-SESSION advertised session modes (JOY-0280-A5): what the agent
-    // offered at session/new, so a turn can put it into the mode its
-    // level means
+    // per-SESSION advertised session modes: what the agent offered at
+    // session/new, so a turn can put it into the mode its level means
     let mut advertised: HashMap<String, Vec<String>> = HashMap::new();
-    // per-SESSION live-activity wires (JI-0172-EE): the running turn
-    // listens on the receiving end and owns delivery order + drain
-    // (JOY-0249-D2); the notification handler only queues.
+    // per-SESSION live-activity wires: the running turn listens on the
+    // receiving end and owns delivery order + drain; the notification handler
+    // only queues.
     let live: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<TurnActivity>>>> = Arc::default();
     let notify_live = live.clone();
     let notes = buffers.clone();
     let perms = buffers.clone();
     let perm_modes = modes.clone();
-    // per-SESSION pulse of the running turn (JP-0133-82): every
-    // notification and every request from the agent touches it
+    // per-SESSION pulse of the running turn: every notification and every
+    // request from the agent touches it
     let pulses: Arc<Mutex<HashMap<String, Arc<Liveness>>>> = Arc::default();
     let notify_pulses = pulses.clone();
     let perm_pulses = pulses.clone();
-    // per-SESSION present person of the running turn and that turn's id
-    // (JOY-028A-DC): set only for a turn that also has a live wire, so a
-    // question is never asked where nobody can see it
+    // per-SESSION present person of the running turn and that turn's id: set
+    // only for a turn that also has a live wire, so a question is never asked
+    // where nobody can see it
     let present: Arc<Mutex<HashMap<String, (PresentPerson, String)>>> = Arc::default();
     let perm_present = present.clone();
     let perm_live = live.clone();
 
-    // The turn channel and the responder of the running turn are the
-    // lane thread's, not the connection's: the connection drops what it
-    // owns before it hands back its error, and the thread answers both
-    // with the reason once the lane has ended (JOY-02ED-B4).
+    // The turn channel and the running turn's responder belong to the lane
+    // thread, not the connection: the connection drops its own before returning
+    // its error, and the thread answers both with the reason once the lane
+    // ended.
     let command_shown = command.clone();
     let program = agent_program(&command);
     // the turn whose failure or login ended a lane that was up: the
@@ -1206,7 +1118,6 @@ async fn run_lane(
                     let state = map.entry(sid.clone()).or_default();
                     collect_notification(state, notification.update)
                 };
-                // onto the live wire of the RUNNING turn, if one listens
                 for event in events {
                     queue_live(&notify_live, &sid, event);
                 }
@@ -1241,11 +1152,10 @@ async fn run_lane(
                     .map(|c| c.known(request.tool_call.tool_call_id.0.as_ref()))
                     .unwrap_or_default();
                 let answer = answer_chat_permission(mode, &request, &known);
-                // A Deny is escalated to the turn's present person
-                // (JOY-028A-DC) when there is something to allow and the
-                // turn is running here with a live wire and a pulse.
-                // Everything else keeps the policy's answer: the platform
-                // attaches no person, so it keeps denying.
+                // A Deny is escalated to the present person when there is
+                // something to allow and the turn runs here with a live wire
+                // and a pulse. Otherwise the policy's answer stands (the
+                // platform attaches no person, so it denies).
                 let person = perm_present
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -1357,12 +1267,9 @@ async fn run_lane(
             // chat id -> live agent session
             let mut sessions: HashMap<String, agent_client_protocol::schema::v1::SessionId> =
                 HashMap::new();
-            // session id -> cents already BILLED for this session, so a
-            // turn's cents are the rounded cumulative minus what earlier
-            // turns billed (JP-0089-18). Rounding the cumulative instead
-            // of each turn's delta lets sub-cent turns accumulate
-            // (JP-00C0-25): the loss is bounded by half a cent per
-            // SESSION, not half a cent per turn.
+            // session id -> cents already BILLED: a turn's cents are the
+            // rounded cumulative minus what earlier turns billed, so sub-cent
+            // remainders carry forward (loss at most half a cent per SESSION).
             let mut session_billed_cents: HashMap<String, u64> = HashMap::new();
             let mut session_tokens: HashMap<String, u64> = HashMap::new();
             // the lane ends itself on an agent that stays silent: the turns
@@ -1445,9 +1352,9 @@ async fn run_lane(
                             }
                             Some(Ok(created)) => created,
                             // Not a broken lane: the agent wants its login
-                            // first. The turn ends without a reply and says
-                            // so; the login happens outside this lane, so
-                            // the next turn starts a fresh one (JAPP-02C8-56).
+                            // first. The turn ends without a reply and says so;
+                            // the login happens outside this lane, so the next
+                            // turn starts a fresh one.
                             Some(Err(e)) if wants_login(&e) => {
                                 // closed before the answer: a turn that
                                 // arrives now goes to a fresh lane
@@ -1464,11 +1371,10 @@ async fn run_lane(
                             Some(Err(e)) => Err(e)?,
                         };
                         // The pinned model is SESSION config, set before the
-                        // first prompt: the spawn env only suggests a default,
-                        // and an agent with persisted chat state ignores it
-                        // (JP-00B8-4B). A pin the agent refuses is an error
-                        // the person must see, never a silently different
-                        // model.
+                        // first prompt: the spawn env only suggests a default
+                        // and an agent with persisted chat state ignores it. A
+                        // refused pin is an error the person must see, never a
+                        // silently different model.
                         if let Some(model) = &model {
                             let pinned = while_heard(
                                 &liveness,
@@ -1513,15 +1419,11 @@ async fn run_lane(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(sid_key.clone(), turn.mode);
-                // The level chosen for THIS turn reaches the tool itself
-                // (JOY-0280-A5). Until now the turn's mode governed only
-                // how this host answered permission requests; an agent
-                // that never asks - Claude in its own plan mode - ran in
-                // whatever mode its setup file said, and the pill in the
-                // composer changed nothing anyone could see. Set on EVERY
-                // turn, not only on change: the agent may leave a mode on
-                // its own (plan mode ends itself), and a stale cache would
-                // let it run less restricted than the level says.
+                // The turn's level reaches the tool itself: an agent that never
+                // asks (Claude in plan mode) otherwise runs in the mode its
+                // setup file says. Set on EVERY turn: the agent may leave a
+                // mode on its own (plan mode ends itself), and a stale cache
+                // would run it less restricted than the level.
                 let offered = advertised.get(&sid_key).cloned().unwrap_or_default();
                 match crate::level_enforcement::pick_session_mode(
                     offered.iter().map(String::as_str),
@@ -1554,10 +1456,9 @@ async fn run_lane(
                         "the agent advertises no session mode for this level; permission answers govern"
                     ),
                 }
-                // The live wire opens with the turn: the notification
-                // handler queues into this turn's channel; THIS loop is
-                // the only deliverer, in order, and drains before it
-                // responds (JOY-0249-D2).
+                // The live wire opens with the turn: the notification handler
+                // queues into this turn's channel; THIS loop is the only
+                // deliverer, in order, and drains before it responds.
                 pulses
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -1572,8 +1473,8 @@ async fn run_lane(
                         wires.remove(&sid_key);
                     }
                 }
-                // the present person rides only a turn with a live wire:
-                // a question nobody can see is never asked (JOY-028A-DC)
+                // the present person rides only a turn with a live wire: a
+                // question nobody can see is never asked
                 {
                     let mut people = present.lock().unwrap_or_else(|e| e.into_inner());
                     match (&turn.present, &turn.activity) {
@@ -1593,11 +1494,10 @@ async fn run_lane(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(sid_key.clone(), Collected::default());
-                // Per-message spend cap (JI-014A): drive the prompt while
-                // watching this turn's spend (cumulative UsageUpdate minus
-                // the session's prior total). At `> max_price_cents` send
-                // `session/cancel`; the agent stops the turn, so the shared
-                // lane stays healthy for other chats.
+                // Per-message spend cap: drive the prompt while watching this
+                // turn's spend (cumulative UsageUpdate minus the session's
+                // prior total); above `max_price_cents` send `session/cancel`.
+                // The agent stops the turn and the shared lane stays healthy.
                 let cap_cents = turn.max_price_cents;
                 let billed_before = session_billed_cents.get(&sid_key).copied().unwrap_or(0);
                 let prompt_fut = connection
@@ -1613,12 +1513,11 @@ async fn run_lane(
                 // when the cancel goes out, so no other branch of the loop
                 // can restart it
                 let mut grace_ends: Option<tokio::time::Instant> = None;
-                // The live view that did not take a delivery in time
-                // (JOY-02ED-B4): nothing more goes to it, and the record
-                // ends as timed out unless an end is already named. During
-                // the prompt (one idle span per delivery) it counts as
-                // silence and cancels the prompt; in the tail after the
-                // prompt (one shared span) nothing is left to cancel.
+                // A live view that did not take a delivery in time gets nothing
+                // more, and the record ends as timed out unless an end is
+                // named. In the prompt (one idle span per delivery) that counts
+                // as silence and cancels the prompt; in the tail (one shared
+                // span) nothing is left to cancel.
                 let mut view_stuck = false;
                 // None: the agent never answered the idle cancel within the
                 // grace; the turn ends with what streamed and the lane dies
@@ -1646,9 +1545,9 @@ async fn run_lane(
                             match queued {
                                 Some(event) => {
                                     if let Some(sink) = &turn.activity {
-                                        // a delivery gets the idle span like
-                                        // every other step, so it holds the
-                                        // loop (and the spend tick) no longer
+                                        // a delivery gets the idle span like every
+                                        // other step, so it holds the loop (and
+                                        // the spend tick) at most that long
                                         let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
                                         if tokio::time::timeout_at(liveness.span_from_now(idle), delivery)
                                             .await
@@ -1698,18 +1597,17 @@ async fn run_lane(
                         liveness.cancelled.send_replace(true);
                     }
                 };
-                // A capped turn is a DELIBERATE stop, not a lane failure:
-                // the agent may answer the cancel with Ok or a JSON-RPC
-                // error. Both drain what streamed and keep the shared lane;
-                // only a non-capped error poisons the connection.
-                // The wire closes with the turn: removing the sender ends
-                // the queue, then DRAIN what already streamed — every
-                // event of this turn is delivered before its result
-                // returns, so nothing can overtake the reply (JOY-0249-D2).
-                // A view that does not take the tail within its one shared
-                // span gets nothing more; the record ends as timed out
-                // unless an end is already named, so the person sees that
-                // something is missing (JOY-02ED-B4).
+                // A capped turn is a DELIBERATE stop: the agent may answer the
+                // cancel with Ok or a JSON-RPC error; both drain what streamed
+                // and keep the lane. Only a non-capped error poisons the
+                // connection.
+                //
+                // The wire closes with the turn: removing the sender ends the
+                // queue, then DRAIN what streamed, so every event is delivered
+                // before the result and nothing overtakes the reply. A view
+                // that does not take the tail within its shared span gets
+                // nothing more and the record ends as timed out unless an end
+                // is named.
                 live.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&sid_key);
@@ -1726,12 +1624,10 @@ async fn run_lane(
                 if let Some((person, turn_id)) = person {
                     person.gate.settle_turn(&turn_id);
                 }
-                // the tail (drain and plan) shares one idle span from here,
-                // cut at the turn's hard limit: a view that takes the whole
-                // tail within that loses nothing, also after an unanswered
-                // cancel; at the hard limit the span may already be over
-                // and the tail is not delivered. A slow view cannot
-                // stretch the turn.
+                // the tail (drain and plan) shares one idle span, cut at the
+                // hard limit: a view that takes it all loses nothing, also
+                // after an unanswered cancel; at the hard limit the tail may
+                // not be delivered. A slow view cannot stretch the turn.
                 let tail_until = liveness.span_from_now(idle);
                 if let (Some(sink), false) = (&turn.activity, view_stuck) {
                     while let Some(event) = act_rx.recv().await {
@@ -1743,28 +1639,27 @@ async fn run_lane(
                         }
                     }
                 }
-                // The agent refused the prompt until its login: a turn
-                // that ended without a reply for a named cause, not a
-                // failure (JAPP-02C8-56).
+                // The agent refused the prompt until its login: a turn that
+                // ended without a reply for a named cause, not a failure.
                 let login_required = !capped
                     && !idle_cancelled
                     && matches!(&prompted, Some(Err(e)) if wants_login(e));
                 let stop_ok =
                     matches!(prompted, Some(Ok(_))) || capped || idle_cancelled || login_required;
-                // Did the cap actually TRUNCATE this turn? The 250ms poll
-                // may cancel just as the agent finishes; a whole reply must
-                // not get the "stopped" notice. Only a Cancelled stop (or a
-                // cancel answered with an error) was really cut short.
+                // The 250ms poll may cancel just as the agent finishes: only a
+                // Cancelled stop (or a cancel answered with an error) really
+                // cut the turn short; a whole reply gets no "stopped" notice.
                 let truncated = match &prompted {
                     Some(Ok(resp)) => resp.stop_reason == StopReason::Cancelled,
                     Some(Err(_)) => capped || idle_cancelled,
                     None => true,
                 };
-                // A turn the host had to end says so in its record
-                // (JP-0133-82): the reply-less message the client writes is
-                // then a turn that was cut, never one that never happened.
+                // A turn the host had to end says so in its record, so a
+                // reply-less message is a cut turn, never one that never
+                // happened.
+                //
                 // an agent that never answered the cancel is stuck: end the
-                // lane after answering, the next turn respawns and replays
+                // lane after answering; the next turn respawns and replays
                 let unanswered = prompted.is_none();
                 let ended = if login_required {
                     Some(ENDED_AUTH_REQUIRED.to_string())
@@ -1791,11 +1686,9 @@ async fn run_lane(
                         .remove(&sid_key)
                         .unwrap_or_default();
                     // Per-turn cost = the session's cumulative amount in
-                    // rounded cents minus what earlier turns already billed
-                    // (JP-0089-18, JP-00C0-25): the remainder of every turn
-                    // carries into the next instead of being rounded away
-                    // per turn. The amount is treated as ~cents: a spend
-                    // ceiling needs no FX precision.
+                    // rounded cents minus what earlier turns billed, so
+                    // remainders carry forward. The amount is treated as
+                    // ~cents: a spend ceiling needs no FX precision.
                     let cost_cents = state.cost.as_ref().map(|c| {
                         let billed = session_billed_cents.get(&sid_key).copied().unwrap_or(0);
                         let turn = turn_cents(c.amount, billed);
@@ -1809,11 +1702,11 @@ async fn run_lane(
                     };
                     let mut state = state;
                     state.ended = ended;
-                    // The tool's own way of handing over a plan, and its
-                    // own control tags in the reply, normalised into the
-                    // one record (`crate::adapter_behaviour`). The plan
-                    // goes onto the wire as the turn's last event, so a
-                    // live view shows it before the reply lands.
+                    // The tool's own plan hand-over and control tags in the
+                    // reply, normalised into the one record
+                    // (`crate::adapter_behaviour`). The plan goes onto the wire
+                    // as the turn's last event, so a live view shows it before
+                    // the reply lands.
                     crate::adapter_behaviour::finish_turn(behaviour, &cwd, state_dir.as_deref(), &mut state);
                     if let (Some(sink), Some(plan), false) = (&turn.activity, &state.plan, view_stuck) {
                         let delivery = sink.deliver(WireActivity::of(
@@ -1842,9 +1735,9 @@ async fn run_lane(
                     ))
                 };
                 let failed = result.is_err() || unanswered;
-                // A turn that did not end with the agent's own answer says
-                // what went over the wire until then (JP-0166-48): the
-                // silence alone explains nothing.
+                // A turn that did not end with the agent's own answer says what
+                // went over the wire until then: the silence alone explains
+                // nothing.
                 if failed || truncated {
                     tracing::warn!(
                         target: "joy_ai::acp_wire",
@@ -1886,10 +1779,9 @@ async fn run_lane(
             Ok(())
         })
         .await;
-    // A lane that never came up, or died: NAME it. The child's own last
-    // words went to stderr already; this line plus the returned reason is
-    // what turn() and the person get instead of a bare sammelsatz
-    // (JAPP-01A0-1C: "could not be established" with no trace).
+    // A lane that never came up, or died: NAME it. The child's own last words
+    // went to stderr already; this line plus the returned reason is what turn()
+    // and the person get.
     if let Err(e) = &connect {
         tracing::warn!(
             target: "joy_ai::acp_wire",
@@ -1910,9 +1802,8 @@ async fn run_lane(
     closed_by.map_or(Ok(()), Err)
 }
 
-/// The next queued turn somebody still waits for: a turn whose waiter
-/// has left (its receiver dropped) is skipped, no prompt goes to the
-/// agent for it (JOY-02ED-B4).
+/// The next queued turn somebody still waits for: a turn whose waiter has left
+/// (its receiver dropped) is skipped, no prompt goes to the agent for it.
 async fn next_waited(rx: &mut mpsc::UnboundedReceiver<QueuedTurn>) -> Option<QueuedTurn> {
     while let Some(queued) = rx.recv().await {
         if !queued.respond.is_closed() {
@@ -1922,11 +1813,10 @@ async fn next_waited(rx: &mut mpsc::UnboundedReceiver<QueuedTurn>) -> Option<Que
     None
 }
 
-/// The one word of an agent command a failure may name: its program.
-/// Never the command itself (JOY-02BC-C8): its arguments and environment
-/// carry the provider key and the session of the member, and a failure
-/// reason travels to stderr, the logs and the chat. Reads both forms
-/// `AcpAgent::from_str` takes, the command line and the JSON spec.
+/// The one word of an agent command a failure may name: its program, never the
+/// command (arguments and environment carry the provider key and the member's
+/// session, and a failure reason travels to stderr, the logs and the chat).
+/// Reads both forms `AcpAgent::from_str` takes: command line and JSON spec.
 fn agent_program(command: &str) -> String {
     let command = command.trim();
     if command.starts_with('{') {
@@ -1943,26 +1833,19 @@ fn agent_program(command: &str) -> String {
         .to_string()
 }
 
-// ---------------------------------------------------------------------------
-// One-shot sessions: job rounds and the model roster.
-// ---------------------------------------------------------------------------
-
-/// What one job round produced.
 pub struct RoundOutcome {
     pub outcome: TurnOutcome,
-    /// A permission the policy may NOT grant (no allow option offered —
-    /// the agent escalated a gate): routed to the OPERATOR instead of
-    /// silently denied.
+    /// A permission the policy may NOT grant (no allow option offered: the
+    /// agent escalated a gate): routed to the OPERATOR instead of silently
+    /// denied.
     pub question: Option<String>,
 }
 
-/// Run ONE round as a fresh ACP session (a job's `--rm` container, or any
-/// other single-prompt use). The cumulative UsageUpdate IS the round
-/// total, no delta bookkeeping needed.
+/// Run ONE round as a fresh ACP session (a job's `--rm` container or any
+/// single-prompt use). The cumulative UsageUpdate IS the round total.
 ///
-/// The round runs at `mode`, the level of the job, the way a chat turn
-/// runs at its level: the mode is set on the session over ACP where the
-/// agent advertises one for it, and it answers the agent's permission
+/// The round runs at `mode`, the job's level: the mode is set on the session
+/// where the agent advertises one, and it answers the agent's permission
 /// requests (`answer_job_permission`).
 pub async fn single_round(
     config: &LaneConfig,
@@ -2042,8 +1925,8 @@ async fn single_round_inner(
                 .send_request(NewSessionRequest::new(cwd))
                 .block_task()
                 .await?;
-            // same rule as the chat lane: the pin is session config
-            // (JP-00B8-4B), and a refused pin is a loud error
+            // same rule as the chat lane: the pin is session config, and a
+            // refused pin is a loud error
             if let Some(model) = &pinned_model {
                 connection
                     .send_request(SetSessionConfigOptionRequest::new(
@@ -2054,9 +1937,9 @@ async fn single_round_inner(
                     .block_task()
                     .await?;
             }
-            // The job's level reaches the tool itself, as a turn's does
-            // (JOY-0280-A5): an agent that never asks would otherwise run
-            // in whatever mode its setup says.
+            // The job's level reaches the tool itself, as a turn's does: an
+            // agent that never asks would otherwise run in whatever mode its
+            // setup says.
             let offered: Vec<String> = session
                 .modes
                 .as_ref()
@@ -2128,7 +2011,7 @@ async fn single_round_inner(
     Ok(RoundOutcome { outcome, question })
 }
 
-/// The models an agent advertises, as (value, label) pairs (JI-0162).
+/// The models an agent advertises, as (value, label) pairs.
 #[derive(Clone, Debug, Default)]
 pub struct AgentModels {
     pub current: String,
@@ -2151,11 +2034,10 @@ pub async fn list_models(
     }
 }
 
-/// How far the short session of [`list_models`] came: the sentence a
-/// person reads says where it ended, told apart by this and never by the
-/// words of the cause (those differ by system and by which end notices
-/// first: "exit status: 127", "Broken pipe", "Incoming transport
-/// closed").
+/// How far the short session of [`list_models`] came: the sentence a person
+/// reads is told apart by this, never by the cause's words (they differ by
+/// system and by which end notices first: "exit status: 127", "Broken pipe",
+/// "Incoming transport closed").
 const NOT_STARTED: u8 = 0;
 const ANSWERED: u8 = 1;
 
@@ -2225,11 +2107,8 @@ async fn list_models_inner(config: &LaneConfig) -> anyhow::Result<AgentModels> {
             Ok(())
         })
         .await
-        // One sentence for the person, by how far the session came, with
-        // the agent's own words behind it (wire::said): printed as it
-        // stood, the failure reached the settings as a JSON object with a
-        // path into the protocol library (JOY-02E7-0D), and after that as
-        // "Internal error: Broken pipe (os error 32)" (JOY-02E8-F7).
+        // One sentence for the person, by how far the session came, with the
+        // agent's own words behind it (wire::said).
         .map_err(|e| {
             let cause = wire::said(&e);
             if reached.load(std::sync::atomic::Ordering::SeqCst) == NOT_STARTED {
@@ -2265,10 +2144,8 @@ mod lane_error_tests {
         (turn, rx)
     }
 
-    /// JOY-02ED-B4: the lane's clock for a taken turn ends at the idle
-    /// span after the agent last spoke, and never later than the hard
-    /// limit after the take. (Waiting in the queue cannot count: the lane
-    /// makes the Liveness only when it takes the turn.)
+    /// Waiting in the queue cannot count: the lane makes the Liveness only when
+    /// it takes the turn.
     #[test]
     fn the_turn_clock_ends_at_the_idle_span_or_the_hard_limit() {
         let liveness = Liveness::new();
@@ -2280,8 +2157,6 @@ mod lane_error_tests {
         );
     }
 
-    /// JOY-02ED-B4: a turn whose waiter has left is never taken, so no
-    /// prompt goes to the agent for it; the queue moves on to the next.
     #[test]
     fn a_turn_nobody_waits_for_is_skipped() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -2301,12 +2176,8 @@ mod lane_error_tests {
         });
     }
 
-    /// JAPP-01A0-1C: a lane that cannot come up must NAME the reason.
-    /// Before, a spawn failure ended in a bare "could not be
-    /// established" and the real cause (here: the binary does not
-    /// exist) was nowhere to be found.
-    /// JAPP-02C8-56: an agent that wants its login is told apart by the
-    /// protocol's code, never by the words of its message.
+    /// an agent that wants its login is told apart by the protocol's code,
+    /// never by the words of its message.
     #[test]
     fn an_auth_required_error_is_a_login_the_turn_names() {
         use agent_client_protocol::schema::v1::ErrorCode;
@@ -2371,9 +2242,6 @@ mod lane_error_tests {
         });
     }
 
-    /// A lane's reason reaches only the turns that waited on THAT lane
-    /// (JOY-02ED-B4): two keys failing at the same time each name their
-    /// own program, and a later failure never carries an earlier one.
     #[test]
     fn a_lane_reason_never_shows_up_on_another_key() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -2432,8 +2300,6 @@ mod lane_error_tests {
         });
     }
 
-    /// A model list that cannot be loaded says why in the agent's
-    /// words: no JSON, no path into the protocol library.
     #[test]
     fn a_model_list_that_cannot_load_says_why_in_plain_words() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -2460,21 +2326,17 @@ mod lane_error_tests {
             let msg = format!("{err:#}");
             assert!(msg.starts_with("The agent did not start ("), "{msg}");
             assert!(msg.ends_with(")."), "{msg}");
-            // What the cause reads like is the transport's and the
-            // system's: the process that ended ("exit status: 127", on
-            // Windows "exit code: 127"), the write that found nobody
-            // ("Broken pipe"), the pipe that closed first ("Incoming
-            // transport closed"). Which one wins is a race of its own;
-            // none of them may arrive as the library's wrapping.
+            // The cause text is the transport's and the system's ("exit status:
+            // 127", on Windows "exit code: 127"; "Broken pipe"; "Incoming
+            // transport closed"), and which one wins is a race. None may arrive
+            // as the library's wrapping.
             assert!(!msg.contains("spawned_at"), "the library's path: {msg}");
             assert!(!msg.contains('{'), "a JSON object: {msg}");
         });
     }
 
-    /// JOY-02BC-C8: the reason of a dead lane went to stderr and into
-    /// the chat WITH the whole agent command, the provider key and the
-    /// member's session in it, and the cause came last, behind a cut.
-    /// Both forms of the command, a failure at each stage.
+    /// Both forms of the command (the whole command carries the provider key
+    /// and the member's session), a failure at each stage.
     #[test]
     fn a_lane_failure_names_the_cause_and_no_secret() {
         let line = "KEY_ENV=sk-line-secret joyint-missing-binary-xyz \
@@ -2602,19 +2464,17 @@ mod tests {
         assert_eq!(plan.as_deref(), Some("# edited"));
     }
 
-    /// One notification, built from the wire shape an agent really sends.
-    /// Going through JSON keeps the test honest: the schema structs are
-    /// non-exhaustive, and a hand-built value could not carry the nulls
-    /// that caused these bugs.
+    /// One notification, built from the wire shape an agent really sends. Going
+    /// through JSON matters: the schema structs are non-exhaustive and a
+    /// hand-built value could not carry the nulls.
     fn update(value: serde_json::Value) -> SessionUpdate {
         serde_json::from_value(value).expect("a valid ACP session update")
     }
 
     #[test]
     fn a_non_text_block_leaves_a_content_row_instead_of_vanishing() {
-        // Operator 2026-08-02 (JOY-024B-AC): dropping is unacceptable.
-        // Until content v2 carries the payload, the FACT goes on record
-        // (details JSON) and on the live wire as a turn-content event.
+        // The FACT goes on record (details JSON) and on the live wire as a
+        // turn-content event.
         let mut state = Collected::default();
         let events = collect_notification(
             &mut state,
@@ -2672,7 +2532,7 @@ mod tests {
     #[test]
     fn one_call_stays_one_row_however_often_it_is_announced() {
         // vibe announces a bare "bash" and names the command in a SECOND
-        // notification under the same id (JP-00AD-A9).
+        // notification under the same id.
         let mut state = Collected::default();
         for title in ["bash", "bash: joy ls"] {
             collect_notification(
@@ -2738,8 +2598,8 @@ mod tests {
 
     #[test]
     fn a_protocol_plan_update_replaces_the_last_and_rides_the_wire() {
-        // Claude's bridge renders its todo list this way (JOY-0283-1B):
-        // the whole list every time
+        // Claude's bridge renders its todo list this way: the whole list every
+        // time
         let mut state = Collected::default();
         let events = collect_notification(
             &mut state,
@@ -2787,9 +2647,9 @@ mod tests {
 
     #[test]
     fn sub_cent_turns_accumulate_across_a_session() {
-        // JP-00C0-25: rounding each turn's delta to whole cents dropped
-        // every remainder — three 0.4-cent turns billed 0. Billing against
-        // the ROUNDED CUMULATIVE carries remainders into the next turn.
+        // Rounding each turn's delta to whole cents would drop every remainder
+        // (three 0.4-cent turns bill 0). Billing against the ROUNDED CUMULATIVE
+        // carries remainders into the next turn.
         let mut billed = 0u64;
         for (cumulative, expect) in [
             (0.004, 0), // 0.4 cent: rounds to 0, remainder carries
@@ -2801,7 +2661,7 @@ mod tests {
             billed += turn;
         }
         assert_eq!(billed, 1, "true total 1.2 cents, billed 1");
-        // whole-cent turns keep billing exactly as before
+        // whole-cent turns bill exactly
         assert_eq!(turn_cents(0.05, 1), 4);
         // a provider correcting its cumulative DOWN never underflows
         assert_eq!(turn_cents(0.0, 3), 0);
@@ -2809,8 +2669,8 @@ mod tests {
 
     #[test]
     fn every_denial_word_counts_toward_denied() {
-        // JOY-028A-DC: a refusal by the person, or no answer at all, is
-        // as much a refused step as the policy's own deny
+        // a refusal by the person, or no answer at all, is as much a refused
+        // step as the policy's own deny
         let mut state = Collected::default();
         for (id, answered) in [
             ("t1", "denied"),
@@ -2864,7 +2724,7 @@ mod tests {
 
     #[test]
     fn joy_allows_once_never_always() {
-        // AI-05: whatever the order, the pick is allow_once
+        // whatever the order, the pick is allow_once
         for order in [
             ["allow_always", "allow_once", "reject_once"],
             ["reject_once", "allow_always", "allow_once"],
@@ -2890,8 +2750,8 @@ mod tests {
 
     #[test]
     fn a_kindless_permission_is_judged_on_the_announced_call() {
-        // vibe's request carries only the id (JAPP-0152-81); the verdict
-        // must come from the correlated notification's facts.
+        // vibe's request carries only the id; the verdict must come from the
+        // correlated notification's facts.
         let request = permission_request(serde_json::json!({
             "sessionId": "s1",
             "toolCall": { "toolCallId": "t1" },
@@ -2939,10 +2799,8 @@ mod tests {
         assert_eq!(answer.question.as_deref(), Some("push to production"));
     }
 
-    /// A job runs at its own level (JI-019D-46), and the level answers
-    /// the agent's requests the way it answers a chat turn nobody
-    /// attends: it used to allow whatever offered an allow option, at
-    /// every level.
+    /// A job runs at its own level, and the level answers the agent's requests
+    /// the way it answers a chat turn nobody attends.
     #[test]
     fn a_job_round_answers_at_the_level_of_the_job() {
         use joy_chat::model::AgentMode::{AcceptEdits, Autonomous, Plan};

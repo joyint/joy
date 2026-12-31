@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `joy board` (JOY-02E7-1A, JOY-02E8-AC, ADR JI-01AA-CE): the kanban
-//! when no command is given, `joy board add|ls|show|edit|rm|share|unshare`
-//! for the saved boards, shaped like `joy milestone`, and the drawing of a
-//! board. What a board is, what a person may read and write, and the
-//! grouping come from joy-core ([`joy_core::boards`], [`joy_core::board`]);
-//! this file asks, says and lays the groups out, side by side or below
-//! each other.
+//! `joy board`: the kanban when no command is given, `joy board
+//! add|ls|show|edit|rm|share|unshare` for saved boards (shaped like `joy
+//! milestone`), and the drawing of a board. What a board is, who may read and
+//! write it, and the grouping come from joy-core ([`joy_core::boards`],
+//! [`joy_core::board`]); this file asks, says and lays out the groups.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -197,7 +195,6 @@ pub fn run(args: BoardArgs) -> Result<()> {
     }
 }
 
-/// The project root, from where the command runs.
 fn root() -> Result<std::path::PathBuf> {
     let cwd = std::env::current_dir()?;
     store::find_project_root(&cwd).ok_or_else(|| JoyError::NotInitialized.into())
@@ -566,7 +563,6 @@ pub fn kanban(options: &BoardOptions) -> Result<()> {
     show_board(Board::kanban(), options, true, None, false)
 }
 
-/// `joy roadmap`.
 pub fn roadmap(options: &BoardOptions) -> Result<()> {
     show_board(Board::roadmap(), options, false, None, false)
 }
@@ -730,7 +726,6 @@ impl<'a> Look<'a> {
         }
     }
 
-    /// The name of a group as a person reads it.
     fn name(&self, group: &Group) -> String {
         match group.value.as_deref() {
             None => match self.group_by {
@@ -784,7 +779,6 @@ impl<'a> Look<'a> {
             return color::inactive(indicator.trim());
         }
         let first = match (self.group_by, group.value.as_deref()) {
-            // In-progress keeps its W (working), as it always had.
             (GroupBy::Status, Some("in-progress")) => "W".to_string(),
             // Three validities start with R, so two letters tell them apart.
             (GroupBy::Validity, Some(v)) => validity_mark(v).to_string(),
@@ -912,7 +906,6 @@ fn render_columns(
         .map(|w| w.max(MIN_COL_WIDTH))
         .unwrap_or(MIN_COL_WIDTH);
 
-    // Determine display mode based on column width
     let mode = if col_width >= 30 {
         DisplayMode::Wide
     } else if col_width >= 18 {
@@ -921,7 +914,6 @@ fn render_columns(
         DisplayMode::Narrow
     };
 
-    // Header
     let created = project
         .map(|p| crate::output::local_day(&p.created))
         .unwrap_or_default();
@@ -958,7 +950,6 @@ fn render_columns(
 
     println!("{sep}");
 
-    // Column headers
     let mut col_header = String::new();
     for (i, slot) in layout.iter().enumerate() {
         if i > 0 {
@@ -1000,7 +991,6 @@ fn render_columns(
 
     let max_items_per_col = max_body_lines.checked_div(lines_per_item).unwrap_or(0);
 
-    // Render each active column
     let rendered: Vec<Vec<String>> = active
         .iter()
         .map(|col| {
@@ -1042,7 +1032,6 @@ fn render_columns(
                         let type_short = if color::is_short() {
                             type_colored.clone()
                         } else {
-                            // Force short: emoji only or abbr
                             let ind = color::item_type_indicator(&item.item_type);
                             if ind.is_empty() {
                                 color::item_type_colored_short(&item.item_type)
@@ -1072,15 +1061,12 @@ fn render_columns(
                         lines.push(format!("{prefix}{title}{suffix}"));
                     }
                     DisplayMode::Medium => {
-                        // Line 1: ID + marks
                         let id_colored = color::id(&item.id);
                         lines.push(format!("{}{}", id_colored, suffix));
-                        // Line 2: truncated title
                         let title = truncate_display(&item.title, col_width);
                         lines.push(title);
                     }
                     DisplayMode::Narrow => {
-                        // Single line: ID only + marks
                         let id_colored = color::id(&item.id);
                         lines.push(format!("{}{}", id_colored, suffix));
                     }
@@ -1096,7 +1082,6 @@ fn render_columns(
         })
         .collect();
 
-    // Print rows side by side
     let max_lines = rendered.iter().map(|c| c.len()).max().unwrap_or(0);
 
     for row in 0..max_lines {
@@ -1127,7 +1112,6 @@ fn render_columns(
         println!("{line}");
     }
 
-    // Footer
     println!("{sep}");
 
     let mut counts: Vec<String> = Vec::new();
@@ -1224,7 +1208,6 @@ fn render_sections(
         }
     }
 
-    // Footer with statistics (matches board style)
     let count = |s: Status| unique.iter().filter(|i| i.status == s).count();
     let blocked = unique.iter().filter(|i| i.is_blocked_by(all_items)).count();
     let mut stats = Vec::new();
@@ -1317,7 +1300,6 @@ fn print_node(node: &Node, prefix: &str, is_last: bool) {
     let (type_raw, type_colored) = color::item_type_display(&item.item_type);
     let (prio_raw, prio_colored) = color::priority_display(&item.priority);
 
-    // Right-align attributes
     let left_raw = format!("{}{}{} {}", prefix, connector, item.id, title);
     let left_width = display_width(&left_raw);
     let attr_raw = format!(
@@ -1529,7 +1511,6 @@ struct BoardPayload {
 #[derive(serde::Serialize)]
 struct GroupPayload {
     value: Option<String>,
-    /// The group as a person reads it.
     name: String,
     count: usize,
     open: usize,

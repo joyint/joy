@@ -3,20 +3,15 @@
 
 //! Session management for authenticated Joy operations.
 //!
-//! Sessions are time-limited tokens stored locally in
-//! `~/.local/state/joy/sessions/` (honoring `XDG_STATE_HOME`). They prove
-//! that the user has entered their passphrase and derived the correct
-//! identity key within the configured time window.
+//! Sessions are time-limited tokens in `~/.local/state/joy/sessions/` (honoring
+//! `XDG_STATE_HOME`); they prove the passphrase was entered within the time
+//! window.
 //!
-//! Human sessions occupy one deterministic slot per (project, member):
-//! re-authenticating replaces the previous session, and saving a human
-//! session removes every other person's session of the same project on
-//! this device (operator, 2026-09-27: `joy auth` simply makes THE
-//! session, whoever was signed in before is not any more). AI sessions get one
-//! file per session, keyed by the ephemeral session public key, because
-//! every token redemption is an independent session (JOY-01E1-E7) and a
-//! redemption in one terminal must not displace the session another
-//! terminal is still using. Expired files are swept lazily on save.
+//! Human sessions occupy one slot per (project, member): re-authenticating
+//! replaces it, and saving one removes every other person's session of the
+//! project on this device. AI sessions get one file each, keyed by the
+//! ephemeral session public key, so a redemption in one terminal does not
+//! displace another's. Expired files are swept lazily on save.
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +22,6 @@ use super::{IdentityKeypair, PublicKey};
 use crate::error::JoyError;
 use crate::model::project::is_ai_member;
 
-/// Claims encoded in a session token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionClaims {
     pub member: String,
@@ -38,41 +32,30 @@ pub struct SessionClaims {
     /// at creation. Rotating the delegation invalidates the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation_key: Option<String>,
-    /// For AI sessions (ADR-033): the ephemeral public key whose matching
-    /// private key lives only in the `JOY_SESSION` env var. Validation
-    /// requires the caller to possess that private key, binding the session
-    /// to the terminal environment it was created in.
+    /// For AI sessions: the ephemeral public key whose private key lives only
+    /// in `JOY_SESSION`. Validation requires possession of it, binding the
+    /// session to its terminal environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_public_key: Option<String>,
     /// Terminal device at session creation (e.g. "/dev/pts/1").
     /// Human sessions are only valid from the same terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tty: Option<String>,
-    // ------------------------------------------------------------------
     // SIGNATURE COMPATIBILITY: signatures verify over the serde_json
-    // serialization of these claims, so field declaration order IS the
-    // signed byte stream. New claims must be `Option` +
-    // `skip_serializing_if = "Option::is_none"` and APPENDED here, never
-    // inserted or reordered: sessions written before a field existed then
-    // still serialize (and verify) byte-identically. Renaming or removing
-    // a field is allowed exactly BECAUSE it breaks old files: sessions
-    // are ephemeral, and a shape change simply expires them into a fresh
-    // `joy auth` instead of keeping a read path alive.
-    // ------------------------------------------------------------------
+    // serialization of these claims, so field order IS the signed byte stream.
+    // New claims must be `Option` + `skip_serializing_if = "Option::is_none"`
+    // and APPENDED. Renaming or removing a field invalidates old session files.
     /// The human whose delegation this session acts under, recorded at
-    /// redemption (F2, JI-0175-B0), so every write names the person
-    /// behind the AI.
+    /// redemption, so every write names the person behind the AI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegated_by: Option<String>,
-    /// What the token this session was redeemed from says its delegator
-    /// allows the AI member (JI-019D-46): the hash of their signed
-    /// grant, or `none`. The guard holds the delegator's entry against
-    /// it on every action.
+    /// What the token this session was redeemed from says its delegator allows
+    /// the AI member: the hash of their signed grant, or `none`. The guard
+    /// holds the delegator's entry against it on every action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
-    /// The one job the token this session was redeemed from is for
-    /// (JI-01A7-0F). The guard lets such a session write that job and
-    /// the items it names, nothing else.
+    /// The one job the token this session was redeemed from is for. The guard
+    /// lets such a session write that job and the items it names, nothing else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
 }
@@ -92,28 +75,22 @@ pub struct Delegator {
 
 /// A session token: claims + Ed25519 signature.
 ///
-/// Its `Debug` is written by hand (JOY-02FE-EF): the zone key and the
-/// chat seed it may carry are secrets, and a `{:?}` in a log line, an
-/// error or a panic must not print them.
+/// Its `Debug` is written by hand: the zone key and the chat seed it may carry
+/// are secrets, and a `{:?}` in a log line, an error or a panic must not print
+/// them.
 #[derive(Serialize, Deserialize)]
 pub struct SessionToken {
     pub claims: SessionClaims,
     /// Hex-encoded Ed25519 signature over the serialized claims.
     pub signature: String,
-    /// Anonymous mode (ADR-042): the hex-encoded members.yaml zone key, cached
-    /// for the life of the session so any command can resolve opaque ids to
-    /// e-mails without re-entering the passphrase (the concept's "session ⇒
-    /// resolvable"). Auxiliary local state, not part of the signed claims; the
-    /// session file is owner-only (0600), the same trust boundary as the
-    /// session credential itself.
+    /// Anonymous mode: hex members.yaml zone key, cached for the session so
+    /// commands resolve opaque ids without the passphrase. Not part of the
+    /// signed claims; the session file is owner-only (0600).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members_zone_key: Option<String>,
-    /// The hex-encoded identity seed the sealed chats are keyed on, cached
-    /// for the life of the session so chat commands need no passphrase
-    /// while a session stands (JOY-0269-BC: "session suffices", like every
-    /// other command). Same trust boundary as the zone key above: the
-    /// owner-only session file, gone with the session. An AI's seed rides
-    /// in its session credential instead; this field is the person's.
+    /// Hex identity seed the sealed chats are keyed on, cached for the session
+    /// so chat commands need no passphrase. Same trust boundary as the zone
+    /// key. An AI's seed rides in its session credential instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_seed: Option<String>,
 }
@@ -130,21 +107,15 @@ impl std::fmt::Debug for SessionToken {
     }
 }
 
-/// Default session duration: 24 hours.
-/// The one session TTL. Public because every session an auth mints —
-/// the human's and the AI delegations redeemed in the same breath —
-/// shares it and renews with it (operator rule 2026-08-02: expiry asks
-/// for auth again, never for re-delegation).
+/// Default session duration: 24 hours. Every session an auth mints, the human's
+/// and the redeemed AI delegations, shares it.
 pub const DEFAULT_TTL_HOURS: i64 = 24;
 
-/// Detect the current terminal device for session binding.
-///
-/// Returns a unique identifier for the terminal window/tab:
-/// - Unix: TTY device path (e.g. "/dev/pts/1") via libc::ttyname
-/// - Windows Terminal: WT_SESSION GUID (unique per tab/pane)
-/// - No terminal (CI, cron, etc.): None
+/// Terminal device for session binding: the TTY path on Unix (e.g.
+/// "/dev/pts/1"), the WT_SESSION GUID on Windows Terminal, None without a
+/// terminal (CI, cron).
 pub fn current_tty() -> Option<String> {
-    // Windows Terminal sets WT_SESSION to a unique GUID per tab/pane
+    // WT_SESSION is a unique GUID per Windows Terminal tab or pane.
     if let Ok(wt) = std::env::var("WT_SESSION") {
         if !wt.is_empty() {
             return Some(format!("wt:{wt}"));
@@ -167,7 +138,6 @@ pub fn current_tty() -> Option<String> {
     None
 }
 
-/// Create a session token signed by the identity keypair.
 pub fn create_session(
     keypair: &IdentityKeypair,
     member: &str,
@@ -177,17 +147,11 @@ pub fn create_session(
     create_session_with_delegation_key(keypair, member, project_id, ttl, None)
 }
 
-/// Create a session for an AI member with an ephemeral keypair (ADR-033).
-///
-/// The `ephemeral_keypair`'s public counterpart is recorded in the session
-/// claims; the matching private key must live in the `JOY_SESSION` env var
-/// of the caller. `delegation_key` is the hex-encoded public key of the
-/// stable ai_delegations entry; rotating that key invalidates the session.
-///
-/// Per ADR-041 §6, the `token_expires` is an upper bound on the session's
-/// own expiry: `session.expires = min(session_ttl, token_expires)`. When
-/// the AI redeems a 30-minute Crypt token, the session must die after 30
-/// minutes too, regardless of the configured session TTL.
+/// Create a session for an AI member. The ephemeral keypair's public half goes
+/// into the claims, the private half must live in the caller's `JOY_SESSION`.
+/// `delegation_key` is the hex public key of the ai_delegations entry; rotating
+/// it invalidates the session. `session.expires = min(session_ttl,
+/// token_expires)`.
 pub fn create_session_for_ai(
     ephemeral_keypair: &IdentityKeypair,
     member: &str,
@@ -217,12 +181,9 @@ pub fn create_session_for_ai(
         delegation_key: Some(delegation_key.to_string()),
         session_public_key: Some(ephemeral_keypair.public_key().to_hex()),
         tty: None,
-        // The delegating human recorded at redemption (F2, JI-0175-B0): a
-        // token-redeemed session used to leave this None, and the identity
-        // resolver then guessed the delegator from the local git e-mail —
-        // which inside an agent container is the image's fake identity. It
-        // now travels in the signed claims so `delegated-by:` is correct
-        // wherever the session runs.
+        // The delegating human recorded at redemption. It travels in the signed
+        // claims so `delegated-by:` is correct wherever the session runs,
+        // whatever the local git e-mail says.
         delegated_by,
         grant,
         job,
@@ -246,8 +207,8 @@ fn create_session_with_delegation_key(
 ) -> SessionToken {
     let now = Utc::now();
     let ttl = ttl.unwrap_or_else(|| Duration::hours(DEFAULT_TTL_HOURS));
-    // Human sessions remain TTY-bound (ADR-023); AI sessions use the
-    // ephemeral-keypair path above.
+    // Human sessions are TTY-bound; AI sessions use the ephemeral-keypair path
+    // above.
     let tty = current_tty();
     let claims = SessionClaims {
         member: member.to_string(),
@@ -271,27 +232,23 @@ fn create_session_with_delegation_key(
     }
 }
 
-/// Validate a session token against a public key and project ID.
 pub fn validate_session(
     token: &SessionToken,
     public_key: &PublicKey,
     project_id: &str,
 ) -> Result<SessionClaims, JoyError> {
-    // Check project match
     if token.claims.project_id != project_id {
         return Err(JoyError::AuthFailed(
             "session belongs to a different project".into(),
         ));
     }
 
-    // Check expiry
     if Utc::now() > token.claims.expires {
         return Err(JoyError::AuthFailed(
             "session expired, run `joy auth` to re-authenticate".into(),
         ));
     }
 
-    // Verify signature
     let claims_json = serde_json::to_string(&token.claims).expect("claims serialize");
     let signature =
         hex::decode(&token.signature).map_err(|e| JoyError::AuthFailed(format!("{e}")))?;
@@ -306,13 +263,10 @@ fn session_dir() -> Result<PathBuf, JoyError> {
     Ok(state_dir.join("joy").join("sessions"))
 }
 
-/// The person's app state directory (ADR JAPP-02BD-56): every piece of app
-/// state and every local setting of an app lives here, never in a
-/// repository. Beside the sessions on Linux (`$XDG_STATE_HOME/joy/app`,
-/// by default `~/.local/state/joy/app`) and on Windows
-/// (`%LOCALAPPDATA%\joy\app`); on macOS where apps keep their data,
-/// `~/Library/Application Support/joy/app`. An explicit `XDG_STATE_HOME`
-/// wins everywhere, so a test or a script can place it.
+/// The person's app state directory; app state never lives in a repository.
+/// Linux `$XDG_STATE_HOME/joy/app` (default `~/.local/state/joy/app`), Windows
+/// `%LOCALAPPDATA%\joy\app`, macOS `~/Library/Application Support/joy/app`.
+/// `XDG_STATE_HOME` wins everywhere.
 pub fn app_state_dir() -> Result<PathBuf, JoyError> {
     app_state_dir_for(
         std::env::var_os("XDG_STATE_HOME").is_some(),
@@ -322,10 +276,9 @@ pub fn app_state_dir() -> Result<PathBuf, JoyError> {
     )
 }
 
-/// The file of one project's app state inside [`app_state_dir`]: named by
-/// the SHA-256 of the checkout's canonical path, so two checkouts of the
-/// same repository keep their own settings. The key moves to the project's
-/// own identity once one exists (JOY-028C-DD); callers only ever ask here.
+/// The file of one project's app state inside [`app_state_dir`]: named by the
+/// SHA-256 of the checkout's canonical path, so two checkouts of the same
+/// repository keep their own settings.
 pub fn app_state_project_file(root: &Path) -> Result<PathBuf, JoyError> {
     use sha2::{Digest, Sha256};
     let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -360,10 +313,8 @@ fn session_filename(project_id: &str, member: &str) -> String {
     format!("{}.json", session_id(project_id, member))
 }
 
-/// The session ID of the single per-member slot: deterministic, opaque.
-/// Human sessions live under this id. AI sessions use
-/// [`session_storage_id`] instead, which mixes in the ephemeral session
-/// public key so each session gets its own file.
+/// The id of the per-member slot: deterministic, opaque. AI sessions use
+/// [`session_storage_id`], which mixes in the ephemeral public key.
 pub fn session_id(project_id: &str, member: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -374,20 +325,15 @@ pub fn session_id(project_id: &str, member: &str) -> String {
     hex::encode(&hash[..SESSION_ID_LEN])
 }
 
-/// The storage ID of a session: the filename stub of its file on disk and
-/// the sid carried in the `JOY_SESSION` env payload.
-///
-/// AI sessions (token-redeemed and job-bound alike) are keyed by the
-/// ephemeral session public key, so every session occupies its own file
-/// and concurrent sessions for the same member coexist (JOY-01E1-E7).
-/// Human sessions keep the deterministic per-member slot: their lookup
-/// runs by (project, member), not by an env-carried sid.
+/// Filename stub of a session file and the sid in `JOY_SESSION`. AI sessions
+/// are keyed by the ephemeral public key so concurrent sessions of one member
+/// coexist; human sessions keep the per-member slot, looked up by (project,
+/// member).
 pub fn session_storage_id(project_id: &str, claims: &SessionClaims) -> String {
     match &claims.session_public_key {
-        // AI sessions get a PER-SESSION file (keyed by the ephemeral
-        // session public key), so an AI can hold several at once (one per
-        // chat, and one per job round) and each survives independently
-        // (JOY-01E1-E7).
+        // A per-session file (keyed by the ephemeral session public key) lets
+        // an AI hold several sessions at once, one per chat and one per job
+        // round, each surviving independently.
         Some(session_pk) if is_ai_member(&claims.member) => {
             use sha2::{Digest, Sha256};
             let mut hasher = Sha256::new();
@@ -403,30 +349,23 @@ pub fn session_storage_id(project_id: &str, claims: &SessionClaims) -> String {
     }
 }
 
-/// Prefix for the `JOY_SESSION` env var value (ADR-033).
 pub const SESSION_ENV_PREFIX: &str = "joy_s_";
 const SESSION_ID_LEN: usize = 12;
 const SESSION_PRIVATE_LEN: usize = 32;
 const DELEGATION_PRIVATE_LEN: usize = 32;
 
-/// Encode a `JOY_SESSION` env var value. Backward-compatible with sessions
-/// that carry only the ephemeral session key; pass `delegation_private =
-/// None` for that case.
-///
-/// Layout (base64-encoded):
+/// Encode a `JOY_SESSION` value (base64):
 /// - Auth-only:    `[sid 12][session_priv 32]` (44 bytes)
 /// - Auth + Crypt: `[sid 12][session_priv 32][delegation_priv 32]` (76 bytes)
 ///
-/// Per ADR-041 §5, the delegation private key is included exactly when the
-/// originating token had `crypt` scope. The AI's joy commands read the
-/// delegation key from this env var to unwrap zone keys; it never lives on
-/// disk.
+/// The delegation key is present exactly when the token had `crypt` scope; it
+/// never lives on disk.
 pub fn encode_session_env(sid_hex: &str, ephemeral_private: &[u8; SESSION_PRIVATE_LEN]) -> String {
     encode_session_env_full(sid_hex, ephemeral_private, None)
 }
 
-/// Encode a `JOY_SESSION` env var value with an optional embedded
-/// delegation private key (ADR-041 §5).
+/// Encode a `JOY_SESSION` env var value with an optional embedded delegation
+/// private key.
 pub fn encode_session_env_full(
     sid_hex: &str,
     ephemeral_private: &[u8; SESSION_PRIVATE_LEN],
@@ -455,20 +394,17 @@ pub fn encode_session_env_full(
     format!("{SESSION_ENV_PREFIX}{}", Base64::encode_string(&payload))
 }
 
-/// Parse a `JOY_SESSION` env var value produced by `encode_session_env`.
-/// Returns `(sid_hex, ephemeral_private_bytes)` or None on malformed input.
-/// Sessions with an embedded delegation private key (Crypt scope) parse
-/// successfully here too; use `parse_session_env_full` to access the
-/// delegation key.
+/// Parse a `JOY_SESSION` value from `encode_session_env`: `(sid_hex,
+/// ephemeral_private_bytes)`, None if malformed. Parses crypt-scoped values
+/// too; `parse_session_env_full` also returns the delegation key.
 pub fn parse_session_env(env_value: &str) -> Option<(String, [u8; SESSION_PRIVATE_LEN])> {
     let (sid, session_priv, _) = parse_session_env_full(env_value)?;
     Some((sid, session_priv))
 }
 
-/// Parse a `JOY_SESSION` env var value, returning the session id, the
-/// ephemeral session private key, and (if the originating token was
-/// Crypt-scoped) the delegation private key embedded for zone-key unwrap
-/// (ADR-041 §5).
+/// Parse a `JOY_SESSION` env var value, returning the session id, the ephemeral
+/// session private key, and (if the originating token was Crypt-scoped) the
+/// delegation private key embedded for zone-key unwrap.
 pub fn parse_session_env_full(
     env_value: &str,
 ) -> Option<(
@@ -497,12 +433,9 @@ pub fn parse_session_env_full(
     Some((sid_hex, session_priv, delegation_priv))
 }
 
-/// Save a session token to disk, under its [`session_storage_id`].
-///
-/// Saving never displaces another live session: AI sessions land in their
-/// own per-session file, human sessions replace only the caller's own
-/// per-member slot. Expired session files are swept as a side effect so
-/// the directory does not accumulate dead files.
+/// Save a session under its [`session_storage_id`]. Never displaces another
+/// live session: AI sessions get their own file, human sessions replace only
+/// the caller's slot. Expired files are swept as a side effect.
 pub fn save_session(project_id: &str, token: &SessionToken) -> Result<(), JoyError> {
     let dir = session_dir()?;
     crate::util::private_file::create_private_dir_all(&dir).map_err(|e| JoyError::CreateDir {
@@ -518,8 +451,8 @@ pub fn save_session(project_id: &str, token: &SessionToken) -> Result<(), JoyErr
         session_storage_id(project_id, &token.claims)
     ));
     let json = serde_json::to_string_pretty(token).expect("session serialize");
-    // Owner-only from the first byte (JOY-02FE-EF): the file carries the
-    // signed claims, and for a person the zone key and the chat seed.
+    // Owner-only from the first byte: the file carries the signed claims, and
+    // for a person the zone key and the chat seed.
     crate::util::private_file::write_private(&path, json.as_bytes()).map_err(|e| {
         JoyError::WriteFile {
             path: path.clone(),
@@ -529,11 +462,8 @@ pub fn save_session(project_id: &str, token: &SessionToken) -> Result<(), JoyErr
     Ok(())
 }
 
-/// Load the per-member slot session from disk, if it exists.
-///
-/// This resolves only the deterministic (project, member) slot — the home
-/// of human sessions. AI sessions live in per-session files; resolve them
-/// via [`load_session_by_id`] (env sid) or [`list_member_sessions`].
+/// Load the per-member slot (the home of human sessions). AI sessions live in
+/// per-session files: use [`load_session_by_id`] or [`list_member_sessions`].
 pub fn load_session(project_id: &str, member: &str) -> Result<Option<SessionToken>, JoyError> {
     let dir = session_dir()?;
     let path = dir.join(session_filename(project_id, member));
@@ -581,13 +511,9 @@ pub fn list_member_sessions(
     Ok(sessions)
 }
 
-/// Every session file of `project_id`, newest first, whoever it names:
-/// the per-member slots of the people who authenticated on this machine
-/// and the per-session files of the AIs. The identity resolver reads it
-/// to find the person who signed in at this terminal without knowing
-/// their name in advance. Unreadable or foreign files are skipped; a
-/// missing directory yields an empty list. Nothing here is validated:
-/// the caller holds each candidate against the member's verify key.
+/// Every session file of `project_id`, newest first, whoever it names;
+/// unreadable or foreign files are skipped. The identity resolver uses it to
+/// find who signed in at this terminal. Nothing is validated here.
 pub fn list_project_sessions(project_id: &str) -> Result<Vec<SessionToken>, JoyError> {
     let dir = session_dir()?;
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -613,11 +539,9 @@ pub fn list_project_sessions(project_id: &str) -> Result<Vec<SessionToken>, JoyE
     Ok(sessions)
 }
 
-/// The session the current environment points at: parses `JOY_SESSION`,
-/// loads the file it references, and returns it if it belongs to
-/// (project, member). Possession of the matching ephemeral private key is
-/// NOT checked here — that stays with `resolve_identity`; this is a
-/// display/lookup helper.
+/// The session `JOY_SESSION` points at, if it belongs to (project, member).
+/// Possession of the ephemeral private key is not checked here
+/// (`resolve_identity` does); display/lookup only.
 pub fn current_env_session(project_id: &str, member: &str) -> Option<SessionToken> {
     let env_value = std::env::var("JOY_SESSION")
         .ok()
@@ -678,7 +602,7 @@ fn sweep_expired_sessions(dir: &Path) {
     }
 }
 
-/// Load a session by its opaque ID (the JOY_SESSION value).
+/// Load a session by its opaque ID (the sid of the `JOY_SESSION` value).
 pub fn load_session_by_id(id: &str) -> Result<Option<SessionToken>, JoyError> {
     let dir = session_dir()?;
     let path = dir.join(format!("{id}.json"));
@@ -694,18 +618,17 @@ pub fn load_session_by_id(id: &str) -> Result<Option<SessionToken>, JoyError> {
     Ok((!from_before(&token)).then_some(token))
 }
 
-/// Whether a session was made for an AI member under its legacy form
-/// ([`joy_model::migrations::ai_member_name`]). Its claims are signed as they stand, so
-/// they cannot be rewritten; a session is ephemeral, and such a one
-/// counts as none: the next `joy auth` makes one under the name.
+/// Whether a session was made under an AI member's legacy name
+/// ([`joy_model::migrations::ai_member_name`]). Its signed claims cannot be
+/// rewritten, so it counts as none and the next `joy auth` makes one under the
+/// name.
 fn from_before(token: &SessionToken) -> bool {
     joy_model::migrations::ai_member_name::is_legacy(&token.claims.member)
 }
 
 /// Whether a non-expired session for `member` exists on disk for this project.
-///
 /// Used by `joy ai reset` to warn before removing a member that is still in
-/// active use, instead of silently invalidating a live session.
+/// active use.
 pub fn has_active_session(project_id: &str, member: &str) -> bool {
     let now = Utc::now();
     list_member_sessions(project_id, member)
@@ -749,9 +672,9 @@ pub fn project_id(root: &Path) -> Result<String, JoyError> {
     Ok(project_id_of(&project))
 }
 
-/// Same as `project_id` but operates on an in-memory `Project`. Useful when
-/// the caller needs both the pre- and post-mutation id (e.g. acronym
-/// rename migrations) without re-reading the yaml.
+/// Same as `project_id` but operates on an in-memory `Project`, so a caller can
+/// get the id before and after a mutation (e.g. acronym rename) without
+/// re-reading the yaml.
 pub fn project_id_of(project: &crate::model::Project) -> String {
     project
         .acronym
@@ -759,9 +682,8 @@ pub fn project_id_of(project: &crate::model::Project) -> String {
         .unwrap_or_else(|| project.name.to_lowercase().replace(' ', "-"))
 }
 
-/// The OS state base directory, publicly: hosts park per-tool agent
-/// state (JI-017A-85 state_env) next to joy's own sessions instead of
-/// re-deriving the platform rules.
+/// The OS state base directory, public so hosts can park per-tool agent state
+/// next to joy's own sessions instead of re-deriving the platform rules.
 pub fn state_base_dir() -> Result<PathBuf, JoyError> {
     dirs_state_dir()
 }
@@ -789,17 +711,14 @@ mod tests {
     #[test]
     fn the_app_state_directory_follows_each_systems_convention() {
         let base = || Ok(PathBuf::from("/state"));
-        // Linux and Windows: beside the sessions under the state base
         assert_eq!(
             app_state_dir_for(false, false, Some("/home/p".into()), base).unwrap(),
             PathBuf::from("/state/joy/app")
         );
-        // macOS: where apps keep their data
         assert_eq!(
             app_state_dir_for(false, true, Some("/Users/p".into()), base).unwrap(),
             PathBuf::from("/Users/p/Library/Application Support/joy/app")
         );
-        // an explicit XDG_STATE_HOME places it on macOS too
         assert_eq!(
             app_state_dir_for(true, true, Some("/Users/p".into()), base).unwrap(),
             PathBuf::from("/state/joy/app")
@@ -818,7 +737,6 @@ mod tests {
             back.chat_seed.as_deref(),
             Some(hex::encode([7u8; 32]).as_str())
         );
-        // an older session file without the field still loads
         let legacy: SessionToken =
             serde_json::from_str(&json.replace(",\"chat_seed\":", ",\"x_chat_seed\":")).unwrap();
         assert!(legacy.chat_seed.is_none());
@@ -892,7 +810,6 @@ mod tests {
     fn parse_session_env_rejects_bad_inputs() {
         assert!(parse_session_env("no_prefix_value").is_none());
         assert!(parse_session_env("joy_s_!!!").is_none());
-        // wrong length
         use base64ct::{Base64, Encoding};
         let short = format!("{SESSION_ENV_PREFIX}{}", Base64::encode_string(&[1u8; 10]));
         assert!(parse_session_env(&short).is_none());
@@ -916,14 +833,13 @@ mod tests {
             Some(ephemeral_pk.as_str())
         );
         assert_eq!(token.claims.delegation_key.as_deref(), Some("dkey"));
-        // Ensure the session signature validates against the ephemeral public key.
         let pk = PublicKey::from_hex(&ephemeral_pk).unwrap();
         validate_session(&token, &pk, "TST").unwrap();
     }
 
     #[test]
     fn ai_session_clamped_to_token_expiry() {
-        // ADR-041 §6: a 30-minute token must not produce a 24h session.
+        // A 30-minute token must not produce a 24h session.
         let ephemeral = IdentityKeypair::from_random();
         let token_expires = Utc::now() + Duration::minutes(30);
         let token = create_session_for_ai(
@@ -935,7 +851,6 @@ mod tests {
             Some(token_expires),
             Delegator::default(),
         );
-        // Session expiry should equal token_expires (within a tiny window).
         let delta = (token.claims.expires - token_expires).num_seconds().abs();
         assert!(delta < 2, "session expiry should match token expiry");
     }
@@ -953,7 +868,6 @@ mod tests {
             Some(token_expires),
             Delegator::default(),
         );
-        // Session expiry should be ~1h, not 7 days.
         let session_ttl = token.claims.expires - token.claims.created;
         assert!(
             session_ttl <= Duration::hours(1),
@@ -963,10 +877,8 @@ mod tests {
 
     #[test]
     fn optional_claims_stay_absent_from_plain_sessions() {
-        // The signature is over the serde_json byte stream: absent
-        // optional claims must not serialize, or a session written
-        // without them would re-serialize differently and break its own
-        // signature.
+        // The signature covers the serde_json byte stream, so absent optional
+        // claims must not serialize.
         let (kp, pk) = test_keypair();
         let token = create_session(&kp, "test@example.com", "TST", None);
         let json = serde_json::to_string(&token.claims).unwrap();
@@ -977,11 +889,9 @@ mod tests {
 
     #[test]
     fn a_session_written_by_a_retired_shape_fails_verification() {
-        // A file carrying retired claims (the platform-key era job_id /
-        // issuer, or the pre-rename token_key) still parses — unknown
-        // fields are ignored — but its signature no longer verifies over
-        // the re-serialized claims, so it expires into a fresh joy auth
-        // instead of being quietly honored.
+        // A file with retired claims (job_id, issuer, token_key) still parses,
+        // but its signature does not verify over the re-serialized claims, so
+        // it expires into a fresh `joy auth`.
         let json = r#"{
             "claims": {
                 "member": "claude",
@@ -1033,7 +943,6 @@ mod tests {
         let token = create_session(&kp, "test@example.com", "TST", None);
 
         let dir = tempdir().unwrap();
-        // Override session dir via env
         // SAFETY: env mutation serialized via ENV_LOCK
         unsafe { std::env::set_var("XDG_STATE_HOME", dir.path()) };
 
@@ -1049,9 +958,8 @@ mod tests {
         unsafe { std::env::remove_var("XDG_STATE_HOME") };
     }
 
-    /// The session file is owner-only from its first byte, under the
-    /// widest umask there is, and on every save (JOY-02FE-EF). It used
-    /// to be written with the umask's rights and narrowed afterwards.
+    /// The session file is owner-only from its first byte, under the widest
+    /// umask there is, and on every save.
     #[cfg(unix)]
     #[test]
     fn the_session_file_is_never_wider_than_0600() {
@@ -1107,7 +1015,6 @@ mod tests {
         unsafe { std::env::remove_var("XDG_STATE_HOME") };
     }
 
-    /// A session's `{:?}` says a key is there and prints none of it.
     #[test]
     fn the_debug_of_a_session_prints_no_key() {
         let (kp, _) = test_keypair();
@@ -1155,8 +1062,7 @@ mod tests {
         let second_sid = session_storage_id("TST", &second.claims);
         assert_ne!(first_sid, second_sid, "each session gets its own id");
 
-        // Saving the second session must not displace the first
-        // (JOY-01E1-E7: redemptions are independent sessions).
+        // Saving the second session must not displace the first.
         let loaded_first = load_session_by_id(&first_sid).unwrap().unwrap();
         assert_eq!(
             loaded_first.claims.session_public_key,
@@ -1171,7 +1077,6 @@ mod tests {
         assert_eq!(list_member_sessions("TST", "claude").unwrap().len(), 2);
         assert!(has_active_session("TST", "claude"));
 
-        // remove_session signs the member out everywhere.
         remove_session("TST", "claude").unwrap();
         assert!(list_member_sessions("TST", "claude").unwrap().is_empty());
         assert!(!has_active_session("TST", "claude"));
@@ -1235,7 +1140,6 @@ mod tests {
         save_session("TST", &first).unwrap();
         save_session("TST", &second).unwrap();
 
-        // Re-authenticating replaces the slot instead of accumulating.
         assert_eq!(
             list_member_sessions("TST", "test@example.com")
                 .unwrap()
@@ -1250,10 +1154,9 @@ mod tests {
 
     #[test]
     fn legacy_ai_session_slot_still_resolves_and_removes() {
-        // Sessions written by a pre-JOY-01E1-E7-fix joy live under the
-        // deterministic per-member filename, and live JOY_SESSION values
-        // carry that legacy sid. They must stay resolvable across the
-        // upgrade and disappear on remove_session.
+        // A session under the deterministic per-member filename, with a live
+        // JOY_SESSION value carrying that sid, stays resolvable and disappears
+        // on remove_session.
         let _guard = env_lock();
         let tmp = tempdir().unwrap();
         // SAFETY: env mutation serialized via ENV_LOCK

@@ -1,6 +1,4 @@
 #!/usr/bin/env bats
-# --created and --updated: a filter on a time span, on ls and on boards,
-# pinnable and unpinnable (JOY-02E9-74).
 
 load setup
 
@@ -49,7 +47,6 @@ load setup
     ! grep -q "created" .joy/config/boards/*.yaml
     run joy board edit "$ID" --created 14d --pin --json
     [ "$status" -eq 0 ]
-    # Stored as the duration, not as dates.
     grep -q "^  created: 14d" .joy/config/boards/*.yaml
     run joy board show "$ID" --json
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null

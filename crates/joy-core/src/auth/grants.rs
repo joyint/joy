@@ -1,26 +1,20 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What an AI member may do, for whom (JI-019D-46).
+//! What an AI member may do, for whom. Two people stand behind its actions and
+//! each signed what they allow:
 //!
-//! Two people stand behind an AI member's actions, and each of them
-//! signed what they allow:
+//! * A person with `manage` signed the **project maximum**: capabilities and
+//!   interaction level in the AI member's entry ([`super::vouch`]).
+//! * The person the AI acts for may have signed a **grant** within that
+//!   maximum: fewer capabilities, a lower level. It sits in their delegation
+//!   entry and the token they issue names it, so it cannot be dropped behind
+//!   their back.
 //!
-//! * A person with the manage capability signed the **project maximum**:
-//!   the capabilities and the interaction level in the AI member's own
-//!   entry ([`super::vouch`]).
-//! * The person the AI acts for may have signed a **grant** of their
-//!   own, within that maximum: fewer capabilities, a lower level. It
-//!   sits in their delegation entry, and the token they issue names it,
-//!   so it cannot be dropped behind their back.
-//!
-//! What the AI may do for that person is what both allow: the
-//! capabilities in both lists, and the level that leaves the person
-//! more say. [`effective`] is the one place that works it out; the
-//! guard, the turn and the job all ask it.
-//!
-//! Neither signature can be made by the AI: it holds no person's key,
-//! and a signature made with an AI member's key counts for nothing.
+//! The AI may do what both allow: the capabilities in both lists and the level
+//! leaving the person more say. [`effective`] is the one place that computes
+//! it. The AI cannot sign either: it holds no person's key and an AI key's
+//! signature counts for nothing.
 
 use chrono::Utc;
 
@@ -35,7 +29,6 @@ use joy_model::InteractionLevel;
 /// their own: the project maximum applies as it stands.
 pub const NO_GRANT: &str = "none";
 
-/// What an AI member may do for the person it acts for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effective {
     pub capabilities: Vec<Capability>,
@@ -72,12 +65,11 @@ fn personal_text(
     )
 }
 
-/// What a token carries for this grant, in words anybody can read: the
-/// capabilities and the level (`review,create|proposing`), or
-/// [`NO_GRANT`]. It rides inside the token's signed claims. The guard
-/// holds the delegator's entry against it, so a grant that was dropped
-/// or changed after the token was issued shows; that the entry itself
-/// is what the person signed is checked on its own.
+/// What a token carries for this grant, readable: capabilities and level
+/// (`review,create|proposing`), or [`NO_GRANT`]. It rides in the token's signed
+/// claims; the guard compares it with the delegator's entry so a dropped or
+/// changed grant shows. That the entry is what the person signed is checked
+/// separately.
 pub fn grant_hash(grant: Option<&DelegationGrant>) -> String {
     match grant {
         None => NO_GRANT.to_string(),
@@ -176,10 +168,9 @@ fn not_delegated(name: &str) -> JoyError {
     ))
 }
 
-/// What a person signs to set their own grant for `ai`, for a host
-/// whose key is somewhere else (a browser): the bytes, and the
-/// capabilities and level they stand for. [`apply_personal`] takes the
-/// signature.
+/// What a person signs to set their own grant for `ai`, for a host whose key is
+/// elsewhere (a browser): the bytes and the capabilities and level they stand
+/// for. [`apply_personal`] takes the signature.
 pub fn personal_payload(
     project: &Project,
     ai_key: &str,
@@ -257,10 +248,9 @@ pub fn clear_personal(project: &mut Project, ai_key: &str, delegator_key: &str) 
     }
 }
 
-/// Set the model `ai` runs on for the person `person_key`, or with
-/// `None` leave it to the tool. It is theirs to pick only while the
-/// project sets none for everybody; a model the project sets is said in
-/// the refusal. Nothing is signed: a model is no permission.
+/// Sets the model `ai` runs on for `person_key`, or `None` to leave it to the
+/// tool. Theirs to pick only while the project sets none; a project model is
+/// named in the refusal. Nothing is signed: a model is no permission.
 pub fn set_personal_model(
     project: &mut Project,
     ai_key: &str,
@@ -305,10 +295,9 @@ pub fn set_personal_model(
     Ok(())
 }
 
-/// Change what the project allows the AI member, before a person with
-/// the manage capability signs it ([`vouch::sign`] with
-/// [`vouch::Occasion::Changed`], or its payload and apply). What is
-/// `None` stays as it is. An AI member never holds manage.
+/// Changes what the project allows the AI member, before a person with `manage`
+/// signs it ([`vouch::sign`] with [`vouch::Occasion::Changed`], or its payload
+/// and apply). `None` keeps a value. An AI member never holds manage.
 pub fn change_maximum(
     member: &mut Member,
     capabilities: Option<&[Capability]>,
@@ -393,12 +382,9 @@ pub struct Shown {
     pub effective_model: String,
 }
 
-/// [`Shown`] of the AI member `ai_key` for the person `viewer_key`, on
-/// the desktop, on the platform and in the CLI alike.
-///
-/// A project from before the member files has no signed sides: there
-/// the member's entry is shown as it stands, until a person brings the
-/// project over.
+/// [`Shown`] of AI member `ai_key` for person `viewer_key`, on desktop,
+/// platform and CLI alike. A project whose members are not in files has no
+/// signed sides; the member's entry is shown as is.
 pub fn shown(project: &Project, ai_key: &str, viewer_key: Option<&str>) -> Shown {
     let names = |side: &Effective| -> Vec<String> {
         side.capabilities.iter().map(|c| c.to_string()).collect()
@@ -458,10 +444,9 @@ pub fn shown(project: &Project, ai_key: &str, viewer_key: Option<&str>) -> Shown
     shown
 }
 
-/// What `ai` may do for `delegator_key` as the project stands right
-/// now, for a host that acts for a signed-in person and holds no token
-/// of theirs: their grant as it is in their entry, checked against its
-/// signature.
+/// What `ai` may do for `delegator_key` as the project stands now, for a host
+/// acting for a signed-in person with no token: their grant from their entry,
+/// checked against its signature.
 pub fn effective_now(
     project: &Project,
     ai_key: &str,
@@ -498,16 +483,11 @@ fn list(capabilities: &[Capability]) -> String {
         .join(", ")
 }
 
-/// What `ai` may do when it acts for `delegator`, or in words why it
-/// may do nothing.
+/// What `ai` may do when it acts for `delegator`, or in words why nothing.
 ///
-/// `token_grant` is what the AI's session says its token was issued
-/// with ([`token_grant`] at that time); a session from a token issued
-/// before grants existed says nothing, which reads as [`NO_GRANT`].
-///
-/// A project that keeps its members in project.yaml has no signed
-/// maximum; there the member's capabilities are what they are and this
-/// function is not asked ([`applies`]).
+/// `token_grant` is what the AI's session says its token was issued with; a
+/// token with none reads as [`NO_GRANT`]. A project keeping members in
+/// project.yaml has no signed maximum; this is not asked there ([`applies`]).
 pub fn effective(
     project: &Project,
     ai_key: &str,
@@ -579,10 +559,9 @@ fn person_in<'a>(project: &'a Project, key: &str) -> Option<&'a crate::model::pr
     })
 }
 
-/// The model `ai` runs on for `person_key`: the one the project sets for
-/// everybody, else the one the person picked for themselves, else None,
-/// which is what the tool takes by itself. One rule for a chat turn, a
-/// job round and the card, on every host.
+/// The model `ai` runs on for `person_key`: the project's for everybody, else
+/// the person's own pick, else None (the tool's default). One rule for chat
+/// turn, job round and card on every host.
 pub fn model_for(project: &Project, ai_key: &str, person_key: &str) -> Option<String> {
     let filled = |m: &Option<String>| m.clone().filter(|m| !m.trim().is_empty());
     project
@@ -601,15 +580,11 @@ pub fn model_for_at(root: &std::path::Path, ai_key: &str, person_key: &str) -> O
     model_for(&project, ai_key, person_key)
 }
 
-/// Whether `member` can be given a job by `person_key`, and the level it
-/// may run at for them at most.
-///
-/// A job is taken by its assignee, and taking it is a job status change:
-/// that needs the jobs capability (`guard`). A person holds it or not.
-/// An AI member holds it for `person_key` when the project allows it and
-/// the person did not take it away for themselves; it then runs at most
-/// at the level it may have for them. In a project from before the
-/// member files an AI member is not judged here, as it was not before.
+/// Whether `member` can be given a job by `person_key`, and the level it may
+/// run at for them at most. Taking a job is a job status change needing the
+/// jobs capability. A person holds it or not; an AI member holds it when the
+/// project allows it and the person did not withdraw it, then runs at most at
+/// its level for them. Not judged in a project keeping members in project.yaml.
 pub fn job_assignee(
     project: &Project,
     member: &str,
@@ -641,10 +616,10 @@ pub fn job_assignee(
     Ok(Some(may.level))
 }
 
-/// The members `person_key` can give a job to, each with the level it
-/// may run at for them at most (None for a person, who has no level):
-/// what a job form offers. The same rule decides again when the job is
-/// opened ([`job_terms`]), because a member can be changed in between.
+/// The members `person_key` can give a job to, each with the highest level it
+/// may run at for them (None for a person): what a job form offers. The same
+/// rule decides again when the job is opened ([`job_terms`]), since a member
+/// can change meanwhile.
 pub fn job_assignees(
     project: &Project,
     person_key: &str,
@@ -659,9 +634,9 @@ pub fn job_assignees(
         .collect()
 }
 
-/// The levels a job can run at: proposing or autonomous, nothing in
-/// between (operator 2026-10-08). The middle level asks a person before
-/// a command runs, and a job has nobody there to ask.
+/// The levels a job can run at: proposing or autonomous, nothing in between.
+/// The middle level asks a person before a command runs, and a job has nobody
+/// there to ask.
 pub const JOB_LEVELS: [InteractionLevel; 2] =
     [InteractionLevel::Proposing, InteractionLevel::Autonomous];
 
@@ -679,17 +654,13 @@ pub fn job_level(level: InteractionLevel) -> Result<InteractionLevel, String> {
     }
 }
 
-/// The level a job runs at, checked for `person_key`: when they write
-/// the job, when they change it, and when they approve it (new -> open),
-/// after which its assignee takes it.
-///
-/// A job runs at proposing unless it says autonomous, and autonomous
-/// only where its AI assignee may run at autonomous for the person. An
-/// assignee without the jobs capability is refused. From the approval on
-/// the level is the job's own, and a member changed later does not reach
-/// into a job that is already open (JI-0166-D8). A job with no AI
-/// assignee, or in a project from before the member files, is not
-/// judged on its assignee; it still names one of the two levels.
+/// The level a job runs at, checked for `person_key` when they write, change or
+/// approve it (new -> open). Proposing unless the job says autonomous, and
+/// autonomous only where its AI assignee may run at it for the person. An
+/// assignee without the jobs capability is refused. From approval on the level
+/// is the job's own; a member changed later does not reach an open job. A job
+/// without AI assignee, or in a project keeping members in project.yaml, is not
+/// judged on its assignee but names one of the two levels.
 pub fn job_terms(
     project: &Project,
     job: &crate::model::item::Item,
@@ -711,13 +682,10 @@ pub fn job_terms(
     Ok(Some(wanted))
 }
 
-/// A job's level, changed by `person_key`: allowed as long as the job is
-/// not finished, also after its approval and between two rounds. That is
-/// how a person lets a job that proposed go on to do the work: they
-/// switch it to autonomous once the proposal is settled (operator
-/// 2026-10-08). The same rule as when the job was written decides
-/// ([`job_terms`]); what does not reach into an open job is a change of
-/// the MEMBER, not a change the person makes to the job.
+/// A job's level changed by `person_key`: allowed while the job is not
+/// finished, also after approval and between rounds (how a job that proposed is
+/// switched to autonomous). The same rule as when written ([`job_terms`]); only
+/// a change of the MEMBER does not reach an open job.
 pub fn job_level_change(
     project: &Project,
     job: &crate::model::item::Item,
@@ -736,10 +704,10 @@ pub fn job_level_change(
     job_terms(project, &wanted, person_key).map(|granted| granted.unwrap_or(level))
 }
 
-/// A job that is already open, when it is started: its level is its own
-/// since the approval and stays, also one from before jobs had two
-/// levels. What is asked again is whether the assignee can still take
-/// it for the person: the jobs capability, and a level it may run at.
+/// A job that is already open, when it is started: its level is its own since
+/// the approval and stays. What is asked again is whether the assignee can
+/// still take it for the person: the jobs capability, and a level it may run
+/// at.
 fn job_start_terms(
     project: &Project,
     job: &crate::model::item::Item,
@@ -761,13 +729,10 @@ fn job_start_terms(
     Ok(Some(level))
 }
 
-/// The level a job has after a status step by `person_key`, or why the
-/// step is refused: THE rule every host asks when a job changes status.
-///
-/// Two steps put a job to work, and both ask [`job_terms`]: approving it
-/// (`new -> open`), after which its AI assignee may take it, and
-/// starting it (`open -> in-progress`), by the assignee or by a person
-/// who orders exactly this job. Every other step leaves the level alone.
+/// The level a job has after a status step by `person_key`, or why it is
+/// refused: THE rule every host asks. Approving (`new -> open`) and starting
+/// (`open -> in-progress`, by the assignee or a person ordering exactly this
+/// job) ask [`job_terms`]; other steps leave the level alone.
 pub fn job_step(
     project: &Project,
     job: &crate::model::item::Item,
@@ -797,17 +762,15 @@ pub fn job_window(job: &crate::model::item::Item, now: chrono::DateTime<Utc>) ->
     job_window_in(job, now, &chrono::Local)
 }
 
-/// [`job_window`] with the zone given: a day without a time is the whole
-/// local day, so a job whose `until` is "1 December" may run through all
-/// of it and one whose `from` is that day may start at its first second
-/// (JOY-02E9-C5).
+/// [`job_window`] with the zone given: a day without a time is the whole local
+/// day, so a job whose `until` is "1 December" may run through all of it and
+/// one whose `from` is that day may start at its first second.
 pub fn job_window_in<Tz: chrono::TimeZone>(
     job: &crate::model::item::Item,
     now: chrono::DateTime<Utc>,
     tz: &Tz,
 ) -> JobWindowState {
     use crate::when::Role;
-    // The times are the item's own `from` and `until` (JOY-02E9-C5).
     if job
         .until
         .is_some_and(|end| now > end.instant_in(Role::Until, tz))
@@ -823,10 +786,9 @@ pub fn job_window_in<Tz: chrono::TimeZone>(
     }
 }
 
-/// The open jobs an AI member may take now, in the order it takes them:
-/// by priority, then the oldest first. Only jobs inside their times
-/// ([`job_window`]) and never run before; `jobs` is every job of the
-/// project. One at a time is the caller's to keep.
+/// The open jobs an AI member may take now, in order: priority, then oldest
+/// first. Only jobs inside their times ([`job_window`]) and never run before;
+/// `jobs` is every job of the project. One at a time is the caller's to keep.
 pub fn jobs_to_take<'a>(
     jobs: &'a [crate::model::item::Item],
     assignee: &str,
@@ -857,13 +819,10 @@ pub fn jobs_to_take<'a>(
     mine
 }
 
-/// [`turn_level`] for a host that holds the project's root: THE level a
-/// chat turn of `ai` for `delegator_key` runs at, on the desktop, on
-/// the platform and in the CLI alike.
-///
-/// A project from before the member files has no signed maximum; there
-/// the turn runs at what the person chose, else at the AI member's own
-/// level, else at the project default, as it did before.
+/// [`turn_level`] for a host holding the project's root: THE level a chat turn
+/// of `ai` for `delegator_key` runs at, on desktop, platform and CLI. Without
+/// signed members: the person's choice, else the AI member's level, else the
+/// project default.
 pub fn turn_level_at(
     root: &std::path::Path,
     ai_key: &str,
@@ -962,7 +921,7 @@ mod tests {
         let eff = effective(&project, "claude", DEV, Some(NO_GRANT)).unwrap();
         assert_eq!(eff.capabilities, [Plan, Implement, Review]);
         assert_eq!(eff.level, Confirmed);
-        // a token from before grants existed says nothing: the same
+        // a token that names no grant gives the same answer
         assert_eq!(effective(&project, "claude", DEV, None).unwrap(), eff);
     }
 
@@ -1013,7 +972,6 @@ mod tests {
     #[test]
     fn what_is_not_said_stays_and_the_view_shows_all_three_sides() {
         let (mut project, _, dev_kp) = project();
-        // only a level: the capabilities are the project's
         set_personal(&mut project, "claude", DEV, &dev_kp, None, Some(Proposing)).unwrap();
         let seen = view(&project, "claude", Some(DEV));
         assert_eq!(seen.project.as_ref().unwrap().level, Confirmed);
@@ -1023,12 +981,10 @@ mod tests {
         );
         assert_eq!(seen.mine.as_ref().unwrap().level, Proposing);
         assert_eq!(seen.effective.as_ref().unwrap().level, Proposing);
-        // only capabilities: the level stays proposing
         set_personal(&mut project, "claude", DEV, &dev_kp, Some(&[Review]), None).unwrap();
         let seen = view(&project, "claude", Some(DEV));
         assert_eq!(seen.mine.unwrap().level, Proposing);
         assert_eq!(seen.effective.unwrap().capabilities, [Review]);
-        // a turn never runs beyond it, and may run below
         assert_eq!(
             turn_level(&project, "claude", DEV, Some(Autonomous)),
             Ok(Proposing)
@@ -1042,7 +998,6 @@ mod tests {
             Ok(Proposing)
         );
         assert_eq!(turn_level(&project, "claude", FOUNDER, None), Ok(Confirmed));
-        // dropped again: the project maximum
         clear_personal(&mut project, "claude", DEV);
         assert_eq!(view(&project, "claude", Some(DEV)).mine, None);
     }
@@ -1067,7 +1022,6 @@ mod tests {
         grant(&mut project, &dev_kp, DEV, &[Plan, Implement], Confirmed);
         let issued = token_grant(project.member_by_key(DEV).unwrap(), "claude");
 
-        // the manager takes implement away and lowers the level
         let mut claude = project.member_by_key("claude").unwrap().clone();
         claude.set_capabilities(caps(&[Plan, Review]));
         claude.interaction_level = Some(Proposing);
@@ -1092,7 +1046,6 @@ mod tests {
         grant(&mut project, &dev_kp, DEV, &[Review], Proposing);
         let issued = token_grant(project.member_by_key(DEV).unwrap(), "claude");
 
-        // the grant is removed from the file: the token still names it
         let mut dropped = project.clone();
         dropped
             .member_by_key_mut(DEV)
@@ -1106,7 +1059,6 @@ mod tests {
             "{why}"
         );
 
-        // the grant is widened by hand, signature kept
         let mut widened = project.clone();
         {
             let g = widened
@@ -1173,13 +1125,9 @@ mod tests {
         job
     }
 
-    /// A job is offered to, and taken by, a member that holds the jobs
-    /// capability for the person: the list a form shows and the rule
-    /// that decides when the job is opened are the same function.
     #[test]
     fn a_job_goes_only_to_a_member_that_holds_jobs_for_the_person() {
         use Capability::Jobs;
-        // claude as the project stands: no jobs capability
         let (project, _, _) = project();
         let offered: Vec<String> = job_assignees(&project, DEV)
             .into_iter()
@@ -1194,9 +1142,8 @@ mod tests {
         let why = job_terms(&project, &job_for(DEV, None), FOUNDER).unwrap_err();
         assert!(why.contains("does not hold the jobs capability"), "{why}");
 
-        // the project allows it jobs at confirmed: it is offered, and a
-        // job runs at proposing, which is what a job says when it says
-        // nothing
+        // the project allows it jobs at confirmed: it is offered, and a job
+        // that names no level runs at proposing
         let (project, _, _) = project_where_claude_may(&[Implement, Jobs], Confirmed);
         assert!(job_assignees(&project, DEV).contains(&("claude".to_string(), Some(Confirmed))));
         assert_eq!(
@@ -1207,13 +1154,11 @@ mod tests {
             job_terms(&project, &job_for("claude", Some(Proposing)), DEV).unwrap(),
             Some(Proposing)
         );
-        // autonomous only where the member may run at autonomous
         let why = job_terms(&project, &job_for("claude", Some(Autonomous)), DEV).unwrap_err();
         assert!(
             why.contains("may run at most at confirmed for you"),
             "{why}"
         );
-        // a job has two levels, nothing in between
         let why = job_terms(&project, &job_for("claude", Some(Confirmed)), DEV).unwrap_err();
         assert!(why.contains("proposing or at autonomous"), "{why}");
         assert!(job_level(Confirmed).is_err());
@@ -1237,14 +1182,11 @@ mod tests {
         assert!(job_terms(&project, &job_for("claude", Some(Autonomous)), FOUNDER).is_ok());
     }
 
-    /// The model: the project's for everybody, else each person's own,
-    /// else what the tool takes by itself.
     #[test]
     fn the_model_is_the_projects_or_else_each_persons_own() {
         let (mut project, _, _) = project();
         assert_eq!(model_for(&project, "claude", DEV), None);
 
-        // the project leaves the choice: the developer picks, for them only
         set_personal_model(&mut project, "claude", DEV, Some("sonnet")).unwrap();
         assert_eq!(
             model_for(&project, "claude", DEV).as_deref(),
@@ -1265,7 +1207,6 @@ mod tests {
             ("", "sonnet", "sonnet")
         );
 
-        // a new delegation keeps the pick
         let fresh = AiDelegationEntry {
             delegation_verifier: "22".repeat(32),
             delegation_salt: Some("33".repeat(32)),
@@ -1283,8 +1224,6 @@ mod tests {
             Some("sonnet")
         );
 
-        // the project sets one: it holds for everybody, and a person's
-        // own pick is refused with the model named
         project.member_by_key_mut("claude").unwrap().model = Some("opus".into());
         assert_eq!(model_for(&project, "claude", DEV).as_deref(), Some("opus"));
         assert_eq!(
@@ -1300,15 +1239,11 @@ mod tests {
         );
         assert_eq!(shown(&project, "claude", Some(DEV)).effective_model, "opus");
 
-        // handed back to the tool
         project.member_by_key_mut("claude").unwrap().model = None;
         set_personal_model(&mut project, "claude", DEV, None).unwrap();
         assert_eq!(model_for(&project, "claude", DEV), None);
     }
 
-    /// The open jobs an AI member takes, in its order: the most urgent
-    /// first, then the oldest, only inside the times a job was given,
-    /// and never one that already ran.
     #[test]
     fn an_ai_member_takes_open_jobs_by_priority_and_inside_their_times() {
         use crate::model::item::{Priority, Status};
@@ -1356,9 +1291,6 @@ mod tests {
         assert_eq!(order, ["high", "medium-old", "medium-new", "inside"]);
     }
 
-    /// Approving a job gives it one of the two job levels; starting an
-    /// open job leaves its level alone and asks only whether the assignee
-    /// can still take it; other steps judge nothing.
     #[test]
     fn approving_a_job_sets_its_level_and_starting_it_keeps_it() {
         use crate::model::item::Status;
@@ -1377,14 +1309,13 @@ mod tests {
         );
         assert!(step(&job_for("claude", Some(Autonomous)), &approve).is_err());
         assert!(step(&job_for("claude", Some(Confirmed)), &approve).is_err());
-        // an open job from before jobs had two levels keeps its level
+        // an open job at confirmed keeps its level
         assert_eq!(
             step(&job_for("claude", Some(Confirmed)), &start).unwrap(),
             Some(Confirmed)
         );
-        // ...unless the member may no longer run at it
+        // unless the member may not run at it
         assert!(step(&job_for("claude", Some(Autonomous)), &start).is_err());
-        // stopping judges nothing
         assert_eq!(
             job_step(
                 &project,
@@ -1398,9 +1329,6 @@ mod tests {
         );
     }
 
-    /// A day without a time is the whole local day (JOY-02E9-C5): a job
-    /// whose `until` is a date runs through all of it wherever the person
-    /// lives, and one whose `from` is a date starts at its first second.
     #[test]
     fn a_job_with_a_date_runs_through_the_whole_local_day() {
         use crate::when::When;
@@ -1414,7 +1342,6 @@ mod tests {
         let late = Utc.with_ymd_and_hms(2026, 12, 2, 5, 0, 0).unwrap();
         assert_eq!(job_window_in(&ends, late, &west), JobWindowState::Open);
         assert_eq!(job_window_in(&ends, late, &east), JobWindowState::Over);
-        // the last second of the day is inside, the next one is past
         let last = Utc.with_ymd_and_hms(2026, 12, 1, 14, 59, 59).unwrap();
         assert_eq!(job_window_in(&ends, last, &east), JobWindowState::Open);
         let after = Utc.with_ymd_and_hms(2026, 12, 1, 15, 0, 0).unwrap();

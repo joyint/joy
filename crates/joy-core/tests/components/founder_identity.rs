@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The founding step on a machine that has no git identity at all
-//! (JOY-0297-1A).
-//!
-//! Its own process, because it isolates the git configuration of the
-//! whole process: HOME, the XDG config home, git's own `GIT_CONFIG_NOSYSTEM`
-//! switch and libgit2's search paths are process state, and a case about a
-//! MISSING identity is only honest when nothing on the machine can supply
-//! one.
+//! The founding step on a machine with no git identity. Own process: HOME, the
+//! XDG config home, `GIT_CONFIG_NOSYSTEM` and libgit2's search paths are
+//! process state, and a MISSING identity is only honest when nothing on the
+//! machine can supply one.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -54,9 +50,7 @@ fn a_machine_without_a_git_identity() {
     });
 }
 
-/// On a host with a person at it, `joy init` asks for the address
-/// instead of failing, and the project is founded on what they typed.
-/// The fake stdin is the person.
+/// The fake stdin is the person typing the address.
 #[test]
 fn an_interactive_host_asks_for_the_address_and_completes() {
     a_machine_without_a_git_identity();
@@ -77,8 +71,6 @@ fn an_interactive_host_asks_for_the_address_and_completes() {
     assert!(project.member_by_key("founder@example.com").is_some());
 }
 
-/// A host with nobody at it refuses with the named sentence, and
-/// leaves nothing half-initialized behind.
 #[test]
 fn a_background_or_delegated_host_refuses_by_name() {
     a_machine_without_a_git_identity();
@@ -87,7 +79,6 @@ fn a_background_or_delegated_host_refuses_by_name() {
         let err = init::init(InitOptions {
             name: Some("Refused".into()),
             host,
-            // an ask is at hand and is still not used
             ask: Some(Box::new(TerminalAsk::new(
                 Cursor::new(b"founder@example.com\n".to_vec()),
                 Vec::new(),
@@ -105,11 +96,8 @@ fn a_background_or_delegated_host_refuses_by_name() {
     }
 }
 
-/// `joy init --user a@b.c` in a repository with no
-/// git config succeeds, and the enrolment that follows enrols that member
-/// without reading git config. The enrolment here is the OTP redemption,
-/// the one joy-core owns; the CLI's `joy auth init` path is driven in
-/// joy-cli's own test.
+/// The enrolment here is the OTP redemption, the one joy-core owns; the CLI's
+/// `joy auth init` path is driven in joy-cli's own test.
 #[test]
 fn an_explicit_user_founds_and_enrols_without_a_git_config() {
     a_machine_without_a_git_identity();
@@ -125,8 +113,8 @@ fn an_explicit_user_founds_and_enrols_without_a_git_config() {
     .expect("--user needs no git config");
     assert_eq!(result.founder, "a@b.c");
 
-    // A second member with an open invitation, added the way a manager
-    // adds one. Nothing here knows a git address either.
+    // A second member with an open invitation. Nothing here knows a git address
+    // either.
     let otp = joy_core::auth::otp::generate_otp();
     invite(root, "mate@example.com", &otp);
 
@@ -141,12 +129,9 @@ fn an_explicit_user_founds_and_enrols_without_a_git_config() {
     .expect("the enrolment resolves its member without git config");
     assert_eq!(outcome.member_key, "mate@example.com");
 
-    // The redemption opened her session at this terminal, and that
-    // session names her by itself, with no git config and no forge
-    // account (operator, 2026-09-27; the 2026-09-19 correction had this
-    // the other way round, when only git config and the forge account
-    // were sources and a session merely authenticated their answer). Not
-    // the retired device pin: the session is her own signature.
+    // The redemption opened her session at this terminal, and that session
+    // names her by itself, with no git config and no forge account. The session
+    // is her own signature.
     let identity = joy_core::identity::resolve_identity(root).unwrap();
     assert_eq!(
         identity.member.id(),
@@ -204,7 +189,6 @@ fn the_enrolment_takes_the_member_the_host_names() {
     assert_eq!(outcome.member_key, "mate@example.com");
 }
 
-/// Add a member with a pending invitation and persist the project.
 fn invite(root: &Path, address: &str, otp: &str) {
     let project_path = joy_core::store::joy_dir(root).join(joy_core::store::PROJECT_FILE);
     let mut project = joy_core::store::load_project(root).unwrap();

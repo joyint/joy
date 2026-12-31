@@ -3,16 +3,13 @@
 
 //! One-time password generation and verification for member onboarding.
 //!
-//! The admin runs `joy project member add <email>`, which emits an OTP
-//! that is shared out-of-band with the new member. The new member runs
-//! `joy auth --otp <code>` to redeem it, which unlocks setting their own
+//! `joy project member add <email>` emits an OTP that is shared out-of-band;
+//! the new member redeems it with `joy auth --otp <code>` and sets their own
 //! passphrase.
 //!
-//! What is stored of an invitation (the member's `enrollment_verifier`,
-//! which the inviting manager signs) and the key it names is
-//! `joy_chat::invitation`'s rule (JOY-02F0-B6): the browser seals for that
-//! key and rebuilds its seed with the same code. This module is the
-//! joy-core face of it, in joy-core's error language.
+//! The stored invitation (`enrollment_verifier`, signed by the inviting
+//! manager) and its key follow `joy_chat::invitation`; this module wraps it in
+//! joy-core's errors.
 
 use crate::auth::{generate_salt, PublicKey};
 use crate::error::JoyError;
@@ -29,22 +26,20 @@ pub fn hash_otp(otp: &str) -> Result<String, JoyError> {
     joy_chat::invitation::stored(otp, &generate_salt()).map_err(auth_failed)
 }
 
-/// Verify a plaintext OTP against what is stored of its invitation.
 pub fn verify_otp(otp: &str, stored: &str) -> Result<bool, JoyError> {
     joy_chat::invitation::verify(otp, stored).map_err(auth_failed)
 }
 
-/// The public key of an invitation: what a team chat is sealed for
-/// while the invited member has no key of their own. `None` for an
-/// invitation from before the key, or for a text that is none.
+/// The public key of an invitation: what a team chat is sealed for while the
+/// invited member has no key of their own. `None` for an invitation without a
+/// key, or for text that is no invitation.
 pub fn invitation_key(stored: &str) -> Option<PublicKey> {
     joy_chat::invitation::key(stored)
 }
 
-/// The seed of the invitation's key pair, rebuilt from the one-time
-/// password: what opens the key slots the team chats hold for the
-/// invitation. `None` when the password is not this invitation's, or
-/// the invitation names no key.
+/// The seed of the invitation's key pair, rebuilt from the one-time password.
+/// `None` when the password is not this invitation's or the invitation names no
+/// key.
 pub fn invitation_seed(otp: &str, stored: &str) -> Option<[u8; 32]> {
     joy_chat::invitation::seed(otp, stored)
 }

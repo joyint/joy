@@ -1,17 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The get/set core of `joy project`: the key catalogue, the read
-//! snapshot, and the per-key write rules for project metadata.
+//! The get/set core of `joy project`: the key catalogue, the read snapshot and
+//! the per-key write rules for project metadata.
 //!
-//! Extracted from joy-cli's project command so the desktop app and the
-//! platform server, which link joy-core as a library, apply the exact
-//! same validation and normalization as the CLI when they edit project
-//! metadata. Kept OUT of `model::project` on purpose: the model stays a
-//! pure data shape, while this module owns the command-facing policy
-//! (which keys exist, how values normalize, when on-disk YAML needs
-//! pruning). The CLI keeps everything interactive on its side: clap
-//! parsing, editor flows, printing, and JSON payload shapes.
+//! Shared by the CLI, the desktop app and the platform server, so all apply the
+//! same validation and normalization. The CLI keeps clap parsing, editor flows,
+//! printing and JSON payload shapes.
 
 use anyhow::{bail, Result};
 
@@ -34,13 +29,11 @@ pub const PROJECT_KEYS: &[&str] = &[
     "release.version-files",
 ];
 
-/// Keys whose value is a list rather than a scalar. List keys accept
-/// `--add` / `--rm` flags on `joy project set` plus CSV form for whole-
-/// list replacement; their `get` output is one entry per line (or a
+/// Keys whose value is a list. They accept `--add` / `--rm` on `joy project
+/// set` plus CSV for whole-list replacement; `get` prints one entry per line (a
 /// JSON array under --json). Scalar keys reject `--add`/`--rm`.
 pub const LIST_KEYS: &[&str] = &["release.version-files"];
 
-/// Whether `key` is one of the [`LIST_KEYS`].
 pub fn is_list_key(key: &str) -> bool {
     LIST_KEYS.contains(&key)
 }
@@ -55,13 +48,9 @@ pub fn wildcard_prefix(key: &str) -> Option<&str> {
     }
 }
 
-/// Snapshot the project's read-exposed metadata into a nested JSON
-/// tree so `flatten_under` and `describe_value` can walk it the same
-/// way `joy config get` does. The shape matches PROJECT_KEYS: top-level
-/// scalars plus a `docs` object holding the three resolved doc paths.
-/// Unset optional fields (acronym, description) are represented as
-/// `null` so the existing JSON payload shape on those keys is
-/// preserved.
+/// Read-exposed metadata as a nested JSON tree shaped like PROJECT_KEYS, with a
+/// `docs` object of the three resolved doc paths. Unset optional fields
+/// (acronym, description) are `null`.
 pub fn project_value_tree(root: &std::path::Path, project: &Project) -> serde_json::Value {
     let version_files: serde_json::Value = match crate::version_files::version_files_get(root) {
         Ok(v) if !v.is_empty() => {
@@ -88,10 +77,9 @@ pub fn project_value_tree(root: &std::path::Path, project: &Project) -> serde_js
     })
 }
 
-/// Apply one scalar `joy project set` write to the in-memory project,
-/// running the per-key validation/normalization. The caller persists
-/// (and prunes) afterwards; splitting mutation from persistence keeps
-/// this reusable for hosts that batch several writes.
+/// Apply one scalar `joy project set` write to the in-memory project, with the
+/// per-key validation and normalization. The caller persists and prunes
+/// afterwards.
 pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
     match key {
         "name" => project.name = value.to_string(),
@@ -103,7 +91,7 @@ pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
             };
         }
         "language" => {
-            // the rule a new project's language holds: two letters
+            // Two letters.
             project.language =
                 crate::model::project::validate_language(value).map_err(|e| anyhow::anyhow!(e))?;
         }
@@ -136,13 +124,9 @@ pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// Validate and normalize a `forge:` value. Empty input clears the
-/// field (auto-detection at publish time applies). `"none"` is an
-/// explicit opt-out and is stored verbatim so the intent is visible
-/// in project.yaml. Any other value must name a registered forge
-/// plugin (joy-core's registry, JOY-0256-64); this rejects typos at
-/// write time, which is the right moment for strictness (read-time
-/// stays lenient so legacy values don't hard-fail publish).
+/// Normalize a `forge:` value. Empty clears the field (auto-detection at
+/// publish time). `"none"` is an explicit opt-out, stored verbatim. Anything
+/// else must name a registered forge plugin; read-time stays lenient.
 pub fn normalize_forge_value(value: &str) -> Result<Option<String>> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -173,11 +157,8 @@ pub fn normalize_docs_value(value: &str) -> Option<String> {
     }
 }
 
-/// Read the current scalar value for `key` as plain text. Returns
-/// empty string for unset Option fields and for `docs.*` overrides
-/// at the built-in default (callers can tell the user this is the
-/// default by inspecting the value, but for editor pre-population
-/// the empty case is fine).
+/// Read the current scalar value for `key` as plain text. Empty string for
+/// unset Option fields and for `docs.*` overrides at the built-in default.
 pub fn current_scalar_value(project: &Project, key: &str) -> String {
     match key {
         "name" => project.name.clone(),
@@ -196,9 +177,8 @@ pub fn current_scalar_value(project: &Project, key: &str) -> String {
     }
 }
 
-/// Some project fields are `Option<String>` (acronym, description).
-/// In the existing JSON contract those return `null` when unset, not
-/// the string `"null"`. Preserve that.
+/// For `Option<String>` project fields (acronym, description): unset is `null`,
+/// not the string `"null"`.
 pub fn value_as_optional_string(v: &serde_json::Value) -> Option<String> {
     match v {
         serde_json::Value::Null => None,

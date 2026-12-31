@@ -113,7 +113,6 @@ pub fn run(args: AssignArgs) -> Result<()> {
             .map_err(|why| anyhow::anyhow!(why))?;
     }
 
-    // Update existing assignment or add new one
     let before = item.clone();
     if let Some(existing) = item
         .assignees

@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# A release is the items closed since the last one. Without any, `joy
-# release record` makes none: no record, no commit, no tag, with or
-# without --force.
+# A release is the items closed since the last one. Without any, `joy release
+# record` makes none: no record, no commit, no tag, with or without --force.
 
 load setup
 

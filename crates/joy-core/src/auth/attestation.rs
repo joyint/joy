@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Per-member attestation signing and verification.
+//! Per-member attestation signing and verification. Each non-founder member in
+//! `project.yaml` carries an attestation signed by a manage-capable member;
+//! verification is local, the attester's public key read from the same file.
 //!
-//! Each non-founder member in `project.yaml` carries an attestation signed
-//! by a manage-capable member. Verification is purely local against
-//! `project.yaml`; the attester's public key is read from the same file.
-//!
-//! Signed subset (see `AttestationSignedFields`): `email`, `capabilities`,
-//! `enrollment_verifier`. `verify_key` is intentionally excluded so a member's
-//! passphrase change does not break the attestation. Once a member has
-//! redeemed their OTP and `enrollment_verifier` has been cleared, verification
-//! ignores `signed_fields.enrollment_verifier` (the historical value is retained in
-//! the attestation for audit).
+//! Signed subset (`AttestationSignedFields`): `email`, `capabilities`,
+//! `enrollment_verifier`. `verify_key` is excluded so a passphrase change does
+//! not break the attestation. After OTP redemption clears
+//! `enrollment_verifier`, verification ignores the signed one (kept for audit).
 
 use chrono::Utc;
 
@@ -50,17 +46,13 @@ pub fn signed_fields_for(
     }
 }
 
-/// Verify a member's attestation against its attester's public key and
-/// the member's current state.
-///
-/// Checks:
-/// 1. Signature verifies against `attester_public_key` over
-///    `attestation.signed_fields`.
-/// 2. `signed_fields.email` matches `member_email`.
-/// 3. `signed_fields.capabilities` matches the member's current
-///    capabilities.
-/// 4. `signed_fields.enrollment_verifier` matches the member's current `enrollment_verifier`,
-///    unless the member's `enrollment_verifier` is `None` (post-redemption state).
+/// Verify a member's attestation against its attester's public key and the
+/// member's current state:
+/// 1. the signature verifies over `attestation.signed_fields`;
+/// 2. `signed_fields.email` matches `member_email`;
+/// 3. `signed_fields.capabilities` matches the member's capabilities;
+/// 4. `signed_fields.enrollment_verifier` matches the member's, unless the
+///    member's is `None` (post-redemption).
 pub fn verify_attestation(
     attestation: &Attestation,
     attester_public_key: &PublicKey,
@@ -70,16 +62,13 @@ pub fn verify_attestation(
     let sig_bytes = hex::decode(&attestation.signature)
         .map_err(|e| JoyError::AuthFailed(format!("attestation signature is not hex: {e}")))?;
 
-    // Recompute the signed bytes with the authoritative e-mail supplied by the
-    // caller (the concept's `email_for`: the project.yaml key in open mode, the
-    // decrypted members.yaml in anonymous mode), not the value stored on disk.
-    // In anonymous mode (ADR-042) `signed_fields.email` on disk is an opaque-id
-    // placeholder so no e-mail sits in project.yaml; the signature stays frozen
-    // over the original e-mail and still verifies here because `email_for`
-    // yields the bit-identical address. This single cryptographic check also
-    // subsumes the old `signed_fields.email == member_email` comparison: a
-    // signature that verifies over `member_email` proves the attester signed for
-    // exactly this member.
+    // Recompute the signed bytes with the authoritative e-mail from the caller
+    // (`email_for`: project.yaml key in open mode, decrypted members.yaml in
+    // anonymous mode), not the stored value. Anonymously the stored
+    // `signed_fields.email` is an opaque-id placeholder; the signature stays
+    // frozen over the original e-mail and verifies since `email_for` yields the
+    // identical address. That proves the attester signed for exactly this
+    // member.
     let mut signed = attestation.signed_fields.clone();
     signed.email = member_email.to_string();
     let canonical = signed.canonical_bytes();
@@ -105,11 +94,10 @@ pub fn verify_attestation(
     Ok(())
 }
 
-/// Must every member -- including a former trust root -- carry an
-/// attestation? The founder may stay unattested during the solo phase;
-/// once any pair of members mutually attests each other the chain has
-/// closed and a lone unattested entry is tampering. Shared by the CLI
-/// and the desktop app so both enforce the same posture (JOY-01E9).
+/// Whether every member, including a former trust root, must carry an
+/// attestation. The founder may stay unattested while solo; once any pair
+/// mutually attests, the chain is closed and a lone unattested entry is
+/// tampering. Shared by CLI and desktop.
 pub fn founder_must_be_attested(project: &crate::model::project::Project) -> bool {
     let unattested = project
         .member_values()
@@ -193,7 +181,6 @@ mod tests {
         let pk = kp.public_key();
         let fields = signed_fields_for("alice@example.com", &MemberCapabilities::All, None);
         let mut att = sign_attestation("horst@example.com", &kp, fields);
-        // Flip one hex digit in the signature.
         let mut bytes: Vec<char> = att.signature.chars().collect();
         bytes[0] = if bytes[0] == '0' { '1' } else { '0' };
         att.signature = bytes.into_iter().collect();
@@ -209,33 +196,30 @@ mod tests {
         let pk = kp.public_key();
         let fields = signed_fields_for("alice@example.com", &MemberCapabilities::All, Some("abcd"));
         let att = sign_attestation("horst@example.com", &kp, fields);
-        // enrollment_verifier cleared after redemption - should still verify.
+        // enrollment_verifier cleared after redemption: still verifies.
         let member = fresh_member(MemberCapabilities::All, None);
         verify_attestation(&att, &pk, "alice@example.com", &member).unwrap();
     }
 
     #[test]
     fn verify_survives_anonymous_id_placeholder() {
-        // Open mode: the founder attests alice over her real e-mail.
         let kp = make_kp();
         let pk = kp.public_key();
         let fields = signed_fields_for("alice@example.com", &MemberCapabilities::All, None);
         let mut att = sign_attestation("horst@example.com", &kp, fields);
 
-        // Switching to anonymous (ADR-042) replaces the plaintext e-mail in the
-        // stored attestation (and the attester) with opaque ids; the signature
-        // is deliberately NOT recomputed (frozen bytes).
+        // Switching to anonymous replaces the plaintext e-mail in the stored
+        // attestation (and the attester) with opaque ids; the signature is
+        // deliberately NOT recomputed (frozen bytes).
         att.signed_fields.email = "m-alice".to_string();
         att.attester = "m-horst".into();
 
-        // Verification injects the authoritative e-mail from email_for and still
-        // passes: the signed bytes are reconstructed over the real address, which
-        // is bit-identical to what was signed. This is the case that previously
-        // broke (canonical bytes were taken from the rewritten id field).
+        // Verification injects the authoritative e-mail from email_for and
+        // still passes: the signed bytes are reconstructed over the real
+        // address, which is bit-identical to what was signed.
         let member = fresh_member(MemberCapabilities::All, None);
         verify_attestation(&att, &pk, "alice@example.com", &member).unwrap();
 
-        // And a wrong e-mail still fails, so the binding is intact.
         assert!(verify_attestation(&att, &pk, "mallory@example.com", &member).is_err());
     }
 
@@ -246,11 +230,9 @@ mod tests {
         let fields = signed_fields_for("alice@example.com", &MemberCapabilities::All, None);
         let att = sign_attestation("horst@example.com", &kp, fields);
         let member = fresh_member(MemberCapabilities::All, None);
-        // The e-mail now enters the verification cryptographically: canonical
-        // bytes are recomputed from the authoritative `member_email` (email_for),
-        // so verifying for a different address fails the signature check itself
-        // rather than a separate string compare. This is the stronger binding
-        // that lets anonymous mode store an id placeholder for the e-mail on disk.
+        // The e-mail enters verification cryptographically: bytes are
+        // recomputed from the authoritative `member_email`, so another address
+        // fails the signature check itself.
         let err = verify_attestation(&att, &pk, "bob@example.com", &member).unwrap_err();
         assert!(matches!(err, JoyError::AuthFailed(msg) if msg.contains("signature")));
     }

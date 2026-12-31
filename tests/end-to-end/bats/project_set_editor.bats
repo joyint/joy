@@ -1,9 +1,7 @@
 #!/usr/bin/env bats
-# JOY-019B-C8: joy project set <KEY> opens $EDITOR when called without VALUE.
 
 load setup
 
-# Write a fake-editor script that replaces the file with the given content.
 fake_editor_writing() {
     local script="$TEST_DIR/fake-editor.sh"
     cat > "$script" <<EOF
@@ -16,7 +14,6 @@ EOF
     echo "$script"
 }
 
-# Write a fake-editor script that leaves the file untouched.
 fake_editor_noop() {
     local script="$TEST_DIR/fake-editor-noop.sh"
     cat > "$script" <<'EOF'
@@ -28,7 +25,6 @@ EOF
     echo "$script"
 }
 
-# Write a fake-editor script that empties the file.
 fake_editor_empty() {
     local script="$TEST_DIR/fake-editor-empty.sh"
     cat > "$script" <<'EOF'
@@ -61,7 +57,6 @@ EOF
 
     run joy project get description
     [ "$status" -ne 0 ]
-    # The `description:` line is pruned from the YAML on clear.
     run members_grep -q "^description:"
     [ "$status" -ne 0 ]
 }

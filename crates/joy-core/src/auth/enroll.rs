@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! First-time enrollment: redeeming the invitation OTP a manage member
-//! issued with `joy project member add`. Print-free like [`super::login`], so
-//! the CLI, the desktop app and the platform share ONE implementation instead
-//! of each orchestrating the same steps over the primitives.
+//! First-time enrollment: redeeming the invitation OTP a manage member issued
+//! with `joy project member add`. Print-free, so CLI, desktop app and platform
+//! share ONE implementation.
 //!
-//! Invitations are a project-level concept, not a platform feature: the same
-//! member map carries them whether the repo sits on a device or behind the
-//! platform. What differs is only where the passphrase is turned into key
-//! material, so the chosen passphrase never reaches [`apply_enrollment`]:
-//! local callers derive seed and wraps themselves, the browser derives them
-//! in-tab and hands over only the wraps. That split is what lets one function
-//! serve a local repo and the platform alike.
+//! Invitations are project-level, not a platform feature. Only where the
+//! passphrase becomes key material differs, so the chosen passphrase never
+//! reaches [`apply_enrollment`]: local callers derive seed and wraps
+//! themselves, the browser in-tab and hands over only the wraps.
 
 use std::path::Path;
 
@@ -65,14 +61,13 @@ pub fn is_pending(project: &Project, member_key: &str) -> bool {
 
 /// What the enrolling member presents about their invitation.
 pub enum Proof<'a> {
-    /// An invitation is on file and is proven with this one-time password,
-    /// typed in where the check runs. Only an invitation from before it
-    /// named a key needs this; every other one is proven with
-    /// [`Proof::Invitation`], wherever the check runs.
+    /// An invitation is on file and proven with this one-time password, typed
+    /// where the check runs. Only an invitation that names no key needs this;
+    /// all others use [`Proof::Invitation`].
     Otp(&'a str),
-    /// An invitation is on file and its password is proven by the
-    /// invitation key's signature over the material (hex), so the one who
-    /// checks never sees the password (JOY-02F0-B6).
+    /// An invitation is on file and its password is proven by the invitation
+    /// key's signature over the material (hex), so the one who checks never
+    /// sees the password.
     Invitation(&'a str),
     /// No invitation: the founder, or a member a manager added without one.
     /// Refused when an invitation IS on file, so an invited slot can never be
@@ -80,14 +75,10 @@ pub enum Proof<'a> {
     FirstContact,
 }
 
-/// The member a redemption belongs to (JOY-0257-FC): the OTP is the
-/// identity proof during enrolment, so the member whose PENDING
-/// invitation it proves wins — the invited address in the manager's head
-/// and the redeemer's git/account address need not agree (forge alias
-/// addresses, JP-00BF-94). Only members with an open invitation are
-/// scanned; when no verifier matches, the address resolves as before, so
-/// every existing error text (already enrolled, no pending invitation)
-/// stays word-for-word.
+/// The member a redemption belongs to: the OTP proves identity, so the member
+/// whose PENDING invitation it matches wins, even if the invited address and
+/// the redeemer's git/account address differ (forge aliases). Only open
+/// invitations are scanned; with no match the address resolves directly.
 pub fn member_for_redemption(project: &Project, email: &str, otp: &str) -> Option<String> {
     let proven = project
         .members()
@@ -98,10 +89,9 @@ pub fn member_for_redemption(project: &Project, email: &str, otp: &str) -> Optio
     proven.or_else(|| crate::privacy::member_key_for_email(project, email))
 }
 
-/// The member whose pending invitation `proof` proves for `material`
-/// (JOY-02F0-B6): the same search as [`member_for_redemption`], for a
-/// checker that never sees the password. When nothing matches, the
-/// address resolves as before, so the refusal texts stay the same.
+/// The member whose pending invitation `proof` proves for `material`: the same
+/// search as [`member_for_redemption`], for a checker that never sees the
+/// password. When nothing matches, the address resolves directly.
 pub fn member_for_proof(
     project: &Project,
     email: &str,
@@ -117,13 +107,11 @@ pub fn member_for_proof(
     proven.or_else(|| crate::privacy::member_key_for_email(project, email))
 }
 
-/// The seed of the invitation this one-time password redeems: what opens
-/// the key slots the team chats hold for it (JOY-02F0-B6). Ask BEFORE the
-/// redemption is applied, because that clears the invitation; then seal
-/// the chats with it for the key the member holds afterwards
-/// (`joy_chat_store::chat_store::seal_for_current_members`). `None` when
-/// the password proves no pending invitation, or the invitation is from
-/// before it named a key.
+/// The seed of the invitation this OTP redeems, which opens the key slots the
+/// team chats hold for it. Ask BEFORE the redemption is applied (it clears the
+/// invitation), then seal the chats for the member's key
+/// (`joy_chat_store::chat_store::seal_for_current_members`). `None` when the
+/// OTP proves no pending invitation or it names no key.
 pub fn invitation_seed(project: &Project, otp: &str) -> Option<[u8; 32]> {
     project
         .members()
@@ -133,14 +121,13 @@ pub fn invitation_seed(project: &Project, otp: &str) -> Option<[u8; 32]> {
 }
 
 /// Check the invitation posture and write the material onto the member,
-/// clearing the invitation when one was redeemed. Mutates the project in
-/// memory; persisting it is the caller's job (the platform and the CLI's
-/// anonymous mode write through their own paths).
+/// clearing the invitation if redeemed. Mutates the project in memory; the
+/// caller persists.
 ///
-/// The pairing of `proof` with what is on file is the security boundary: the
-/// attestation signs e-mail, capabilities and the enrollment verifier, but NOT
-/// the verify key, so nothing downstream would notice a member who set their
-/// own key without ever proving the OTP. This is the one place that refuses it.
+/// Security boundary: the attestation signs e-mail, capabilities and enrollment
+/// verifier but NOT the verify key, so nothing downstream would notice a member
+/// who set their own key without proving the OTP. This is the one place that
+/// refuses it.
 pub fn apply_enrollment(
     project: &mut Project,
     member_key: &str,
@@ -217,8 +204,8 @@ pub fn apply_enrollment(
     Ok(())
 }
 
-/// The founder's member key while exactly one member is still unattested
-/// (the solo founder, before the chain closes). JOY-00FD-93.
+/// The founder's member key while exactly one member is still unattested (the
+/// solo founder, before the chain closes).
 pub fn founder_needing_reverse_attestation(project: &Project) -> Option<String> {
     let mut unattested: Vec<&String> = project
         .members()
@@ -228,10 +215,9 @@ pub fn founder_needing_reverse_attestation(project: &Project) -> Option<String> 
     (unattested.len() == 1).then(|| unattested.remove(0).clone())
 }
 
-/// Close the attestation chain on first join: while the founder is the only
-/// unattested member, the redeemer reverse-attests them. Verification needs
-/// no manage capability, only a key that verifies the signature, so any
-/// redeemer can close it (JOY-00FD-93).
+/// Closes the attestation chain on first join: while the founder is the only
+/// unattested member, the redeemer reverse-attests them. Any redeemer can,
+/// since verification needs only a key that verifies the signature.
 pub fn reverse_attest_founder(project: &mut Project, redeemer: &str, keypair: &IdentityKeypair) {
     // With member files the founder is the one person without an origin
     // and stays that; nobody signs for them after the fact.
@@ -258,14 +244,11 @@ pub fn reverse_attest_founder(project: &mut Project, redeemer: &str, keypair: &I
     }
 }
 
-/// The whole local redemption: derive the identity from the chosen
-/// passphrase, apply it, persist, and open a session. The CLI and the desktop
-/// app both call this; only the presentation of the recovery key differs.
-///
-/// `member` is the member the HOST resolved: `--user`, the app's
-/// mask, the device pin. This function no longer reads git config, so a
-/// founder created on a machine without one can enrol. `None` leaves the
-/// answer to the OTP, which is an identity proof of its own.
+/// The whole local redemption: derive the identity from the chosen passphrase,
+/// apply, persist, open a session. CLI and desktop both call it. `member` is
+/// the one the HOST resolved (`--user`, the app's mask); git config is not
+/// read, so a founder on a machine without it can enrol. `None` leaves it to
+/// the OTP.
 pub fn redeem_with_passphrase(
     root: &Path,
     otp: &str,
@@ -275,17 +258,13 @@ pub fn redeem_with_passphrase(
     crate::auth::accept_passphrase(passphrase)?;
 
     let mut project = store::load_project(root)?;
-    // The OTP finds its member (JOY-0257-FC); a NAMED member only
-    // survives as the fallthrough so apply_enrollment can answer with its
-    // precise refusal texts ("is not a registered project member",
-    // "already completed setup", "incorrect OTP").
+    // The OTP finds its member; a NAMED member only survives as the fallthrough
+    // so apply_enrollment gives its precise refusals ("is not a registered
+    // project member", "already completed setup", "incorrect OTP").
     //
-    // With nobody named there is no such fallthrough, and the refusal has
-    // to be answered here: the one thing that is certainly wrong is the
-    // password, because a matching one would have found its member
-    // without any help. Answering `UnknownActingMember` instead would
-    // send the person looking for their member when the password is what
-    // they mistyped.
+    // With nobody named the refusal is answered here: the password is certainly
+    // wrong, since a matching one would have found its member;
+    // `UnknownActingMember` would send the person looking for the wrong thing.
     let member_key = match member.map(str::trim).filter(|m| !m.is_empty()) {
         Some(named) => {
             member_for_redemption(&project, named, otp).unwrap_or_else(|| named.to_string())
@@ -299,8 +278,8 @@ pub fn redeem_with_passphrase(
         })?,
     };
 
-    // Wrapped-seed onboarding (ADR-039): a fresh random seed, wrapped under
-    // both the passphrase KEK and the recovery KEK.
+    // Wrapped-seed onboarding: a fresh random seed, wrapped under both the
+    // passphrase KEK and the recovery KEK.
     let salt = generate_salt();
     let seed = seed_mod::Seed::generate();
     let recovery_key = seed_mod::RecoveryKey::generate();
@@ -330,7 +309,6 @@ pub fn redeem_with_passphrase(
 
     store::save_project(root, &project)?;
 
-    // Establish the new member's first session.
     let project_id = session::project_id(root)?;
     let token = session::create_session(&keypair, &member_key, &project_id, None);
     session::save_session(&project_id, &token)?;
@@ -391,8 +369,6 @@ mod tests {
         assert!(!is_pending(&project, &key));
     }
 
-    /// The checker that never sees the password (JOY-02F0-B6): the proof
-    /// finds the member and enrolls exactly the material it was made for.
     #[test]
     fn a_proof_without_the_password_enrolls_and_finds_its_member() {
         let otp = otp::generate_otp();
@@ -408,7 +384,6 @@ mod tests {
             member_for_proof(&project, "someone@else.example", &material(), &proof).as_deref(),
             Some(key.as_str())
         );
-        // the same proof for other material: refused
         let other = EnrollmentMaterial {
             verify_key: "ee".into(),
             ..material()
@@ -422,13 +397,10 @@ mod tests {
             .unwrap()
             .enrollment_verifier
             .is_none());
-        // a replay after the redemption finds nothing to redeem
         let mut again = project.clone();
         assert!(apply_enrollment(&mut again, &key, Proof::Invitation(&proof), material()).is_err());
     }
 
-    /// An invitation from before it named a key is not redeemed by a
-    /// proof: the platform cannot check it without the password.
     #[test]
     fn an_old_invitation_is_not_redeemed_by_a_proof() {
         let (mut project, key) =
@@ -468,9 +440,9 @@ mod tests {
 
     #[test]
     fn the_otp_finds_its_member_whatever_the_redeemers_address_says() {
-        // JOY-0257-FC / JP-00BF-94: invited as alice@example.com, but the
-        // redeemer's git config carries a forge alias. The OTP is the
-        // identity proof, so redemption still lands on the invited slot.
+        // Invited as alice@example.com, but the redeemer's git config carries a
+        // forge alias. The OTP is the identity proof, so redemption still lands
+        // on the invited slot.
         let otp = otp::generate_otp();
         let (project, key) = project_with(Some(otp::hash_otp(&otp).unwrap()));
         let alias = "12345+alice@users.noreply.github.com";
@@ -478,7 +450,6 @@ mod tests {
             member_for_redemption(&project, alias, &otp).as_deref(),
             Some(key.as_str())
         );
-        // a matching address still resolves like before
         assert_eq!(
             member_for_redemption(&project, &key, &otp).as_deref(),
             Some(key.as_str())

@@ -73,23 +73,16 @@ fn default_true() -> bool {
     true
 }
 
-// The level an AI member works at is the member's own, signed with what
-// the project allows it and narrowed by the person it acts for
-// (JI-019D-46). A personal `interaction-level.default` used to sit here;
-// nothing reads it any more, and a config.yaml that still carries the
-// section parses as it always did.
+// An AI member's level is the member's own, signed with what the project allows
+// and narrowed by the person it acts for. A personal
+// `interaction-level.default` is not read; a config.yaml carrying it still
+// parses.
 pub use joy_model::InteractionLevel;
 
-/// The `sync:` block of `.joy/config.yaml`. Nothing in the product
-/// reads it any more.
-///
-/// `remote` had one reader, the chat sync gate in joy-cli, and it asked
-/// a different question than the transfer that followed: the engine
-/// contacts the remote `origin_or_first` picks, so a
-/// configured name could send the probe to one host and the push to
-/// another. The key is therefore not honoured, and the shape stays so
-/// that a `.joy/config.yaml` which carries it still parses instead of
-/// failing a person's next command. `auto` never had a reader at all.
+/// The `sync:` block of `.joy/config.yaml`; nothing reads it. `remote` is not
+/// honoured (the engine contacts the remote `origin_or_first` picks, so a
+/// configured name could send the probe and the push to different hosts); the
+/// shape stays so a config carrying it still parses. `auto` has no reader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncConfig {
     pub remote: String,
@@ -149,10 +142,9 @@ impl Default for OutputConfig {
     }
 }
 
-/// One-line description for a config (key, value) pair. Returned by
-/// `joy config get --describe` so the CLI is the single source of truth
-/// for the semantics of each setting. New keys/values should be added
-/// here when introduced so the help surface stays complete.
+/// One-line description for a config (key, value) pair, returned by `joy config
+/// get --describe`: the single source of truth for each setting. Add new
+/// keys/values here.
 pub fn describe_value(key: &str, value: &serde_json::Value) -> Option<String> {
     let s = value.as_str();
     let b = value.as_bool();
@@ -186,10 +178,8 @@ pub fn describe_value(key: &str, value: &serde_json::Value) -> Option<String> {
     Some(text.to_string())
 }
 
-/// Flatten the nested config tree under `prefix` into a list of
-/// `(dotted_key, leaf_value)` pairs. The prefix itself is included in
-/// the emitted keys so callers can render them verbatim. Used by
-/// `joy config get <prefix>.*`.
+/// Flatten the config tree under `prefix` into `(dotted_key, leaf_value)`
+/// pairs, prefix included in the keys. Used by `joy config get <prefix>.*`.
 pub fn flatten_under(value: &serde_json::Value, prefix: &str) -> Vec<(String, serde_json::Value)> {
     let mut out = Vec::new();
     let start = if prefix.is_empty() {
@@ -229,7 +219,6 @@ pub fn field_hint(key: &str) -> Option<String> {
     // omitted by skip_serializing_if), fall back to probing directly.
     let current = navigate_json(&defaults, key);
 
-    // Probe for enum variants regardless of whether the field is in defaults
     let candidates = probe_string_field(key);
     if !candidates.is_empty() {
         return Some(format!("allowed values: {}", candidates.join(", ")));
@@ -260,10 +249,9 @@ fn navigate_json<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serd
     Some(current)
 }
 
-/// Try setting a config field to various string values to discover which ones
-/// the schema accepts -- this reveals enum variants without hard-coding them.
-/// Validates via YAML round-trip to correctly handle hyphen/underscore key
-/// variants and optional fields.
+/// Try setting a config field to various strings to discover which the schema
+/// accepts, revealing enum variants without hard-coding them. Validates via
+/// YAML round-trip to handle hyphen/underscore keys and optional fields.
 fn probe_string_field(key: &str) -> Vec<String> {
     const PROBES: &[&str] = &[
         "auto",

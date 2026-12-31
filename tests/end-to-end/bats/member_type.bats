@@ -1,13 +1,12 @@
 #!/usr/bin/env bats
-# A member file says what its member is (JOY-02DB-09): `type` decides,
-# joy names a file without one instead of guessing, and a platform member
-# is kept but takes no work and no delegation yet.
+# A member file says what its member is: `type` decides, joy names a file
+# without one instead of guessing, and a platform member is kept but takes no
+# work and no delegation.
 
 load setup
 
 TEST_EMAIL="test@example.com"
 
-# Put a member file in by hand and list its id in project.yaml.
 put_member() {
     local id="$1" body="$2"
     printf '%s' "$body" > ".joy/members/$id.yaml"

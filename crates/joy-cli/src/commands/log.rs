@@ -96,10 +96,9 @@ pub fn run(args: LogArgs) -> Result<()> {
         entries.truncate(effective_limit);
     }
 
-    // Resolve any member-id details (e.g. the assignee recorded on item.assigned)
-    // for display, in both the terminal and --json. Only the opaque-id shape is
-    // touched, so comment text, statuses and other details stay verbatim. The
-    // event actor (entry.user) resolves on its own via MemberRef.
+    // Resolve member ids in details (e.g. the assignee of item.assigned) for
+    // display, in terminal and --json. Only the opaque-id shape is touched; the
+    // event actor (entry.user) resolves via MemberRef.
     for entry in &mut entries {
         if let Some(d) = &entry.details {
             if joy_core::member_id::is_opaque_member_id(d) {
@@ -155,11 +154,9 @@ pub fn run(args: LogArgs) -> Result<()> {
     Ok(())
 }
 
-/// One line when open log files of days more than a month back lie
-/// around. Flushing on the main branch gives the fewest files: a flush
-/// on a branch sees only that branch's files, and the rest of the day
-/// arrives later as one more file (nothing is lost or doubled, the files
-/// are only more).
+/// One line when open log files of days more than a month back exist. Flushing
+/// on the main branch gives the fewest files: on a branch only that branch's
+/// files are folded, and the rest of the day arrives later as one more file.
 fn flush_tip(root: &std::path::Path) -> Option<String> {
     let cutoff = (Utc::now() - chrono::Duration::days(30))
         .format("%Y-%m-%d")

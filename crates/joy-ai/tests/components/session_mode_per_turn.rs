@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The level of a turn reaches the agent itself, on every turn
-//! (JOY-0280-A5, pinned here by JOY-02C3-46).
+//! The level of a turn reaches the agent itself on every turn. The lane sets
+//! the turn's agent mode on the ACP session before the prompt on EVERY turn,
+//! not only on change: an agent may leave a mode on its own (plan mode ends
+//! itself), and a lane that set it only on change would run the next turn less
+//! restricted than its level.
 //!
-//! A chat turn carries the agent mode its interaction level derives. The
-//! lane sets that mode on the ACP session before the prompt, and it does
-//! so on EVERY turn, not only when the mode changes: an agent may leave a
-//! mode on its own (plan mode ends itself), and a lane that only set it
-//! on change would let the next turn run less restricted than its level.
-//!
-//! The agent here is a shell script speaking the four requests of a
-//! turn; it writes down each mode it is set to.
+//! The agent is a shell script speaking the four requests of a turn; it writes
+//! down each mode it is set to.
 
 #![cfg(all(unix, feature = "acp"))]
 

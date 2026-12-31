@@ -1,42 +1,23 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Two different questions that both live in `identity.rs`, and how the
-//! operator's 2026-09-19 correction (JOY-02AE-1A,
-//! JOY-0297-1A) settled them the same way in
-//! the end:
+//! Two questions that both live in `identity.rs`:
 //!
-//! - [`resolve_identity`] answers "who is acting right now": the
-//!   delegation session first, then the person who signed in at this
-//!   terminal (operator, 2026-09-27), then git config (repository
-//!   before global), then the forge account, and nothing else.
-//! - [`acting_member`] answers a narrower, earlier question: "who does a
-//!   bare `joy auth`, `joy auth init` or `joy auth --otp` act as, before
-//!   a name settled it". A first pass at the correction left this one
-//!   reading the device pin the other had already dropped, which meant
-//!   the two disagreed on a machine whose pin and git config named
-//!   different members; a later addition to the same item retired the
-//!   pin from here too, so this function now reads the SAME sources in
-//!   the SAME order the other one does.
+//! - [`resolve_identity`]: "who is acting right now": the delegation session,
+//!   then the person signed in at this terminal, then git config (repository
+//!   before global), then the forge account.
+//! - [`acting_member`]: "who does a bare `joy auth`, `joy auth init` or `joy
+//!   auth --otp` act as, before a name settled it". Same sources, same order.
 //!
-//! They still differ in what they hand back, and that is the whole
-//! content of this file now: [`resolve_identity`] answers with a member
-//! KEY it has already checked against `project.yaml`; [`acting_member`]
-//! answers with the raw candidate address, unchecked, because its
-//! callers ask the question earlier (before a member necessarily
-//! exists) or do a fuller check of their own afterward (`joy auth`'s
-//! passphrase path also tries the forge-alias fallback of
-//! `member_key_for_email_or_forge`, which is how a forge alias sitting
-//! in git config still finds its member).
+//! They differ in the result: [`resolve_identity`] returns a member KEY checked
+//! against `project.yaml`; [`acting_member`] returns the raw candidate address,
+//! because its callers ask before a member necessarily exists or check further
+//! themselves (`joy auth`'s passphrase path also tries
+//! `member_key_for_email_or_forge`).
 //!
-//! Unix only: the forge-account step's stub connector is a shell
-//! script, exactly as `resolve_identity_order.rs`'s is.
-//!
-//! ONE test in its own process, on purpose. The question is about process
-//! state that has no per-thread version: HOME, libgit2's config search
-//! paths, the plugin search directories and the working directory decide
-//! what `git config user.email` and the forge account answer, and the
-//! case only means something when the test moves them step by step.
+//! Unix only: the forge-account stub connector is a shell script. ONE test in
+//! its own process: HOME, libgit2's config search paths, the plugin search
+//! directories and the working directory are process state.
 
 #![cfg(unix)]
 
@@ -50,10 +31,8 @@ use joy_core::identity::{acting_human_key, acting_member, acting_member_key, res
 use joy_core::init::{init, InitOptions};
 use joy_core::model::project::{Member, MemberCapabilities};
 
-/// A machine with no git identity anywhere: no global config, no XDG
-/// config, no system config, and a working directory outside every
-/// repository. Copied from `resolve_identity_order.rs`'s helper of the
-/// same name and purpose.
+/// A machine with no git identity anywhere: no global config, no XDG config, no
+/// system config, and a working directory outside every repository.
 fn a_machine_without_a_git_identity() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("HOME", home.path());
@@ -81,12 +60,10 @@ fn a_machine_without_a_git_identity() -> tempfile::TempDir {
     home
 }
 
-/// Write the repository's OWN `user.email` (`git config --local`).
 fn git_config_says_locally(root: &Path, email: &str) {
     joy_core::vcs::forge::local_config_set(root, "user.email", email).unwrap();
 }
 
-/// Write a global `user.email`, the way `git config --global` would.
 fn git_config_says_globally(home: &Path, email: &str) {
     std::fs::write(
         home.join(".gitconfig"),
@@ -102,8 +79,8 @@ fn forget_the_local_git_config(root: &Path) {
         .unwrap()
         .open_level(git2::ConfigLevel::Local)
         .unwrap();
-    // Absent to begin with in places; either way the key must not
-    // survive this call.
+    // Absent to begin with in places; either way the key must not survive this
+    // call.
     let _ = local.remove("user.email");
 }
 
@@ -124,8 +101,7 @@ fn add_member(root: &Path, address: &str) {
 }
 
 /// Sign `member` in at this terminal: give them a verify key and save the
-/// session `joy auth --user <member>` would leave behind (copied from
-/// `resolve_identity_order.rs`'s helper of the same name and purpose).
+/// session `joy auth --user <member>` would leave behind.
 fn a_human_session(root: &Path, member: &str) {
     let mut seed = [21u8; 32];
     for (at, byte) in member.bytes().enumerate().take(32) {
@@ -154,8 +130,6 @@ fn found(root: &Path, founder: &str) {
     .unwrap();
 }
 
-/// Write one executable stub and hand back its path (copied from
-/// `resolve_identity_order.rs`'s helper of the same name and purpose).
 fn stub(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
     {
@@ -199,10 +173,6 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
     found(root, "a@b.c");
     let project = joy_core::store::load_project(root).unwrap();
 
-    // With the device pin gone from here too, founding leaves nothing
-    // for `acting_member` to answer with either: no name, no git config,
-    // no forge account. The two functions agree on this now, which they
-    // did not in the first pass at this correction.
     let err = acting_member(root, &project, None).unwrap_err();
     assert!(
         matches!(err, joy_core::error::JoyError::UnknownActingMember),
@@ -210,9 +180,9 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
     );
     assert_eq!(resolve_identity(root).unwrap().member.id(), "");
 
-    // 1. A named address wins over everything, whether or not it is a
-    //    member yet: that is how a person about to enrol, or a second
-    //    person on one machine, says who they are.
+    // 1. A named address wins over everything, whether or not it is a member
+    //    yet: how a person about to enrol, or a second person on one machine,
+    //    says who they are.
     assert_eq!(
         acting_member(root, &project, Some(" bea@example.com ")).unwrap(),
         "bea@example.com",
@@ -233,17 +203,15 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
         "the two now agree: both read the same git config"
     );
 
-    // A name still beats a git config that is already set.
     assert_eq!(
         acting_member(root, &project, Some("carol@example.com")).unwrap(),
         "carol@example.com"
     );
 
-    // The one place the two functions part (operator, 2026-09-27): a
-    // session. erin signs in while the config names bea; resolve_identity
-    // answers erin (she is acting), acting_member still answers bea,
-    // because `joy auth` is the command that MAKES the session, and a
-    // bare one signs in the person git config names, replacing erin.
+    // The one place the two functions part: a session. erin signs in while the
+    // config names bea; resolve_identity answers erin, acting_member answers
+    // bea, because `joy auth` MAKES the session and a bare one signs in the
+    // person git config names.
     add_member(root, "erin@example.com");
     a_human_session(root, "erin@example.com");
     let project = joy_core::store::load_project(root).unwrap();
@@ -277,8 +245,7 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
         "signed out, git config answers again"
     );
 
-    // 3. No local config; the person's global one answers instead,
-    //    exactly as resolve_identity's own git2 read does (one config,
+    // 3. No local config; the person's global one answers instead (one config,
     //    local before global before system).
     forget_the_local_git_config(root);
     add_member(root, "carol@example.com");
@@ -293,9 +260,7 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
         "carol@example.com"
     );
 
-    // Local shadows global when both are set and disagree: the same
-    // precedence resolve_identity relies on, checked here too now that
-    // acting_member shares the same git config read.
+    // Local shadows global when both are set and disagree.
     git_config_says_locally(root, "bea@example.com");
     assert_eq!(
         acting_member(root, &project, None).unwrap(),
@@ -305,11 +270,8 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
     forget_the_local_git_config(root);
     forget_the_global_git_config(home.path());
 
-    // 4. Neither local nor global names anybody; the forge account for
-    //    the remote's host answers instead. This is new for
-    //    acting_member since the pin's removal: it used to give up right
-    //    here, offering nothing beyond the pin and the git config
-    //    prefill.
+    // 4. Neither local nor global names anybody; the forge account for the
+    //    remote's host answers instead.
     let repo = git2::Repository::open(root).unwrap();
     repo.remote("origin", "git@github.example.com:o/r.git")
         .unwrap();

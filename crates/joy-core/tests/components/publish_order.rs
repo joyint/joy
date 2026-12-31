@@ -1,80 +1,26 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Lint (JOY-02A3-E4, after JOY-0247-E1): the release publishes the
-//! workspace crate by crate, and `cargo publish -p <crate>` resolves
-//! every dependency that carries a version against crates.io. A crate
-//! whose internal dependency has not been uploaded yet therefore fails
-//! mid-release, AFTER the crates before it are irreversibly on the
-//! registry.
+//! Lint: the release publishes the workspace crate by crate, and `cargo publish
+//! -p <crate>` resolves every versioned dependency against crates.io. A crate
+//! whose internal dependency is not uploaded yet fails mid-release, after
+//! earlier crates are irreversibly published. The justfile's `publish-crates`
+//! list must put dependents after dependencies; this test reads the list and
+//! the manifests.
 //!
-//! The justfile's `publish-crates` list says the rule out loud ("Order
-//! matters: dependents after dependencies") and nothing held the list
-//! to it: adding one edge in a Cargo.toml was enough to break the next
-//! release, and did. This test is that hold: it reads the list and the
-//! manifests and answers the same question cargo will.
+//! Versions must also agree after a bump. `joy release bump` rewrites versions
+//! only in `release.version-files` (.joy/project.yaml), so a published crate in
+//! no version file keeps its old version while dependents move past it. Such
+//! crates inherit: `version.workspace = true` from the root
+//! `[workspace.package]` (in the list) and joy-core pins from
+//! `[workspace.dependencies]`. `every_published_crate_has_its_version_bumped`
+//! holds this.
 //!
-//! The exemption this file carried until JOY-02A4-89 is gone with it:
-//! joy-cli takes `joy-telemetry = { version = "0.20.0", path =
-//! "../joy-telemetry" }` (added 2026-08-28, after the last release)
-//! while joy-telemetry rode in neither the publish list nor a
-//! `publish = false` key, so `cargo publish -p joy-cli` could not
-//! resolve it and the release died after eleven uploads. joy-telemetry
-//! is published now, in the list between joy-bi and joy-forge-net, and
-//! every such edge fails this test instead of a release.
-//!
-//! Membership and order are two of the three things a per crate
-//! publish needs; the third is that the versions agree after a bump.
-//! `joy release bump` rewrites the version only in the files of
-//! `release.version-files` (.joy/project.yaml), so a crate that is in
-//! the publish list and in no version file keeps the old version while
-//! every dependent is bumped past it, and `cargo publish -p
-//! <dependent>` then asks crates.io for a version that was never
-//! uploaded. That was true of joy-process, joy-forge-net and
-//! joy-telemetry, and none of them may be added to that list from
-//! here, because that work may not edit
-//! .joy. They inherit instead: `version.workspace = true` against the
-//! `[workspace.package]` version of the root manifest, which is in the
-//! list, and the two joy-core pins they carry inherit from
-//! `[workspace.dependencies]` in the same file.
-//! `every_published_crate_has_its_version_bumped` is that third hold.
-//!
-//! What is NOT proof of any of this: a green
-//! `cargo publish --workspace --dry-run`. With `--workspace` cargo
-//! verifies each crate against the siblings it just packaged locally,
-//! while `just publish-crates` runs `cargo publish -p <crate>` one at a
-//! time and each of those resolves its version carrying dependencies
-//! against crates.io.
-//!
-//! What a per crate dry run proves instead, recorded because the
-//! acceptance of JOY-02A4-89 asks for it: all thirteen were run at
-//! version 0.20.0 on 2026-09-17 (`cargo publish -p <crate> --dry-run
-//! --allow-dirty`) and four went green, joy-process, joy-model,
-//! joy-chat and joy-bi. The other nine failed on the state of the
-//! registry and not one on the order in the list: seven because the
-//! dependency's NAME is absent from crates.io (joy-process for
-//! joy-core, joy-forge-net and joy-ai; joy-forge-net for the three
-//! connectors and joy-cli), and two, joy-telemetry and joy-chat-store,
-//! because the tarball resolves joy-core and joy-chat 0.20.0 from
-//! crates.io, the same version number as this tree but older content,
-//! and the verification compile fails against it. The crate by crate
-//! result with cargo's own messages sits in the `publish-crates`
-//! comment in the justfile, beside the fact that the next successful
-//! upload claims seven crates.io names that have never been taken,
-//! joy-telemetry among them, permanently. A per crate dry run can only
-//! go green for a crate whose internal dependencies already sit on
-//! crates.io at exactly the version this tree asks for, which after a
-//! bump is true of none of them until the upload before it has
-//! happened. That is why these three tests hold the list and a dry run
-//! cannot.
-//!
-//! The edge that prompted it was joy-core -> joy-forge-net, added for
-//! the shared NO_PROXY matcher while joy-forge-net still rode after
-//! joy-core in the list. That edge is gone: the matcher lives in the
-//! engine and the connector layer re-exports it, because the layer
-//! already depends on the engine for the refresh lock and the
-//! second edge would have been a cycle. The rule it exposed stays, and
-//! so does its guard.
+//! A green `cargo publish --workspace --dry-run` proves none of it: it verifies
+//! crates against locally packaged siblings, while `just publish-crates` runs
+//! `cargo publish -p <crate>` against crates.io. A per crate dry run only
+//! passes when the internal dependencies are already on crates.io at exactly
+//! this version.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -149,7 +95,6 @@ fn publish_list(justfile: &str) -> Option<Vec<String>> {
     Some(inner.split_whitespace().map(str::to_string).collect())
 }
 
-/// One `joy-*` dependency line of a manifest.
 struct Dependency {
     name: String,
     /// Where the version requirement of this edge is written: in this
@@ -165,10 +110,9 @@ enum Pin {
     PathOnly,
 }
 
-/// The `joy-*` crates a manifest depends on for its BUILD. The caller
-/// keeps the ones that live in this workspace. `[dev-dependencies]` are
-/// left out: they carry no version here, so cargo strips them from the
-/// published manifest.
+/// The `joy-*` crates a manifest depends on for its BUILD, of which the caller
+/// keeps the workspace's own. `[dev-dependencies]` are left out: cargo strips
+/// them from the published manifest.
 fn internal_dependencies(manifest: &str) -> Vec<Dependency> {
     let mut deps = Vec::new();
     let mut in_dependencies = false;
@@ -204,13 +148,10 @@ fn internal_dependencies(manifest: &str) -> Vec<Dependency> {
     deps
 }
 
-/// The other half of the justfile's rule: "Every workspace member is
-/// either in this list or carries publish = false". The order test
-/// above only sees crates a published crate depends on, so a new
-/// workspace member that nothing depends on yet would sit outside both
-/// the list and the rule until someone added the first edge, which is
-/// the shape of JOY-0247-E1 and of JOY-02A4-89. This test reads the
-/// workspace members and answers the question directly.
+/// The other half of the justfile's rule "Every workspace member is either in
+/// this list or carries publish = false". The order test only sees crates a
+/// published crate depends on, so a member nothing depends on would escape
+/// both. This test reads the workspace members.
 #[test]
 fn every_workspace_member_is_published_or_marked_unpublishable() {
     let root = workspace_root();
@@ -252,10 +193,9 @@ fn every_workspace_member_is_published_or_marked_unpublishable() {
     );
 }
 
-/// The `members = [...]` paths of the workspace manifest, in both the
-/// multi line form this workspace uses and the inline
-/// `members = ["a", "b"]` form, which a reformatting would produce and
-/// which an line oriented reader would otherwise swallow whole.
+/// The `members = [...]` paths of the workspace manifest, in the multi line
+/// form and the inline `members = ["a", "b"]` form (which a line oriented
+/// reader would swallow whole).
 fn workspace_members(manifest: &str) -> Vec<String> {
     let mut members = Vec::new();
     let mut in_members = false;
@@ -292,7 +232,6 @@ fn workspace_members(manifest: &str) -> Vec<String> {
     members
 }
 
-/// The `name` of a manifest's `[package]` section.
 fn package_name(manifest: &str) -> Option<String> {
     let mut in_package = false;
     for line in manifest.lines().map(str::trim) {
@@ -323,26 +262,12 @@ fn publishes(manifest: &str) -> bool {
         .any(|line| line.starts_with("publish") && line.contains("false"))
 }
 
-/// The third hold, and the one the two tests above cannot give:
-/// `joy release bump` (joy-core/src/version_bump.rs) replaces every
-/// quoted occurrence of the current version in the files of
-/// `release.version-files` (.joy/project.yaml) and touches no other
-/// file. So every version literal a published crate ships has to sit
-/// in one of those files: its own `[package] version`, and the
-/// requirement of every workspace dependency it carries, because
-/// `cargo publish -p <crate>` resolves those against crates.io. A
-/// literal that sits anywhere else keeps its old value while its
-/// neighbours move past it, which is what JOY-0246-B7 was ("Release
-/// bump misses the chat crates: version-files list incomplete") and
-/// what JOY-02A4-89 found again for joy-process, joy-forge-net and
-/// joy-telemetry.
-///
-/// A crate has two ways to satisfy this, and the test accepts both:
-/// its manifest is in `release.version-files`, or the literal is not
-/// in its manifest at all but inherited from the root manifest, which
-/// is in that list (`version.workspace = true`,
-/// `<dep> = { workspace = true }`). The second way is the one a
-/// package that may not edit .joy has.
+/// `joy release bump` (joy-core/src/version_bump.rs) replaces quoted
+/// occurrences of the current version in `release.version-files`
+/// (.joy/project.yaml) only. So every version literal a published crate ships
+/// (its `[package] version` and each workspace dependency requirement) must be
+/// in one of those files or inherited from the root manifest, which is in the
+/// list (`version.workspace = true`, `<dep> = { workspace = true }`).
 #[test]
 fn every_published_crate_has_its_version_bumped() {
     let root = workspace_root();
@@ -386,13 +311,10 @@ fn every_published_crate_has_its_version_bumped() {
         let text = std::fs::read_to_string(root.join(path))
             .unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
         let own_is_bumped = bumped(path);
-        // The two ways are exclusive, not alternatives to be tried in
-        // turn: a manifest that inherits carries no literal of its own,
-        // so its version rides on the root manifest and on nothing else.
-        // Asking `own_is_bumped` first would pass a crate that sits in
-        // BOTH release.version-files and `[workspace.package]` while the
-        // root manifest sits in no list, and the bump would then rewrite
-        // no version for it at all (JOY-02A4-89).
+        // The two ways are exclusive: a manifest that inherits carries no
+        // literal, so its version rides on the root manifest alone. Checking
+        // `own_is_bumped` first would pass a crate in BOTH the list and
+        // `[workspace.package]` while the root manifest is in no list.
         let inherits = inherits_version(&text);
         if !version_moves_with_the_bump(inherits, own_is_bumped, root_is_bumped) {
             stale.push(if inherits {
@@ -439,14 +361,11 @@ fn every_published_crate_has_its_version_bumped() {
     );
 }
 
-/// Whether `joy release bump` moves one crate's own version, given
-/// whether the crate inherits it, whether its manifest is in
-/// `release.version-files` and whether the root manifest is.
-///
-/// The two ways are exclusive. A manifest that inherits holds no
-/// literal, so being in the list buys it nothing and only the root
-/// manifest's entry counts; a manifest that spells the version out is
-/// not helped by the root manifest's entry at all.
+/// Whether `joy release bump` moves one crate's own version, given whether it
+/// inherits and whether its manifest and the root manifest are in
+/// `release.version-files`. An inheriting manifest holds no literal, so only
+/// the root's entry counts; a manifest that spells the version out is not
+/// helped by the root's entry.
 fn version_moves_with_the_bump(inherits: bool, own_is_bumped: bool, root_is_bumped: bool) -> bool {
     if inherits {
         root_is_bumped
@@ -455,13 +374,10 @@ fn version_moves_with_the_bump(inherits: bool, own_is_bumped: bool, root_is_bump
     }
 }
 
-/// The false pass the condition used to allow (JOY-02A4-89): written as
-/// `own_is_bumped || (inherits && root_is_bumped)`, a crate that sat in
-/// `release.version-files` AND inherited its version passed while the
-/// root manifest sat in no list, and the bump then rewrote nothing in
-/// either file, which is precisely the stale crate this test exists to
-/// catch. The test above reads the real tree, where that combination
-/// does not occur today, so the rule is held here on its own.
+/// Held on its own, because the real tree has no such crate: with
+/// `own_is_bumped || (inherits && root_is_bumped)` a crate in the list that
+/// also inherits would pass while the root manifest is in no list, and the bump
+/// would rewrite nothing.
 #[test]
 fn a_crate_that_inherits_its_version_rides_on_the_root_manifest_alone() {
     assert!(

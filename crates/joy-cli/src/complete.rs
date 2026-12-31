@@ -48,22 +48,11 @@ pub fn complete_item_id(current: &OsStr) -> Vec<CompletionCandidate> {
     candidates
 }
 
-/// Match an item ID against a completion prefix using three rules in
-/// priority order, and return the canonical ID with the matched substring
-/// overwritten by the user's exact (potentially differently-cased) prefix.
-///
-/// Rules (case-insensitive):
-/// 1. Direct prefix on the full ID. `J` matches `JOY-...` and `JI-...`;
-///    `JOY-00` matches `JOY-00xx-...`.
-/// 2. Direct prefix on the part after the first dash. `00` matches
-///    `JOY-0001`, `JI-0042-AB`. `MS` matches `JOY-MS-01`.
-/// 3. Substring inside the part after the first dash. `AA`/`aa` match
-///    `JOY-00AA-1B` via the hex chunk.
-///
-/// The returned candidate contains the user's prefix verbatim where the
-/// match landed, so case-sensitive shell completers (e.g. zsh `_describe`)
-/// still accept it. Joy resolves IDs case-insensitively at the command
-/// layer, so a candidate like `JOY-013f-33` resolves to `JOY-013F-33`.
+/// Matches an item ID against a prefix by three rules in priority order,
+/// case-insensitive: prefix of the full ID, prefix of the part after the first
+/// dash, substring of that part. Returns the canonical ID with the match
+/// replaced by the user's exact prefix, so case-sensitive completers (zsh
+/// `_describe`) accept it.
 fn rewrite_candidate(id: &str, prefix: &str) -> Option<String> {
     if prefix.is_empty() {
         return Some(id.to_string());
@@ -110,9 +99,8 @@ fn match_member(id: &str, prefix: &str) -> Option<String> {
         .then(|| id.to_string())
 }
 
-/// Filter members against the prefix, returning the appropriately
-/// shell-aware candidate strings in deterministic order. The optional
-/// `predicate` further restricts which member IDs are considered (e.g.
+/// Filters members against the prefix into shell-aware candidates in
+/// deterministic order; `predicate` further restricts which members count (e.g.
 /// AI-only).
 fn member_candidates<'a, I, P>(members: I, prefix: &str, predicate: P) -> Vec<String>
 where
@@ -175,7 +163,6 @@ fn extract_id(filename: &OsStr) -> Option<String> {
     match parts.len() {
         // ACR-XXXX-... -> ACR-XXXX
         2.. => {
-            // Check if second part is "MS" (milestone)
             if parts.len() >= 3 && parts[1] == "MS" {
                 Some(format!("{}-MS-{}", parts[0], parts[2]))
             } else {
@@ -321,18 +308,15 @@ mod tests {
 
     #[test]
     fn item_match_numeric_prefix() {
-        // '00' should match the four-hex section regardless of acronym.
         assert!(matches_item_id("JOY-0001", "00"));
         assert!(matches_item_id("JOY-0042", "00"));
         assert!(matches_item_id("JI-0010", "00"));
-        // a deeper numeric prefix narrows
         assert!(matches_item_id("JOY-0010", "0010"));
         assert!(!matches_item_id("JOY-0001", "0010"));
     }
 
     #[test]
     fn item_match_hex_chunk_case_insensitive() {
-        // The shard suffix or the hex portion should match either case.
         assert!(matches_item_id("JOY-00AA-1B", "AA"));
         assert!(matches_item_id("JOY-00AA-1B", "aa"));
         assert!(matches_item_id("JOY-00AA-1B", "1B"));
@@ -372,9 +356,6 @@ mod tests {
 
     #[test]
     fn rewrite_overwrites_match_with_user_case() {
-        // The user-typed substring is spliced into the canonical id at the
-        // matched position, so a case-sensitive shell substring filter still
-        // accepts the candidate. Joy commands resolve case-insensitively.
         assert_eq!(
             rewrite_candidate("JOY-013F-33", "13f").as_deref(),
             Some("JOY-013f-33")

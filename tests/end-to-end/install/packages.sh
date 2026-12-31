@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# The .deb and .rpm as the release builds them (packaging/linux/package.sh,
-# the same nfpm.yaml and layout as the linux-packages job): their names,
-# what they install, what they say about themselves, and a joy that
-# runs from the unpacked .deb. Without root: the .deb is unpacked into a
-# throwaway directory and never installed.
+# The .deb and .rpm as the release builds them (packaging/linux/package.sh):
+# names, contents, metadata, and a joy run from the unpacked .deb. Needs no
+# root: the .deb is unpacked into a throwaway directory, never installed.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 

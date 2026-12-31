@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Short forms of ADR-027 ids (`ACRONYM-TYPE-XXXX-YY`), the rule jyn
-//! settled in JOT-002F-4D and joy now shares (JOY-026B-E7): a list shows
-//! the counter alone (`1`, `A1`, `110`), and only rows whose counter
-//! collides within the list keep their suffix (`A1-EA`, `A1-7F`). Input
-//! takes any of `1`, `0001`, `1-AB`, `MPS-CHAT-0001`, `MPS-CHAT-0001-AB`
-//! (case-insensitive) and normalises it to the full counter form. No `#`
-//! anywhere: PowerShell reads it as a comment (JISITE-0051-CA).
+//! Short forms of ids (`ACRONYM-TYPE-XXXX-YY`): a list shows the counter alone
+//! (`1`, `A1`, `110`), and only rows whose counter collides within the list
+//! keep their suffix (`A1-EA`, `A1-7F`). Input takes any of `1`, `0001`,
+//! `1-AB`, `MPS-CHAT-0001`, `MPS-CHAT-0001-AB` (case-insensitive) and
+//! normalises it to the full counter form. No `#` anywhere: PowerShell reads it
+//! as a comment.
 
 use std::collections::HashMap;
 

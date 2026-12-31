@@ -1,18 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The Gitea knowledge: host matching, the alias address form, tea's
-//! config, the REST API. Everything a read query cannot answer degrades
-//! to "unknown".
+//! The Gitea knowledge: host matching, the alias address form, tea's config,
+//! the REST API. Everything a read query cannot answer degrades to "unknown".
 //!
-//! Gitea (and its fork Forgejo) is SELF-HOSTED software with no
-//! canonical host: any domain can run it, and no instance belongs in
-//! this code. So the connector claims a host only when the person's own
-//! tea configuration names it, when an operator's `forges.yaml` does,
-//! or when the project's own `forge:` override says so.
+//! Gitea (and Forgejo) is self-hosted with no canonical host, so no instance
+//! belongs in this code: the connector claims a host only when the person's own
+//! tea configuration names it, an operator's `forges.yaml` does, or the
+//! project's `forge:` override says so.
 //!
-//! Since JOY-0298-E4 every API call is made in process
-//! over the connector's own HTTP client.
+//! Every API call is made in process over the connector's own HTTP client.
 
 use joy_forge_net::auth::oauth::{Flow, OAuth};
 use joy_forge_net::auth::Purpose;
@@ -30,10 +27,10 @@ const PROJECT_YAML: &str = ".joy/project.yaml";
 const TREE_PAGE: usize = 1000;
 const TREE_PAGES: usize = 5;
 
-/// Does this host belong to a Gitea instance THIS person is signed in
-/// to (tea's own config)? An unknown host is not claimed: a URL alone
-/// cannot tell Gitea from anything else, and guessing would steal the
-/// remote from the connector it really belongs to.
+/// Whether this host belongs to a Gitea instance THIS person is signed in to
+/// (tea's own config). An unknown host is not claimed: a URL alone cannot tell
+/// Gitea from anything else, and guessing would steal the remote from the
+/// connector it belongs to.
 pub fn claims_host(host: &str, configured: &[String]) -> bool {
     configured.iter().any(|known| known == host)
 }
@@ -54,7 +51,6 @@ pub struct Alias {
     pub login: String,
 }
 
-/// Parse an address as a Gitea noreply alias, if it is one.
 pub fn parse_alias(email: &str) -> Option<Alias> {
     let (local, domain) = email.trim().split_once('@')?;
     if local.is_empty() {
@@ -72,7 +68,6 @@ pub fn parse_alias(email: &str) -> Option<Alias> {
     })
 }
 
-/// One login from tea's config: which instance, and who is signed in.
 pub struct TeaLogin {
     pub user: String,
     pub url: String,
@@ -109,11 +104,9 @@ pub fn parse_config_yml(text: &str) -> Vec<TeaLogin> {
         if !in_logins {
             continue;
         }
-        // a new top-level key ends the logins block
         if !line.starts_with([' ', '\t', '-']) && line.trim_end().ends_with(':') {
             break;
         }
-        // a new list item closes the entry before it
         if stripped.starts_with("- ") {
             flush(&mut user, &mut url, &mut logins);
         }
@@ -144,8 +137,8 @@ pub fn api_base(host: &str, ctx: &Ctx) -> String {
     format!("https://{host}/api/v1")
 }
 
-/// One API GET. Gitea's own scheme is `Authorization: token <t>`, and
-/// the token travels in that header, never in an argument.
+/// One API GET. Gitea's scheme is `Authorization: token <t>`; the token travels
+/// in that header, never in an argument.
 fn api_get(ctx: &Ctx, host: &str, url: &str) -> Option<Answer> {
     let http = ctx.http(host).ok()?;
     let mut request = http.get(url).header("Accept", "application/json");
@@ -161,8 +154,8 @@ fn api_get(ctx: &Ctx, host: &str, url: &str) -> Option<Answer> {
     }
 }
 
-/// What a refusal means. Gitea says which scopes it wanted, in
-/// prose it writes itself, and the `required=` list is parsed out of it.
+/// What a refusal means. Gitea says which scopes it wanted in prose of its own,
+/// and the `required=` list is parsed out of it.
 pub fn classify(answer: &Answer) -> &'static str {
     match answer.status {
         403 if required_scopes(&answer.body).is_some() => "scope_missing",
@@ -181,11 +174,9 @@ pub fn required_scopes(body: &str) -> Option<Vec<String>> {
     scope_list(body, "required=")
 }
 
-/// The `token scope=...` list out of the same refusal: what the token
-/// actually holds, which is what `have` carries. Gitea is the
-/// only forge of the three that names it in the refusal itself; until
-/// the connector keeps the granted set beside its own token, this
-/// is the only place the set can be read at all.
+/// The `token scope=...` list out of the same refusal: what the token actually
+/// holds, which is what `have` carries. Gitea is the only one of the three
+/// forges that names it in the refusal itself.
 pub fn token_scopes(body: &str) -> Option<Vec<String>> {
     scope_list(body, "token scope=")
 }
@@ -285,8 +276,6 @@ pub fn resolve_answer(email: &str) -> Value {
     }
 }
 
-// -- the store query (JP-013C-11) ---------------------------------------------
-
 /// The STORE answer for a remote. The instance is the remote's own host.
 pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
     let (Some(host), Some(path)) = (target.host(), target.repo_path()) else {
@@ -341,9 +330,6 @@ fn store_verdict(file: Option<Answer>, repo: impl FnOnce() -> Option<Answer>) ->
     })
 }
 
-// -- the files query (JAPP-0293-A7) --------------------------------------------
-
-/// The FILES answer for a remote.
 pub fn files_answer(target: &Target, ctx: &Ctx) -> Value {
     let (Some(host), Some(path)) = (target.host(), target.repo_path()) else {
         return unknown_state();
@@ -397,9 +383,6 @@ fn files_verdict(mut page: impl FnMut(usize) -> Option<Answer>) -> Value {
     json!({ "state": "files", "paths": paths, "truncated": true })
 }
 
-// -- the repository list ------------------------------------------------
-
-/// The REPOSITORIES answer: the repositories this account can reach.
 pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Value {
     let Some(host) = target.host() else {
         return unknown_state();
@@ -414,10 +397,9 @@ pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Val
         .and_then(|p| p.parse().ok())
         .unwrap_or(1);
     let limit = listing.limit.max(1);
-    // Bounded by the caller's limit as well as by the instance's page
-    // maximum, so no page is ever cut in half: a cursor is a page
-    // number, and the rest of a half read page would never be shown
-    // again.
+    // Bounded by the caller's limit as well as the instance's page maximum, so
+    // no page is cut in half: a cursor is a page number, and the rest of a half
+    // read page would never be shown.
     let per_page = limit.clamp(1, 50);
     let mut repositories: Vec<Value> = Vec::new();
     let mut more = false;
@@ -444,7 +426,6 @@ pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Val
         repositories.extend(rows);
         page += 1;
         if !full_page {
-            // the instance had nothing more to give
             break;
         }
         if repositories.len() >= limit {
@@ -479,21 +460,11 @@ fn repository_row(entry: &Value, query: Option<&str>) -> Option<Value> {
     }))
 }
 
-// -- creating a repository ---------------------------------
-
-/// The CREATE-REPOSITORY answer. `POST /user/repos` is checked twice by
-/// Gitea, by the /user group and by the route, which is why the scope
-/// set for it is `write:user write:repository`.
-///
-/// There is no local pre check here, and it is not an omission: that
-/// check builds on "the plugin records the granted scope set
-/// beside the token in the same entry", and Gitea has no endpoint that
-/// names the set of the token in use (`GET /user` does not, and
-/// `/users/{u}/tokens` wants basic auth, not a token). Until the
-/// connector keeps its own entry, the set is unknown here, and an
-/// unknown set is never reported as a missing one. What the instance
-/// refuses is classified instead, from the two lists it writes into the
-/// refusal itself, so a scope problem is still never `denied`.
+/// The CREATE-REPOSITORY answer. `POST /user/repos` is checked twice by Gitea,
+/// by the /user group and by the route, so the set is `write:user
+/// write:repository`. Gitea has no endpoint naming the token's scope set, so an
+/// unknown set is never reported as missing; a refusal is classified from the
+/// two lists in it, never as `denied`.
 pub fn create_repository_answer(target: &Target, new: &NewRepository, ctx: &Ctx) -> Value {
     let Some(host) = target.host() else {
         return unknown_state();
@@ -501,10 +472,8 @@ pub fn create_repository_answer(target: &Target, new: &NewRepository, ctx: &Ctx)
     let Some(token) = ctx.token("gitea", &host) else {
         return json!({ "state": "needs_sign_in", "host": host });
     };
-    // The local pre check. The family's API does not
-    // introspect a token, so earlier the only way to learn the set
-    // was to be refused by it; now the set joy REQUESTED is stored
-    // beside the token and answers the question for free.
+    // The local pre check: the API does not introspect a token, so the set joy
+    // REQUESTED is stored beside the token and answers the question for free.
     if let Some(refused) =
         joy_forge_net::auth::verbs::stored_create_gate(ctx, "gitea", &host, new.private)
     {
@@ -571,14 +540,10 @@ fn message_of(answer: &Answer) -> String {
         .unwrap_or_else(|| format!("the instance answered {}", answer.status))
 }
 
-// -- the sign in half --------------------------------
-
-/// The scope sets. Gitea and Forgejo scope per CATEGORY and
-/// let the HTTP method pick the level ("use the http method to
-/// determine the access level"), so the read set and the write set
-/// differ by one word. `POST /user/repos` is checked twice, by the
-/// /user group and by the route, which is why creating a repository
-/// needs both categories at write level.
+/// The scope sets. Gitea and Forgejo scope per CATEGORY and let the HTTP method
+/// pick the level, so the read and write sets differ by one word. `POST
+/// /user/repos` is checked twice, so creating a repository needs both
+/// categories at write level.
 pub fn scopes_for(purpose: Purpose) -> &'static str {
     match purpose {
         Purpose::Read => "read:user read:repository",
@@ -588,17 +553,14 @@ pub fn scopes_for(purpose: Purpose) -> &'static str {
     }
 }
 
-/// The OAuth application for a host.
+/// The OAuth application for a host. No released Gitea or Forgejo has a device
+/// grant, so the door is authorization code with PKCE S256 on a loopback
+/// listener; the redirect URI is registered as exactly `http://127.0.0.1` (no
+/// port, no path) and bound to an ephemeral port at runtime.
 ///
-/// No device grant exists in any released version of Gitea or Forgejo,
-/// so the door is the authorization code flow with PKCE S256 on a
-/// loopback listener. The redirect URI must be registered as exactly
-/// `http://127.0.0.1`, with no port and no path, and bound to an
-/// ephemeral port at runtime.
-///
-/// The requested set always names at least one non OIDC scope: a grant
-/// carrying only openid, profile or email produces `AccessTokenScopeAll`,
-/// a token with the person's full rights.
+/// The requested set always names a non OIDC scope: a grant with only openid,
+/// profile or email produces `AccessTokenScopeAll`, a token with the person's
+/// full rights.
 pub fn oauth_for(host: &str, purpose: Purpose, ctx: &Ctx) -> Option<OAuth> {
     let instance = ctx.instance(host);
     let client_id = instance
@@ -618,8 +580,7 @@ pub fn oauth_for(host: &str, purpose: Purpose, ctx: &Ctx) -> Option<OAuth> {
     Some(OAuth {
         client_id,
         flow: Flow::Pkce,
-        // The family offers no device endpoint at all; the field stays
-        // empty so nothing can accidentally ask for one.
+        // The family offers no device endpoint; the field stays empty.
         device_endpoint: String::new(),
         auth_endpoint: instance
             .and_then(|entry| entry.auth_endpoint.clone())
@@ -640,14 +601,10 @@ fn instance_root(host: &str, ctx: &Ctx) -> String {
         .unwrap_or_else(|| format!("https://{host}"))
 }
 
-/// One API GET with a NAMED token, for the calls that validate a token
-/// the context does not hold yet. Gitea's own scheme is
-/// `Authorization: token <t>`.
-///
-/// The error half is a sentence and not a bare `None`, because a caller
-/// has to be able to tell "the instance said no" from "the instance
-/// said nothing at all" (JOY-02A8-F4). It is the client's own text,
-/// which never carries a header value, so no token can travel in it.
+/// One API GET with a NAMED token, for calls that validate a token the context
+/// does not hold yet. The error half is a sentence, not a bare `None`, so a
+/// caller tells "the instance said no" from "said nothing"; it is the client's
+/// own text and carries no header value.
 fn api_get_as(ctx: &Ctx, host: &str, url: &str, token: &str) -> Result<Answer, String> {
     let http = ctx.http(host).map_err(|error| error.to_string())?;
     match http
@@ -661,10 +618,9 @@ fn api_get_as(ctx: &Ctx, host: &str, url: &str, token: &str) -> Result<Answer, S
     }
 }
 
-/// [`api_get_as`] for a caller with nowhere to put the reason. The
-/// sentence is printed HERE, because this is where it would otherwise
-/// be lost; a caller that carries it onward must not print it as well,
-/// or the person reads the same failure twice (JOY-02A8-F4).
+/// [`api_get_as`] for a caller with nowhere to put the reason. The sentence is
+/// printed HERE, where it would otherwise be lost; a caller that carries it
+/// onward must not print it as well.
 fn api_get_as_or_say(ctx: &Ctx, host: &str, url: &str, token: &str) -> Option<Answer> {
     match api_get_as(ctx, host, url, token) {
         Ok(answer) => Some(answer),
@@ -677,9 +633,9 @@ fn api_get_as_or_say(ctx: &Ctx, host: &str, url: &str, token: &str) -> Option<An
 
 /// Who this token speaks for, asked of the instance's own API.
 ///
-/// The granted set is `None` on purpose: Gitea's `AccessTokenResponse`
-/// has no scope field, and the API does not introspect a token, so the
-/// caller stores the set it REQUESTED.
+/// The granted set is `None`: Gitea's `AccessTokenResponse` has no scope field
+/// and the API does not introspect a token, so the caller stores the set it
+/// REQUESTED.
 pub fn account_of(host: &str, token: &str, ctx: &Ctx) -> AccountAnswer {
     let base = api_base(host, ctx);
     let answer = match api_get_as(ctx, host, &format!("{base}/user"), token) {
@@ -743,8 +699,8 @@ pub fn reaches_repo(host: &str, repo_path: &str, token: &str, ctx: &Ctx) -> Opti
             .pointer("/permissions/push")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
-        // The Gitea family has no application approval per
-        // organisation, so there is no wall to find here.
+        // The Gitea family has no application approval per organisation, so
+        // there is no wall.
         wall: false,
     })
 }
@@ -772,9 +728,6 @@ pub fn tea_logout_command(host: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Gitea and Forgejo have no canonical host, so no instance belongs
-    /// in this code: a host is claimed only when the person is signed in
-    /// to that very host, whichever host that is.
     #[test]
     fn only_hosts_the_person_is_signed_in_to_are_claimed() {
         let configured = vec!["git.example.org".to_string()];
@@ -835,8 +788,6 @@ mod tests {
         );
     }
 
-    /// Gitea writes the scopes it wanted into its refusal, and
-    /// that list is parsed instead of being reported as `denied`.
     #[test]
     fn a_scope_refusal_is_read_out_of_giteas_own_sentence() {
         let body = r#"{"message":"token does not have at least one of required scope(s), required=[read:repository], token scope=read:user"}"#;
@@ -848,8 +799,6 @@ mod tests {
         assert_eq!(classify(&answer), "scope_missing");
         assert_eq!(classify(&Answer::new(403, "{}", Vec::new())), "denied");
         assert_eq!(required_scopes("{}"), None);
-        // and the second list of the same sentence is what the token
-        // holds, which is what `have` carries and never the other way
         assert_eq!(token_scopes(body), Some(vec!["read:user".to_string()]));
         assert_eq!(
             token_scopes(
@@ -894,7 +843,6 @@ mod store_tests {
         });
         assert_eq!(missing["state"], "missing");
         assert_eq!(missing["may_create"], true);
-        // Gitea counts KiB; the protocol carries bytes
         assert_eq!(missing["size_bytes"], 3 * 1024);
     }
 
@@ -971,17 +919,12 @@ mod sign_in_tests {
         Ctx::bare(std::env::temp_dir())
     }
 
-    /// The family scopes per CATEGORY and the HTTP method picks
-    /// the level, and `POST /user/repos` is checked twice, by the /user
-    /// group and by the route.
     #[test]
     fn the_scope_sets_name_both_categories_where_the_route_checks_both() {
         assert_eq!(scopes_for(Purpose::Read), "read:user read:repository");
         assert_eq!(scopes_for(Purpose::Write), "read:user write:repository");
         assert_eq!(scopes_for(Purpose::Release), "read:user write:repository");
         assert_eq!(scopes_for(Purpose::Create), "write:user write:repository");
-        // and every set names a non OIDC scope, or the grant would hold
-        // the person's full rights
         for purpose in [
             Purpose::Read,
             Purpose::Write,
@@ -994,8 +937,6 @@ mod sign_in_tests {
         }
     }
 
-    /// No device grant exists in any released version, so the
-    /// door is authorization code with PKCE on a loopback listener.
     #[test]
     fn the_family_signs_in_through_pkce_and_never_through_a_device_code() {
         let ctx = ctx();
@@ -1031,8 +972,6 @@ mod sign_in_tests {
         assert_eq!(instance.scopes, "write:user write:repository");
     }
 
-    /// Joy never removes a foreign credential, and tea names a
-    /// LOGIN rather than a host.
     #[test]
     fn the_foreign_logout_command_names_teas_own_word() {
         assert!(tea_logout_command("git.acme.test").starts_with("tea logins delete "));

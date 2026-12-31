@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The Gitea connector against an in process fake API (JOY-0298-E4).
+//! The Gitea connector against an in process fake API.
 //!
-//! Gitea is the forge with no canonical host, so this file is also
-//! where `forges.yaml` earns its place: an internal instance nobody
-//! signed a CLI in to is claimed, asked and answered.
+//! Gitea is the forge with no canonical host, so this file also covers
+//! `forges.yaml`: an internal instance nobody signed a CLI in to is claimed,
+//! asked and answered.
 
 use joy_forge_fake::{FakeForge, Reply};
 use joy_forge_net::config::Instances;
@@ -83,9 +83,7 @@ fn a_scope_refusal_names_what_the_instance_asked_for() {
         joy_gitea::gitea::create_repository_answer(&Target::Host(HOST.into()), &new, &ctx(&fake));
     assert_eq!(answer["state"], "scope_missing");
     assert_eq!(answer["verb"], "create-repository");
-    // what the route demanded is what a person is asked to sign in with
     assert_eq!(answer["needed"], serde_json::json!(["write:repository"]));
-    // and what they hold is what they hold, never the opposite
     assert_eq!(answer["have"], serde_json::json!(["read:user"]));
 }
 

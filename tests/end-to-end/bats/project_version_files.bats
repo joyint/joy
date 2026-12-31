@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JOY-00F9-D7: CLI surface for release.version-files in joy project set/get.
 
 load setup
 
@@ -23,7 +22,6 @@ load setup
     run joy project get release.version-files
     [ "$status" -ne 0 ]
 
-    # `release:` block is removed from the YAML when it becomes empty.
     run members_grep -q "^release:"
     [ "$status" -ne 0 ]
 }
@@ -98,10 +96,8 @@ release:
 EOF
     joy project set release.version-files --add crates/new.toml >/dev/null
 
-    # mapping-form entry still has its `extra` field after the add
     members_grep -A1 "path: crates/mapped.toml" | grep -q "extra: keep-me"
 
-    # rm by path matches mapping-form entries
     run joy project set release.version-files --rm crates/mapped.toml
     [ "$status" -eq 0 ]
     run members_grep -q "path: crates/mapped.toml"

@@ -7,11 +7,10 @@ description = "Joy BI reference plugin: milestone and velocity reports as JoyNod
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 
-# Not a cargo-dist App, and the one crate that was one: joy-bi has a
-# binary, so its Windows zip is what made the winget `installers-regex`
-# match two assets. It is a reference plugin a person builds or
-# `cargo install`s, not part of the archive set the release ships
-# (the rule is in .github/workflows/release.yml).
+# Not a cargo-dist App: joy-bi has a binary whose Windows zip would make the
+# winget `installers-regex` match two assets. It is a reference plugin built or
+# `cargo install`ed by a person, not part of the release archives (rule in
+# .github/workflows/release.yml).
 [package.metadata.dist]
 dist = false
 
@@ -24,6 +23,6 @@ chrono = { workspace = true }
 anyhow = { workspace = true }
 
 [dev-dependencies]
-# What a test never inherits from the person's shell and session, said
-# once (JOY-02BB-C7). Path only, so a publish drops it.
+# What a test never inherits from the person's shell and session, said once.
+# Path only, so a publish drops it.
 joy-test-env = { path = "../joy-test-env" }

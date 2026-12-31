@@ -25,7 +25,6 @@ impl Milestone {
     }
 }
 
-/// Generate a slug from a milestone title.
 pub fn milestone_filename(id: &str, title: &str) -> String {
     use crate::model::item::slugify;
     format!("{}-{}.yaml", id, slugify(title))

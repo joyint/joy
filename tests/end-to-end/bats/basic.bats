@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# Basic end-to-end tests of the joy CLI.
 
 load setup
 
@@ -15,7 +14,6 @@ load setup
     run joy add task "Fix the bug" --effort 2
     [ "$status" -eq 0 ]
     [[ "$output" == *"Fix the bug"* ]]
-    # Verify item file was created
     ls .joy/items/*.yaml | grep -q "fix-the-bug"
 }
 
@@ -79,7 +77,6 @@ load setup
     [ "$status" -eq 0 ]
     [[ "$output" == *"Empty comment"* ]]
     run joy show "$ID"
-    # No "Comments:" section because nothing was added.
     [[ "$output" != *"Comments:"* ]]
 }
 
@@ -146,7 +143,6 @@ load setup
         joy init --name "Inner"
         joy add task "inner item"
     )
-    # From outer, list inner via -w; only the inner item should show.
     run joy ls -w "$INNER"
     [ "$status" -eq 0 ]
     [[ "$output" == *"inner item"* ]]
@@ -155,8 +151,8 @@ load setup
 
 @test "joy -w rejects non-joy directories" {
     joy init --name "Outer"
-    # mktemp -d returns a path outside TEST_DIR, so find_project_root
-    # cannot walk up and accidentally hit the outer project.
+    # mktemp -d returns a path outside TEST_DIR, so find_project_root cannot
+    # walk up and accidentally hit the outer project.
     NONJOY=$(mktemp -d)
     run joy ls -w "$NONJOY"
     rm -rf "$NONJOY"

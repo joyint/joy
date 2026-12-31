@@ -1,18 +1,17 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A file only this person can read, from its first byte (JOY-02FE-EF).
+//! A file only this person can read, from its first byte.
 //!
-//! Writing the file and narrowing its mode afterwards leaves a moment in
-//! which it carries the umask's rights (usually 0644), and a reader that
-//! opens it then keeps its handle. Here the bytes go into a staging file
-//! CREATED with 0600 in the same directory, which is then renamed over
-//! the target: no name ever points at a wider file, and no reader sees
-//! half a document.
+//! Writing the file and narrowing its mode afterwards leaves a moment in which
+//! it carries the umask's rights (usually 0644), and a reader that opens it
+//! then keeps its handle. Here the bytes go into a staging file CREATED with
+//! 0600 in the same directory, which is then renamed over the target: no name
+//! ever points at a wider file, and no reader sees half a document.
 //!
-//! Windows has no mode bits; the file there is protected by the
-//! inherited ACL of the directory it lives in (the person's profile),
-//! as every other file joy writes there.
+//! Windows has no mode bits; the file there is protected by the inherited ACL
+//! of the directory it lives in (the person's profile), as every other file joy
+//! writes there.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -88,16 +87,14 @@ mod tests {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    /// Under the widest umask, over a file that was wider, the file is
-    /// 0600 and holds the new bytes; nothing is left beside it.
     #[test]
     fn the_file_is_private_whatever_the_umask_and_whatever_was_there() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("secret.json");
         std::fs::write(&path, "old").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
-        // nextest runs every test in a process of its own
-        // SAFETY: umask has no preconditions.
+        // nextest runs every test in its own process. SAFETY: umask has no
+        // preconditions.
         let old = unsafe { libc::umask(0) };
         let written = write_private(&path, b"new");
         unsafe { libc::umask(old) };
@@ -107,8 +104,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
-    /// A directory created under the widest umask is 0700; one that
-    /// already exists keeps its rights.
     #[test]
     fn a_new_directory_is_private_and_an_existing_one_is_left_alone() {
         let root = tempfile::tempdir().unwrap();

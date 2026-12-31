@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Common setup of the bats end-to-end tests (`just test-end-to-end`).
-# Sources: https://bats-core.readthedocs.io/
+# Common setup of the bats end-to-end tests (`just test-end-to-end`). Sources:
+# https://bats-core.readthedocs.io/
 
-# Require bats >= 1.5.0 so `run` accepts result-asserting flags
-# (e.g. `run -0`, `run --separate-stderr`) without a BW02 warning.
-# Loaded by every test file via `load setup`, so this applies project-wide.
+# Require bats >= 1.5.0 so `run` accepts result-asserting flags (e.g. `run -0`,
+# `run --separate-stderr`) without a BW02 warning. Loaded by every test file via
+# `load setup`, so this applies project-wide.
 bats_require_minimum_version 1.5.0
 
-# The product under test: the release build of this workspace, the
-# binary a person has. `just test-end-to-end` builds it first. A missing
-# build fails the case; no other joy stands in for it.
+# The product under test: the release build of this workspace, the binary a
+# person has. `just test-end-to-end` builds it first. A missing build fails the
+# case; no other joy stands in for it.
 JOY_BIN="${JOY_BIN:-${CARGO_TARGET_DIR:-$BATS_TEST_DIRNAME/../../../target}/release/joy}"
 if [ ! -x "$JOY_BIN" ]; then
     echo "$JOY_BIN is not built; \`just test-end-to-end\` builds the release binaries" >&2
@@ -20,21 +20,19 @@ export PATH="$(dirname "$JOY_BIN"):$PATH"
 # Whether this is Windows, where the tests run in Git Bash.
 on_windows() { [ "${OS:-}" = Windows_NT ]; }
 
-# Make a script a program joy finds and starts by its name. Windows starts
-# no script: there a program beside it runs it (run_script.rs).
+# Make a script a program joy finds and starts by its name. Windows starts no
+# script: there a program beside it runs it (run_script.rs).
 RUN_SCRIPT="$(dirname "$JOY_BIN")/run-script.exe"
 make_program() {
     chmod +x "$1"
     if on_windows; then cp "$RUN_SCRIPT" "$1.exe"; fi
 }
 
-# A case sees what CI sees: no terminal behind it. Started from one, joy
-# asks that terminal for its width and cuts its tables to it, so a title a
-# case looks for is gone in a narrow window, and it asks there for a
-# passphrase where a case expects a refusal, and waits. So `joy` on the
-# path of a case is a few lines that start the binary in a session of its
-# own, which has no terminal. A case that wants one says so (pty_run).
-# Where there is no setsid (macOS), nothing changes.
+# A case sees what CI sees: no terminal. Started from one, joy cuts its tables
+# to that terminal's width and asks it for a passphrase where a case expects a
+# refusal. So `joy` on a case's path is a few lines that start the binary in a
+# session of its own (setsid), which has no terminal. A case that wants one says
+# so (pty_run). Without setsid (macOS) nothing changes.
 if command -v setsid >/dev/null 2>&1; then
     JOY_NO_TERMINAL_DIR="${BATS_RUN_TMPDIR:-${TMPDIR:-/tmp}}/joy-test-no-terminal"
     mkdir -p "$JOY_NO_TERMINAL_DIR"
@@ -53,17 +51,11 @@ if command -v setsid >/dev/null 2>&1; then
     export PATH="$JOY_NO_TERMINAL_DIR:$PATH"
 fi
 
-# A test inherits nothing of the developer's shell and session
-# (JOY-02BB-C7), the same rule crates/joy-test-env holds for the Rust
-# tests: no JOY_ variable (JOY_BIN is the suite's own, which binary to
-# test, and stays), no git identity variable, no token or config
-# directory of a forge CLI, and no operating system credential store. A
-# stale JOY_SESSION answered for the developer instead of the person a
-# case builds, and with the store in reach the connector asked the
-# developer's own keychain. The session bus is a path that cannot
-# exist, so on Linux no Secret Service answers and joy meets a machine
-# without a credential store, as crates/joy-test-env gives every process
-# a Rust test starts.
+# A test inherits nothing of the developer's shell and session, as
+# crates/joy-test-env does for the Rust tests: no JOY_ variable (except the
+# suite's own JOY_BIN), no git identity variable, no token or config directory
+# of a forge CLI, no OS credential store. The session bus is a path that cannot
+# exist, so on Linux no Secret Service answers.
 for name in $(compgen -e); do
     case "$name" in
         JOY_BIN) ;;
@@ -75,12 +67,10 @@ done
 unset name
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null/no-session-bus
 
-# Nor the developer's forge CLI. joy asks gh, glab and tea for the token
-# they hold, and with the developer's PATH it asks the developer's own gh
-# and is handed their real token. A test finds stand-ins first: the
-# three programs, installed and signed in nowhere, the same on every
-# machine. One directory per run, outside every test project; a case
-# that needs a gh that answers puts its own before it.
+# Nor the developer's forge CLI: joy asks gh, glab and tea for the token they
+# hold. A test finds stand-ins first: the three programs, installed and signed
+# in nowhere. One directory per run, outside every test project; a case needing
+# a gh that answers puts its own before it.
 FORGE_CLI_STAND_INS="${BATS_RUN_TMPDIR:-${TMPDIR:-/tmp}}/joy-test-forge-clis"
 mkdir -p "$FORGE_CLI_STAND_INS"
 for name in gh glab tea; do
@@ -102,33 +92,29 @@ fi
 
 TEST_PASSPHRASE="correct horse battery staple extra words"
 
-# The address every project here is founded by. `setup` writes it into
-# the sandbox git config, which is where `joy init` OFFERS it (git config
-# is a prefill and nothing more), and `act_as_founder` names
-# it when a test has to come back from acting as somebody else.
+# The address every project here is founded by. `setup` writes it into the
+# sandbox git config, where `joy init` OFFERS it (git config is only a prefill),
+# and `act_as_founder` names it to come back from acting as somebody else.
 FOUNDER_EMAIL="test@example.com"
 
-# Create a temporary project directory for each test
 setup() {
     TEST_DIR="$(mktemp -d)"
     cd "$TEST_DIR" || exit 1
     git init --quiet
     git config user.email "$FOUNDER_EMAIL"
     git config user.name "Test User"
-    # Isolate per-user state between tests: nothing of the person's own
-    # home leaks into a test run.
+    # Isolate per-user state between tests: nothing of the person's own home
+    # leaks into a test run.
     export HOME="$TEST_DIR"
-    # The person's state lives outside the project, as on a real machine:
-    # joy writes its telemetry file there on any command that asks the
-    # connector (JOY-0266-CA, JOY-0306-23), and inside the repository it
-    # would be an untracked project file (JOY-0309-2E). bats removes the
-    # directory after the case.
+    # The person's state lives outside the project, as on a real machine: joy
+    # writes its telemetry file there on any command that asks the connector,
+    # and inside the repository it would be an untracked project file. bats
+    # removes the directory after the case.
     export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
     export XDG_CONFIG_HOME="$TEST_DIR/.config"
-    # Overriding HOME hides ~/.gitconfig but not /etc/gitconfig, and a CI
-    # image that puts a git identity there makes the cases about a
-    # MISSING identity pass on a laptop and fail on the runner. Ignoring
-    # the system file completes the isolation the lines above intend.
+    # Overriding HOME hides ~/.gitconfig but not /etc/gitconfig: a CI image with
+    # a git identity there would make the MISSING-identity cases fail on the
+    # runner. Ignoring the system file completes the isolation.
     export GIT_CONFIG_NOSYSTEM=1
     # On Windows git's home is these as well, and the person's (or the CI
     # runner's) own git identity would answer from there.
@@ -139,9 +125,7 @@ setup() {
     fi
 }
 
-# Clean up after each test
 teardown() {
-    # the platforms a case started (`start_platform`)
     if [ -f "$TEST_DIR/server.pids" ]; then
         while read -r pid; do kill "$pid" 2>/dev/null || true; done < "$TEST_DIR/server.pids"
     fi
@@ -152,57 +136,48 @@ teardown() {
     unset XDG_CONFIG_HOME
 }
 
-# Days are the person's local days: every case reads them in one zone,
-# not the machine's.
+# Days are the person's local days: every case reads them in one zone, not the
+# machine's.
 export TZ=UTC
 
-# Setup human auth and return to authenticated state.
 setup_human_auth() {
     joy init --name "Test Project" 2>/dev/null
     joy auth init --passphrase "$TEST_PASSPHRASE"
 }
 
-# A team chat to write into (default name Lounge): no chat exists until
-# someone creates one (JOY-02F0-CE).
+# A team chat to write into (default name Lounge): no chat exists until someone
+# creates one.
 new_team_chat() {
     joy chat new "${1:-Lounge}" --team --passphrase "$TEST_PASSPHRASE" >/dev/null
 }
 
-# Setup AI member, create token, authenticate AI.
-# After this, joy commands run as the AI member.
-# Sets JOY_SESSION (SSH-agent pattern) and saves AI_TOKEN for re-auth.
+# Set up an AI member, create a token, authenticate the AI. After this, joy
+# commands run as the AI member. Sets JOY_SESSION (SSH-agent pattern) and saves
+# AI_TOKEN for re-auth.
 setup_ai_session() {
     local ai_member="${1:-testai}"
-    # Add member if not already registered (idempotent)
     joy project member add "$ai_member" --passphrase "$TEST_PASSPHRASE" 2>/dev/null || true
-    # joy auth token add wraps the token in double quotes; strip them
-    # for code paths that pass AI_TOKEN to other commands as a bare
-    # value. `joy auth --token` itself accepts both forms.
+    # joy auth token add wraps the token in double quotes; strip them for code
+    # paths that pass AI_TOKEN to other commands as a bare value. `joy auth
+    # --token` itself accepts both forms.
     AI_TOKEN=$(joy auth token add "$ai_member" --passphrase "$TEST_PASSPHRASE" | tr -d '"')
-    # Auth as AI; eval sets JOY_SESSION
     eval $(joy auth --token "$AI_TOKEN")
     SAVED_JOY_SESSION="$JOY_SESSION"
 }
 
 DEV_PASSPHRASE="alpha bravo charlie delta echo foxtrot"
 
-# The one-time password from `joy project member add` output.
 extract_otp() {
     grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}' | head -1
 }
 
-# Act as `member` from here on: name this repository's git config as
-# them AND authenticate as them, which opens their session.
+# Act as `member` from here on: name this repository's git config as them AND
+# authenticate as them, opening their session.
 #
-# This is how a test says who is working now. Since the operator's
-# 2026-09-19 correction (JOY-02AE-1A) `resolve_identity`
-# reads `git config user.email` again (repository over global, over the
-# forge account), and the device pin it used to read instead is gone: a
-# bare `joy` command after this acts as `member` because THIS repository's
-# git config names them, not because a session was opened last. The
-# `joy auth --user` call still matters too: it is what makes the session
-# `check_session` finds authenticated, so a caller after this both is
-# named and has proven the passphrase.
+# `resolve_identity` reads `git config user.email` (repository over global, over
+# the forge account), so a bare `joy` command after this acts as `member`
+# because THIS repository's git config names them. `joy auth --user` still
+# matters: it makes the session `check_session` finds authenticated.
 act_as() {
     local member="$1"
     local passphrase="$2"
@@ -210,41 +185,37 @@ act_as() {
     joy auth --user "$member" --passphrase "$passphrase"
 }
 
-# Back to the member the project was founded by.
 act_as_founder() {
     act_as "$FOUNDER_EMAIL" "$TEST_PASSPHRASE"
 }
 
-# A fresh clone, or a second machine: the project travels in the
-# repository, this device's own state does not. Sessions live in it, and
-# so, since JOY-02AE-1A retired the device pin `resolve_identity` used to
-# read, does this checkout's own LOCAL git config: a real clone carries
-# none either (`user.email` lives in `.git/config`, which git never
-# copies), so this unsets it too, or the founder's address set in
-# `setup()` would still answer for a machine meant to know nobody.
+# A fresh clone, or a second machine: the project travels in the repository,
+# this device's state does not. That state is the sessions and this checkout's
+# LOCAL git config (a real clone has none: `user.email` lives in `.git/config`,
+# which git never copies), so this unsets it too, or the founder's address from
+# `setup()` would still answer.
 forget_this_device() {
     rm -rf "$XDG_STATE_HOME/joy"
     git config --unset user.email 2>/dev/null || true
 }
 
-# Enrol another member (e.g. dev@example.com) by redeeming their invitation,
-# the real flow: a manage member adds them (emitting an OTP), the invitee
-# proves it. Setting a fresh identity WITHOUT the OTP is refused (an invited
-# slot cannot be claimed with a self-chosen key). Pass the OTP captured at
-# `member add`, or set DEV_OTP by convention. Switches back afterwards.
+# Enrol another member (e.g. dev@example.com) by redeeming their invitation, the
+# real flow: a manage member adds them (emitting an OTP), the invitee proves it.
+# A fresh identity WITHOUT the OTP is refused (an invited slot cannot be claimed
+# with a self-chosen key). Pass the OTP captured at `member add`, or set
+# DEV_OTP. Switches back afterwards.
 setup_member_auth() {
     local member="$1"
     local passphrase="$2"
     local otp="${3:-$DEV_OTP}"
-    # The invitee names themselves with --user, the way an invited person
-    # does on their own machine; that redemption does not touch this
-    # repository's git config, so `act_as_founder` is what actually names
-    # the founder again for the bare commands that follow (JOY-02AE-1A).
+    # The invitee names themselves with --user, as on their own machine; that
+    # redemption does not touch this repository's git config, so
+    # `act_as_founder` names the founder again for the bare commands that
+    # follow.
     joy auth --otp "$otp" --user "$member" --passphrase "$passphrase"
     act_as_founder
 }
 
-# Switch back to human identity.
 switch_to_human() {
     unset JOY_SESSION
 }
@@ -254,9 +225,9 @@ switch_to_ai() {
     export JOY_SESSION="$SAVED_JOY_SESSION"
 }
 
-# Portable in-place sed. Args: <expr> <file...>. Works on BSD (macOS)
-# and GNU because both accept `-i.bak`; the resulting `.bak` files are
-# cleaned up afterwards.
+# Portable in-place sed. Args: <expr> <file...>. Works on BSD (macOS) and GNU
+# because both accept `-i.bak`; the resulting `.bak` files are cleaned up
+# afterwards.
 sed_inplace() {
     local expr="$1"
     shift
@@ -267,9 +238,9 @@ sed_inplace() {
     done
 }
 
-# Run a shell command inside a real PTY, portably across BSD (macOS)
-# and util-linux `script` flavours. Windows has no script(1): there
-# pty_run.py gives the command a console through pywinpty.
+# Run a shell command inside a real PTY, portably across BSD (macOS) and
+# util-linux `script` flavours. Windows has no script(1): there pty_run.py gives
+# the command a console through pywinpty.
 PTY_RUN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pty_run.py"
 pty_run() {
     local cmd="export TEST_WANTS_TERMINAL=1; $1"
@@ -287,9 +258,9 @@ pty_run() {
 }
 
 # Everything joy keeps about the project and its members, as one text:
-# project.yaml and the member files under .joy/members (JI-019D-46). A
-# test that asks "is this recorded for a member" greps this and does not
-# have to know which file holds it.
+# project.yaml and the member files under .joy/members. A test that asks "is
+# this recorded for a member" greps this and does not have to know which file
+# holds it.
 members_text() {
     cat .joy/project.yaml .joy/members/*.yaml 2>/dev/null
 }
@@ -299,11 +270,9 @@ members_grep() {
     members_text | grep "$@"
 }
 
-# Every event line joy keeps, as written at rest, one per line in the
-# shape of the old day files: `AT TARGET EVENT "DETAILS" [BY]`. Reads the
-# old .log files, the writer files in the day directories and the flush
-# files (JOY-02FF-73), so a test that asks "was this recorded" does not
-# have to know which file holds it.
+# Every event line joy keeps, as written at rest, one per line: `AT TARGET EVENT
+# "DETAILS" [BY]`. Reads the .log files, the day-directory writer files and the
+# flush files, so a test does not need to know which file holds it.
 log_lines() {
     {
         cat .joy/logs/*.log 2>/dev/null || true
@@ -321,12 +290,10 @@ sha256_of() {
     if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
 }
 
-# Move writer files of UTC day $1 to day $2, as if they had been
-# written then: the day line, the event times and the checksum follow,
-# and a file already there for that writer gets the events appended.
-# $3 narrows it to the files of one branch (`branch_writers`). A case
-# cannot wait for a day to end; this is the harness doing what the
-# clock would.
+# Move writer files of UTC day $1 to day $2 as if written then: the day line,
+# event times and checksum follow, and a file already there for that writer gets
+# the events appended. $3 narrows it to the files of one branch
+# (`branch_writers`). A case cannot wait for a day to end.
 age_log_day() {
     local from="$1" to="$2" glob="${3:-*}" f name dest events last by at sum
     mkdir -p ".joy/logs/$to"
@@ -355,8 +322,8 @@ age_log_day() {
     rmdir ".joy/logs/$from" 2>/dev/null || true
 }
 
-# The file name prefix of the writer files of branch $1 (default: the
-# branch checked out), for `age_log_day`'s third argument.
+# The file name prefix of the writer files of branch $1 (default: the branch
+# checked out), for `age_log_day`'s third argument.
 branch_writers() {
     local branch="${1:-$(git symbolic-ref --short HEAD)}"
     echo "$(printf '%s' "$branch" | sha256_of | cut -c1-8)-*"
@@ -387,13 +354,11 @@ member_file() {
     return 0
 }
 
-# A platform that runs jobs (JI-01A7-0F), as joy meets one: a local
-# HTTPS server that serves a public key at /.well-known/joy-platform-key,
-# with a certificate from a CA this repository's git config trusts
-# (http.sslCAInfo), the way a company CA is trusted. joy honours that on
-# Linux only, so a case that needs a platform is skipped elsewhere.
-# $1 names the platform among those of one case.
-# Sets PLATFORM (its domain) and PLATFORM_KEY.
+# A platform that runs jobs, as joy meets one: a local HTTPS server serving a
+# public key at /.well-known/joy-platform-key, with a certificate from a CA this
+# repository's git config trusts (http.sslCAInfo). joy honours that on Linux
+# only, so a case needing a platform is skipped elsewhere. $1 names the platform
+# among those of one case. Sets PLATFORM (its domain) and PLATFORM_KEY.
 start_platform() {
     [ "$(uname)" = "Linux" ] || skip "a CA file from git config is honoured on Linux only"
     local dir="$TEST_DIR/platform-$1"
@@ -401,7 +366,6 @@ start_platform() {
     openssl genpkey -algorithm ed25519 -out "$dir/platform.pem" 2>/dev/null
     PLATFORM_KEY=$(openssl pkey -in "$dir/platform.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d " \n")
     echo "$PLATFORM_KEY" > "$dir/.well-known/joy-platform-key"
-    # a CA of this test's own, and a certificate for localhost it signed
     if [ ! -f "$TEST_DIR/ca.pem" ]; then
         openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=joy test CA" \
             -keyout "$TEST_DIR/ca.key" -out "$TEST_DIR/ca.pem" 2>/dev/null
@@ -430,18 +394,15 @@ PY
     PLATFORM="localhost:$(cat "$dir/port")"
 }
 
-# Add a platform to the project, signed for by the founder.
 add_platform() {
     start_platform "${1:-one}"
     joy project member add --platform "https://$PLATFORM" --passphrase "$TEST_PASSPHRASE" >/dev/null
 }
 
-# The ID of the saved board titled "$1", as `joy board ls` lists it.
 board_id() {
     joy board ls --json | jq -r --arg n "$1" '.data.boards[] | select(.title == $n) | .id' | head -1
 }
 
-# The ID of the job titled "$1", as the jobs board lists it.
 job_id() {
     joy board show jobs --json | jq -r --arg t "$1" '.data.groups[].items[] | select(.title == $t) | .id' | head -1
 }
@@ -463,7 +424,8 @@ lines_before() {
     mv "$3.new" "$3"
 }
 
-# Put lines after the first one that is exactly a word. Args: <word> <lines> <file>.
+# Put lines after the first one that is exactly a word. Args: <word> <lines>
+# <file>.
 lines_after() {
     LINES_AFTER="$2" awk -v word="$1" '{ print } !done && $0 == word { print ENVIRON["LINES_AFTER"]; done = 1 }' "$3" > "$3.new"
     mv "$3.new" "$3"
@@ -474,7 +436,6 @@ mtime_of() {
     stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"
 }
 
-# A release is made of closed items: give the next one something to hold.
 close_an_item() {
     local id
     id=$(joy add task "Done" --allow-duplicate)

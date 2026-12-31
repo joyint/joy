@@ -26,7 +26,6 @@ pub fn save_release(root: &Path, acronym: &str, release: &Release) -> Result<(),
     Ok(())
 }
 
-/// Load a specific release by version.
 pub fn load_release(root: &Path, acronym: &str, version: &str) -> Result<Release, JoyError> {
     let version = if version.starts_with('v') {
         version.to_string()
@@ -64,9 +63,9 @@ pub fn load_releases(root: &Path) -> Result<Vec<Release>, JoyError> {
         }
     }
 
-    // Sort by parsed semver descending (newest first). A lexicographic
-    // compare would put "v0.9.0" above "v0.10.0". SemVer 2.0 precedence ensures
-    // that a release sorts after its own prereleases (e.g. 0.30.0 > 0.30.0-beta.1 > 0.30.0-beta).
+    // SemVer 2.0 precedence, not lexicographic: v0.10.0 sorts above v0.9.0, and
+    // a release sorts above its own prereleases (0.30.0 > 0.30.0-beta.1 >
+    // 0.30.0-beta).
     releases.sort_by(|a, b| compare_versions(&b.version, &a.version));
     Ok(releases)
 }
@@ -83,7 +82,6 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Parse a version string for semver ordering.
 pub fn parse_semver(v: &str) -> Option<semver::Version> {
     let trimmed = v.strip_prefix('v').unwrap_or(v);
     semver::Version::parse(trimmed).ok()
@@ -94,7 +92,6 @@ pub fn parse_semver(v: &str) -> Option<semver::Version> {
 #[allow(dead_code)]
 fn semver_key(v: &str) -> (u64, u64, u64) {
     let trimmed = v.strip_prefix('v').unwrap_or(v);
-    // Drop pre-release suffixes ("-rc1", "+build") for the primary ordering.
     let core = trimmed.split(['-', '+']).next().unwrap_or(trimmed);
     let mut parts = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
     let major = parts.next().unwrap_or(0);
@@ -103,13 +100,11 @@ fn semver_key(v: &str) -> (u64, u64, u64) {
     (major, minor, patch)
 }
 
-/// Get the latest release version, if any.
 pub fn latest_version(root: &Path) -> Result<Option<String>, JoyError> {
     let releases = load_releases(root)?;
     Ok(releases.first().map(|r| r.version.clone()))
 }
 
-/// Check if an item ID appears in any release. Returns the version if found.
 pub fn item_in_release(root: &Path, item_id: &str) -> Result<Option<String>, JoyError> {
     let releases = load_releases(root)?;
     for release in &releases {
@@ -139,11 +134,10 @@ fn plural(count: usize, singular: &str) -> String {
     }
 }
 
-/// Render a release as Markdown -- the notes for the annotated git tag
-/// and the forge release, and `joy release show --markdown`'s source of
-/// truth. Contributor ids stay raw (`c.id.id()`), never the resolved
-/// name/e-mail that Display would produce: published notes stay
-/// anonymous (ADR-042).
+/// Render a release as Markdown: notes for the annotated git tag, the forge
+/// release and `joy release show --markdown`. Contributor ids stay raw
+/// (`c.id.id()`), never the resolved name/e-mail, so published notes stay
+/// anonymous.
 pub fn render_release_markdown(release: &Release) -> String {
     let mut out = String::new();
     let title_str = release
@@ -199,14 +193,11 @@ pub fn render_release_markdown(release: &Release) -> String {
     out
 }
 
-/// Why [`resolve_version`] failed: a store error while reading the
-/// release ledger, or a bump argument that is neither an explicit
-/// version nor a bump keyword. Split into variants so each surface
-/// (CLI, desktop, platform) maps the two cases onto its own error type
-/// without re-parsing message text.
+/// Why [`resolve_version`] failed: a store error while reading the release
+/// ledger, or a bump argument that is neither an explicit version nor a bump
+/// keyword.
 #[derive(Debug)]
 pub enum ResolveVersionError {
-    /// Reading the release ledger failed.
     Store(JoyError),
     /// The bump argument is invalid (the `Bump` parse error, verbatim).
     InvalidBump(String),
@@ -290,12 +281,10 @@ pub fn resolve_version(
     Ok((current, next))
 }
 
-/// Scan the configured files for the version they currently contain
-/// (via `version_bump::detect_version`) and return that as the new
-/// baseline for `joy release bump --adopt`. All files must agree; files
-/// where detection fails are listed but tolerated as long as at least
-/// one file produces a version. `Err` carries the ready-to-print
-/// message (each surface wraps it as its invalid-input error).
+/// Scan the configured files for the version they contain
+/// (`version_bump::detect_version`) and return it as the baseline for `joy
+/// release bump --adopt`. All files must agree; failed detections are tolerated
+/// if one file yields a version. `Err` is ready to print.
 pub fn adopt_baseline(
     root: &Path,
     version_files: &[version_bump::VersionFile],
@@ -346,12 +335,10 @@ pub fn adopt_baseline(
     }
 }
 
-/// The two halves of the "version mismatch" diagnostic emitted when a
-/// release bump finds zero replacements, built by [`version_mismatch`].
-/// The CLI prints `file_diagnostics` to stdout (framed by blank lines)
-/// and fails with `summary`; surfaces without a stdout (desktop,
-/// platform) raise [`VersionMismatch::merged`] as one error. Designed
-/// for narrow terminals -- every line stays short.
+/// The two halves of the "version mismatch" diagnostic when a bump finds zero
+/// replacements. The CLI prints `file_diagnostics` and fails with `summary`;
+/// surfaces without stdout raise [`VersionMismatch::merged`]. Every line stays
+/// short.
 #[derive(Debug)]
 pub struct VersionMismatch {
     /// Per-file block, three lines per file (`! path` / `expected:` /
@@ -373,9 +360,8 @@ impl VersionMismatch {
     }
 }
 
-/// Build the multi-line "version mismatch" diagnostic for a release
-/// bump that found zero matches: per file what was expected versus what
-/// `version_bump::detect_version` actually sees, plus a summary naming
+/// Build the "version mismatch" diagnostic for a bump with zero matches: per
+/// file expected versus `version_bump::detect_version`, plus a summary naming
 /// the two recovery commands.
 pub fn version_mismatch(
     root: &Path,
@@ -601,12 +587,10 @@ mod tests {
         let dir = tempdir().unwrap();
         setup_project(dir.path());
 
-        // Bump with prerelease: minor alpha from v0.0.0
         let (_, next) =
             resolve_version(dir.path(), Some("minor"), Some("alpha"), None, || None).unwrap();
         assert_eq!(next, "v0.1.0-alpha");
 
-        // When current is a prerelease, patch bumps graduate to stable
         let (_, next) = resolve_version(
             dir.path(),
             Some("patch"),
@@ -658,7 +642,6 @@ mod tests {
 
         let loaded = load_releases(dir.path()).unwrap();
         let versions: Vec<&str> = loaded.iter().map(|r| r.version.as_str()).collect();
-        // SemVer 2.0 precedence: 0.30.0 > 0.30.0-beta.1 > 0.30.0-beta
         assert_eq!(versions, vec!["v0.30.0", "v0.30.0-beta.1", "v0.30.0-beta"]);
         assert_eq!(latest_version(dir.path()).unwrap(), Some("v0.30.0".into()));
     }

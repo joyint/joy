@@ -1,20 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The founding question with a real terminal on the other end
-//! (JOY-0297-1A).
-//!
-//! Two acceptance criteria are about what `joy init` does for a
-//! PERSON at a terminal, and neither can be proven by a test harness that
-//! hands joy a pipe: with a pipe the host is `Background` whatever else
-//! is true, so the interactive branch is never entered and a refusal
-//! under `JOY_SESSION` proves nothing about the delegated one. So these
+//! The founding question with a real terminal on the other end. With a pipe the
+//! host is `Background`, so the interactive branch is never entered and a
+//! refusal under `JOY_SESSION` proves nothing about the delegated host; these
 //! cases give joy a pty and type into it.
 //!
-//! Unix only, because `openpty` is. The rule they prove is platform
-//! independent; on Windows the host decision is the same code with the
-//! same input (`joy_core::host::HostKind::detect`), covered by
-//! joy-core's own cases.
+//! Unix only, because `openpty` is; the rule is platform independent
+//! (`joy_core::host::HostKind::detect`, covered by joy-core).
 #![cfg(unix)]
 
 use std::io::{Read, Write};
@@ -91,10 +84,10 @@ fn joy_on_a_terminal(
         command.env("JOY_SESSION", value);
     }
     let mut child = command.spawn().expect("joy runs");
-    // The child holds its own copies now, and every copy on this side has
-    // to go: the three the `Command` still owns and the one the pair was
-    // opened with. While any of them is open, reading the terminal would
-    // never see the end of the child's output.
+    // The child holds its own copies now, and every copy on this side has to
+    // go: the three the `Command` still owns and the one the pair was opened
+    // with. While any is open, reading the terminal never sees the end of the
+    // child's output.
     drop(command);
     drop(terminal.child);
 
@@ -145,9 +138,9 @@ fn machine() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     (dir, root, home)
 }
 
-/// `joy init` with no git config ON A TERMINAL asks
-/// for the address and completes. The first answer is the anonymous mode
-/// question `joy init` asks a person, the second is the address.
+/// `joy init` with no git config ON A TERMINAL asks for the address and
+/// completes. The first answer is the anonymous mode question, the second is
+/// the address.
 #[test]
 fn init_on_a_terminal_asks_for_the_address_and_completes() {
     let (_dir, root, home) = machine();
@@ -173,12 +166,9 @@ fn init_on_a_terminal_asks_for_the_address_and_completes() {
     );
 }
 
-/// THE SAME COMMAND, the
-/// same terminal, the same missing git config, under a live `JOY_SESSION`
-/// refuses with the named sentence and asks nobody. An agent that owns a
-/// terminal is still an agent, so the terminal is what makes this
-/// case worth anything: without one, `Background` would have refused for
-/// its own reason and the session would prove nothing.
+/// THE SAME COMMAND on the same terminal and missing git config, under a live
+/// `JOY_SESSION`, refuses with the named sentence and asks nobody. The terminal
+/// matters: without one `Background` would refuse for its own reason.
 #[test]
 fn init_on_a_terminal_under_a_delegation_refuses_by_name() {
     let (_dir, root, home) = machine();
@@ -189,8 +179,8 @@ fn init_on_a_terminal_under_a_delegation_refuses_by_name() {
         &home,
         &["init", "--name", "Delegated"],
         Some(&session),
-        // Enough answers that a joy which DID ask would have completed:
-        // the case has to fail on the refusal, not on an empty stdin.
+        // Enough answers that a joy which DID ask would have completed: the
+        // case has to fail on the refusal, not on an empty stdin.
         "n\ntyped@example.com\n",
     );
 
@@ -206,11 +196,9 @@ fn init_on_a_terminal_under_a_delegation_refuses_by_name() {
     assert!(!root.join(".joy").exists());
 }
 
-/// A `JOY_SESSION` that names a session joy can really load, minted the
-/// way an agent gets one: a project of its own with an AI member, a
-/// delegation token, and the redemption that prints the handle.
-///
-/// It lives in the same `home` as the case under test, because that is
+/// A `JOY_SESSION` that names a session joy can load, minted as an agent gets
+/// one: a project of its own with an AI member, a delegation token, and the
+/// redemption that prints the handle. It lives in the same `home` as the case,
 /// where joy looks for the session file.
 fn a_live_session(home: &Path) -> String {
     let root = home.join("delegator");
@@ -237,10 +225,9 @@ fn a_live_session(home: &Path) -> String {
     let passphrase = "correct horse battery staple";
     let (ok, seen) = joy(&["init", "--name", "Delegator", "--user", "human@example.com"]);
     assert!(ok, "{seen}");
-    // This checkout gets a git identity of its own: the commands that
-    // mint a delegation still read one. The
-    // checkout under test never sees it (its own HOME is empty and this
-    // config is repository local), which is the whole point of the case.
+    // This checkout gets a git identity of its own: the commands that mint a
+    // delegation still read one. The checkout under test never sees it (its own
+    // HOME is empty and this config is repository local).
     let repo = git2::Repository::open(&root).unwrap();
     let mut config = repo.config().unwrap();
     config.set_str("user.name", "The Human").unwrap();

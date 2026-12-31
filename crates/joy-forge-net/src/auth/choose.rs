@@ -3,26 +3,24 @@
 
 //! Which login answers for a remote.
 //!
-//! This is not academic. gh keeps several accounts per host and
-//! documents the trap itself: "Without the --user flag, the active
-//! account for the host is chosen." A connector that calls
-//! `gh auth token --hostname H` and nothing else hands back whichever
-//! account the person last switched to, which is how a private
-//! repository gets pushed under a work login. tea is multi login per
-//! host too; glab holds one token per host block, so there the rule
-//! collapses to step 3.
+//! gh keeps several accounts per host and documents it: "Without the --user
+//! flag, the active account for the host is chosen." A connector that only
+//! calls `gh auth token --hostname H` hands back whichever account was last
+//! switched to, so a private repository gets pushed under a work login. tea is
+//! multi login per host too; glab holds one token per host block, so there the
+//! rule collapses to step 3.
 //!
 //! The order, and every answer says which step decided:
 //!
 //! 1. the device local pin for that host on that project;
 //! 2. the login the memory recorded for this remote;
 //! 3. the only login the host holds, with no probe at all;
-//! 4. a probe: one REST call for `owner/repo` per candidate, in the
-//!    order plugin keychain login, then the forge CLI's active login,
-//!    then the rest in a stable order; the first that answers, and for
-//!    a push direction reports write, wins;
-//! 5. otherwise `no-login-for-repo`, with the sentence that names the
-//!    logins that were tried.
+//! 4. a probe: one REST call for `owner/repo` per candidate, in the order
+//!    plugin keychain login, then the forge CLI's active login, then the rest
+//!    in a stable order; the first that answers, and for a push direction
+//!    reports write, wins;
+//! 5. otherwise `no-login-for-repo`, with the sentence that names the logins
+//!    that were tried.
 
 use super::ChoseBy;
 
@@ -37,8 +35,8 @@ pub fn without_probe(
     if let Some(login) = non_empty(cli).or_else(|| non_empty(pin)) {
         return Some((login, ChoseBy::Pin));
     }
-    // A remembered login that the host no longer holds is not an
-    // answer: the entry was removed, and the memory is stale.
+    // A remembered login that the host does not hold is stale and not an
+    // answer.
     if let Some(login) = non_empty(memory).filter(|login| known.iter().any(|k| k == login)) {
         return Some((login, ChoseBy::Memory));
     }
@@ -61,14 +59,12 @@ pub fn probe_order(own: &[String], foreign: &[String]) -> Vec<String> {
     order
 }
 
-/// The answer of step 5, with the sentence the rule writes: "None of your
-/// GitHub logins (work, scotty) can reach acme/widgets. Sign in with
-/// the login that can."
+/// The answer of step 5, with the sentence: "None of your GitHub logins (work,
+/// scotty) can reach acme/widgets. Sign in with the login that can."
 ///
-/// `push` is the direction the call asked for. A login that reads a
-/// repository it may not push to is not an answer for a push, and
-/// saying it "cannot reach" the repository would send the person
-/// looking for the wrong thing.
+/// `push` is the direction the call asked for. A login that reads a repository
+/// it may not push to is not an answer for a push, so the sentence must not say
+/// it "cannot reach" the repository.
 pub fn no_login_for_repo(
     display: &str,
     logins: &[String],
@@ -90,15 +86,10 @@ pub fn no_login_for_repo(
     answer
 }
 
-/// The answer when no login can reach the repository because
-/// the OWNER organisation has not approved Joy.
-///
-/// This is not step 5 and must never be dressed as one: "None of your
-/// logins can reach acme/widgets. Sign in with the login that can."
-/// sends a person to sign in again with an account that will be refused
-/// for exactly the same reason, while the one action that helps belongs
-/// to somebody else, the organisation's owner, on one page
-/// (JOY-02A9-48).
+/// The answer when no login can reach the repository because the OWNER
+/// organisation has not approved Joy. This is not step 5: signing in again with
+/// another account would be refused for the same reason, and the one action
+/// that helps belongs to the organisation's owner.
 pub fn needs_org_approval(owner: &str, repo_path: &str, url: Option<&str>) -> serde_json::Value {
     let mut answer = serde_json::json!({
         "known": false,
@@ -140,7 +131,6 @@ mod tests {
         names.iter().map(|name| name.to_string()).collect()
     }
 
-    /// The order is the order, and each step names itself.
     #[test]
     fn the_pin_wins_then_the_memory_then_the_only_login() {
         let known = logins(&["work", "scotty"]);
@@ -156,7 +146,6 @@ mod tests {
             without_probe(None, None, Some("work"), &known),
             Some(("work".to_string(), ChoseBy::Memory))
         );
-        // two logins, no pin, no memory: this is what the probe is for
         assert_eq!(without_probe(None, None, None, &known), None);
         assert_eq!(
             without_probe(None, None, None, &logins(&["scotty"])),
@@ -165,8 +154,6 @@ mod tests {
         assert_eq!(without_probe(None, None, None, &[]), None);
     }
 
-    /// A memory of a login the host no longer holds must not outrank
-    /// the only login that is left.
     #[test]
     fn a_memory_of_a_removed_login_is_not_an_answer() {
         let known = logins(&["scotty"]);
@@ -198,11 +185,9 @@ mod tests {
         assert!(message.contains("work, scotty"), "{message}");
         assert!(message.contains("acme/widgets"), "{message}");
         assert!(message.contains("can reach"), "{message}");
-        // a push asked for more than reading, and says so
         let pushing = no_login_for_repo("GitHub", &logins(&["work"]), "acme/widgets", true);
         let message = pushing["message"].as_str().unwrap();
         assert!(message.contains("can push to acme/widgets"), "{message}");
-        // a host with no logins at all has nothing to name
         assert!(no_login_for_repo("GitHub", &[], "acme/widgets", false)
             .get("message")
             .is_none());

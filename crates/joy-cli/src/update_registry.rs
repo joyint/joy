@@ -1,20 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Declarative registry of joy-managed artefacts.
+//! Declarative registry of joy-managed artefacts, iterated by `joy update` and
+//! `joy update --check`. A new artefact is one [`UpdateItem`] impl registered
+//! in [`all`].
 //!
-//! `joy update` and `joy update --check` iterate this registry instead
-//! of hand-rolling per-domain plumbing. Adding a new artefact means
-//! writing one [`UpdateItem`] impl and registering it in [`all`].
-//! See JOY-0169-6A.
+//! - [`UpdateItem::check`] is read-only and reports the state.
+//! - [`UpdateItem::refresh`] writes if needed and returns whether anything
+//!   changed.
 //!
-//! The trait keeps two paths separate:
-//! - [`UpdateItem::check`] is read-only and reports the current state.
-//! - [`UpdateItem::refresh`] writes if needed and returns whether
-//!   anything actually changed.
-//!
-//! The orchestrator (in [`crate::commands::update`]) groups rows by
-//! [`UpdateItem::section`] and drives output formatting.
+//! The orchestrator ([`crate::commands::update`]) groups rows by
+//! [`UpdateItem::section`].
 
 use std::path::Path;
 
@@ -38,8 +34,6 @@ pub fn all() -> Vec<Box<dyn UpdateItem>> {
     }
     v
 }
-
-// -- Git extensions -----------------------------------------------------
 
 struct GitignoreBlockItem;
 
@@ -77,8 +71,6 @@ impl UpdateItem for GitignoreBlockItem {
         }])
     }
 }
-
-// -- AI tool files ------------------------------------------------------
 
 struct AiToolItem {
     id: &'static str,
@@ -130,7 +122,6 @@ impl UpdateItem for AiToolItem {
             return Ok(Vec::new());
         }
         let changed = ai::refresh_tool_by_id(root, self.id, &self.member_id())?;
-        // Keep the configured-tools .gitignore entries fresh too.
         let _ = ai::sync_gitignore_for_configured_tools(root);
         Ok(vec![RefreshRow {
             name: self.display_name().to_string(),
@@ -143,9 +134,6 @@ impl UpdateItem for AiToolItem {
 mod tests {
     use super::*;
 
-    /// Sanity: every section name referenced in [`all`] is one of the
-    /// declared section constants. This stops a typo from silently
-    /// inventing a new section.
     #[test]
     fn registered_items_use_known_sections() {
         let known = [
@@ -178,9 +166,8 @@ mod tests {
     #[test]
     fn gitignore_block_full_set_from_membership_not_local_markers() {
         // Fresh-clone shape: an AI member in project.yaml, no local marker
-        // files. The expected block must still be the full fixed set, so
-        // `joy update` does not strip the committed tool entries
-        // (JOY-0264-89).
+        // files. The expected block must still be the full fixed set, so `joy
+        // update` does not strip the committed tool entries.
         let tmp = tempfile::tempdir().unwrap();
         seed_project_yaml(
             tmp.path(),

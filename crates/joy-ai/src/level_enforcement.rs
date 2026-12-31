@@ -1,31 +1,22 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Interaction-level enforcement for `joy ai setup` (JI-0166-D8, JOY-0222-4E).
+//! Interaction-level enforcement for `joy ai setup`: says which level a tool is
+//! set up with and derives its NATIVE agent mode from it. One-way: a native
+//! mode is never parsed back into a level nor persisted in joy data; it exists
+//! only in the generated tool config files.
 //!
-//! Says which interaction level a tool is set up with and derives each
-//! tool's NATIVE agent mode from it. The derivation is strictly one-way:
-//! a native mode is never parsed back into a level and never persisted
-//! in joy data; it exists only inside the generated tool configuration
-//! files.
-//!
-//! The level is the AI member's project maximum (JI-019D-46): setup
-//! artifacts are shared project truth, so what one person allows the
-//! member for themselves does not go into them. A chat turn and a job
-//! set their own level on the session when they start.
+//! The level is the AI member's project maximum: setup artifacts are shared
+//! project truth, so what one person allows for themselves does not go in. Chat
+//! turns and jobs set their own level on the session.
 
 use joy_core::model::config::InteractionLevel;
 use std::path::Path;
 
-/// The level the tool of `member_id` is set up with in the project at
-/// `root`.
-///
-/// With member files that is the level a manager signed for the member.
-/// A member that is not registered yet (`joy ai init` writes the tool's
-/// files first) gets the level a new AI member starts with; one whose
-/// signature does not hold gets the most careful level. A project from
-/// before the member files answers with the member's own level, else
-/// the project default, as it did.
+/// The level the tool of `member_id` is set up with: what a manager signed for
+/// the member; for an unregistered member the level a new AI member starts
+/// with; for a member whose signature does not hold, the most careful level.
+/// Without member files: the member's own level, else the project default.
 pub fn setup_level(root: &Path, member_id: &str) -> InteractionLevel {
     use joy_core::auth::{grants, vouch};
     let Ok(project) = joy_core::store::load_project(root) else {
@@ -49,7 +40,7 @@ pub fn setup_level(root: &Path, member_id: &str) -> InteractionLevel {
 /// Claude Code native permission mode (`.claude/settings.json`
 /// `permissions.defaultMode`). `confirmed` derives `acceptEdits`, not
 /// `default`: acceptEdits auto-accepts reversible edits while bash keeps
-/// prompting, which is exactly "confirm before irreversible actions".
+/// prompting.
 pub fn claude_permission_mode(level: InteractionLevel) -> &'static str {
     match level {
         InteractionLevel::Proposing => "plan",
@@ -67,15 +58,11 @@ pub fn qwen_approval_mode(level: InteractionLevel) -> &'static str {
     }
 }
 
-/// The ACP session-mode ids that mean a given agent mode, across the
-/// adapters we know (JOY-0280-A5): the lane picks the first one the
-/// agent ADVERTISES in `available_modes` and sets it on the session at
-/// every turn, so the level chosen for a turn reaches the tool itself and
-/// not only the host's permission answers. An adapter that advertises
-/// none of these keeps running under those answers alone.
-///
-/// The ids are the native strings the setup writers above emit, so the
-/// table cannot drift from them (the tests hold both sides together).
+/// The ACP session-mode ids that mean a given agent mode: the lane picks the
+/// first one the agent ADVERTISES in `available_modes` and sets it every turn,
+/// so the level reaches the tool itself; an adapter advertising none runs under
+/// the host's permission answers alone. The ids are the native strings the
+/// setup writers emit.
 pub fn session_mode_candidates(mode: joy_chat::model::AgentMode) -> &'static [&'static str] {
     use joy_chat::model::AgentMode;
     match mode {

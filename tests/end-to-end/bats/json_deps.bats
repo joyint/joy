@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy deps (read path) (JOY-0126-7C, ADR-036 §1).
 
 load setup
 

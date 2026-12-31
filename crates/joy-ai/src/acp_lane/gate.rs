@@ -1,31 +1,26 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The questions a chat turn puts to the person it runs for (JOY-028A-DC,
-//! JP-0135-17).
+//! The questions a chat turn puts to its present person.
 //!
-//! The shared policy (`joy_chat::model::permission`) knows Allow and
-//! Deny. A Deny can be escalated: a host with a human attached asks, a
-//! host without one rejects. This module is the asking half, and it lives
-//! with the lane because the lane is the only place a chat permission is
-//! decided:
+//! The shared policy (`joy_chat::model::permission`) knows Allow and Deny. A
+//! Deny can be escalated: a host with a human attached asks, a host without one
+//! rejects. This module is the asking half, kept with the lane because the lane
+//! is the only place a chat permission is decided:
 //!
-//! * a host that has the delegating person attaches a [`PresentPerson`]
-//!   to its [`super::TurnRequest`]; a host without one attaches nothing
-//!   and every Deny rejects as before (the desktop attaches the person at
-//!   it, the platform none yet, see [`PresentPerson`]);
-//! * the lane opens a question in the person's [`TurnGate`], puts it on
-//!   the turn's live wire (`TurnActivity::Gate`) and awaits the answer
-//!   until the turn is cancelled;
-//! * the host delivers the answer through [`TurnGate::answer`] with the
-//!   member IT resolved from its own session, never one the client names,
-//!   so nobody can answer a question put to someone else;
-//! * [`answer_from_person`] turns the choice into the ACP answer and the
-//!   record word.
+//! * a host with the delegating person attaches a [`PresentPerson`] to its
+//!   [`super::TurnRequest`]; without one every Deny rejects (the desktop
+//!   attaches, the platform does not);
+//! * the lane opens a question in the person's [`TurnGate`], puts it on the
+//!   live wire (`TurnActivity::Gate`) and awaits the answer until the turn is
+//!   cancelled;
+//! * the host delivers the answer via [`TurnGate::answer`] with the member IT
+//!   resolved from its own session, never one the client names;
+//! * [`answer_from_person`] turns the choice into the ACP answer and the record
+//!   word.
 //!
-//! An answer that finds no open question (already answered, timed out,
-//! put to someone else) is ignored: the lane's settled gate event is the
-//! truth, and a late answer never grants anything.
+//! An answer that finds no open question (answered, timed out, put to someone
+//! else) is ignored; a late answer never grants anything.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -40,19 +35,16 @@ use tokio::sync::oneshot;
 use super::{pick_option, reject_option, wire_word, PermissionAnswer};
 use crate::turn_engine::{GateOption, GateQuestion};
 
-/// What the present person chose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateChoice {
     /// One of the options the agent offered, by its option id.
     Selected(String),
-    /// The person declined without picking an option.
     Declined,
 }
 
-/// The person a turn runs for, attached by a host that has one
-/// (JP-0135-17). The desktop attaches the person at it, this device's
-/// identity (JAPP-026C-DC); the platform attaches none until JAPP-02A0-38
-/// adds it through this same field.
+/// The person a turn runs for, attached by a host that has one. The desktop
+/// attaches the person at it, this device's identity; the platform attaches
+/// none.
 #[derive(Clone)]
 pub struct PresentPerson {
     /// Where the person's answers arrive.
@@ -70,7 +62,6 @@ pub struct TurnGate {
     seq: AtomicU32,
 }
 
-/// One open question: who may answer it and where the answer goes.
 struct OpenEntry {
     member: String,
     tx: oneshot::Sender<GateChoice>,
@@ -101,7 +92,6 @@ impl TurnGate {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Open a question of the turn `turn_id`, put to `member`.
     pub fn open(self: &Arc<Self>, turn_id: &str, member: &str) -> OpenGate {
         let id = self.seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         let (tx, rx) = oneshot::channel();
@@ -121,10 +111,8 @@ impl TurnGate {
     }
 
     /// Deliver `member`'s answer: `Some(option id)` picks an option, None
-    /// declines. A question that is not open, or was put to another
-    /// member, is left alone. Neither is an error: the settled gate event
-    /// already told everyone how the question ended. Member and option
-    /// ids are never logged.
+    /// declines. A question that is not open, or was put to another member, is
+    /// left alone without error. Member and option ids are never logged.
     pub fn answer(&self, turn_id: &str, id: u32, member: &str, option_id: Option<String>) {
         let key = (turn_id.to_string(), id);
         let mut open = self.entries();
@@ -195,21 +183,19 @@ pub(super) fn gate_question(
     }
 }
 
-/// The lane's answer once the person chose, or did not (`choice` None:
-/// the turn was cancelled, the agent withdrew the request, or the turn
-/// ended first).
+/// The lane's answer once the person chose, or did not (`choice` None: turn
+/// cancelled, request withdrawn, or turn ended first).
 ///
 /// * an offered allow option runs the call: "allowed (person)";
 /// * an offered reject option refuses it: "denied (person)";
 /// * a decline, or an option the request never offered, refuses with the
-///   agent's reject option, the same pick as the policy's own deny, but
-///   never an allow option (see [`refusal_option`]): "denied (person)";
-/// * no answer is `Cancelled`, as ACP asks of a client that cancels while
-///   a permission is pending: "denied (no answer)".
+///   agent's reject option (the policy's deny pick) but never an allow option
+///   (see [`refusal_option`]): "denied (person)";
+/// * no answer is `Cancelled`, as ACP asks of a client that cancels a pending
+///   permission: "denied (no answer)".
 ///
 /// PAIRED with the app shell's answerWord
-/// (packages/app/shell/src/shell/liveGates.ts, JAPP-01A4-6E), the word a
-/// row shows the moment the person picks: change the words or their
+/// (packages/app/shell/src/shell/liveGates.ts): change the words or their
 /// mapping in both or neither.
 pub fn answer_from_person(
     request: &RequestPermissionRequest,
@@ -263,13 +249,10 @@ pub fn answer_from_person(
     }
 }
 
-/// The option a person's refusal selects: the lane's reject pick, but
-/// never an option that would let the call run. `reject_option` falls
-/// back to the agent's first option, and a request is only asked when it
-/// offers an allow option, so on an agent without a reject option that
-/// first option can be an allow option. The refusal then answers
-/// Cancelled (None), so the call does not run and the record's
-/// "denied (person)" stays true.
+/// The option a person's refusal selects: the reject pick, but never one that
+/// would let the call run. `reject_option` falls back to the agent's first
+/// option, which can be an allow option; then the refusal answers Cancelled
+/// (None) so the call does not run and "denied (person)" stays true.
 fn refusal_option(request: &RequestPermissionRequest) -> Option<PermissionOptionId> {
     reject_option(request).filter(|chosen| {
         request
@@ -344,8 +327,7 @@ mod tests {
             "rm -rf target".into(),
             Some(GateChoice::Declined),
         );
-        // the agent's own reject option, not Cancelled (the old desktop
-        // path answered a decline Cancelled)
+        // the agent's own reject option, not Cancelled
         assert_eq!(selected(&answer), Some("no"));
         assert_eq!(answer.answered, "denied (person)");
         assert_eq!(answer.decision, Decision::Deny);

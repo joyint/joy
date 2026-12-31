@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy deps --add/--rm (JOY-0135-8A, ADR-036 §1).
 
 load setup
 

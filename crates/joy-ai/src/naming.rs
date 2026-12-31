@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Canonical naming rules for AI members, riding on the ONE adapter
-//! registry (JI-017A-85). Since JOY-0231-74 the adapter id IS the tool
-//! name (`vibe`), exactly; recorded pins are kept current by the
-//! official silent project.yaml migration. Every surface that derives a
-//! member from an adapter goes through these helpers, never a string
-//! split (the platform once derived a member `mistral` from
-//! `mistral-vibe` that way).
+//! Canonical naming rules for AI members on the ONE adapter registry. The
+//! adapter id IS the tool name (`vibe`); recorded pins are kept current by the
+//! silent project.yaml migration. Every surface deriving a member from an
+//! adapter uses these helpers, never a string split.
 
 /// The tool id an adapter string belongs to: the id itself for a
 /// registered tool, `None` for `mock` and unknown adapters.
@@ -15,16 +12,15 @@ pub fn adapter_tool_id(adapter: &str) -> Option<&'static str> {
     crate::adapters::canonical_adapter_id(adapter)
 }
 
-/// The adapter id to RECORD for a tool: since JOY-0231-74 that is the
-/// tool name itself, validated against the registry. `None` for an
-/// unknown tool id.
+/// The adapter id to RECORD for a tool: the tool name itself, validated against
+/// the registry. `None` for an unknown tool id.
 pub fn tool_adapter(tool_id: &str) -> Option<&'static str> {
     crate::adapters::by_adapter(tool_id).map(|spec| spec.adapter)
 }
 
-/// The member a tool is registered as: the tool's name (`vibe`,
-/// JI-019D-46). Adapters outside the registry (the test mock) use the
-/// adapter name itself as the name.
+/// The member a tool is registered as: the tool's name (`vibe`). Adapters
+/// outside the registry (the test mock) use the adapter name itself as the
+/// name.
 pub fn member_id(adapter: &str) -> String {
     adapter_tool_id(adapter).unwrap_or(adapter).to_string()
 }

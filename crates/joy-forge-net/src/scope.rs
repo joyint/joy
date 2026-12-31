@@ -1,22 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The scope sets per forge and per verb group, and the
-//! `scope_missing` answer.
+//! The scope sets per forge and per verb group, and the `scope_missing` answer.
 //!
-//! The verbs fall into seven groups. `claims`, `resolve`, `web-url` and
-//! `version` make no network call and need no scope at all, so they are
-//! not in here.
-//!
-//! The point of the module is one sentence: before a verb the
-//! granted set cannot carry, the connector answers locally instead of
-//! spending a request and reporting the forge's refusal as "denied".
-//! A read only member keeps every verb except push, `create-repository`
-//! and `release`, and hears why in one sentence.
+//! `claims`, `resolve`, `web-url` and `version` make no network call and need
+//! no scope, so they are not in a group. Before a verb the granted set cannot
+//! carry, the connector answers locally instead of spending a request and
+//! reporting the forge's refusal as "denied". A read only member keeps every
+//! verb except push, `create-repository` and `release`.
 
 use serde_json::json;
 
-/// The seven verb groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     /// A: identity, the verified addresses.
@@ -39,9 +33,8 @@ pub enum Group {
 /// it. A granted set satisfies the group when it carries ANY of them.
 pub fn needed(forge: &str, group: Group) -> &'static [&'static str] {
     match forge {
-        // One set covers A to G on github.com and on GHES alike:
-        // `repo user:email`. There is no read only private scope on
-        // GitHub, which the rule states instead of promising otherwise.
+        // One set covers A to G on github.com and on GHES alike: `repo
+        // user:email`. GitHub has no read only private scope.
         "github" => match group {
             Group::Identity => &["user:email", "user"],
             Group::CreateRepository => &["repo", "public_repo"],
@@ -155,9 +148,6 @@ mod tests {
         parse_granted(scopes)
     }
 
-    /// The v2 contradiction the rule resolves: with the read write set,
-    /// `create-repository` is answered locally with `scope_missing`
-    /// naming `api`, and `joy forge login --for create` widens it.
     #[test]
     fn the_gitlab_read_write_set_reads_everything_and_cannot_create() {
         let granted = set("read_api write_repository");
@@ -222,10 +212,6 @@ mod tests {
         );
     }
 
-    /// The rule names the one place where the visibility decides the
-    /// scope: `public_repo` creates a PUBLIC repository and nothing
-    /// else, so a private one is refused locally instead of spending
-    /// the write request.
     #[test]
     fn a_public_only_token_creates_a_public_repository_and_not_a_private_one() {
         let public = set("public_repo,user:email");
@@ -236,7 +222,6 @@ mod tests {
         );
         let full = set("repo,user:email");
         assert!(missing_for_create("github", true, &full).is_empty());
-        // the visibility changes nothing on the other two forges
         let gitlab = set("read_api write_repository");
         assert_eq!(
             missing_for_create("gitlab", false, &gitlab),

@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The passphrase login flow (JOY-01EA): everything `joy auth` does for a
-//! registered wrapped-seed member, print-free, so the CLI and the desktop
-//! app share ONE implementation (the app never shells out to the CLI).
-//! The legacy-schema migration (no seed_wrap_*) and its recovery-key
-//! printout stay in the CLI; this function refuses legacy entries with a
-//! clear error instead.
+//! Passphrase login flow of `joy auth` for wrapped-seed members, print-free so
+//! the CLI and the desktop app share it. Legacy entries (no seed_wrap_*) are
+//! refused; their migration stays in the CLI.
 
 use std::path::Path;
 
@@ -15,7 +12,6 @@ use crate::error::JoyError;
 use crate::model::project::{Attestation, Member, PrivacyMode, Project};
 use crate::store;
 
-/// What a successful login produced.
 pub struct LoginOutcome {
     pub keypair: IdentityKeypair,
     /// The 32-byte identity seed (callers may unlock zones with it).
@@ -23,30 +19,24 @@ pub struct LoginOutcome {
     /// The member-map key the session was created for (e-mail in open
     /// mode, opaque id in anonymous mode).
     pub member_key: String,
-    /// Who just authenticated, as a person reads it. In open mode that is
-    /// the address the caller logged in with, which is what they typed.
-    /// In anonymous mode the caller is usually holding the opaque `m-`
-    /// id, because that is what the member pin answers with, and
-    /// telling somebody they are an opaque id is the one thing ADR-042
-    /// asks every output not to do: there this is the address out of
-    /// members.yaml, which this very login opened on its way past the
-    /// attestation check, and a login that cannot read it fails instead
-    /// of answering with the id. Never empty, and never an opaque id.
+    /// The address the person authenticated as. Open mode: the address typed at
+    /// login. Anonymous mode: the address from members.yaml, never the opaque
+    /// `m-` id; a login that cannot read it fails. Never empty, never an opaque
+    /// id.
     pub address: String,
-    /// Files opportunistically re-encrypted during login (ADR-040).
+    /// Number of files re-encrypted during login.
     pub relocked: usize,
-    /// Whether the pre-feature auto-seal ran (JOY-0101-78).
+    /// Whether the auto-seal ran during login.
     pub sealed: bool,
 }
 
-/// Authenticate `email` with `passphrase`: verify the identity, enforce
-/// the attestation posture, create and persist the 24h session, cache the
-/// anonymous members zone key, and opportunistically re-lock plaintext
-/// zone files. Mirrors the CLI's `joy auth` for wrapped-seed members.
+/// Verify the identity, enforce the attestation posture, create and persist the
+/// 24h session, cache the anonymous members zone key, and re-lock plaintext
+/// zone files.
 pub fn login(root: &Path, email: &str, passphrase: &str) -> Result<LoginOutcome, JoyError> {
     let project = store::load_project(root)?;
-    // A miss consults the project's forge plugin (JOY-0253-8A): a forge
-    // alias address still finds its member.
+    // A miss consults the project's forge plugin: a forge alias address still
+    // finds its member.
     let member_key = crate::privacy::member_key_for_email_or_forge(&project, root, email, None)
         .unwrap_or_else(|| email.to_string());
     let member = project.member_by_key(&member_key).ok_or_else(|| {
@@ -84,18 +74,16 @@ pub fn login(root: &Path, email: &str, passphrase: &str) -> Result<LoginOutcome,
     )
 }
 
-/// Authenticate with an ALREADY unlocked seed (the app's OS-keystore
-/// remember, JAPP-0026): everything `login` does after the passphrase
-/// unwrap — identity check, attestation posture, session, relock. The
-/// seed must still derive the member's registered verify key.
+/// Like `login` with an already unlocked seed, which must derive the member's
+/// registered verify key.
 pub fn login_with_seed(
     root: &Path,
     email: &str,
     seed_bytes: &[u8; 32],
 ) -> Result<LoginOutcome, JoyError> {
     let project = store::load_project(root)?;
-    // A miss consults the project's forge plugin (JOY-0253-8A): a forge
-    // alias address still finds its member.
+    // A miss consults the project's forge plugin: a forge alias address still
+    // finds its member.
     let member_key = crate::privacy::member_key_for_email_or_forge(&project, root, email, None)
         .unwrap_or_else(|| email.to_string());
     let member = project.member_by_key(&member_key).ok_or_else(|| {
@@ -138,40 +126,31 @@ fn finish_login(
         return Err(JoyError::AuthFailed(mismatch_error.into()));
     }
 
-    // JOY-0101-78: silent auto-seal for pre-feature projects.
+    // Silent auto-seal when no member carries an attestation yet.
     let sealed_project = maybe_auto_seal(root, &project, &member_key, &keypair)?;
     let view = sealed_project.as_ref().unwrap_or(&project);
     let member = view
         .member_by_key(&member_key)
         .expect("member survived sealing");
 
-    // JOY-0100-DA: attestation posture before establishing a session.
-    // The attestation binds the member's CANONICAL identity: in open mode
-    // that is the member key itself. The raw login address may legally
-    // differ (a forge alias resolved to its member, JOY-0253-8A) and must
-    // not fail the binding check. Anonymous mode signs the ADDRESS, which
-    // the opaque member key is not, so it is read out of members.yaml
-    // rather than taken from whatever the caller came in holding.
+    // Attestation posture before a session exists. It binds the canonical
+    // identity: the member key in open mode, the address from members.yaml in
+    // anonymous mode. A forge alias login address must not fail the check.
     let attested_id = match view.privacy_mode() {
         PrivacyMode::Open => member_key.clone(),
-        // An AI member keeps its name as its key through the switch to
-        // anonymous mode: it gets no members.yaml row, because there is
-        // no person behind it to keep out of a committed file, and the
-        // key is what an attestation over it signs, exactly as in open
-        // mode.
+        // An AI member keeps its name as its key in anonymous mode: it has no
+        // members.yaml row, and the key is what its attestation signs, as in
+        // open mode.
         _ if view.is_ai(&member_key) => member_key.clone(),
-        // A person, in anonymous mode: only members.yaml can say who
-        // they are, and if it cannot, this says so. The fallback that
-        // used to stand here handed the opaque id to the attestation
-        // check, which no attestation signs, so a missing members.yaml
-        // came back as "the entry appears to have been tampered with"
-        // and sent a person looking at their own entry.
+        // A person in anonymous mode: only members.yaml can name them, and if
+        // it cannot, this errors. The opaque id is never passed to the
+        // attestation check, because no attestation signs it.
         _ => anonymous_attested_address(root, view, &member_key, seed.as_bytes())
             .ok_or_else(|| JoyError::AnonymousMemberUnnamed(member_key.clone()))?,
     };
-    // What the person is told they just authenticated as. Open mode keeps
-    // saying the address they came in with; anonymous mode says the one
-    // the id resolves to, and never the id.
+    // What the person is told they authenticated as: the address they typed in
+    // open mode, the address the id resolves to in anonymous mode, never the
+    // id.
     let address = match view.privacy_mode() {
         PrivacyMode::Open => email.to_string(),
         _ => attested_id.clone(),
@@ -206,8 +185,8 @@ fn finish_login(
     })
 }
 
-/// In anonymous mode, the members.yaml zone key for `member_key`, opened
-/// with that member's own seed (ADR-042).
+/// In anonymous mode, the members.yaml zone key for `member_key`, opened with
+/// that member's own seed.
 fn members_zone_key(
     project: &Project,
     member_key: &str,
@@ -220,8 +199,8 @@ fn members_zone_key(
     joy_crypt::zone::unwrap_for_member(wrap, crate::members_file::MEMBERS_ZONE, seed).ok()
 }
 
-/// In anonymous mode, the hex-encoded members.yaml zone key for
-/// `member_key`, cached in the session (ADR-042).
+/// In anonymous mode, the hex-encoded members.yaml zone key for `member_key`,
+/// cached in the session.
 pub fn cached_members_zone_key(
     project: &Project,
     member_key: &str,
@@ -230,26 +209,9 @@ pub fn cached_members_zone_key(
     members_zone_key(project, member_key, seed).map(|zk| hex::encode(zk.as_bytes()))
 }
 
-/// The address an anonymous project's attestation for `member_key` was
-/// signed over: the member's own e-mail, out of the encrypted
-/// members.yaml, opened with the seed this login just derived.
-///
-/// An attestation never signs the opaque id (the id is this project's own
-/// invention and says nothing about the person), so the id cannot answer
-/// the binding check. Earlier the address arrived with the
-/// caller, because `joy auth` resolved its member from `git config
-/// user.email`. Now it arrives as the member this device pinned, which IS
-/// the opaque id, and every returning member of an anonymous project was
-/// told their own entry looked tampered with unless they typed `--user
-/// <address>` again. The rule promises the opposite: naming yourself once
-/// settles it, and the device remembers.
-///
-/// `None` when the members file cannot be opened (a member without a
-/// wrap, a missing or stale file). The caller has nothing to fall back
-/// to then: the identifier it was given is the opaque id in exactly the
-/// case this exists for, so it raises
-/// [`JoyError::AnonymousMemberUnnamed`] rather than answer with an id
-/// that no attestation signs and that ADR-042 shows nobody.
+/// The address an anonymous project's attestation for `member_key` was signed
+/// over, read from the encrypted members.yaml. `None` when it cannot be opened;
+/// the caller raises [`JoyError::AnonymousMemberUnnamed`].
 fn anonymous_attested_address(
     root: &Path,
     project: &Project,
@@ -284,9 +246,8 @@ pub fn verify_member_attestation(
         ))
     })?;
     let attester_pubkey = PublicKey::from_hex(attester_pubkey_hex)?;
-    // An AI member's attestation from before it was known by its name
-    // was signed over its legacy form, and stands until a person brings
-    // the project over to member files.
+    // An AI member's attestation signed over its legacy form stands until a
+    // person brings the project over to member files.
     let signed_before = || {
         crate::model::project::is_ai_member(email)
             && attestation::verify_attestation(
@@ -310,9 +271,9 @@ pub fn verify_member_attestation(
     })
 }
 
-/// JOY-0101-78: if no member anywhere carries an attestation yet, treat
-/// the current state as legitimate and sign attestations for every other
-/// member with the acting member's keypair. Runs at most once, silent.
+/// If no member anywhere carries an attestation yet, treat the current state as
+/// legitimate and sign attestations for every other member with the acting
+/// member's keypair. Runs at most once, silent.
 pub fn maybe_auto_seal(
     root: &Path,
     project: &Project,
@@ -352,20 +313,16 @@ pub fn maybe_auto_seal(
     Ok(Some(sealed))
 }
 
-/// ADR-040 opportunistic re-lock: any plaintext file under a zone this
-/// member holds a wrap for gets re-encrypted. Best-effort and silent;
-/// returns the count.
+/// Opportunistic re-lock: any plaintext file under a zone this member holds a
+/// wrap for gets re-encrypted. Best-effort and silent; returns the count.
 pub fn relock_unlocked_files(
     root: &Path,
     project: &Project,
     member_key: &str,
     seed: &[u8; 32],
 ) -> usize {
-    // By the at-rest KEY. The lookup was by address, and the caller has
-    // handed it the member this device pinned,
-    // which in an anonymous project is an opaque id that no address
-    // matcher resolves: the member was not found, and a login that says
-    // it re-locks quietly re-locked nothing.
+    // Looked up by at-rest key: in an anonymous project the pinned member is an
+    // opaque id that no address matcher resolves.
     let Some(member) = project.member_by_key(member_key) else {
         return 0;
     };
@@ -404,10 +361,9 @@ fn relock_path(
     }
 }
 
-/// Whether the re-lock may touch `path` (AUTH-05): its real place, links
-/// and `..` resolved, lies in the project and not in a `.git` or `.joy`
-/// folder. A zone path is written by anyone who can push, so it must not
-/// lead the sign-in to a file of the person's own.
+/// Whether the re-lock may touch `path`: it must resolve (links and `..`)
+/// inside the project and outside `.git` and `.joy`. Zone paths are written by
+/// anyone who can push.
 fn may_relock(canonical_root: &Path, path: &Path) -> bool {
     std::fs::canonicalize(path).is_ok_and(|real| {
         real.strip_prefix(canonical_root).is_ok_and(|inside| {

@@ -1,55 +1,38 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Redeem a delegation token into an AI session — the shared core of
-//! `joy auth --token` and the platform's in-process redemption
-//! (JI-0175-B0).
+//! Redeem a delegation token into an AI session: the core shared by `joy auth
+//! --token` and the platform's in-process redemption.
 //!
-//! The platform running a project's jobs and chat turns is, in this
-//! model, an ordinary delegation-token holder: it redeems the operator's
-//! token exactly the way the CLI does, with NO platform-specific code
-//! path in joy-core. This module is that single path. It performs the
-//! validation and builds the session + `JOY_SESSION` env value; the
-//! caller decides where to save the session file (the CLI into the local
-//! state dir, the platform into a job/chat workspace via
-//! `XDG_STATE_HOME`) and whether to log.
+//! Validates the token and builds the session and `JOY_SESSION` value; the
+//! caller saves the session file and decides whether to log.
 
 use crate::auth::session::{self, SessionToken};
 use crate::auth::{token, IdentityKeypair, PublicKey};
 use crate::error::JoyError;
 use crate::model::project::Project;
 
-/// The result of redeeming a delegation token: everything a caller needs
-/// to persist the session and hand its handle to a joy CLI.
+/// Everything a caller needs to persist the session and hand its handle to a
+/// joy CLI.
 pub struct RedeemedSession {
     /// The signed session token to persist with
     /// [`session::save_session`] (in whatever `XDG_STATE_HOME` the caller
     /// has arranged).
     pub token: SessionToken,
     /// The `joy_s_...` value for the consumer's `JOY_SESSION` env var. A
-    /// credential — never log it.
+    /// credential: never log it.
     pub session_env: String,
-    /// The AI member the session acts as.
     pub member: String,
-    /// The delegating operator as the token claims name them: their
-    /// at-rest member key for every token joy issues now, or a cleartext
-    /// address for one issued before that was resolved at issuance. For
-    /// display and audit; put it through
-    /// [`crate::privacy::delegated_by_at_rest`] before writing it into a
-    /// repo, which answers with the key for either form.
+    /// The delegating operator as the token names them: their at-rest member
+    /// key, or a cleartext address in an older token. Pass it through
+    /// [`crate::privacy::delegated_by_at_rest`] before writing it into a repo.
     pub delegated_by: String,
 }
 
-/// Validate `token_str` against `project` and build an AI session from it.
-///
-/// Mirrors the CLI's `joy auth --token`: dual-signature + expiry + project
-/// validation, AI-member registration check, an ephemeral per-session
-/// keypair for proof of possession, and — for `crypt`-scoped tokens — the
-/// embedded delegation private key propagated through `JOY_SESSION` so the
-/// session can unwrap zone keys and open sealed chats (ADR-041 §5).
-///
-/// Does NOT touch disk or the event log: the caller persists the returned
-/// [`RedeemedSession::token`] where it belongs and logs as it sees fit.
+/// Validate `token_str` against `project` and build an AI session: dual
+/// signature, expiry, project, AI-member registration, ephemeral keypair. A
+/// `crypt` token's delegation key travels in `JOY_SESSION`. Touches neither
+/// disk nor the event log.
 pub fn redeem_ai_session(
     project: &Project,
     project_id: &str,
@@ -57,13 +40,9 @@ pub fn redeem_ai_session(
 ) -> Result<RedeemedSession, JoyError> {
     let delegation = token::decode_token(token_str)?;
 
-    // The delegating human and their registered verify key. `delegated_by`
-    // carries whichever identifier the issuer had in hand: the raw git
-    // e-mail (`joy auth token add`) or the already-resolved at-rest member
-    // key (the app's attested add, which never touches a raw e-mail in
-    // anonymous mode, ADR-042). Accept BOTH — resolving an at-rest key
-    // through the e-mail matcher fails in anonymous mode, which silently
-    // broke redemption for every app-issued token there.
+    // `delegated_by` is the raw git e-mail or the at-rest member key (the app's
+    // attested add). Accept both: an at-rest key fails the e-mail matcher in
+    // anonymous mode.
     let human = &delegation.claims.delegated_by;
     let human_member = project
         .member_by_key(human)
@@ -94,9 +73,9 @@ pub fn redeem_ai_session(
     // Dual signatures + project + expiry. Tokens are multi-use within TTL.
     let claims = token::validate_token(&delegation, &human_pk, &delegation_pk, project_id)?;
 
-    // The member the token is for. Its signatures are checked over the
-    // claims as they stand; a token issued before AI members were known
-    // by their names says the legacy form, which ends here (JI-019D-46).
+    // The member the token is for. Its signatures are checked over the claims
+    // as they stand, so a token that names the legacy form of an AI member ends
+    // here.
     let ai_member = project.member_key(&claims.ai_member).ok_or_else(|| {
         JoyError::AuthFailed(format!(
             "AI member {} is not registered in this project",
@@ -104,9 +83,8 @@ pub fn redeem_ai_session(
         ))
     })?;
 
-    // Ephemeral per-session keypair (ADR-033): its private half rides only
-    // in JOY_SESSION and proves possession; its public half is recorded in
-    // the claims.
+    // Ephemeral per-session keypair: its private half rides only in JOY_SESSION
+    // and proves possession; its public half is recorded in the claims.
     let ephemeral_keypair = IdentityKeypair::from_random();
     let ephemeral_private = ephemeral_keypair.to_seed_bytes();
 
@@ -133,15 +111,14 @@ pub fn redeem_ai_session(
                 }
                 Some(seed)
             }
-            // A token issued before the key rode along: it can still
-            // authenticate, and whatever needs the key says so where it
-            // is needed.
+            // A token without the key can still authenticate; whatever needs
+            // the key says so where it is needed.
             None => None,
         }
     };
 
-    // Record the delegating human in the signed claims (F2). Bound the
-    // session to the token expiry (ADR-041 §6).
+    // Record the delegating human in the signed claims. Bound the session to
+    // the token expiry.
     let delegated_by_at_rest = crate::privacy::delegated_by_at_rest(project, human);
     let token_obj = session::create_session_for_ai(
         &ephemeral_keypair,
@@ -179,8 +156,8 @@ mod tests {
     const HUMAN: &str = "human@example.com";
     const PID: &str = "TST";
 
-    // A project where HUMAN has delegated to AI, wired so a crypt token
-    // from that delegation redeems. Returns (project, delegation_seed).
+    // A project where HUMAN has delegated to AI, wired so a crypt token from
+    // that delegation redeems.
     fn project_with_delegation() -> (Project, [u8; 32], IdentityKeypair) {
         let delegator = IdentityKeypair::from_seed(&[3u8; 32]);
         let delegation_seed = [4u8; 32];
@@ -227,17 +204,16 @@ mod tests {
         encode_token(&token)
     }
 
-    // ADR-042 / anonymous mode: an app-issued token names the operator by
-    // their AT-REST member key, not a raw e-mail. Resolving that through
-    // the e-mail matcher finds nothing, so redemption used to fail for
-    // every token the app issued in an anonymous project.
+    // An app-issued token names the operator by their at-rest member key, not a
+    // raw e-mail. In an anonymous project the e-mail matcher finds nothing for
+    // it.
     #[test]
     fn a_token_naming_the_operator_by_their_at_rest_key_redeems() {
         let (project, seed, delegator) = project_with_delegation();
         let delegation = IdentityKeypair::from_seed(&seed);
-        // The at-rest key IS the map key; in open mode it equals the
-        // e-mail, in anonymous mode it is the opaque id — either way this
-        // is what the app has in hand when it signs.
+        // The at-rest key is the map key: in open mode it equals the e-mail, in
+        // anonymous mode it is the opaque id. Either way it is what the app has
+        // in hand when it signs.
         let token = encode_token(&create_token(
             TokenSigningKeys {
                 delegator: &delegator,
@@ -256,7 +232,6 @@ mod tests {
         let redeemed = redeem_ai_session(&project, PID, &token).expect("redeems by key");
         assert_eq!(redeemed.member, AI);
 
-        // …and an unknown identifier is still refused, by either route.
         let bogus = encode_token(&create_token(
             TokenSigningKeys {
                 delegator: &delegator,
@@ -290,7 +265,7 @@ mod tests {
         let (_sid, _eph, deleg) = session::parse_session_env_full(&redeemed.session_env).unwrap();
         assert_eq!(deleg, Some(seed), "crypt scope embeds the delegation key");
 
-        // The session carries the F2 delegated_by claim and passes the F3
+        // The session carries the delegated_by claim and passes the
         // live-delegation gate against this project.
         assert_eq!(redeemed.token.claims.delegated_by.as_deref(), Some(HUMAN));
         assert!(crate::identity::token_session_rejection(

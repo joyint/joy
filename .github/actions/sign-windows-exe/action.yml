@@ -1,10 +1,8 @@
 # Copyright (c) 2026 Joydev GmbH (joydev.com)
 # SPDX-License-Identifier: MIT
-#
-# Authenticode-sign Windows artifacts with Microsoft Artifact Signing (formerly
-# Trusted Signing) via GitHub OIDC. The signing identity (Entra app + cert
-# profile) is shared across joy and jyn so enterprise trust is granted once per
-# organization; jyn keeps its own copy of this thin wrapper.
+# Authenticode-sign Windows artifacts with Microsoft Artifact Signing via GitHub
+# OIDC. The signing identity (Entra app + cert profile) is shared across joy and
+# jyn; jyn keeps its own copy of this wrapper.
 name: "Sign Windows executable (Artifact Signing)"
 description: "Authenticode-sign Windows files in place with Microsoft Artifact Signing using GitHub OIDC."
 
@@ -41,10 +39,9 @@ inputs:
 runs:
   using: "composite"
   steps:
-    # Secret-less auth: the federated credential on the Entra app is bound to
-    # repo:joyint/joy:environment:release, so no client secret is stored. The
-    # calling job must grant `id-token: write` and run in the `release`
-    # environment.
+    # Secret-less: the Entra federated credential is bound to
+    # repo:joyint/joy:environment:release. The calling job needs `id-token:
+    # write` and the `release` environment.
     - name: Azure login (OIDC)
       uses: azure/login@v3
       with:

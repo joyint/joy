@@ -1,40 +1,37 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! joy's own bound on a call the operating system does not bound
-//! (JOY-02A7-A2).
+//! joy's own bound on a call the operating system does not bound.
 //!
 //! `vcs::forge::bound_forge_waits` sets libgit2's two socket bounds,
-//! `GIT_OPT_SET_SERVER_CONNECT_TIMEOUT` and `GIT_OPT_SET_SERVER_TIMEOUT`.
-//! They are stored in `git_socket_stream__connect_timeout` and
-//! `git_socket_stream__timeout` (settings.c:435-465), and exactly two
-//! places read them: `streams/socket.c:380-381` and
-//! `transports/ssh_libssh2.c:551-552`. On Windows the https transport
-//! is WinHTTP, which opens no socket stream at all: it sets its own
-//! timeouts with `WinHttpSetTimeouts(handle, TIMEOUT_INFINITE,
-//! DEFAULT_CONNECT_TIMEOUT, TIMEOUT_INFINITE, TIMEOUT_INFINITE)` from
-//! two local variables (winhttp.c:381-382, :423, :785-786, :856), where
-//! `TIMEOUT_INFINITE` is -1 and nothing reads joy's option. A forge that
-//! accepts the connection and then says nothing therefore holds a joy
-//! contact on Windows for ever, and the callbacks cannot end it either:
-//! libgit2 calls none of them while it waits for the first byte.
+//! `GIT_OPT_SET_SERVER_CONNECT_TIMEOUT` and `GIT_OPT_SET_SERVER_TIMEOUT`. They
+//! are stored in `git_socket_stream__connect_timeout` and
+//! `git_socket_stream__timeout` (settings.c:435-465), and exactly two places
+//! read them: `streams/socket.c:380-381` and
+//! `transports/ssh_libssh2.c:551-552`. On Windows the https transport is
+//! WinHTTP, which opens no socket stream at all: it sets its own timeouts with
+//! `WinHttpSetTimeouts(handle, TIMEOUT_INFINITE, DEFAULT_CONNECT_TIMEOUT,
+//! TIMEOUT_INFINITE, TIMEOUT_INFINITE)` from two local variables
+//! (winhttp.c:381-382, :423, :785-786, :856), where `TIMEOUT_INFINITE` is -1
+//! and nothing reads joy's option. A forge that accepts the connection and then
+//! says nothing therefore holds a joy contact on Windows for ever, and the
+//! callbacks cannot end it either: libgit2 calls none of them while it waits
+//! for the first byte.
 //!
-//! So joy bounds the call from the outside. The work runs on a thread of
-//! its own, the caller waits for it, and a caller that waited out the
-//! bound gives up on the thread rather than on the process. Giving up
-//! leaves the thread inside the operating system call, which is the
-//! price of a call that cannot be cancelled, so it is counted: a key
-//! (one forge host, or the ssh agent) may leave at most
-//! [`ABANDONED_PER_KEY`] such threads behind, and the next call for that
-//! key answers "no answer" at once instead of adding another. A poll
-//! loop against a black hole therefore costs two threads, not one per
-//! second.
+//! So joy bounds the call from the outside. The work runs on a thread of its
+//! own, the caller waits for it, and a caller that waited out the bound gives
+//! up on the thread rather than on the process. Giving up leaves the thread
+//! inside the operating system call, which is the price of a call that cannot
+//! be cancelled, so it is counted: a key (one forge host, or the ssh agent) may
+//! leave at most [`ABANDONED_PER_KEY`] such threads behind, and the next call
+//! for that key answers "no answer" at once instead of adding another. A poll
+//! loop against a black hole therefore costs two threads, not one per second.
 //!
-//! The bound is a SILENCE bound, not a cap on the work as a whole, which
-//! is what the two libgit2 options are and what a clone of a large
-//! repository needs. The work reports that it is still being answered
-//! through [`heartbeat`], which every libgit2 callback joy installs
-//! calls; while the heartbeat moves, the bound does not run out.
+//! The bound is a SILENCE bound, not a cap on the work as a whole, which is
+//! what the two libgit2 options are and what a clone of a large repository
+//! needs. The work reports that it is still being answered through
+//! [`heartbeat`], which every libgit2 callback joy installs calls; while the
+//! heartbeat moves, the bound does not run out.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -46,9 +43,7 @@ use std::time::{Duration, Instant};
 /// returned. The next call for that key is answered without one.
 const ABANDONED_PER_KEY: usize = 2;
 
-/// How often the waiting caller looks at the heartbeat and runs its own
-/// tick. Small enough to carry a clone's progress at a rate a person
-/// reads as live, large enough to cost nothing.
+/// How often the waiting caller looks at the heartbeat and runs its own tick.
 const TICK: Duration = Duration::from_millis(100);
 
 /// What the waiting caller reads while the work runs: how often the
@@ -61,22 +56,18 @@ struct Beat {
 }
 
 thread_local! {
-    /// The heartbeat of the work running on THIS thread, when it runs
-    /// under [`within_silence`]. libgit2 calls its callbacks
-    /// synchronously on the thread that made the call, which is exactly
-    /// the scope this cell needs.
+    /// The heartbeat of the work running on THIS thread under
+    /// [`within_silence`]. libgit2 calls its callbacks synchronously on the
+    /// calling thread, so a thread local has the right scope.
     static HEARTBEAT: RefCell<Option<Arc<Beat>>> = const { RefCell::new(None) };
 }
 
-/// A person is being asked something on this thread, so the bound is
-/// held open until the guard is dropped.
+/// A person is being asked something on this thread, so the bound is held open
+/// until the guard is dropped.
 ///
-/// A Git Credential Manager window and joy's own host key question both
-/// sit inside a libgit2 callback and both are answered by a person, in
-/// their own time. Neither is silence, and a bound that cut them off
-/// would throw away the answer the person was typing (the
-/// prompt deadline is the bound that belongs to those, and it is the
-/// helper runner's own).
+/// A Git Credential Manager window and joy's own host key question both sit
+/// inside a libgit2 callback and are answered by a person, in their own time:
+/// not silence. The prompt deadline is the bound that belongs to those.
 pub fn hold() -> Hold {
     HEARTBEAT.with(|cell| {
         let beat = cell.borrow().clone();
@@ -99,11 +90,9 @@ impl Drop for Hold {
     }
 }
 
-/// The work on this thread is still being answered: whoever waits for it
-/// starts the silence bound again.
-///
-/// Called from every libgit2 callback joy installs. Off a bounded thread
-/// it costs one thread local read and does nothing.
+/// The work on this thread is still being answered: whoever waits restarts the
+/// silence bound. Called from every libgit2 callback joy installs; off a
+/// bounded thread it does nothing.
 pub fn heartbeat() {
     HEARTBEAT.with(|cell| {
         if let Some(beat) = cell.borrow().as_ref() {
@@ -112,15 +101,10 @@ pub fn heartbeat() {
     });
 }
 
-/// What the work says to the caller while it runs, and what it hears
-/// back.
-///
-/// The one caller is the clone: its progress callback belongs to
-/// the person who started the clone, it is not `Send` and it may not be
-/// moved to another thread, and its answer STOPS the download, so it has
-/// to be asked and answered while the transfer waits. Every count
-/// therefore crosses back to the caller's thread and the work waits for
-/// the verdict, which is the same order libgit2's own callback has.
+/// What the work says to the caller while it runs, and what it hears back. Used
+/// by the clone: its progress callback is not `Send` and its answer STOPS the
+/// download, so every count crosses back to the caller's thread and the work
+/// waits for the verdict, as with libgit2's own callback.
 pub struct Reporting<M, R> {
     notes: std::sync::mpsc::Sender<Note<M, R>>,
 }
@@ -141,16 +125,13 @@ impl<M, R> Reporting<M, R> {
     }
 }
 
-/// Run `work` on a thread of its own and wait for it until it has been
-/// silent for `silence`.
+/// Run `work` on a thread of its own and wait for it until it has been silent
+/// for `silence`.
 ///
-/// `None` means joy gave up: either the work was silent for the whole
-/// bound, or `key` had already left [`ABANDONED_PER_KEY`] threads behind
-/// and this call was not made at all. Both are the same answer to the
-/// caller ("nobody answered"), and both are logged with the reason.
-///
-/// A panic in `work` is carried back and raised on the caller's thread,
-/// so the bound changes where the work runs and nothing else.
+/// `None` means joy gave up: the work was silent for the whole bound, or `key`
+/// had already left [`ABANDONED_PER_KEY`] threads behind and the call was not
+/// made. Both are logged with the reason. A panic in `work` is raised on the
+/// caller's thread.
 pub fn within_silence<T: Send + 'static>(
     key: &str,
     what: &'static str,
@@ -160,13 +141,10 @@ pub fn within_silence<T: Send + 'static>(
     reporting(key, what, silence, |()| (), move |_| work())
 }
 
-/// [`within_silence`] for work that has something to say while it runs.
-///
-/// `aside` runs on the CALLER's thread for every note the work sends and
-/// its answer goes back to the work, which waits for it. That is how a
-/// clone's progress reaches the person who started it, and their "stop"
-/// reaches the transfer, without the callback ever leaving the thread it
-/// belongs to.
+/// [`within_silence`] for work that has something to say while it runs. `aside`
+/// runs on the CALLER's thread for every note the work sends and its answer
+/// goes back to the work, which waits for it, so a clone's progress reaches the
+/// person who started it and their "stop" reaches the transfer.
 pub fn reporting<T, M, R>(
     key: &str,
     what: &'static str,
@@ -281,7 +259,6 @@ fn with_abandoned<T>(body: impl FnOnce(&mut HashMap<String, usize>) -> T) -> T {
     body(guard.get_or_insert_with(HashMap::new))
 }
 
-/// Whether a call for this key may be made at all.
 fn may_start(key: &str) -> bool {
     with_abandoned(|held| held.get(key).copied().unwrap_or(0) < ABANDONED_PER_KEY)
 }
@@ -303,7 +280,6 @@ fn release(key: &str) {
     });
 }
 
-/// For the tests: forget which keys have threads outstanding.
 #[cfg(test)]
 fn forget_abandoned() {
     with_abandoned(|held| held.clear());
@@ -324,8 +300,6 @@ mod tests {
         assert_eq!(answer, Some(42));
     }
 
-    /// Silence for the whole bound is given up on, and the caller is
-    /// back long before the work is.
     #[test]
     fn silence_for_the_whole_bound_is_given_up_on() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -342,9 +316,6 @@ mod tests {
         );
     }
 
-    /// A heartbeat starts the bound again, so slow but living work is
-    /// not cut off: the work below takes six times the bound and is
-    /// answered.
     #[test]
     fn a_heartbeat_keeps_the_bound_from_running_out() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -359,8 +330,6 @@ mod tests {
         assert_eq!(answer, Some("done"));
     }
 
-    /// A person answering a question is not silence either, and the
-    /// work that waits for them says nothing at all while they think.
     #[test]
     fn a_hold_keeps_the_bound_from_running_out() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -373,10 +342,6 @@ mod tests {
         assert_eq!(answer, Some("answered"));
     }
 
-    /// What the work says while it runs is answered on the CALLER's
-    /// thread, and the work waits for that answer: this is what carries
-    /// a clone's progress to the person who started it and their "stop"
-    /// back to the transfer, in that order.
     #[test]
     fn a_note_is_answered_on_the_callers_thread_and_the_work_waits() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -389,7 +354,6 @@ mod tests {
             Duration::from_secs(30),
             |count: u32| {
                 seen.push((count, std::thread::current().id()));
-                // "stop after the third"
                 count < 3
             },
             |say| {
@@ -414,9 +378,6 @@ mod tests {
         );
     }
 
-    /// A key that has left its threads behind is not given another: the
-    /// third call is refused without one, and the refusal is the same
-    /// "nobody answered" the bound gives.
     #[test]
     fn a_key_leaves_at_most_two_threads_behind() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -445,7 +406,6 @@ mod tests {
             started.elapsed() < Duration::from_millis(100),
             "and it is answered at once, not after the bound"
         );
-        // The threads come back, the slots come back with them.
         stuck.store(false, Ordering::Relaxed);
         let mut waited = 0;
         while with_abandoned(|held| held.contains_key("black-hole")) && waited < 200 {
@@ -458,8 +418,6 @@ mod tests {
         );
     }
 
-    /// A panic inside the work is raised where the caller is, so the
-    /// bound moves where the work runs and changes nothing else.
     #[test]
     fn a_panic_reaches_the_caller() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

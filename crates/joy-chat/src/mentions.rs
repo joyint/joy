@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! @mention parsing for chats: which members a message addresses, by what
-//! each is known by. Chat-level (used by joy-chat storage and by
-//! joy-ai's turn rules), so it lives here per ADR-043.
+//! @mention parsing for chats: which members a message addresses, by what each
+//! is known by. Used by joy-chat storage and by joy-ai's turn rules.
 
 /// Whether the mention token `token` names the member `candidate`: by
 /// what the member is known by (an AI member's name, a person's
@@ -19,7 +18,6 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-/// A word's mention token, or `None` when the word is not a mention.
 fn as_token(word: &str) -> Option<&str> {
     word.strip_prefix('@')
         .map(|w| w.trim_end_matches(['.', ':', ')']))
@@ -31,14 +29,10 @@ fn mention_tokens(text: &str) -> Vec<&str> {
     words(text).filter_map(as_token).collect()
 }
 
-/// The mentions in the LEADING run of `text`: `@a @b what do you think?`
-/// mentions a and b, `thanks, I asked @a` mentions nobody.
-///
-/// Addressing is a position, not a spelling (operator rule 2026-07-27,
-/// JOY-0239-02): an @name at the START addresses that member, an @name
-/// anywhere else merely REFERS to them, the way people write in any
-/// messenger. Everything else in the message belongs to the sender of the
-/// last message.
+/// The mentions in the leading run of `text`: `@a @b what do you think?`
+/// mentions a and b, `thanks, I asked @a` mentions nobody. Addressing is a
+/// position: an @name at the START addresses that member, elsewhere it only
+/// refers to them.
 pub fn leading_mentions<'a>(text: &str, candidates: &'a [String]) -> Vec<&'a String> {
     let mut tokens: Vec<&str> = Vec::new();
     for word in words(text) {
@@ -53,9 +47,9 @@ pub fn leading_mentions<'a>(text: &str, candidates: &'a [String]) -> Vec<&'a Str
         .collect()
 }
 
-/// Whether `text` STARTS with an @name, whoever it names (JAPP-02C4-E6):
-/// a message that opens with an @name is addressed to those names and to
-/// nobody else, even when a name matches no one in the chat.
+/// Whether `text` STARTS with an @name, whoever it names: a message that opens
+/// with an @name is addressed to those names and to nobody else, even when a
+/// name matches no one in the chat.
 pub fn leads_with_mention(text: &str) -> bool {
     words(text).next().and_then(as_token).is_some()
 }
@@ -69,9 +63,9 @@ pub fn mentions<'a>(text: &str, candidates: &'a [String]) -> Vec<&'a String> {
         .collect()
 }
 
-/// The @mention tokens of `text` that match NOBODY in `candidates`
-/// (JAPP-010D-B0: an unknown @name must answer with a visible error, not
-/// silently do nothing). Matching mirrors [`mentions`].
+/// The @mention tokens of `text` that match NOBODY in `candidates` (an unknown
+/// @name must answer with a visible error, not silently do nothing). Matching
+/// mirrors [`mentions`].
 pub fn unknown_mentions(text: &str, candidates: &[String]) -> Vec<String> {
     mention_tokens(text)
         .into_iter()

@@ -2,65 +2,40 @@
 #
 # Copyright 2022-2024, axodotdev
 # SPDX-License-Identifier: MIT or Apache-2.0
-#
-# CI that:
-#
-# * checks for a Git Tag that looks like a release
-# * builds artifacts with dist (archives, installers, hashes)
-# * uploads those artifacts to temporary workflow zip
-# * on success, uploads the artifacts to a GitHub Release
-#
-# It ends there. Where a release goes from the GitHub Release (winget,
-# Homebrew, AUR, packages.joyint.com) is distribute.yml, which only
-# `just distribute` starts.
-#
-# Note that the GitHub Release will be created with a generated
-# title/body based on your changelogs.
+# On a version-like Git tag: builds artifacts with dist (archives, installers,
+# hashes) and uploads them to a GitHub Release. It ends there; only `just
+# distribute` starts distribute.yml, which takes the release to winget,
+# Homebrew, AUR and packages.joyint.com.
 
 name: Release
 permissions:
   "contents": "write"
-  # OIDC token for Azure login in the Windows signing step (JOY-0190).
+  # OIDC token for Azure login in the Windows signing step.
   "id-token": "write"
 
-# This task will run whenever you push a git tag that looks like a version
-# like "1.0.0", "v0.1.0-prerelease.1", "my-app/0.1.0", "releases/v1.0.0", etc.
-# Various formats will be parsed into a VERSION and an optional PACKAGE_NAME, where
-# PACKAGE_NAME must be the name of a Cargo package in your workspace, and VERSION
-# must be a Cargo-style SemVer Version (must have at least major.minor.patch).
+# Runs on a pushed git tag that looks like a version, like "1.0.0",
+# "v0.1.0-prerelease.1", "my-app/0.1.0", "releases/v1.0.0". It is parsed into a
+# VERSION (Cargo-style SemVer) and an optional PACKAGE_NAME (a Cargo package of
+# the workspace). Without PACKAGE_NAME the announcement is for all dist-able
+# packages of that version.
 #
-# If PACKAGE_NAME is specified, then the announcement will be for that
-# package (erroring out if it doesn't have the given version or isn't dist-able).
-#
-# If PACKAGE_NAME isn't specified, then the announcement will be for all
-# (dist-able) packages in the workspace with that version (this mode is
-# intended for workspaces with only one dist-able package, or with all dist-able
-# packages versioned/released in lockstep).
-#
-# If you push multiple tags at once, separate instances of this workflow will
-# spin up, creating an independent announcement for each one. However, GitHub
-# will hard limit this to 3 tags per commit, as it will assume more tags is a
-# mistake.
-#
-# If there's a prerelease-style suffix to the version, then the release(s)
-# will be marked as a prerelease.
+# Each tag starts its own run; GitHub limits this to 3 tags per push. A
+# prerelease suffix marks the release as a prerelease.
 on:
   pull_request:
   push:
     tags:
       - '**[0-9]+.[0-9]+.[0-9]+*'
 
-# The one expression that says which release asset is the Windows
-# package (JOY-029E-9D). The plan job checks it against the dist manifest
-# before anything is built. distribute.yml carries the same string for
-# winget-releaser and checks it against the release before it submits:
-# where it matches nothing, komac fails on an empty --urls list, which is
-# the v0.16.5 incident.
+# The one expression naming the Windows package among the release assets. The
+# plan job checks it against the dist manifest; distribute.yml carries the same
+# string for winget-releaser, where no match makes komac fail on an empty --urls
+# list.
 env:
   WINGET_INSTALLERS_REGEX: 'x86_64-pc-windows-msvc\.zip$'
 
 jobs:
-  # Run 'dist plan' (or host) to determine what tasks we need to do
+  # Runs 'dist plan' (or host) to determine the tasks to do.
   plan:
     runs-on: "ubuntu-22.04"
     outputs:
@@ -76,14 +51,13 @@ jobs:
           persist-credentials: false
           submodules: recursive
       # joy-core depends on joy-crypt via `path = "../crypt/crates/joy-crypt"`.
-      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so we clone the
-      # public crypt repo via shell into the parent directory of the workspace
-      # so the relative path resolves the same way as in the umbrella checkout.
+      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so crypt is
+      # cloned by shell into the workspace's parent directory.
       - name: Clone joyint/crypt sibling
         run: git clone --depth 1 https://github.com/joyint/crypt.git ../crypt
       - name: Install dist
-        # we specify bash to get pipefail; it guards against the `curl` command
-        # failing. otherwise `sh` won't catch that `curl` returned non-0
+        # bash gives pipefail, which catches a failing `curl`; `sh` would not
+        # catch a non-zero exit of `curl`.
         shell: bash
         run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.31.0/cargo-dist-installer.sh | sh"
       - name: Cache dist
@@ -91,24 +65,19 @@ jobs:
         with:
           name: cargo-dist-cache
           path: ~/.cargo/bin/dist
-      # sure would be cool if github gave us proper conditionals...
-      # so here's a doubly-nested ternary-via-truthiness to try to provide the best possible
-      # functionality based on whether this is a pull_request, and whether it's from a fork.
-      # (PRs run on the *source* but secrets are usually on the *target* -- that's *good*
-      # but also really annoying to build CI around when it needs secrets to work right.)
+      # A doubly-nested ternary-via-truthiness chooses by whether this is a
+      # pull_request and whether it is from a fork. PRs run on the *source* but
+      # secrets are usually on the *target*.
       - id: plan
         run: |
           dist ${{ (!github.event.pull_request && format('host --steps=create --tag={0}', github.ref_name)) || 'plan' }} --output-format=json > plan-dist-manifest.json
           echo "dist ran successfully"
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
-      # JOY-029E-9D: the shape the rule asks for, checked before anything
-      # is built. One App, so winget (distribute.yml) finds exactly one asset;
-      # joy and the connector in every archive, so an install has both.
-      # A publishable crate that grows a binary would
-      # otherwise become an App of its own at the next tag: give it
-      # `[package.metadata.dist] dist = false`, the way every crate beside
-      # joy-cli has it.
+      # Checked before anything is built: one App (winget finds exactly one
+      # asset), joy and the connector in every archive. A publishable crate that
+      # grows a binary needs `[package.metadata.dist] dist = false`, else it
+      # becomes an App at the next tag.
       - name: Check the release shape
         shell: bash
         run: |
@@ -129,9 +98,9 @@ jobs:
             echo "$missing" >&2
             exit 1
           fi
-          # The installers-regex of the winget job in distribute.yml. A
-          # rename of the archive cannot reach winget-releaser as an empty
-          # --urls list: it fails here first.
+          # The installers-regex of the winget job in distribute.yml. A renamed
+          # archive fails here first, not as an empty --urls list in
+          # winget-releaser.
           windows=$(jq -r --arg re "$WINGET_INSTALLERS_REGEX" '
             .artifacts | keys[]
             | select(test($re))' plan-dist-manifest.json)
@@ -148,30 +117,28 @@ jobs:
           name: artifacts-plan-dist-manifest
           path: plan-dist-manifest.json
 
-  # Build and packages all the platform-specific things
   build-local-artifacts:
     name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
-    # Let the initial task tell us to not run (currently very blunt)
+    # The plan job can tell this job not to run.
     needs:
       - plan
     if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') }}
     strategy:
       fail-fast: false
-      # Target platforms/runners are computed by dist in create-release.
-      # Each member of the matrix has the following arguments:
+      # Target platforms/runners are computed by dist in create-release. Each
+      # matrix member has:
       #
       # - runner: the github runner
       # - dist-args: cli flags to pass to dist
-      # - install-dist: expression to run to install dist on the runner
+      # - install-dist: expression that installs dist on the runner
       #
-      # Typically there will be:
-      # - 1 "global" task that builds universal installers
-      # - N "local" tasks that build each platform's binaries and platform-specific installers
+      # One "global" task builds universal installers; N "local" tasks build
+      # each platform's binaries and installers.
       matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
     runs-on: ${{ matrix.runner }}
-    # JOY-0190: bind to the `release` environment so the GitHub OIDC token
-    # subject (repo:joyint/joy:environment:release) matches the Entra
-    # federated credential used by the Windows signing step.
+    # Bind to the `release` environment so the GitHub OIDC token subject
+    # (repo:joyint/joy:environment:release) matches the Entra federated
+    # credential used by the Windows signing step.
     environment: release
     container: ${{ matrix.container && matrix.container.image || null }}
     env:
@@ -189,9 +156,8 @@ jobs:
           persist-credentials: false
           submodules: recursive
       # joy-core depends on joy-crypt via `path = "../crypt/crates/joy-crypt"`.
-      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so we clone the
-      # public crypt repo via shell into the parent directory of the workspace
-      # so the relative path resolves the same way as in the umbrella checkout.
+      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so crypt is
+      # cloned by shell into the workspace's parent directory.
       - name: Clone joyint/crypt sibling
         run: git clone --depth 1 https://github.com/joyint/crypt.git ../crypt
       - name: Install Rust non-interactively if not already installed
@@ -210,7 +176,6 @@ jobs:
           cache-on-failure: true
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
-      # Get the dist-manifest
       - name: Fetch local artifacts
         uses: actions/download-artifact@v7
         with:
@@ -222,19 +187,12 @@ jobs:
           ${{ matrix.packages_install }}
       - name: Build artifacts
         run: |
-          # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
-      # --- JOY-0190: Authenticode-sign the Windows binaries, then repackage ---
-      # dist build compiles AND archives in one step and has no native Trusted
-      # Signing support. So we sign the freshly built binaries in place and
-      # then re-run dist build: cargo does not recompile (no source change), so
-      # it re-archives the *signed* binaries and refreshes the manifest hashes.
-      # Since JOY-029E-9D that folder holds two binaries, joy.exe and the
-      # connector joy-forge.exe, and both ship in the same
-      # archive. The action signs every .exe in the folder, so both are covered
-      # by this one step; the check below is the proof.
-      # Windows + publishing only (fork PRs have no OIDC credentials).
+      # Sign the Windows binaries in place (joy.exe and joy-forge.exe: the
+      # action signs every .exe in the folder), then re-run dist build, which
+      # re-archives them without recompiling and refreshes the manifest hashes.
+      # Windows and publishing only (fork PRs have no OIDC credentials).
       - name: Sign Windows binaries (Artifact Signing)
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         uses: ./.github/actions/sign-windows-exe
@@ -247,13 +205,11 @@ jobs:
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         run: |
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
-      # JOY-0307-9E: the .msi is made by the re-archive above, from the
-      # signed binaries, so it can only be signed now, by the same action,
-      # certificate and settings as the binaries. Signing changes its
-      # bytes: its .sha256 file and its sha256 in dist-manifest.json, which
-      # the global job writes into sha256.sum and the host job into the
-      # release's manifest, are written again from the signed file. All of
-      # it happens before Post-build copies the manifest and uploads.
+      # The .msi is made by the re-archive from the signed binaries, so it is
+      # signed now with the same action and certificate. Signing changes its
+      # bytes, so its .sha256 file and its sha256 in dist-manifest.json (read by
+      # the global and host jobs) are rewritten from the signed file, before
+      # Post-build uploads.
       - name: Sign the Windows installer (Artifact Signing)
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         uses: ./.github/actions/sign-windows-exe
@@ -276,13 +232,9 @@ jobs:
             '.artifacts[$msi].checksums.sha256 = $sum' dist-manifest.json > dist-manifest.signed.json
           mv dist-manifest.signed.json dist-manifest.json
           echo "$msi: $sum"
-      # JOY-029E-9D: both binaries exist and both carry a signature, checked
-      # in the zip that is uploaded, after dist re-archived them: a signature
-      # on the file in target/ proves nothing about the file that ships
-      # (the macOS block below lost its signature exactly there). A
-      # connector that failed to build, or a signing step that walked past
-      # it, fails the release here instead of shipping an unsigned binary
-      # inside a signed release.
+      # Checks both binaries carry a signature in the zip that is uploaded: a
+      # signature on the file in target/ proves nothing about the shipped file.
+      # A connector that failed to build or was skipped fails the release here.
       - name: Check the signed Windows binaries in the archive
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         shell: pwsh
@@ -304,16 +256,11 @@ jobs:
               continue
             }
             $path = $found[0].FullName
-            # Only Valid passes. Get-AuthenticodeSignature has four other
-            # ways to say no and every one of them matters here:
-            # NotSigned (the signing step walked past the file),
-            # HashMismatch (the bytes changed after signing, which is the
-            # worst one to ship), NotTrusted (the chain does not build on
-            # the runner), UnknownError (a malformed signature). The
-            # Trusted Signing certificate is short lived but it is
-            # countersigned by the Microsoft timestamp service and its
-            # root ships in the Windows root store, so a healthy run
-            # reports Valid; anything else is a release that stops here.
+            # Only Valid passes; NotSigned, HashMismatch, NotTrusted and
+            # UnknownError stop the release here. The Trusted Signing
+            # certificate is short lived but countersigned by the Microsoft
+            # timestamp service, whose root ships in the Windows root store, so
+            # a healthy run reports Valid.
             $sig = Get-AuthenticodeSignature $path
             if ($sig.Status -ne "Valid") {
               Write-Host "::error::$name has signature status $($sig.Status): $($sig.StatusMessage)"
@@ -322,9 +269,8 @@ jobs:
             }
             Write-Host "$name is signed and valid, by $($sig.SignerCertificate.Subject)"
           }
-          # JOY-0307-9E: the installer that is uploaded is signed the same
-          # way, and its .sha256 file and its manifest entry name the
-          # signed bytes.
+          # The installer that is uploaded is signed the same way, and its
+          # .sha256 file and its manifest entry name the signed bytes.
           $msi = "joy-cli-${{ join(matrix.targets, '_') }}.msi"
           $msiPath = "target/distrib/$msi"
           if (-not (Test-Path $msiPath)) {
@@ -346,58 +292,36 @@ jobs:
             $failed = $true
           }
           if ($failed) { exit 1 }
-      # --- JOY-02A8-F4: Developer ID sign the macOS binaries, then repackage ---
-      # Same shape as the Windows block above and for the same reason:
-      # dist build compiles AND archives in one step, so the binaries are
-      # signed first and dist build is run again, which re-archives the
-      # signed files and refreshes the manifest hashes.
+      # Developer ID sign the macOS binaries, then re-run dist build to
+      # re-archive them (as for Windows above).
       #
-      # Why this has to happen at all:
-      # without it the CLI binaries in the apple archives are ad hoc
-      # signed, with a designated requirement that is a bare cdhash. A
-      # keychain item is bound to the designated requirement of the
-      # program that created it, so the connector the desktop app ships
-      # as a sidecar (signed by the app with the Developer ID of Joydev
-      # GmbH) and a separately installed copy of the same connector would
-      # be two different identities to the macOS keychain, and every CLI
-      # update would change the cdhash and re-prompt for every stored
-      # forge token.
+      # Without it the apple archives carry ad hoc signed binaries whose
+      # designated requirement is a bare cdhash. A keychain item is bound to
+      # that requirement, so the desktop's sidecar connector (Developer ID of
+      # Joydev GmbH) and an installed copy would be two identities, and every
+      # CLI update would re-prompt for every stored forge token. A stable
+      # identity needs the Developer ID Application certificate plus an explicit
+      # identifier per binary (`-i`; codesign otherwise derives it from the file
+      # name): the requirement then names com.joydev.joy and
+      # com.joydev.joy-forge across versions.
       #
-      # Two things make the identity stable, and both are needed:
-      # the Developer ID Application certificate, which anchors the
-      # requirement to Apple and to the team, and an explicit identifier
-      # per binary. Without `-i`, codesign derives the identifier from
-      # the file name, which is a name anybody can take; with it the
-      # requirement names com.joydev.joy and com.joydev.joy-forge and
-      # stays the same across every version.
-      #
-      # Which file gets signed matters. target/<target>/dist/joy is not
-      # the file cargo links: cargo links into its build directory and
-      # copies the result up to target/<target>/dist/joy on every build,
-      # a fresh one included. Where in the build directory depends on the
-      # cargo version: target/<target>/dist/deps/joy-<hash> up to cargo
-      # 1.97 at least, target/<target>/dist/build/<package>/<hash>/out/joy
-      # with the cargo 1.100 of the v0.25.1 release runners, where the
-      # deps/ lookup found nothing. codesign writes a new file in place of the one
-      # it signs, so a signature on the copied-up file lives only until the
-      # next cargo build, and the re-archive below is one: v0.25.0 shipped
-      # its apple archives ad hoc signed (aarch64) and unsigned (x86_64)
-      # although this step had signed them (the Windows archive of the
-      # same run is signed, so the Windows signer does not hit this).
-      # Hence the binary cargo links is the one signed here; the next
-      # build copies it up with its signature.
+      # Sign the binary cargo links, not target/<target>/dist/joy: cargo copies
+      # the linked file up on every build and codesign writes a new file, so a
+      # signature on the copy is lost at the next build, which the re-archive
+      # is. The linked file is target/<target>/dist/deps/joy-<hash> up to cargo
+      # 1.97 at least, target/<target>/dist/build/<package>/<hash>/out/joy with
+      # cargo 1.100.
       - name: Sign the macOS binaries (Developer ID Application)
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
         shell: bash
         env:
-          # The identity the app signs with, so that the sidecar copy and
-          # this copy are one identity: "Developer ID Application: Joydev
-          # GmbH (<team id>)". Same secret name as in joyint/app.
+          # The identity the app signs with, so that the sidecar copy and this
+          # copy are one identity: "Developer ID Application: Joydev GmbH (<team
+          # id>)". Same secret name as in joyint/app.
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # The certificate as a base64 .p12, for a runner that has no
-          # keychain of its own. On the operator's Mac these two are
-          # empty and the identity comes from that Mac's login keychain
-          # (see the requirement named below).
+          # The certificate as a base64 .p12, for a runner without a keychain of
+          # its own. Empty where the identity comes from the Mac's login
+          # keychain (see the requirement named below).
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           TARGETS: ${{ join(matrix.targets, ' ') }}
@@ -410,15 +334,11 @@ jobs:
             echo "::error::Application certificate in the runner user's login keychain."
             exit 1
           fi
-          # A runner with no keychain identity brings the certificate as
-          # a secret and gets a throwaway keychain for the length of the
-          # job. A Mac that already holds the identity (the operator's
-          # release Mac) sets neither secret and signs from its login
-          # keychain, which the runner agent must be able to reach: it
-          # has to run in a logged-in user session with that keychain
-          # unlocked. A runner started over ssh cannot, because macOS
-          # refuses the login keychain to a non-interactive session with
-          # "User interaction is not allowed".
+          # A runner without a keychain identity brings the certificate as a
+          # secret and gets a throwaway keychain. A Mac that holds the identity
+          # sets neither secret and signs from its login keychain, so the runner
+          # agent must run in a logged-in user session with it unlocked; over
+          # ssh macOS refuses with "User interaction is not allowed".
           if [ -n "${APPLE_CERTIFICATE:-}" ]; then
             keychain="$RUNNER_TEMP/joy-signing.keychain-db"
             password="$(uuidgen)"
@@ -448,11 +368,9 @@ jobs:
                 echo "::error::$built is missing, the archive would ship without it"
                 exit 1
               fi
-              # The file cargo copied up to $built, found by its bytes
-              # anywhere below $dir: its path is cargo's to choose and
-              # has changed between cargo versions, the bytes are the
-              # one thing both copies share. Only files of the same size
-              # are compared.
+              # The file cargo copied up to $built, found by its bytes anywhere
+              # below $dir: the path is cargo's to choose. Only files of the
+              # same size are compared.
               size="$(wc -c < "$built" | tr -d ' ')"
               linked=()
               while IFS= read -r -d '' candidate; do
@@ -464,12 +382,10 @@ jobs:
                 echo "::error::expected one file below $dir with the bytes of $built, found ${#linked[@]}: ${linked[*]:-none}"
                 exit 1
               fi
-              # --timestamp because a Developer ID signature without a
-              # secure timestamp stops verifying when the certificate
-              # expires and is refused by the notary service; --options
-              # runtime because the hardened runtime is what notarization
-              # requires and what the app already uses, so both copies of
-              # the connector carry the same flags.
+              # --timestamp: without a secure timestamp a Developer ID signature
+              # stops verifying when the certificate expires and the notary
+              # service refuses it. --options runtime: notarization requires the
+              # hardened runtime, which the app also uses.
               codesign --force --timestamp --options runtime \
                 --sign "$APPLE_SIGNING_IDENTITY" --identifier "$identifier" "${linked[0]}"
               echo "Signed ${linked[0]}, which cargo copies to $built, as $identifier"
@@ -479,13 +395,10 @@ jobs:
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
         run: |
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
-      # The proof, and the release stops here without it. It reads the
-      # binaries out of the archive that is uploaded, not out of target/:
-      # what was signed and what ships are two different files, and a
-      # check of the first one passed while the second was ad hoc signed.
-      # The identifier is the one the keychain requirement is written
-      # against, and the authority is Apple's Developer ID and not an ad
-      # hoc signature.
+      # The release stops here without it. Reads the binaries from the uploaded
+      # archive, not target/. Checks the identifier the keychain requirement is
+      # written against and that the authority is Apple's Developer ID, not ad
+      # hoc.
       - name: Check the signed macOS binaries in the archives
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
         shell: bash
@@ -535,24 +448,20 @@ jobs:
             done
           done
           if [ "$failed" != 0 ]; then exit 1; fi
-      # Notarization, required by Gatekeeper for software distributed with
-      # a Developer ID: "Beginning in macOS 10.15, all software built after
-      # June 1, 2019, and distributed with Developer ID must be notarized."
-      # A browser download carries the quarantine flag, and without a
-      # ticket Gatekeeper blocks the first run of joy and joy-forge.
+      # Notarization, required by Gatekeeper for Developer ID software: a
+      # browser download carries the quarantine flag, and without a ticket
+      # Gatekeeper blocks the first run of joy and joy-forge.
       #
-      # The notary service takes ZIP, UDIF disk images and flat installer
-      # packages, not tar.xz, so the contents of the archive that ships are
-      # submitted as a ZIP. The ticket belongs to each binary's code
-      # signature, not to the container, so it covers the same binaries in
-      # the tar.xz. A ticket cannot be stapled to a standalone binary;
-      # Gatekeeper finds it online at the first run. Apple, "Notarizing
-      # macOS software before distribution" and "Customizing the
-      # notarization workflow", developer.apple.com/documentation/security.
+      # The notary service takes ZIP, UDIF and flat installer packages, not
+      # tar.xz, so the archive contents are submitted as a ZIP; the ticket
+      # belongs to each binary's signature, so it covers the tar.xz too. A
+      # ticket cannot be stapled to a standalone binary; Gatekeeper finds it
+      # online. Apple: developer.apple.com/documentation/security, "Notarizing
+      # macOS software before distribution".
       #
-      # The App Store Connect API key, under the secret names joyint/app
-      # uses: APPLE_API_KEY is the key id, APPLE_API_ISSUER the issuer id,
-      # APPLE_API_KEY_B64 the .p8 private key, base64 encoded.
+      # App Store Connect API key, secret names as in joyint/app: APPLE_API_KEY
+      # (key id), APPLE_API_ISSUER (issuer id), APPLE_API_KEY_B64 (.p8 private
+      # key, base64).
       - name: Notarize the macOS binaries
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'apple') }}
         shell: bash
@@ -611,12 +520,10 @@ jobs:
         run: security delete-keychain "$JOY_SIGNING_KEYCHAIN" || true
       - id: cargo-dist
         name: Post-build
-        # We force bash here just because github makes it really hard to get values up
-        # to "real" actions without writing to env-vars, and writing to env-vars has
-        # inconsistent syntax between shell and powershell.
+        # bash is forced because values reach "real" actions only through
+        # env-vars, whose syntax differs between shell and powershell.
         shell: bash
         run: |
-          # Parse out what we just built and upload it to scratch storage
           echo "paths<<EOF" >> "$GITHUB_OUTPUT"
           dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
@@ -630,7 +537,6 @@ jobs:
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
 
-  # Build and package all the platform-agnostic(ish) things
   build-global-artifacts:
     needs:
       - plan
@@ -645,9 +551,8 @@ jobs:
           persist-credentials: false
           submodules: recursive
       # joy-core depends on joy-crypt via `path = "../crypt/crates/joy-crypt"`.
-      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so we clone the
-      # public crypt repo via shell into the parent directory of the workspace
-      # so the relative path resolves the same way as in the umbrella checkout.
+      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so crypt is
+      # cloned by shell into the workspace's parent directory.
       - name: Clone joyint/crypt sibling
         run: git clone --depth 1 https://github.com/joyint/crypt.git ../crypt
       - name: Install cached dist
@@ -656,7 +561,7 @@ jobs:
           name: cargo-dist-cache
           path: ~/.cargo/bin/
       - run: chmod +x ~/.cargo/bin/dist
-      # Get all the local artifacts for the global tasks to use (for e.g. checksums)
+      # The global tasks need all the local artifacts (e.g. for checksums).
       - name: Fetch local artifacts
         uses: actions/download-artifact@v7
         with:
@@ -669,7 +574,6 @@ jobs:
           dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
           echo "dist ran successfully"
 
-          # Parse out what we just built and upload it to scratch storage
           echo "paths<<EOF" >> "$GITHUB_OUTPUT"
           jq --raw-output ".upload_files[]" dist-manifest.json >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
@@ -682,7 +586,7 @@ jobs:
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
-  # Determines if we should publish/announce
+  # Whether to publish and announce.
   host:
     needs:
       - plan
@@ -701,9 +605,8 @@ jobs:
           persist-credentials: false
           submodules: recursive
       # joy-core depends on joy-crypt via `path = "../crypt/crates/joy-crypt"`.
-      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so we clone the
-      # public crypt repo via shell into the parent directory of the workspace
-      # so the relative path resolves the same way as in the umbrella checkout.
+      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so crypt is
+      # cloned by shell into the workspace's parent directory.
       - name: Clone joyint/crypt sibling
         run: git clone --depth 1 https://github.com/joyint/crypt.git ../crypt
       - name: Install cached dist
@@ -712,7 +615,6 @@ jobs:
           name: cargo-dist-cache
           path: ~/.cargo/bin/
       - run: chmod +x ~/.cargo/bin/dist
-      # Fetch artifacts from scratch-storage
       - name: Fetch artifacts
         uses: actions/download-artifact@v7
         with:
@@ -732,7 +634,6 @@ jobs:
           # Overwrite the previous copy
           name: artifacts-dist-manifest
           path: dist-manifest.json
-      # Create a GitHub Release while uploading all files to it
       - name: "Download GitHub Artifacts"
         uses: actions/download-artifact@v7
         with:
@@ -741,18 +642,12 @@ jobs:
           merge-multiple: true
       - name: Cleanup
         run: |
-          # Remove the granular manifests
           rm -f artifacts/*-dist-manifest.json
-      # Hand-patched (do NOT regenerate this step via 'dist generate'):
-      # The release is created HERE, together with its artifacts
-      # (JOY-02E4-79): `just publish` pushes the tag only, so no release
-      # stands as "Latest" without its installers. The notes are joy's
-      # own, which `joy release record` wrote as the annotated tag's
-      # message; a tag without a message gets cargo-dist's announcement.
-      # A release that exists already (somebody created it by hand) just
-      # gets the artifacts. This is the only deviation from the
-      # cargo-dist-generated workflow; everything else stays as cargo-dist
-      # produces it. See dist-workspace.toml note.
+      # Hand-patched, do NOT regenerate via 'dist generate': the release is
+      # created here with its artifacts, since `just publish` pushes only the
+      # tag. Notes are the annotated tag's message (`joy release record`), else
+      # cargo-dist's announcement. An existing release just gets the artifacts.
+      # The only deviation from the generated workflow.
       - name: Create or update GitHub Release
         env:
           TAG: "${{ needs.plan.outputs.tag }}"
@@ -786,9 +681,9 @@ jobs:
     needs:
       - plan
       - host
-    # use "always() && ..." to allow us to wait for all publish jobs while
-    # still allowing individual publish jobs to skip themselves (for prereleases).
-    # "host" however must run to completion, no skipping allowed!
+    # always() lets this job wait for all publish jobs while individual publish
+    # jobs may skip themselves (for prereleases). "host" must run to completion,
+    # no skipping.
     if: ${{ always() && needs.host.result == 'success' }}
     runs-on: "ubuntu-22.04"
     env:
@@ -799,19 +694,16 @@ jobs:
           persist-credentials: false
           submodules: recursive
       # joy-core depends on joy-crypt via `path = "../crypt/crates/joy-crypt"`.
-      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so we clone the
-      # public crypt repo via shell into the parent directory of the workspace
-      # so the relative path resolves the same way as in the umbrella checkout.
+      # actions/checkout refuses paths above $GITHUB_WORKSPACE, so crypt is
+      # cloned by shell into the workspace's parent directory.
       - name: Clone joyint/crypt sibling
         run: git clone --depth 1 https://github.com/joyint/crypt.git ../crypt
 
-  # The .deb and .rpm packages (joyint-joy), files on the release beside the
-  # archives: nfpm repacks the Linux archive the host job published
-  # (packaging/linux/nfpm.yaml) and uploads each package with its .sha256
-  # in the form dist writes. `needs: host` is the ordering guarantee. A
-  # failure leaves the archives on the release and turns the run red, which
-  # holds `just distribute` back until it is repeated. Not in the nightly,
-  # and not for a prerelease.
+  # The .deb and .rpm (joyint-joy): nfpm repacks the Linux archive of the host
+  # job (packaging/linux/nfpm.yaml); each package is uploaded with its .sha256.
+  # `needs: host` orders it. A failure leaves the archives, turns the run red
+  # and holds `just distribute` back until repeated. Not in the nightly or for a
+  # prerelease.
   linux-packages:
     needs:
       - plan

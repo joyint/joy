@@ -1,41 +1,27 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The one headless git engine for forge sync (JOY-0265-D7), over git2
-//! (JP-0034-A2: one git engine everywhere; gix cannot push). Grown from
-//! the platform's runtime-checkout layer and shared by the platform, the
-//! desktop app, and everything else that syncs a checkout with a forge.
+//! The one headless git engine for forge sync, over git2, shared by the
+//! platform, the desktop app and everything else that syncs a checkout with a
+//! forge. The CLI verbs in [`super`] run here too (item rule, path scoped
+//! commits, hook chaining), so a machine without a git binary works.
 //!
-//! There is ONE mechanic under the vcs roof now
-//! (JOY-01FD-ED): everything is this engine. The CLI verbs in [`super`]
-//! used to run the git BINARY so that a person's hooks and config would
-//! fire; they run here instead, because a machine without a git binary
-//! has to work too. What the binary did for them is done in process: the
-//! item rule, the path scoped commits, and the hook
-//! chaining that keeps a person's own hooks running.
-//!
-//! FETCH_HEAD is never written or read here. It is the one file git
-//! updates without a lock, and sharing it tore syncs apart twice: a
-//! chats fetch of a ref the forge does not have left it EMPTY (read as
-//! "corrupted loose reference", JP-00DB-61), and an app worker racing
-//! the user's own `git pull` produced "Cannot rebase onto multiple
-//! branches" (JAPP-0198-EA). Fetches update the remote-tracking ref
-//! only, and fast-forwards read THAT.
+//! FETCH_HEAD is never written or read here: git updates it without a lock, and
+//! sharing it tore syncs apart. Fetches update the remote-tracking ref only,
+//! and fast-forwards read that.
 
 use std::path::{Path, PathBuf};
 
 use crate::host::HostKind;
 
-/// The forge family a host belongs to, as far as authentication goes.
-/// It comes from the plugin that claims the host
-/// (`claims`), and from the engine's own table for the three hosts
-/// every joy knows when no plugin claimed it.
+/// The forge family of a host for authentication: from the plugin that claims
+/// the host (`claims`), else from the engine's table of github.com, gitlab.com
+/// and codeberg.org.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForgeKind {
     GitHub,
-    /// GitHub Enterprise Server. The same shape as github.com on a
-    /// host name that says nothing about it, which is why the claim
-    /// matters: without it the first attempt is a guess.
+    /// GitHub Enterprise Server: the same shape as github.com on a host name
+    /// that says nothing about it, so the plugin's claim is needed.
     GitHubEnterprise,
     GitLab,
     /// Gitea, Forgejo and Codeberg: one implementation, one shape.
@@ -54,13 +40,10 @@ impl ForgeKind {
         }
     }
 
-    /// The user name this forge expects beside an access token.
-    ///
-    /// Every forge takes the token as the PASSWORD; each one wants its
-    /// own name in front of it. GitHub documents `x-access-token`,
-    /// GitLab requires `oauth2` (doc/api/oauth2.md:409-417), and the
-    /// Gitea family takes the token as the password under any name and
-    /// is given `oauth2` too (forgejo services/auth/method/util.go:60-67).
+    /// The user name this forge expects beside an access token (sent as the
+    /// password): GitHub `x-access-token`, GitLab `oauth2`
+    /// (doc/api/oauth2.md:409-417); the Gitea family accepts any name and gets
+    /// `oauth2` (forgejo services/auth/method/util.go:60-67).
     pub fn token_user(self) -> &'static str {
         match self {
             ForgeKind::GitHub | ForgeKind::GitHubEnterprise => "x-access-token",
@@ -69,23 +52,11 @@ impl ForgeKind {
     }
 }
 
-/// The engine's own table, for github.com, gitlab.com and codeberg.org
-/// and for nothing else ("Engine fallback table for
-/// github.com, gitlab.com and codeberg.org only").
-///
-/// There is no guess by name here, and that is the point. A
-/// substring rule would classify a Gitea reachable at
-/// `github.internal.example` as GitHub Enterprise, send it
-/// `x-access-token` and, because the second shape is offered only to a
-/// host no table knows, never offer it `oauth2` either: a valid token
-/// would look refused. That is exactly what the deleted
-/// `basic_auth_user` did with `lower.contains("gitlab")`. A
-/// self-hosted host is identified by the plugin that claims it
-/// (`claims`), never by its name.
-///
-/// The sub-domain form is part of the table because the two public
-/// forges answer ssh under one: ssh.github.com is github.com and
-/// altssh.gitlab.com is gitlab.com.
+/// The engine's own table: github.com, gitlab.com, codeberg.org and their ssh
+/// sub-domains (ssh.github.com, altssh.gitlab.com), nothing else. No guess by
+/// name: a Gitea at `github.internal.example` would be taken for GitHub
+/// Enterprise and a valid token would look refused. A self-hosted host is
+/// identified by the plugin that claims it (`claims`).
 pub fn known_forge_kind(host: &str) -> Option<ForgeKind> {
     let host = host.trim().to_ascii_lowercase();
     let host = host.split(':').next().unwrap_or(&host);
@@ -102,16 +73,10 @@ pub fn known_forge_kind(host: &str) -> Option<ForgeKind> {
     None
 }
 
-/// The user name to send beside an access token for this host.
-///
-/// The shape "token as the user name with an EMPTY password" is never
-/// sent. It is what joy sent to Codeberg and to every
-/// unknown host until now; on GitLab it always fails and counts
-/// towards the failed-authentication ban, and on Codeberg it produced
-/// "server requires authentication that we do not support" for a token
-/// that would have been accepted (JP-00D8-94). An unknown host gets
-/// `oauth2`, the name GitLab requires, the Gitea family accepts and
-/// GitHub ignores.
+/// The user name to send beside an access token for this host. Never the shape
+/// "token as user name with an EMPTY password": it fails on GitLab and counts
+/// towards the failed-authentication ban. An unknown host gets `oauth2`, which
+/// GitLab requires, the Gitea family accepts and GitHub ignores.
 pub fn token_user(host: &str, claimed: Option<ForgeKind>) -> &'static str {
     claimed
         .or_else(|| known_forge_kind(host))
@@ -119,70 +84,46 @@ pub fn token_user(host: &str, claimed: Option<ForgeKind>) -> &'static str {
         .unwrap_or("oauth2")
 }
 
-/// Whether the libgit2 this build links can reach an https or ssh
-/// remote at all.
-///
-/// The `forge-net` feature is what compiles the two transports in, and
-/// a build without it answers every contact with "unsupported URL
-/// protocol", which is a fault of the BUILD and not of the person's
-/// network, credential or host. Callers use it to say that once, in
-/// plain words, instead of letting the classifier read a packaging
-/// mistake as `error`.
+/// Whether the libgit2 this build links can reach an https or ssh remote.
+/// Without the `forge-net` feature every contact fails with "unsupported URL
+/// protocol", a fault of the build and not of the network, credential or host.
 pub fn transports_available() -> bool {
     let version = git2::Version::get();
     version.https() && version.ssh()
 }
 
-/// How this checkout talks to its forge.
-///
-/// The platform authenticates with the account's OAuth token; the
-/// desktop app with whatever the person's machine holds (ssh-agent,
-/// credential helper). One enum instead of two engines, so every
-/// caller gets the same retry discipline and the same honest errors.
-///
-/// Two of the four variants carry a host fact the other two default:
-/// the forge kind a plugin claimed and the host kind.
-/// They are separate variants and not fields so that
-/// every caller written before the resolver keeps compiling and keeps
-/// working, under the quiet defaults.
+/// How this checkout talks to its forge: the platform with the account's OAuth
+/// token, the desktop app with the machine's own credentials (ssh-agent,
+/// credential helper). Forge kind and host kind are separate variants; the
+/// plain ones take the quiet defaults.
 #[derive(Clone)]
 pub enum Auth {
     /// A forge access token (platform), for a host whose forge kind
     /// joy reads from the host name.
     Token(String),
-    /// A forge access token for a host whose forge kind a plugin
-    /// claimed: the credential has the right shape on the FIRST
-    /// attempt, which is what a GitHub Enterprise Server host whose
-    /// name says nothing needs.
+    /// A forge access token for a host whose forge kind a plugin claimed, so
+    /// the credential has the right shape on the first attempt.
     ClaimedToken(String, ForgeKind),
-    /// The machine's own credentials (desktop), for a host that has
-    /// not said who it is. Defaults to [`HostKind::Background`], the
-    /// quiet one: a host that never named its kind must not be handed
-    /// a prompt nobody will answer.
+    /// The machine's own credentials (desktop), for a host that has not named
+    /// its kind. Defaults to [`HostKind::Background`], so no prompt nobody will
+    /// answer is shown.
     Local,
-    /// The machine's own credentials for a host that named its kind:
-    /// the whole prompt rule hangs off
-    /// this word.
+    /// The machine's own credentials for a host that named its kind; the prompt
+    /// rule depends on it.
     LocalAs(HostKind),
 }
 
-/// How long a forge contact waits on a silent forge, set once for the
-/// process (JP-0115-EC). Codeberg's own proxy answered 504 after 30
-/// seconds of silence on 2026-09-03, and until then libgit2 waited with
-/// it; every contact in the loop paid the full thirty. A forge that has
-/// not accepted the connection after ten seconds, or has sent nothing for
-/// fifteen, is not answering; a slow but living transfer keeps sending
-/// and is not touched by either bound. Both are socket bounds, not a cap
-/// on the transfer as a whole.
+/// How long a forge contact waits on a silent forge, set once per process: no
+/// connection after ten seconds or nothing received for fifteen. Both are
+/// socket bounds, not a cap on the whole transfer; a slow living transfer is
+/// untouched.
 const CONNECT_BOUND_MS: i32 = 10_000;
 const SILENCE_BOUND_MS: i32 = 15_000;
 
-/// joy's OWN bound on one contact, for the transport that reads neither
-/// of the two above (WinHTTP; see [`over_plan`]). It stands
-/// BEHIND the socket bounds, so it is wider than either of them, and it
-/// is a silence bound like them: a transfer that keeps arriving keeps
-/// the contact alive however long it takes, and a person answering a
-/// prompt holds it open (`super::bound::hold`).
+/// joy's own silence bound on one contact, for the transport that reads neither
+/// socket bound (WinHTTP; see [`over_plan`]). Wider than the socket bounds; an
+/// arriving transfer or a person answering a prompt (`super::bound::hold`)
+/// keeps the contact alive.
 const CONTACT_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
 
 fn bound_forge_waits() {
@@ -202,67 +143,54 @@ fn bound_forge_waits() {
     });
 }
 
-/// What a forge contact's libgit2 error means, for the person
-/// (JOY-0295-36). The error is handed to the classifier
-/// WHOLE - code, class, status number and message - because joy used to
-/// pass `e.message()` alone and prefix "(offline?)" onto it, which made
-/// a 404 over https read as "no connection to github.com". The plain
-/// sentence comes back from the state; libgit2's own words go to the
-/// detail line and never to a surface.
+/// What a contact's libgit2 error means for the person. The error goes to the
+/// classifier whole (code, class, status, message); the plain sentence comes
+/// from the state, libgit2's own words only to the detail line, never a
+/// surface.
 fn contact_failed(
     url: &str,
     direction: super::contact::ContactDirection,
     e: git2::Error,
 ) -> anyhow::Error {
     let transport = super::contact::transport_of(url);
-    // The two facts the RESOLVER reads, and it reads them off the raw
-    // error before anyone classifies it: whether
-    // this was an ssh authentication failure, which is the one refusal
-    // that sends a contact to the twin.
+    // The resolver reads whether this was an ssh authentication failure off the
+    // raw error before it is classified; it is the one refusal that sends a
+    // contact to the twin.
     super::resolver::note_contact_error(transport, &e);
-    // WHAT JOY PUT ON THE WIRE for this contact, which is what the rule
-    // asks for and what the field is documented as. It used to be the
-    // coarse claim an `Auth` can make before a contact: `Auth::Local`
-    // claims a credential for every host, and a contact that ended in
-    // `Cred::default()` (which is "I have nothing") was then handed to
-    // the classifier as one that presented the machine's own credential.
+    // What joy actually put on the wire for this contact. A contact that ended
+    // in `Cred::default()` ("I have nothing") presented no credential, although
+    // `Auth::Local` claims one for every host.
     let credential = super::contact::presented_source()
         .unwrap_or(super::contact::CredentialSource::NonePresented);
     let mut evidence = super::contact::ContactEvidence::new(e, url, direction, credential);
-    // The proxy THIS contact really went through: a 407 names
-    // the proxy and never the forge, and the name is joy's own
-    // decision, so it travels in the cell `proxy::options_for` filled
-    // rather than through fifteen call sites.
+    // The proxy this contact really went through: a 407 names the proxy and
+    // never the forge. It travels in the cell `proxy::options_for` filled.
     if let Some(proxy) = super::proxy::current() {
         evidence = evidence.through_proxy(proxy);
     }
-    // "A 401 invalidates the cache immediately and triggers one re
-    // ask." The one re-ask is the next operation's own plan; nothing
-    // here loops.
+    // A 401 invalidates the cache immediately and triggers one re-ask. The
+    // re-ask is the next operation's own plan; nothing here loops.
     if super::contact::wants_token_refresh(&evidence) {
         super::resolver::invalidate_facts(&evidence.host);
     }
     super::contact::failed(&evidence)
 }
 
-/// THE proxy options of one contact, with the refusal of a
-/// proxy joy cannot speak to turned into the failure the caller
-/// returns. No socket is opened for a refused proxy.
+/// The proxy options of one contact; a proxy joy cannot speak to is returned as
+/// the failure. No socket is opened for a refused proxy.
 fn proxy_for(url: &str, repo: Option<&git2::Repository>) -> anyhow::Result<super::proxy::Proxy> {
     super::proxy::options_for(url, repo).map_err(|refused| anyhow::anyhow!("{refused}"))
 }
 
-/// The remote URL a contact travels over, for the evidence above.
 fn remote_url_of(remote: &git2::Remote<'_>) -> String {
     remote.url().unwrap_or_default().to_string()
 }
 
-/// Note a credential the callback really handed to libgit2, and hand it
-/// on unchanged. A callback arm that ends in `Cred::default()` (which
-/// is "I have nothing to offer") notes nothing, so joy never remembers
-/// an anonymous contact as a credential that worked (it is what
-/// tells a 404 that means "no such repository" from a 404 that means
-/// "your organisation has not approved Joy").
+/// Notes a credential the callback really handed to libgit2 and returns it
+/// unchanged. `Cred::default()` ("I have nothing to offer") notes nothing, so
+/// an anonymous contact is never remembered as a credential that worked; that
+/// tells a 404 "no such repository" from one "your organisation has not
+/// approved Joy".
 fn presented(
     source: super::contact::CredentialSource,
     word: &'static str,
@@ -276,17 +204,15 @@ fn presented(
 }
 
 thread_local! {
-    /// The credential source of this contact in the four words the
-    /// transport memory keeps (`agent`, `key`, `helper`, `token`).
-    /// [`super::contact::CredentialSource`] has no word for a key FILE,
-    /// and the sentence a person reads about their own machine should
-    /// not call their `~/.ssh/id_ed25519` an agent.
+    /// The credential source of this contact in the four words the transport
+    /// memory keeps (`agent`, `key`, `helper`, `token`).
+    /// [`super::contact::CredentialSource`] has no word for a key file, which
+    /// must not be called an agent.
     static USED_CREDENTIAL: std::cell::Cell<Option<&'static str>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// The word the last credential of THIS contact carried, read and
-/// cleared.
+/// The word of the last credential of this contact, read and cleared.
 fn take_used_credential() -> Option<&'static str> {
     USED_CREDENTIAL.with(|used| used.take())
 }
@@ -297,10 +223,10 @@ impl Auth {
         Auth::Token(token.into())
     }
 
-    /// Whether a credential rides with a contact under this auth, which
-    /// is what decides its request weight: a credentialed
-    /// request to a private repository is answered 401 once and
-    /// replayed, so it costs one request more than an anonymous one.
+    /// Whether a credential rides with a contact under this auth, which decides
+    /// its request weight: a credentialed request to a private repository is
+    /// answered 401 once and replayed, so it costs one request more than an
+    /// anonymous one.
     fn credentialed(&self) -> bool {
         match self {
             Auth::Token(token) | Auth::ClaimedToken(token, _) => !token.is_empty(),
@@ -308,10 +234,9 @@ impl Auth {
         }
     }
 
-    /// The queue this credential's contacts stand in (JP-0169-C8): a
-    /// fingerprint of the token, never the token, and nothing for the
-    /// machine's own credentials, which are one identity per machine
-    /// and keep the host's queue.
+    /// The queue this credential's contacts stand in: a fingerprint of the
+    /// token, never the token, and nothing for the machine's own credentials,
+    /// which are one identity per machine and keep the host's queue.
     pub fn lane(&self) -> Option<String> {
         match self {
             Auth::Token(token) | Auth::ClaimedToken(token, _) if !token.is_empty() => {
@@ -323,19 +248,17 @@ impl Auth {
         }
     }
 
-    /// A token for a host a plugin claimed, whose shape is therefore
-    /// right on the first attempt.
+    /// A token for a host a plugin claimed, whose shape is right on the first
+    /// attempt.
     pub fn token_for(token: impl Into<String>, forge: ForgeKind) -> Self {
         Auth::ClaimedToken(token.into(), forge)
     }
 
-    /// The machine's own credentials, for a host that names its kind.
     pub fn local(kind: HostKind) -> Self {
         Auth::LocalAs(kind)
     }
 
-    /// Who is at the other end. A token host is the
-    /// platform or a worker, which is never asked anything.
+    /// A token host is the platform or a worker and is never prompted.
     pub fn host_kind(&self) -> HostKind {
         match self {
             Auth::Token(_) | Auth::ClaimedToken(..) => HostKind::Background,
@@ -344,15 +267,13 @@ impl Auth {
         }
     }
 
-    /// Whether this caller resolves: `Auth::Local` is "the
-    /// machine's own credentials", and the machine is what the resolver
-    /// is about. A caller that already holds a token (the
-    /// platform) makes one contact over the remote it was given.
+    /// Whether this caller resolves: `Auth::Local` is the machine's own
+    /// credentials, which the resolver is about. A caller that already holds a
+    /// token (the platform) makes one contact over the remote it was given.
     fn is_local(&self) -> bool {
         matches!(self, Auth::Local | Auth::LocalAs(_))
     }
 
-    /// The forge kind a plugin claimed for this host, if any.
     fn claimed_kind(&self) -> Option<ForgeKind> {
         match self {
             Auth::ClaimedToken(_, forge) => Some(*forge),
@@ -360,19 +281,10 @@ impl Auth {
         }
     }
 
-    /// The credentials callback for this host, as the closure itself.
-    ///
-    /// It is built here and not inside [`Auth::callbacks`] so that it
-    /// can be driven the way libgit2 drives it: git2 0.21 keeps the
-    /// installed callback in a private field
-    /// (remote_callbacks.rs:20-29), so a `RemoteCallbacks` cannot be
-    /// asked what it would answer, and the shape decision
-    /// would have no test.
-    /// The resolver under this `Auth`'s own host kind. Every contact
-    /// goes through [`Auth::callbacks_as`], which states the kind; this
-    /// is the shape tests' door to the closure, which git2 0.21 keeps
-    /// in a private field of `RemoteCallbacks` (remote_callbacks.rs:20-29)
-    /// and never hands back.
+    /// The credentials callback for this host, as the closure, so tests can
+    /// drive it: git2 0.21 keeps the installed callback in a private field
+    /// (remote_callbacks.rs:20-29). Runs the resolver under this `Auth`'s own
+    /// host kind; contacts go through [`Auth::callbacks_as`].
     #[cfg(test)]
     fn credential_source(
         &self,
@@ -382,12 +294,9 @@ impl Auth {
         self.credential_source_as(self.host_kind(), source)
     }
 
-    /// [`Auth::credential_source`] for a host kind that is not this
-    /// `Auth`'s own. A leg of the resolver's plan carries a token the
-    /// connector handed out (which would read as `Background`), while
-    /// the person behind the operation has not changed: the prompt rule
-    /// hangs off the CALLER's kind, not off the credential the
-    /// leg happens to use.
+    /// [`Auth::credential_source`] for a host kind that is not this `Auth`'s
+    /// own: a leg may carry a token (which reads as `Background`) while the
+    /// prompt rule depends on the caller's kind.
     fn credential_source_as(
         &self,
         kind: HostKind,
@@ -409,14 +318,13 @@ impl Auth {
         let mut token_refused = false;
         move |url: &str, username: Option<&str>, allowed: git2::CredentialType| {
             // The forge asked joy something, so it is talking to us
-            // (`super::bound`): a credential dance can take longer than
-            // the silence bound when a helper opens a window.
+            // (`super::bound`): a credential dance can take longer than the
+            // silence bound when a helper opens a window.
             super::bound::heartbeat();
-            // Honour the `allowed` mask. Without this, an
-            // insteadOf rewrite to ssh answers "authentication
-            // callback returned unsupported credentials type"
-            // (ssh_libssh2.c:415-418) and the person is told the token
-            // is wrong.
+            // Honour the `allowed` mask: otherwise an insteadOf rewrite to ssh
+            // answers "authentication callback returned unsupported credentials
+            // type" (ssh_libssh2.c:415-418) and the person is told the token is
+            // wrong.
             let Some(token) = token
                 .as_deref()
                 .filter(|_| allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT))
@@ -443,8 +351,8 @@ impl Auth {
                 _ => {
                     if !token_refused {
                         token_refused = true;
-                        // The chain's sentence would otherwise name
-                        // only what came after the token.
+                        // Names the refused token in the chain's final
+                        // sentence.
                         chain.note(format!(
                             "{host} refused the access token (sent as {})",
                             token_user(&host, claimed)
@@ -456,11 +364,10 @@ impl Auth {
         }
     }
 
-    /// THE callbacks of one contact. Both slots are filled here and
-    /// nowhere else: the credential resolver, and the ONE
-    /// `certificate_check` closure, which git2 0.21 holds one
-    /// of per contact (remote_callbacks.rs:27) and which decides the
-    /// ssh host key and lets libgit2 decide the TLS chain.
+    /// The callbacks of one contact; both slots are filled only here: the
+    /// credential resolver and the one `certificate_check` closure (git2 0.21
+    /// holds one per contact, remote_callbacks.rs:27), which decides the ssh
+    /// host key and leaves the TLS chain to libgit2.
     fn callbacks(&self, source: CredSource) -> git2::RemoteCallbacks<'static> {
         self.callbacks_as(self.host_kind(), source)
     }
@@ -470,9 +377,9 @@ impl Auth {
     fn callbacks_as(&self, kind: HostKind, source: CredSource) -> git2::RemoteCallbacks<'static> {
         bound_forge_waits();
         let mut callbacks = git2::RemoteCallbacks::new();
-        // built before the resolver takes `source`: both read the
-        // remote URL as the person configured it, which is what carries
-        // the port and the `Host` alias
+        // Built before the resolver takes `source`: both read the remote URL as
+        // the person configured it, which carries the port and the `Host`
+        // alias.
         let trust = super::certificates::check(kind, source.configured.clone());
         callbacks.credentials(self.credential_source_as(kind, source));
         callbacks.certificate_check(trust);
@@ -481,17 +388,11 @@ impl Auth {
     }
 }
 
-/// Every callback libgit2 has that says "the forge is still talking to
-/// us", wired to the heartbeat of [`super::bound`].
-///
-/// This is what makes joy's own bound a SILENCE bound rather than a cap
-/// on the operation: while bytes keep arriving the heartbeat keeps
-/// moving and the bound never runs out, and a transfer that stops dead
-/// is given up on after the same wait libgit2's socket bound would have
-/// used. Only the slots joy does not fill itself are taken here; the
-/// two it does fill (`credentials`, `certificate_check`) beat inside
-/// their own closures, and a caller that replaces `transfer_progress`
-/// (the clone) beats inside its own.
+/// Wires every libgit2 callback that says "the forge is still talking" to the
+/// heartbeat of [`super::bound`], making joy's bound a silence bound: while
+/// bytes arrive it never runs out. Only slots joy does not fill itself;
+/// `credentials`, `certificate_check` and a replaced `transfer_progress` (the
+/// clone) beat in their own closures.
 fn beating(callbacks: &mut git2::RemoteCallbacks<'static>) {
     callbacks.transfer_progress(|_| {
         super::bound::heartbeat();
@@ -509,8 +410,8 @@ fn beating(callbacks: &mut git2::RemoteCallbacks<'static>) {
     });
 }
 
-/// The other of the two names, for the one host joy knows nothing
-/// about. The empty-password shape is not one of the two.
+/// The other of the two token user names, for a host joy knows nothing about;
+/// never the empty-password shape.
 fn other_token_user(host: &str) -> &'static str {
     match token_user(host, None) {
         "oauth2" => "x-access-token",
@@ -535,26 +436,22 @@ enum Step {
     Helper,
 }
 
-/// What was handed over last. libgit2 re-enters the credentials
-/// callback while the answer is `GIT_EAUTH` (ssh_libssh2.c:855-880),
-/// so a second call IS the refusal of the first answer, and the only
-/// place joy can see one from inside the callback.
+/// What was handed over last. libgit2 re-enters the credentials callback while
+/// the answer is `GIT_EAUTH` (ssh_libssh2.c:855-880), so a second call is the
+/// refusal of the first answer.
 enum Presented {
     Agent,
     Key(PathBuf),
     Helper,
 }
 
-/// The resolver for one contact: built on the first
-/// callback invocation from the URL libgit2 is really contacting
-/// (after insteadOf and after a redirect), then walked one candidate
-/// per re-entry. There is no three-attempt cap any more, only the
-/// length of the chain.
+/// The resolver for one contact: built on the first callback from the URL
+/// libgit2 really contacts (after insteadOf and redirect), then walked one
+/// candidate per re-entry. The chain's length is the only cap.
 struct LocalChain {
     kind: HostKind,
-    /// Notes from before the chain was built (the token the forge
-    /// refused), so that the one sentence at the end names everything
-    /// that was tried and not only the ssh and helper half.
+    /// Notes from before the chain was built (the token the forge refused), so
+    /// that the final sentence names everything that was tried.
     prelude: Vec<String>,
     state: Option<ChainState>,
 }
@@ -562,8 +459,8 @@ struct LocalChain {
 struct ChainState {
     kind: HostKind,
     host: String,
-    /// The user name, decided once and never changed: libgit2 keeps
-    /// the first one for the whole contact (ssh_libssh2.c:865).
+    /// The user name, decided once: libgit2 keeps the first one for the whole
+    /// contact (ssh_libssh2.c:865).
     user: String,
     steps: std::collections::VecDeque<Step>,
     /// Why each missing candidate is missing, in the person's words.
@@ -574,18 +471,13 @@ struct ChainState {
     /// The remote is an ssh one, which decides the error class an
     /// exhausted chain carries (see [`LocalChain::credential`]).
     ssh: bool,
-    /// The agent step was offered BLIND: joy's own probe found no agent
-    /// and the Windows carve out offered one anyway. A refusal
-    /// then says no agent answered, because none was known to be there;
-    /// saying "the agent's identities were refused" in the same
-    /// sentence that says joy does not know what the agent holds is a
-    /// contradiction a person cannot act on (JOY-02A7-A2 finding 6).
+    /// The agent step was offered blind: joy's own probe found no agent and the
+    /// Windows carve out offered one anyway. A refusal then says no agent
+    /// answered, because none was known to be there.
     blind_agent: bool,
-    /// `SSH_AUTH_SOCK` pointed at this host's `IdentityAgent`, for as
-    /// long as this contact lasts. Dropped with the chain, which is
-    /// dropped with the callbacks of this contact, so the socket of a
-    /// `Host work` does not follow every later github.com contact of
-    /// the same desktop process.
+    /// `SSH_AUTH_SOCK` pointed at this host's `IdentityAgent` for as long as
+    /// this contact lasts. Dropped with the chain, so the socket of a `Host
+    /// work` does not follow later github.com contacts of the same process.
     _agent: super::ssh_config::AgentScope,
 }
 
@@ -598,7 +490,6 @@ impl LocalChain {
         }
     }
 
-    /// Add something the person should read in the final sentence.
     fn note(&mut self, note: String) {
         match &mut self.state {
             Some(state) => state.notes.push(note),
@@ -634,20 +525,15 @@ impl LocalChain {
             let Some(step) = state.take_next(allowed) else {
                 if !state.defaulted && allowed.contains(git2::CredentialType::DEFAULT) {
                     state.defaulted = true;
-                    // nothing to offer: NOT a credential, so it is not
-                    // noted as one ([`presented`])
+                    // nothing to offer: not a credential, so it is not noted as
+                    // one ([`presented`])
                     return git2::Cred::default();
                 }
-                // Typed, not a bare sentence: an exhausted chain means
-                // this machine has no credential for this host, which
-                // is `needs_sign_in` and never "the forge answered with
-                // an error" (JOY-02A7-A2 finding 5).
-                // `Error::from_str` carried class `Invalid` and the
-                // generic code, so the classifier had nothing to read
-                // and a person with no login was told to debug their
-                // forge. The class follows the transport, because the
-                // ssh branch of the classifier reads the class and the
-                // https branch reads the transport.
+                // Typed: an exhausted chain means no credential for this host,
+                // which is `needs_sign_in`, never "the forge answered with an
+                // error". The class follows the transport: the ssh branch of
+                // the classifier reads the class, the https branch the
+                // transport.
                 let class = if state.ssh {
                     git2::ErrorClass::Ssh
                 } else {
@@ -675,9 +561,9 @@ impl LocalChain {
                 } => {
                     state.presented = Some(Presented::Key(path.clone()));
                     return presented(
-                        // The rule knows four sources and no fifth: a key
-                        // file is the machine's own ssh credential, the
-                        // same branch of the classifier the agent is on.
+                        // The rule knows four sources and no fifth: a key file
+                        // is the machine's own ssh credential, the same
+                        // classifier branch as the agent.
                         super::contact::CredentialSource::AgentPresented,
                         "key",
                         git2::Cred::ssh_key(
@@ -749,10 +635,8 @@ impl ChainState {
             Some(super::remote_url::Transport::Ssh) => {
                 let settings = super::ssh_config::for_contact(&host, configured);
                 match settings.refusal() {
-                    // A host joy cannot reach at all. The contact is
-                    // refused before this by `guard_transport`; this
-                    // is the second line of defence, for a URL that
-                    // only appeared after an insteadOf rewrite.
+                    // Second line of defence behind `guard_transport`, for a
+                    // URL that only appeared after an insteadOf rewrite.
                     Some(sentence) => notes.push(sentence),
                     None => {
                         // Before the agent is probed, because the probe
@@ -820,10 +704,10 @@ impl ChainState {
     /// A re-entry means the forge refused what was offered last.
     fn note_refusal(&mut self, url: &str) {
         match self.presented.take() {
-            // "refused" only where joy knows there was something to
-            // refuse. Where the agent was offered blind (the Windows
-            // carve out), nothing is known about what it holds,
-            // and the honest sentence is that nobody answered.
+            // "refused" only where joy knows there was something to refuse.
+            // Where the agent was offered blind (the Windows carve out),
+            // nothing is known about what it holds, and the sentence says
+            // nobody answered.
             Some(Presented::Agent) if self.blind_agent => self
                 .notes
                 .push(format!("no ssh agent answered for {}", self.host)),
@@ -867,9 +751,8 @@ impl ChainState {
         None
     }
 
-    /// Everything joy tried and everything it could not try, in one
-    /// sentence. This is what the person reads instead of libgit2's
-    /// "error authenticating".
+    /// Everything joy tried and everything it could not try, in one sentence;
+    /// the person reads this instead of libgit2's "error authenticating".
     fn exhausted(&self) -> String {
         let mut sentence = format!("no usable credential for {}", self.host);
         if !self.notes.is_empty() {
@@ -880,22 +763,16 @@ impl ChainState {
     }
 }
 
-/// Refuse a remote joy cannot speak to BEFORE libgit2 opens a socket.
-/// A host behind `ProxyCommand` or `ProxyJump` would
-/// otherwise be contacted directly and fail with a DNS or connect
-/// error that names the wrong cause.
+/// Refuse a remote joy cannot speak to before libgit2 opens a socket: behind
+/// `ProxyCommand` or `ProxyJump` it would be contacted directly and fail with a
+/// DNS or connect error naming the wrong cause.
 fn guard_transport(url: Option<&str>) -> anyhow::Result<()> {
     guard_transport_with(url, super::known_hosts::user_file_refusal)
 }
 
-/// [`guard_transport`] with the known_hosts verdict handed in.
-///
-/// The production verdict is read once per process from the machine's
-/// own `~/.ssh/known_hosts` ([`super::known_hosts::user_file_refusal`],
-/// a `OnceLock` around the real HOME), which is exactly what a test
-/// cannot arrange. The rule this guard carries is the branch, not the
-/// reading, so the branch is a function of two arguments and the
-/// reading is passed in.
+/// [`guard_transport`] with the known_hosts verdict passed in: the production
+/// verdict is read once per process from the real `~/.ssh/known_hosts` (a
+/// `OnceLock`), which a test cannot arrange.
 fn guard_transport_with(
     url: Option<&str>,
     known_hosts_refusal: impl FnOnce() -> Option<String>,
@@ -903,12 +780,10 @@ fn guard_transport_with(
     if let Some(sentence) = url.and_then(super::ssh_config::refusal_for_url) {
         anyhow::bail!("{sentence}");
     }
-    // An ssh contact reads `~/.ssh/known_hosts` inside libgit2 before
-    // joy's own callback runs, and ONE line libssh2 cannot parse makes
-    // it discard the whole file and end the connection with "error
-    // reading known_hosts". Said here, once per process, with
-    // the line number. Only an ssh contact reads that file at all, so
-    // no other transport pays for the check.
+    // One line libssh2 cannot parse makes it discard the whole
+    // `~/.ssh/known_hosts` and end the ssh connection with "error reading
+    // known_hosts" (libgit2 reads it before joy's callback). Said here once per
+    // process, with the line number; only ssh contacts read the file.
     if url.map(super::contact::transport_of) == Some(super::contact::Transport::Ssh) {
         if let Some(sentence) = known_hosts_refusal() {
             anyhow::bail!("{sentence}");
@@ -922,19 +797,13 @@ fn guard_remote(remote: &git2::Remote<'_>) -> anyhow::Result<()> {
     guard_transport(remote.url().ok())
 }
 
-/// The remote joy really contacts for this checkout: the configured
-/// one ([`origin_or_first`]), refused when joy cannot speak to it at
-/// all, and dialled at the address the person's ssh config names.
-///
-/// libgit2 reads no ssh config and opens the socket itself from the
-/// URL, so `git@work:owner/repo.git` with `Host work / HostName
-/// git.example.com / Port 2222` would be looked up as the literal
-/// name `work` on port 22 and fail with a DNS error.
-/// Where the config renames the host or moves the port, joy therefore
-/// hands libgit2 an anonymous remote on the real address. The
-/// configured remote and `.git/config` are never touched, and a remote
-/// the config does not rename is returned exactly as it is, so the
-/// named remote (with its refspecs) stays the normal case.
+/// The remote joy contacts: the configured one ([`origin_or_first`]), refused
+/// when joy cannot speak to it, dialled at the address the person's ssh config
+/// names. libgit2 reads no ssh config, so `git@work:o/r.git` with `Host work /
+/// HostName git.example.com / Port 2222` would be looked up as `work` on port
+/// 22. Where the config renames the host or moves the port, joy hands libgit2
+/// an anonymous remote on the real address; `.git/config` is never touched, and
+/// an unrenamed remote is returned as it is.
 fn contact_remote(
     repo: &git2::Repository,
     direction: super::contact::ContactDirection,
@@ -944,14 +813,11 @@ fn contact_remote(
     let Some(configured) = remote.url().ok().map(str::to_string) else {
         return Ok(remote);
     };
-    // git honours `remote.<name>.pushurl` for a push, and libgit2 only
-    // half does: `git_remote__urlfordirection` picks the TRANSPORT from
-    // the push url and the local transport then pushes to
-    // `remote->url` (transports/local.c:396-397). A remote with an
-    // https url and a path push url - the shape a person uses to keep a
-    // push on the machine while the fetch url names the forge - fails
-    // there with "failed to resolve path <the https url>". Dialling the
-    // push url itself is what git does, and it makes the two agree.
+    // git honours `remote.<name>.pushurl` for a push, libgit2 only half: it
+    // picks the transport from the push url, then the local transport pushes to
+    // `remote->url` (transports/local.c:396-397), failing with "failed to
+    // resolve path <the https url>" for an https url plus a path push url.
+    // Dialling the push url itself fixes that.
     let push_url = (direction == super::contact::ContactDirection::Push)
         .then(|| remote.pushurl().ok().flatten().map(str::to_string))
         .flatten()
@@ -963,8 +829,8 @@ fn contact_remote(
         .then(|| super::ssh_config::effective_url(&url))
         .flatten();
     match (push_url, dialled) {
-        // Nothing to change: the CONFIGURED remote, so its refspecs and
-        // its tracking refs still stand.
+        // Nothing to change: the configured remote, so its refspecs and its
+        // tracking refs stand.
         (None, None) => Ok(remote),
         (push, dialled) => {
             let url = dialled.or(push).unwrap_or(url);
@@ -974,16 +840,11 @@ fn contact_remote(
     }
 }
 
-/// Whether an `insteadOf` rule rewrites this URL, in which case joy
-/// leaves the address alone.
-///
-/// libgit2 applies those rules itself, to the URL as CONFIGURED
-/// (remote.c:254-255, :509-510), and git applies them before ssh ever
-/// reads its config. joy's own `HostName` rewrite runs before libgit2
-/// builds the remote, so it would hide such a rule and dial the alias's
-/// `HostName` where the person meant the rule's target. Which rule wins
-/// (the longest prefix) is the resolver's prediction; the question
-/// here is only whether there is one at all.
+/// Whether an `insteadOf` rule rewrites this URL; then joy leaves the address
+/// alone. libgit2 applies those rules to the URL as configured
+/// (remote.c:254-255, :509-510), and git before ssh reads its config; joy's
+/// `HostName` rewrite runs earlier and would hide the rule. Which rule wins is
+/// the resolver's prediction.
 fn rewritten_by_insteadof(repo: &git2::Repository, url: &str) -> bool {
     let Ok(config) = repo.config() else {
         return false;
@@ -1004,18 +865,11 @@ fn rewritten_by_insteadof(repo: &git2::Repository, url: &str) -> bool {
     matched
 }
 
-/// `origin`, or the first configured remote — a checkout the product
-/// made always has `origin`, but a repo a person wired by hand may not
-/// (the desktop opens those too).
-/// The item reference rule, applied to a commit the ENGINE
-/// writes for a host that has nobody to ask: the platform's job and
-/// item writes, the seeding paths, the agent fallback commit.
-///
-/// libgit2 runs no hooks, so `.joy/hooks/commit-msg` never sees these
-/// messages and the rule it enforces for a person's `git commit` would
-/// be enforced for nobody. It warns and proceeds here, because a
-/// refusal would strand a write that already happened; the
-/// commands a person runs refuse instead.
+/// The item reference rule for a commit the engine writes where nobody can be
+/// asked (platform job and item writes, seeding paths, agent fallback commit).
+/// libgit2 runs no hooks, so `.joy/hooks/commit-msg` never sees these messages;
+/// it warns and proceeds, because a refusal would strand a write that already
+/// happened.
 fn warn_about_a_missing_item(repo_dir: &Path, message: &str) {
     let Some(acronym) = crate::store::load_project(repo_dir)
         .ok()
@@ -1026,14 +880,9 @@ fn warn_about_a_missing_item(repo_dir: &Path, message: &str) {
     crate::commit_msg::warn_unless_referenced(message, &acronym);
 }
 
-/// The external clean/smudge filter `.gitattributes` puts on `path`,
-/// if any (the clean filter rule).
-///
-/// libgit2 runs NO filter program: `filter=lfs` on a path means a git
-/// commit stores a pointer and a libgit2 commit stores the file's whole
-/// content, which breaks the repository quietly and is only noticed by
-/// the next person who clones it. joy therefore refuses such a path
-/// instead of writing it wrong.
+/// The external clean/smudge filter `.gitattributes` puts on `path`, if any.
+/// libgit2 runs no filter program: with `filter=lfs` a libgit2 commit stores
+/// the whole file instead of a pointer, so joy refuses such a path.
 fn external_filter(repo: &git2::Repository, path: &Path) -> Option<String> {
     repo.get_attr(path, "filter", git2::AttrCheckFlags::default())
         .ok()
@@ -1042,9 +891,8 @@ fn external_filter(repo: &git2::Repository, path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The refusal for the paths [`external_filter`] named, in the words
-/// the person needs to act: which paths, which filter, and what to do
-/// with them instead.
+/// The refusal for the paths [`external_filter`] named: which paths, which
+/// filter, and what to do with them instead.
 fn refuse_filtered_paths(filtered: Vec<String>) -> anyhow::Result<()> {
     if filtered.is_empty() {
         return Ok(());
@@ -1058,13 +906,9 @@ fn refuse_filtered_paths(filtered: Vec<String>) -> anyhow::Result<()> {
     )
 }
 
-/// The paths a commit of `index` would write that an external content
-/// filter governs, refused by name.
-///
-/// The question is asked of the paths the commit really carries, which
-/// is the index against the parent's tree: a deletion writes no content
-/// and is not one of them, and a filtered path nobody staged is none of
-/// this verb's business.
+/// The paths a commit of `index` would write that an external content filter
+/// governs, refused by name. Only paths the commit carries count (index against
+/// the parent's tree): deletions and unstaged paths do not.
 fn refuse_filtered_staged_paths(
     repo: &git2::Repository,
     index: &git2::Index,
@@ -1092,17 +936,10 @@ fn refuse_filtered_staged_paths(
     refuse_filtered_paths(filtered)
 }
 
-/// The paths this checkout has staged or changed OUTSIDE `pathspecs`:
-/// what a person had going that a scoped joy commit did not take.
-///
-/// Tracked paths only, index against HEAD and worktree against index.
-/// Untracked files are no answer to "was something of yours skipped":
-/// `git add -A` would have taken them, but a build directory and an
-/// editor's scratch file make that sentence true in nearly every real
-/// repository, which is how a true sentence becomes noise. A checkout
-/// this cannot read answers nothing rather than guessing, for the same
-/// reason: [`worktree_dirty`] answers `true` on an unreadable checkout
-/// because it must never delete on doubt, and a SENTENCE must never be
+/// The paths staged or changed outside `pathspecs`: what a scoped joy commit
+/// did not take. Tracked paths only (index against HEAD, worktree against
+/// index): untracked files would make the sentence true in nearly every
+/// repository. An unreadable checkout answers nothing: a sentence must never be
 /// said on doubt.
 pub fn changes_outside(repo_dir: &Path, pathspecs: &[String]) -> Vec<String> {
     let Ok(repo) = open(repo_dir) else {
@@ -1142,27 +979,23 @@ fn origin_or_first<'r>(repo: &'r git2::Repository) -> anyhow::Result<git2::Remot
     }
 }
 
-/// The process state libgit2 needs before joy reads anything through it:
-/// git's system config rule below, and the one TLS trust decision.
-/// Every entry into libgit2 in this file calls this FIRST, and
-/// that includes every call that only reads git config, because the
-/// first of the two decides what git config even is.
+/// The process state libgit2 needs before joy reads anything: git's system
+/// config rule and the one TLS trust decision. Every entry into libgit2 here
+/// calls this first, also calls that only read git config, because the first
+/// decides what git config is.
 fn git_environment() {
     git_config_environment();
-    // The one process wide TLS trust decision, which must run
-    // before the first contact and does so here, because every entry
-    // into libgit2 passes through this function. It reads git config,
-    // so it runs after the search path above is settled.
+    // The process wide TLS trust decision, which must run before the first
+    // contact and does so here, because every entry into libgit2 passes through
+    // this function. It reads git config, so it runs after the search path
+    // above is settled.
     crate::apply_ca_locations();
 }
 
-/// git's own rule for its system config, which libgit2 does not know: with
-/// `GIT_CONFIG_NOSYSTEM` true, the system-wide gitconfig is not read
-/// (git-config(1)). libgit2 always adds it, so a script that isolates
-/// HOME and sets the variable still found an identity from the machine's
-/// /etc/gitconfig in joy, where git itself found none (JOY-028D-46).
-/// The search path is process state, so it is changed only when the
-/// variable changes, under one lock.
+/// git's rule for its system config, which libgit2 does not know: with
+/// `GIT_CONFIG_NOSYSTEM` true the system-wide gitconfig is not read
+/// (git-config(1)); libgit2 always adds it. The search path is process state,
+/// changed only when the variable changes, under one lock.
 fn git_config_environment() {
     static APPLIED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
     let nosystem = std::env::var("GIT_CONFIG_NOSYSTEM").is_ok_and(|value| git_bool(&value));
@@ -1191,9 +1024,8 @@ fn git_bool(value: &str) -> bool {
     matches!(value.as_str(), "true" | "yes" | "on") || value.parse::<i64>().is_ok_and(|n| n != 0)
 }
 
-/// Open the repository that holds `dir` (`discover`, not `open`): the
-/// desktop opens project roots that may sit inside a larger repo, and
-/// for an exact root (every platform checkout) discover is the same
+/// Open the repository that holds `dir` (`discover`, not `open`): project roots
+/// may sit inside a larger repo, and for an exact root discover is the same
 /// thing.
 fn open(dir: &Path) -> Result<git2::Repository, git2::Error> {
     git_environment();
@@ -1207,18 +1039,16 @@ pub(crate) struct CredSource {
     /// (insteadOf, per-repo helpers) included; the global config as
     /// the fallback when there is no repo yet (clone).
     config: Option<git2::Config>,
-    /// The remote URL as the person configured it.
-    ///
-    /// libgit2 hands the callback the URL it is DIALLING, which after
-    /// joy's own `HostName` rewrite ([`contact_remote`]) names the real
-    /// host. The `Host work` block that produced that rewrite, and with
-    /// it the `IdentityFile`, the `IdentityAgent` and the `User` the
-    /// person wrote under it, would then be invisible to the chain.
+    /// The remote URL as the person configured it. libgit2 hands the callback
+    /// the URL it dials, which after the `HostName` rewrite
+    /// ([`contact_remote`]) names the real host; the `Host` block with its
+    /// `IdentityFile`, `IdentityAgent` and `User` would be invisible to the
+    /// chain.
     configured: Option<String>,
 }
 
-/// The source for a contact on a repository: its config, and the URL
-/// of the remote the contact runs over ([`origin_or_first`]).
+/// The source for a contact on a repository: its config, and the URL of the
+/// remote the contact runs over ([`origin_or_first`]).
 fn cred_source(repo: Option<&git2::Repository>) -> CredSource {
     git_environment();
     match repo {
@@ -1236,9 +1066,8 @@ fn cred_source(repo: Option<&git2::Repository>) -> CredSource {
 }
 
 impl CredSource {
-    /// Nothing to read: no config and no configured remote. What the
-    /// shape tests hand the resolver, so that the decision under test
-    /// is the one the URL and the claim make.
+    /// Nothing to read: no config and no configured remote. What the shape
+    /// tests hand the resolver.
     #[cfg(test)]
     fn none() -> CredSource {
         CredSource {
@@ -1248,16 +1077,11 @@ impl CredSource {
     }
 }
 
-// ---- the resolver, assembled --------------------
-
 use super::resolver::{Leg, LegCredential, Plan, Way};
 
-/// The candidate order for one operation on this checkout.
-///
-/// A caller that already holds a credential (the platform's token)
-/// keeps the engine exactly as it was: one contact over the configured
-/// remote. Only `Auth::Local` resolves, which is what the rule means by
-/// "its body becomes a resolver".
+/// The candidate order for one operation on this checkout. A caller that
+/// already holds a credential (the platform's token) gets one contact over the
+/// configured remote. Only `Auth::Local` resolves.
 fn contact_plan(
     repo: &git2::Repository,
     auth: &Auth,
@@ -1268,34 +1092,31 @@ fn contact_plan(
         guard_remote(&remote)?;
         remote_url_of(&remote)
     };
-    // A caller with its own credential, and a remote with no forge
-    // behind it (a path, a `file://` URL, the unauthenticated git
-    // protocol), both take the engine as it was: one contact over the
-    // remote that was configured. Asking a connector about a directory
-    // would spawn three processes per contact and learn nothing.
+    // A caller with its own credential, and a remote with no forge behind it (a
+    // path, `file://`, the git protocol), get one contact over the configured
+    // remote: asking a connector about a directory would spawn three processes
+    // per contact and learn nothing.
     let transport = super::contact::transport_of(&url);
     if !auth.is_local() || transport == super::contact::Transport::Local {
         return Ok(Plan::single(&url, LegCredential::Machine));
     }
     let host = super::contact::host_of(&url);
     let over_ssh = transport == super::contact::Transport::Ssh;
-    // Trigger (a), established BEFORE the contact: has this
-    // machine any ssh credential for the host at all?
+    // Trigger (a), established before the contact: has this machine any ssh
+    // credential for the host at all?
     let probe = if over_ssh {
         super::resolver::probe_ssh(&host, Some(&url), auth.host_kind())
     } else {
         super::resolver::SshProbe::empty()
     };
     let memory = fresh_memory(&host, &probe, over_ssh);
-    // A host ssh already worked for never goes to the twin, whatever
-    // tokens exist, so no connector is asked for one. A
-    // person who reaches their forge over ssh is never sent through a
-    // sign in door for a credential the contact would not use.
+    // A host ssh already worked for never goes to the twin, whatever tokens
+    // exist, so no connector is asked for one.
     let ssh_works = memory
         .as_ref()
         .is_some_and(|memory| memory.state == super::resolver::TransportState::SshWorked);
-    // The connector is asked per HOST and not per contact; the
-    // answer of the last five minutes is what a 1 Hz poll reads.
+    // The connector is asked per host and not per contact; the answer of the
+    // last five minutes is what a 1 Hz poll reads.
     let root = repo.workdir().map(Path::to_path_buf);
     let facts = if ssh_works {
         super::resolver::HostFacts::none()
@@ -1321,18 +1142,11 @@ fn contact_plan(
     ))
 }
 
-/// This host's memory row, unless one of the facts it was written under
-/// has changed (an agent that appears, an identity that
-/// appears, a key file whose mtime moved).
-///
-/// `over_ssh` says whether THIS operation's remote is an ssh one, and it
-/// is what makes the comparison honest. Only an ssh operation runs the
-/// probe; every other transport is handed `SshProbe::empty()`, whose
-/// signals hold no key file at all, while a row written from an ssh
-/// contact carries the six identity files `ssh_auth::identity_files`
-/// names. The two can never compare equal, so an https remote on the
-/// same host would drop the row of the ssh remote beside it and the
-/// machine would forget which credential reached that forge.
+/// This host's memory row, unless a fact it was written under changed (an agent
+/// or identity appears, a key file's mtime moves). `over_ssh` says whether this
+/// operation is ssh: only then the probe runs; other transports get
+/// `SshProbe::empty()` with no key files, which never equals the six identity
+/// files of an ssh row, so an https remote would drop the ssh remote's row.
 fn fresh_memory(
     host: &str,
     probe: &super::resolver::SshProbe,
@@ -1358,9 +1172,8 @@ fn leg_auth(auth: &Auth, leg: &Leg) -> Auth {
     }
 }
 
-/// The `Auth` of one connector token, however it reached this call: a
-/// leg's own credential, or R2's renewed one for the SAME leg tried
-/// again.
+/// The `Auth` of one connector token, however it reached this call: a leg's own
+/// credential, or the renewed one for the same leg tried again.
 fn auth_of_token(token: &super::resolver::HostToken) -> Auth {
     match token.kind {
         Some(kind) => Auth::token_for(token.token.clone(), kind),
@@ -1368,9 +1181,8 @@ fn auth_of_token(token: &super::resolver::HostToken) -> Auth {
     }
 }
 
-/// The remote one leg dials. The configured leg goes through
-/// [`contact_remote`], so the ssh config's `HostName` still applies; the
-/// twin is an anonymous remote on an address that is never written into
+/// The remote one leg dials: the configured leg via [`contact_remote`] (ssh
+/// `HostName` applies), the twin as an anonymous remote never written to
 /// `.git/config`.
 fn leg_remote<'r>(
     repo: &'r git2::Repository,
@@ -1383,12 +1195,9 @@ fn leg_remote<'r>(
     }
 }
 
-/// Run one operation over the legs of its plan.
-///
-/// At most two contacts, each with its own turn of the host's
-/// budget (the throttle is charged per contact, with the verb it
-/// already receives), and the second only when the first's failure is
-/// one it may follow.
+/// Run one operation over the legs of its plan: at most two contacts, each with
+/// its own turn of the host's budget (throttle charged per contact), the second
+/// only when the first's failure may be followed.
 fn over_plan<T, W>(
     repo_dir: &Path,
     auth: &Auth,
@@ -1406,24 +1215,21 @@ where
     let host = super::contact::host_of(&remote_url(repo_dir).unwrap_or_default());
     let repo_dir = repo_dir.to_path_buf();
     let auth = auth.clone();
-    // joy's OWN bound on a contact, for the build whose transport has
-    // none (`super::bound`). On Windows the https transport is WinHTTP,
-    // which hardcodes an infinite receive timeout and reads neither of
-    // the two libgit2 options `bound_forge_waits` sets
-    // (winhttp.c:381-382, :423, :785-786, :856), so a forge that
-    // accepts the connection and then says nothing holds the contact
-    // for ever. Everywhere else the socket bounds fire inside libgit2
-    // and this stands behind them; the work runs on a thread of its own
-    // in both cases, so one code path is proven by every test run.
+    // joy's own bound for a build whose transport has none (`super::bound`). On
+    // Windows https is WinHTTP, which has an infinite receive timeout and
+    // ignores both libgit2 options set by `bound_forge_waits`
+    // (winhttp.c:381-382, :423, :785-786, :856), so a forge that accepts and
+    // then says nothing would hold the contact for ever. Elsewhere this stands
+    // behind the socket bounds; the work runs on its own thread in both cases.
     let bounded = super::bound::within_silence(&host, verb, CONTACT_BOUND, move || {
         over_plan_inner(&repo_dir, &auth, verb, direction, poll, work)
     });
     bounded.unwrap_or_else(|| Err(nobody_answered(&host, verb)))
 }
 
-/// The failure of a contact joy gave up on: the state is `offline`,
-/// because nobody answered, and the detail says who decided that. The
-/// words are joy's own, because libgit2 said nothing at all.
+/// The failure of a contact joy gave up on: the state is `offline`, because
+/// nobody answered, and the detail says who decided that. The words are joy's
+/// own, because libgit2 said nothing.
 fn nobody_answered(host: &str, verb: &'static str) -> anyhow::Error {
     anyhow::Error::new(super::contact::ContactError {
         failure: super::contact::Failure::Offline,
@@ -1440,14 +1246,11 @@ fn nobody_answered(host: &str, verb: &'static str) -> anyhow::Error {
     })
 }
 
-/// R2/R3's own failure (operator rule 2026-09-30): the engine asked the
-/// connector to renew a token after a 401, and joy's own side or the
-/// wire's failed that attempt - a transport failure, the lock still
-/// busy after the one extra wait, or the connector could not be spoken
-/// to at all. The state is `offline`, on purpose and never
-/// `needs_sign_in`: the forge never got a chance to refuse anything, and
-/// a failure that was never the person's must never send them at a sign
-/// in door.
+/// The engine asked the connector to renew a token after a 401 and joy's side
+/// or the wire failed that attempt (transport failure, lock still busy after
+/// one extra wait, connector unreachable). State `offline`, never
+/// `needs_sign_in`: the forge refused nothing, and a failure that is not the
+/// person's must not send them to a sign in door.
 fn renewal_unreachable(host: &str) -> anyhow::Error {
     anyhow::Error::new(super::contact::ContactError {
         failure: super::contact::Failure::Offline,
@@ -1476,16 +1279,12 @@ fn over_plan_inner<T>(
     if !plan.notes.is_empty() {
         tracing::debug!(forge = %plan.host, why = %plan.why(), "forge transport decided");
     }
-    // "If neither transport has a credential, the probe is not run
-    // at all and the state is `needs_sign_in`, never `no_push_rights`."
-    // This is the Windows case rule 5, where WinCNG reads no
-    // openssh-key-v1 file and the machine has no token either: a probe
-    // would come back "the forge refuses you" for a person who is
-    // simply not signed in, and the banner would offer the wrong action.
-    // Only a caller that resolves has a probe to read: every other one
-    // gets `Plan::single`, whose probe is empty because none was ever
-    // RUN, and an ssh remote plus a token holding caller would be
-    // refused here without a socket being opened.
+    // With no credential on either transport the probe is not run and the state
+    // is `needs_sign_in`, never `no_push_rights` (Windows: WinCNG reads no
+    // openssh-key-v1 file and no token exists): a probe would say "the forge
+    // refuses you" to someone not signed in. Only a resolving caller has a
+    // probe; others get `Plan::single` with an empty probe, because none was
+    // run.
     if verb == "probe" && auth.is_local() && nothing_to_present(&plan) {
         return Err(anyhow::Error::new(super::contact::ContactError {
             failure: super::contact::Failure::NeedsSignIn,
@@ -1501,10 +1300,9 @@ fn over_plan_inner<T>(
             renew_hint: false,
         }));
     }
-    // The project root a renewal asks the connector under (R2): the same
-    // one `contact_plan` read `host_facts` under a moment ago, so the
-    // cache a renewal writes is the cache the NEXT contact on this host
-    // reads.
+    // The project root a renewal asks the connector under: the same one
+    // `contact_plan` read `host_facts` under, so the cache a renewal writes is
+    // the cache the next contact on this host reads.
     let root = repo.workdir().map(Path::to_path_buf);
     let last_leg = plan.legs.len().saturating_sub(1);
     let mut last: Option<anyhow::Error> = None;
@@ -1519,31 +1317,16 @@ fn over_plan_inner<T>(
                 return Ok(value);
             }
             Err(mut e) => {
-                // R2 (operator rule 2026-09-30): a token that worked
-                // before, refused with a 401 on THIS leg, is worth one
-                // renewal before the failure stands. The retry is the
-                // SAME leg, never the next one in the plan - `may_follow`
-                // below decides whether a DIFFERENT leg is worth trying,
-                // and this is not that question, and it is spent at most
-                // once: the renewed credential either works or it does
-                // not, and a second 401 on the SAME leg is not asked
-                // about again.
+                // A token that worked before and gets a 401 on this leg earns
+                // one renewal. The retry is the same leg, never the next one
+                // (`may_follow` decides that), and at most once.
                 if leg.credential.is_token() && super::contact::wants_retry(&e) {
-                    // `leg.url` and not the plan's originally CONFIGURED
-                    // remote: for the common shapes (a configured https
-                    // remote, or an ssh remote whose twin is the only
-                    // leg) the two are the same string. Where they are
-                    // not - an ssh remote with both a machine leg and a
-                    // twin leg - the cache [`resolver::renew_token`]
-                    // writes keys on the twin's own url, so the very
-                    // next operation's `host_facts` (keyed on the
-                    // CONFIGURED remote) asks the connector once
-                    // more instead of reading this renewal back. That
-                    // costs one extra connector call, never a wrong
-                    // token or a lost renewal, and keeping the plan's
-                    // configured url on hand for every caller of this
-                    // function only to save that one call was not worth
-                    // the field.
+                    // `leg.url`, not the configured remote: for an ssh remote
+                    // with a machine leg and a twin leg,
+                    // [`resolver::renew_token`] keys its cache on the twin's
+                    // url, so the next `host_facts` (keyed on the configured
+                    // remote) asks the connector once more. That costs one
+                    // extra call, never a wrong token.
                     match super::resolver::renew_token(
                         &leg.url,
                         root.as_deref(),
@@ -1573,19 +1356,16 @@ fn over_plan_inner<T>(
                                 }
                             }
                         }
-                        // R3: joy's own failure while trying to renew -
-                        // never the forge's refusal - must never stand as
-                        // `needs_sign_in`. The original 401 is replaced
-                        // with the honest story: the forge could not be
+                        // joy's own failure while trying to renew, never the
+                        // forge's refusal, must never stand as `needs_sign_in`.
+                        // The original 401 is replaced: the forge could not be
                         // reached to say either way.
                         super::resolver::Renewal::Unreachable => {
                             e = renewal_unreachable(&plan.host);
                         }
-                        // A clean, definite answer that is not a token
-                        // (a named refusal, nobody signed in any more, a
-                        // wall): nothing this retry can use, and the
-                        // original failure is exactly the right one to
-                        // stand.
+                        // A clean, definite answer that is not a token (a named
+                        // refusal, nobody signed in any more, a wall): nothing
+                        // this retry can use, and the original failure stands.
                         super::resolver::Renewal::NotAvailable => {}
                     }
                 }
@@ -1602,10 +1382,9 @@ fn over_plan_inner<T>(
     Err(last.unwrap_or_else(|| anyhow::anyhow!("no remote configured")))
 }
 
-/// One contact of a leg, whichever `Auth` it carries: extracted so a leg
-/// can be tried again unchanged with a renewed credential (R2) without
-/// building a second copy of the throttle, the used-credential cell and
-/// the ssh refusal cell around it.
+/// One contact of a leg, whichever `Auth` it carries, so a leg can be tried
+/// again unchanged with a renewed credential without a second copy of the
+/// throttle, the used-credential cell and the ssh refusal cell around it.
 fn attempt_leg<T>(
     repo: &git2::Repository,
     leg: &Leg,
@@ -1620,14 +1399,12 @@ fn attempt_leg<T>(
         &Leg,
     ) -> anyhow::Result<T>,
 ) -> (anyhow::Result<T>, bool, Option<&'static str>) {
-    // Whatever an earlier contact on this thread left in the two cells
-    // is not this leg's. The credential cell is taken below, inside the
-    // contact; the ssh refusal cell is taken HERE, because `clone` and
-    // every verb that contacts outside a plan set it too and nothing
-    // there clears it, and because a leg the throttle holds back never
-    // enters the closure at all. A refusal that is not this leg's would
-    // send the next operation to the twin and write a 24 hour
-    // `ssh-failed` row for a host whose ssh credential was never refused.
+    // Whatever an earlier contact on this thread left in the two cells is not
+    // this leg's. The ssh refusal cell is taken here because `clone` and other
+    // verbs outside a plan set it and nothing clears it, and a throttled leg
+    // never enters the closure; a stale refusal would send the next operation
+    // to the twin and write a 24 hour `ssh-failed` row for a host whose ssh
+    // credential was never refused.
     super::resolver::took_ssh_auth_failure();
     let used: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
     let outcome = {
@@ -1658,30 +1435,25 @@ fn attempt_leg<T>(
             )
         }
     };
-    // Read before the next leg (or the retry) runs: one contact's
-    // refusal must never be read as the next one's.
+    // Read before the next leg (or the retry) runs: one contact's refusal must
+    // never be read as the next one's.
     let ssh_auth_failed = super::resolver::took_ssh_auth_failure();
     (outcome, ssh_auth_failed, used.get())
 }
 
-/// A leg that carried a forge token is a signed in host, whether or not
-/// the forge asked for it: a public repository answers the first
-/// request without a challenge, so the callback never ran and `run` has
-/// just written down "nothing was presented". Left standing, that note
-/// put the host into the no anonymous polling lane (once every
-/// fifteen minutes, "Nobody is signed in for github.com") with the token
-/// right there, until the next push presented it and cleared the note
-/// (JOY-02AC-C3, Horst on Windows 2026-09-19, a public repository behind
-/// an ssh remote whose key libgit2 could not use).
+/// A leg that carried a forge token is a signed in host even if the forge never
+/// asked for it (a public repository answers without a challenge, so the
+/// callback never ran and "nothing was presented" was written). Left standing,
+/// that puts the host in the no anonymous polling lane (once per fifteen
+/// minutes) with the token in hand.
 fn note_token_leg_in_hand(plan: &Plan, leg: &Leg) {
     if leg.credential.is_token() {
         super::contact::note_credential_in_hand(&plan.host, super::contact::transport_of(&leg.url));
     }
 }
 
-/// Whether this plan has any credential to present at all: every leg is
-/// the configured ssh remote, and the machine holds no ssh credential
-/// for the host (the probe rule).
+/// Whether this plan has any credential to present at all: every leg is the
+/// configured ssh remote, and the machine holds no ssh credential for the host.
 fn nothing_to_present(plan: &Plan) -> bool {
     !plan.probe.usable()
         && plan.legs.iter().all(|leg| {
@@ -1691,27 +1463,19 @@ fn nothing_to_present(plan: &Plan) -> bool {
         })
 }
 
-/// Whether the next leg may be tried after this one failed.
+/// Whether the next leg may be tried after this one failed. Each way is
+/// followed for exactly one refusal: its credential was refused, so the other
+/// transport's is worth one contact. Everything else is a verdict about this
+/// operation.
 ///
-/// Each way has exactly one refusal it may be followed for, and the
-/// reason is the same on both sides: the leg presented a credential and
-/// that credential was refused, so the other transport's credential is
-/// worth one contact. Everything else is a verdict the forge or the
-/// network already gave about THIS operation.
-///
-/// - An ssh contact is followed by the twin for the authentication class
-///   failure rule 3b and for nothing else. A DNS fault, a
-///   timeout, a refused host key or a proxy that wants a login of its
-///   own say nothing about the person's ssh credential.
-/// - A twin contact is followed by the configured remote when the token
-///   it carried was refused, which is `needs_sign_in` (`code == Auth` on
-///   https, or status 401). Following any other verdict would
-///   spend a second contact and then report the wrong cause, because
-///   this loop returns the LAST leg's error: a 403 that means "your
-///   organisation must approve Joy" would reach the person as an ssh
-///   sign in prompt, a ref the forge rejected by name would be pushed a
-///   second time, and a fault inside this checkout would be contacted
-///   for twice.
+/// - An ssh contact is followed by the twin only for the authentication class
+///   failure; a DNS fault, timeout, refused host key or proxy login say nothing
+///   about the ssh credential.
+/// - A twin contact is followed by the configured remote only when its token
+///   was refused (`needs_sign_in`: `code == Auth` on https, or status 401).
+///   Otherwise the LAST leg's error would reach the person: a 403 "organisation
+///   must approve Joy" as an ssh sign in prompt, a rejected ref pushed twice, a
+///   fault in this checkout contacted twice.
 fn may_follow(leg: &Leg, ssh_auth_failed: bool, failure: super::contact::Failure) -> bool {
     match leg.way {
         Way::Configured => leg.transport == super::contact::Transport::Ssh && ssh_auth_failed,
@@ -1741,17 +1505,17 @@ fn remember_success(plan: &Plan, leg: &Leg, used: Option<&'static str>) {
     let mut memory = super::resolver::HostMemory::new(state)
         .with_credential(leg.transport, credential)
         .with_signals(plan.probe.signals.clone());
-    // "The shape that worked is remembered per host next to the
-    // transport memory." It is a user name and never a secret.
+    // The shape that worked is remembered per host next to the transport
+    // memory. It is a user name and never a secret.
     if let LegCredential::Token(token) = &leg.credential {
         memory.shape = Some(token_user(&plan.host, token.kind).to_string());
     }
     super::resolver::remember(&plan.host, memory);
 }
 
-/// Trigger (b): the ssh contact failed with an authentication
-/// class failure, so the host is remembered as `ssh-failed` for the TTL
-/// and the next operation starts at the twin.
+/// Trigger (b): the ssh contact failed with an authentication class failure, so
+/// the host is remembered as `ssh-failed` for the TTL and the next operation
+/// starts at the twin.
 fn remember_failure(plan: &Plan, leg: &Leg, ssh_auth_failed: bool) {
     if leg.way != Way::Configured || !ssh_auth_failed {
         return;
@@ -1763,13 +1527,11 @@ fn remember_failure(plan: &Plan, leg: &Leg, ssh_auth_failed: bool) {
     );
 }
 
-/// The per-ref statuses one push came back with.
-///
-/// Without `push_update_reference` a push whose every ref was rejected
-/// returns `Ok(())`: `git_push_finish` fails only when the pack could
-/// not be unpacked (push.c:537-540), and the per-ref status is
-/// delivered only through that callback (remote.c:3034-3038).
-/// One ref's name and what the forge said about it: `None` is "taken".
+/// The per-ref statuses one push came back with. Without
+/// `push_update_reference` a push whose every ref was rejected returns
+/// `Ok(())`: `git_push_finish` fails only when the pack cannot be unpacked
+/// (push.c:537-540). A ref's name and the forge's words about it; `None` is
+/// "taken".
 type RefStatus = (String, Option<String>);
 
 #[derive(Clone, Default)]
@@ -1788,8 +1550,8 @@ impl PushStatus {
             .collect()
     }
 
-    /// The operation's verdict: every rejection the forge named, in the
-    /// forge's own words, on the detail line and nowhere else.
+    /// The operation's verdict: every rejection the forge named, in the forge's
+    /// own words, on the detail line and nowhere else.
     fn verdict(&self, host: &str) -> anyhow::Result<()> {
         let rejected: Vec<String> = self
             .0
@@ -1808,9 +1570,8 @@ impl PushStatus {
             .map(|(name, _)| name.clone())
             .collect();
         Err(anyhow::Error::new(super::contact::ContactError {
-            // The forge answered, so this is not "offline" and
-            // not a refusal of the login; a rejected ref is the row
-            // `error` is written for.
+            // The forge answered, so this is not "offline" and not a refusal of
+            // the login; a rejected ref is the row `error` is written for.
             failure: super::contact::Failure::Error,
             message: format!("{host} refused to update {}", refs.join(", ")),
             detail: Some(rejected.join("; ")),
@@ -1823,8 +1584,8 @@ impl PushStatus {
     }
 }
 
-/// The callbacks of one push: the two slots of [`Auth::callbacks`] plus
-/// the per-ref status reader.
+/// The callbacks of one push: the two slots of [`Auth::callbacks`] plus the
+/// per-ref status reader.
 fn push_callbacks(
     auth: &Auth,
     kind: HostKind,
@@ -1841,23 +1602,14 @@ fn push_callbacks(
     (callbacks, status)
 }
 
-/// Point the branch's tracking ref at what was just pushed, after a
-/// push that did not go over a NAMED remote.
-///
-/// `git_remote_upload` rebuilds the active refspecs from the remote's
-/// CONFIGURED ones, not from the explicit push refspecs
-/// (remote.c:2995-2997), so a push over `origin` writes
-/// `refs/remotes/origin/<branch>` by itself and this does nothing. An
-/// ANONYMOUS remote carries zero refspecs (remote.c:273-302), so
-/// `git_remote_update_tips` writes nothing and the ahead and behind
-/// counter would freeze at "1 ahead" for ever. The twin is one such
-/// remote; the address joy dials when the person's ssh config renames
-/// the host (`contact_remote`) is the other, and the libgit2 fact
-/// behind both is the same one.
-///
-/// Force is not a special case: libgit2's own `git_push_update_tips`
-/// creates the ref with force 1 and the message "update by push"
-/// (push.c:200-212), and joy does the same.
+/// Point the branch's tracking ref at what was just pushed, after a push over
+/// an anonymous remote. A push over a named remote writes
+/// `refs/remotes/origin/<branch>` itself (`git_remote_upload` uses the
+/// configured refspecs, remote.c:2995-2997); an anonymous remote carries none
+/// (remote.c:273-302), so the ahead/behind counter would freeze at "1 ahead".
+/// The twin and the ssh-config rewritten address are such remotes. Force is not
+/// special: libgit2's `git_push_update_tips` creates the ref with force 1 and
+/// "update by push" (push.c:200-212).
 fn write_tracking_ref(
     repo: &git2::Repository,
     remote: &git2::Remote<'_>,
@@ -1873,9 +1625,9 @@ fn write_tracking_ref(
         .iter()
         .any(|name| name == &format!("refs/heads/{branch}"))
     {
-        // Either the ref was rejected (the caller is failing already) or
-        // the server advertised no `report-status`: unconfirmed, so no
-        // tracking ref, and the next ls-remote establishes the truth.
+        // Either the ref was rejected (the caller is failing already) or the
+        // server advertised no `report-status`: unconfirmed, so no tracking
+        // ref, and the next ls-remote establishes the truth.
         return;
     }
     let Ok(name) = tracking_ref_name(repo, branch) else {
@@ -1886,11 +1638,9 @@ fn write_tracking_ref(
     }
 }
 
-/// The chat ref has no libgit2 tracking ref on either remote and needs
-/// none; joy keeps its own (`refs/joy/chats-remote`), written by the
-/// fetch side. After a push of the chat ref the engine sets it to the
-/// pushed oid as well, so the union merge reconciles against what the
-/// forge holds.
+/// The chat ref has no libgit2 tracking ref and needs none; joy keeps
+/// `refs/joy/chats-remote`, written by the fetch side and set to the pushed oid
+/// after a push, so the union merge reconciles against what the forge holds.
 pub const CHATS_REF: &str = "refs/joy/chats";
 pub const CHATS_TRACKING_REF: &str = "refs/joy/chats-remote";
 
@@ -1908,42 +1658,32 @@ fn write_chats_tracking_ref(
     }
 }
 
-/// The source for a contact that has no repository yet: a clone, where
-/// the URL the caller named IS the configured remote.
+/// The source for a contact that has no repository yet: a clone, where the URL
+/// the caller named is the configured remote.
 fn cred_source_for_url(url: &str) -> CredSource {
     let mut source = cred_source(None);
     source.configured = Some(url.to_string());
     source
 }
 
-/// A fault of libgit2 on this machine's own data: the index, a ref, a
-/// tree, a checkout. It reads exactly as it always did ("git: reference
-/// not found"), but it is TYPED, so the contact boundary can tell
-/// libgit2's words from joy's own plain sentences and keep them off the
-/// surface when such a fault happens inside a contact (wording
-/// rules).
+/// A fault of libgit2 on this machine's own data (index, ref, tree, checkout).
+/// It is typed, so the contact boundary keeps libgit2's words off the surface
+/// when such a fault happens inside a contact.
 fn err(e: git2::Error) -> anyhow::Error {
     super::contact::engine_fault("git", &e)
 }
 
-/// How much history a clone downloads. `0` is
-/// libgit2's `GIT_FETCH_DEPTH_FULL`, the whole history, which is what
-/// the CLI and the platform ask for; the desktop asks for `1`, the lean
-/// shape: one snapshot of the default branch, with the full working tree
-/// on disk, because neither sparse checkout nor partial clone exists in
-/// libgit2 1.9.6.
-///
-/// Caveat that belongs to the number, not to its callers: the LOCAL
-/// transport refuses any depth at all ("shallow fetch is not supported
-/// by the local transport", transports/local.c:310), so a clone from a
-/// path on this machine must stay at [`CLONE_DEPTH_FULL`].
+/// How much history a clone downloads. `0` is libgit2's `GIT_FETCH_DEPTH_FULL`
+/// (CLI and platform); the desktop asks for `1`, as libgit2 1.9.6 has neither
+/// sparse checkout nor partial clone. The local transport refuses any depth
+/// ("shallow fetch is not supported by the local transport",
+/// transports/local.c:310), so a clone from a local path must use
+/// [`CLONE_DEPTH_FULL`].
 pub const CLONE_DEPTH_FULL: i32 = 0;
 
-/// How far a running clone has got, as libgit2 counts it ("a
-/// progress callback (bytes and objects)").
+/// How far a running clone has got, as libgit2 counts it (bytes and objects).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CloneProgress {
-    /// Bytes of the pack that have arrived.
     pub received_bytes: u64,
     /// Objects the forge has sent so far, and the number it announced.
     pub received_objects: u32,
@@ -1953,14 +1693,9 @@ pub struct CloneProgress {
     pub indexed_objects: u32,
 }
 
-/// Clone a forge URL into `dest` using the account token.
-///
-/// `depth` is [`CLONE_DEPTH_FULL`] for the whole history and `1` for the
-/// lean shape. `progress` is called while the pack arrives and
-/// decides whether it goes on: returning `false` STOPS the transfer,
-/// which is how a person's cancel reaches libgit2 instead of waiting for
-/// the last byte of a download nobody wants any more. A stopped clone is
-/// an error here, and the caller that asked for the stop knows it did.
+/// Clone a forge URL into `dest` using the account token. `depth` is
+/// [`CLONE_DEPTH_FULL`] or `1`. `progress` runs while the pack arrives;
+/// returning `false` stops the transfer (a cancel), which is an error here.
 pub fn clone(
     url: &str,
     auth: &Auth,
@@ -1985,13 +1720,10 @@ pub fn clone_and(
         .iter()
         .map(|(src, dst)| format!("+{src}:{dst}"))
         .collect();
-    // The clone runs on its own thread like every other contact (see
-    // [`over_plan`]), and the person's progress callback stays where the
-    // person is: every count crosses back to this thread and the
-    // transfer waits for the answer, which is the order libgit2's own
-    // callback has. That keeps this function's signature - a plain
-    // `&mut dyn FnMut`, which a desktop closes over its window with -
-    // and still bounds the contact.
+    // The clone runs on its own thread like every contact (see [`over_plan`]);
+    // every progress count crosses back to the caller's thread and the transfer
+    // waits for the answer. The signature stays a plain `&mut dyn FnMut`, and
+    // the contact is bounded.
     let host = super::contact::host_of(url);
     let (url_owned, auth_owned, dest_owned) = (url.to_string(), auth.clone(), dest.to_path_buf());
     let bounded = super::bound::reporting(&host, "clone", CONTACT_BOUND, progress, move |say| {
@@ -2020,11 +1752,10 @@ pub fn clone_and(
     bounded.unwrap_or_else(|| Err(nobody_answered(&host, "clone")))
 }
 
-/// A clone of the whole history with nobody watching it, for the tests of
-/// this crate that clone from a path: the local transport refuses any
-/// depth at all, and a test repository on disk has no progress worth
-/// counting. The depth and the callback are exercised where they can be,
-/// against a server in process (tests/end-to-end/rust/network/clone_depth_and_progress.rs).
+/// A whole history clone with nobody watching, for crate tests that clone from
+/// a path (the local transport refuses any depth). Depth and callback are
+/// tested against an in-process server
+/// (tests/end-to-end/rust/network/clone_depth_and_progress.rs).
 #[cfg(test)]
 fn clone_full(url: &str, auth: &Auth, dest: &Path) -> anyhow::Result<()> {
     clone(url, auth, dest, CLONE_DEPTH_FULL, &mut |_| true)
@@ -2040,10 +1771,9 @@ fn clone_raw(
 ) -> anyhow::Result<()> {
     guard_transport(Some(url))?;
     std::fs::create_dir_all(dest.parent().expect("checkout dir has a parent"))?;
-    // Before anything that reads git config, the proxy decision
-    // included: a clone is the one verb that reaches libgit2 without
-    // going through `open`, and `options_for` opens the default config
-    // (JOY-028D-46, the invariant above `git_config_environment`).
+    // Before anything that reads git config, the proxy decision included: a
+    // clone is the one verb that reaches libgit2 without `open`, and
+    // `options_for` opens the default config (see `git_config_environment`).
     git_environment();
     // The proxy, before the first socket: a proxy joy cannot
     // speak to (SOCKS) is refused here by name and nothing is dialled.
@@ -2109,8 +1839,7 @@ fn clone_raw(
 }
 
 /// Fetch the current branch and fast-forward to the remote state. Diverged
-/// histories are an error (manual merge; the YAML merge driver stays the
-/// known follow-up).
+/// histories are an error.
 pub fn pull_ff(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     pull_ff_in(repo_dir, auth, CheckoutMode::Safe)
 }
@@ -2127,8 +1856,8 @@ fn pull_ff_in(repo_dir: &Path, auth: &Auth, mode: CheckoutMode) -> anyhow::Resul
     let _s = span.enter();
     let result = pull_ff_inner(repo_dir, auth, mode);
     if let Err(e) = &result {
-        // divergence is the NORMAL case under write-behind sync (ADR
-        // JAPP-00D8) — callers branch on it; only real failures are errors
+        // divergence is the normal case under write-behind sync: callers branch
+        // on it; only real failures are errors
         if e.to_string().contains("diverged") {
             tracing::debug!(repo = %repo_dir.display(), "git pull: histories diverged");
         } else {
@@ -2143,10 +1872,9 @@ fn pull_ff_inner(repo_dir: &Path, auth: &Auth, mode: CheckoutMode) -> anyhow::Re
     ff_from_tracking_in(repo_dir, mode)
 }
 
-/// The remote-tracking ref for `branch`: the branch's configured
-/// upstream when it has one, else `refs/remotes/<remote>/<branch>` for
-/// the resolved remote ([`origin_or_first`]) — never a hardwired
-/// "origin", because a hand-wired repo may call its remote differently.
+/// The remote-tracking ref for `branch`: its configured upstream, else
+/// `refs/remotes/<remote>/<branch>` for the resolved remote
+/// ([`origin_or_first`]), never a hardwired "origin".
 fn tracking_ref_name(repo: &git2::Repository, branch: &str) -> anyhow::Result<String> {
     if let Ok(b) = repo.find_branch(branch, git2::BranchType::Local) {
         if let Ok(upstream) = b.upstream() {
@@ -2160,13 +1888,11 @@ fn tracking_ref_name(repo: &git2::Repository, branch: &str) -> anyhow::Result<St
     Ok(format!("refs/remotes/{remote_name}/{branch}"))
 }
 
-/// The one low-level fetch: download the objects for `src` and point
-/// `dst` at the advertised tip OURSELVES. libgit2's own update_tips is
-/// never run, because it truncates FETCH_HEAD unconditionally (the
-/// UPDATE_FETCHHEAD flag only guards the writing of entries, see
-/// libgit2 remote.c truncate_fetch_head) — and that bare truncation is
-/// the whole torn-FETCH_HEAD class (JP-00DB-61, JAPP-0198-EA).
-/// `Ok(None)` when the forge does not advertise `src`.
+/// The one low-level fetch: download the objects for `src` and point `dst` at
+/// the advertised tip ourselves. libgit2's update_tips is never run, because it
+/// truncates FETCH_HEAD unconditionally (UPDATE_FETCHHEAD only guards the
+/// entries, libgit2 remote.c truncate_fetch_head). `Ok(None)` when the forge
+/// does not advertise `src`.
 fn download_over(
     repo: &git2::Repository,
     remote: &mut git2::Remote<'_>,
@@ -2177,13 +1903,10 @@ fn download_over(
 ) -> anyhow::Result<Option<git2::Oid>> {
     let url = remote_url_of(remote);
     let proxy = proxy_for(&url, Some(repo))?;
-    // ONE connection for the advertisement AND the download: the
-    // RemoteConnection disconnects on drop, and joy used to drop it
-    // before `remote.download`, so git_remote_download reconnected and
-    // paid the 401 challenge a second time. Downloading through
-    // `connection.remote()` while the connection is alive removes one
-    // handshake and one challenge per fetch, which is two HTTP requests
-    // of the host's budget.
+    // One connection for the advertisement and the download: `RemoteConnection`
+    // disconnects on drop, so `git_remote_download` would reconnect and pay the
+    // 401 challenge again. Downloading through `connection.remote()` saves a
+    // handshake and a challenge (two HTTP requests of the host's budget).
     let mut connection = remote
         .connect_auth(
             git2::Direction::Fetch,
@@ -2191,13 +1914,12 @@ fn download_over(
             Some(proxy.options()),
         )
         .map_err(|e| contact_failed(&url, super::contact::ContactDirection::Fetch, e))?;
-    // an empty advertisement (freshly created forge) is a plain
-    // empty list since git2 0.21, and an honest "nothing there"
+    // an empty advertisement (freshly created forge) is a plain empty list in
+    // git2 0.21: "nothing there"
     let advertised = connection
         .list()
-        // the advertisement is a forge contact like any other: its
-        // failure is read by the classifier, never copied raw onto a
-        // surface (wording rules)
+        // the advertisement is a forge contact like any other: its failure is
+        // read by the classifier, never copied raw onto a surface
         .map_err(|e| contact_failed(&url, super::contact::ContactDirection::Fetch, e))?
         .iter()
         .find(|r| r.name() == src)
@@ -2219,14 +1941,11 @@ fn download_over(
     Ok(Some(tip))
 }
 
-/// The NETWORK half of a pull: fetch the working branch into its
-/// remote-tracking ref. FETCH_HEAD is not touched (see [`download_ref`]).
-/// Touches no working tree and no local branch. Every caller of git work
-/// on a shared checkout holds that checkout's gate (JP-00DB-61: one git
-/// process per checkout).
-///
-/// A branch that is gone from the forge (renamed or deleted) is said out
-/// loud instead of surfacing as a phantom state.
+/// The network half of a pull: fetch the working branch into its
+/// remote-tracking ref. FETCH_HEAD is not touched (see [`download_ref`]); no
+/// working tree or local branch is touched. Callers on a shared checkout hold
+/// its gate. A branch gone from the forge is reported instead of a phantom
+/// state.
 pub fn fetch_branch(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     let span = tracing::info_span!("git.fetch", repo = %repo_dir.display());
     let _s = span.enter();
@@ -2255,20 +1974,11 @@ pub fn fetch_branch(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     )
 }
 
-/// The LOCAL half of a pull: fast-forward the working branch onto its
-/// remote-tracking ref, which [`fetch_branch`] just updated. Fast, no
-/// network; the caller holds the project gate.
-/// The branch and more refs in ONE contact (JP-0169-C8): one connection,
-/// one advertisement, one download carrying every refspec. The branch
-/// lands in its tracking ref as [`fetch_branch`] puts it there; every
-/// pair of `extra` (`src` on the forge, `dst` here) lands the way
-/// [`fetch_ref`] lands it, and a ref the forge has not got takes its
-/// stale `dst` away. The platform's fetch lane fetched the branch and
-/// the chats ref in two contacts, and each paid the forge queue its
-/// turn; now it is one turn.
-///
-/// Returns, per pair of `extra`, the tip the forge advertised, or None
-/// when it has no such ref.
+/// The branch and more refs in one contact: one connection, one advertisement,
+/// one download for every refspec. The branch lands as [`fetch_branch`] puts
+/// it; every pair of `extra` (`src` on the forge, `dst` here) lands as
+/// [`fetch_ref`] does, and a ref the forge lacks takes its stale `dst` away.
+/// Returns per pair the advertised tip, or None.
 pub fn fetch_branch_and(
     repo_dir: &Path,
     auth: &Auth,
@@ -2354,10 +2064,9 @@ pub fn fetch_branch_and(
     )
 }
 
-/// The checked-out branch as the forge names it and the ref its fetch
-/// lands in here: (`refs/heads/<branch>`, the tracking ref). What a
-/// caller needs to ask the forge about the branch in an `ls-remote` and
-/// to compare the answer with what it already has (JP-0169-C8).
+/// The checked-out branch as the forge names it (`refs/heads/<branch>`) and the
+/// tracking ref its fetch lands in: what a caller needs to `ls-remote` the
+/// branch and compare.
 pub fn branch_refs(repo_dir: &Path) -> anyhow::Result<(String, String)> {
     let repo = open(repo_dir).map_err(err)?;
     let head = repo.head().map_err(err)?;
@@ -2414,13 +2123,12 @@ impl std::fmt::Display for LocalChangesInTheWay {
 
 impl std::error::Error for LocalChangesInTheWay {}
 
-/// The ONE way a branch moves to a commit (VCS1-01): working tree first,
-/// ref second, so a checkout that fails leaves the branch where it was
-/// (the lesson of [`checkout_branch`], JAPP-0097). The tree is checked
-/// out against the tree HEAD still stands on, so in [`CheckoutMode::Safe`]
-/// only the paths the move changes are written and a locally modified
-/// one among them ends in [`LocalChangesInTheWay`]. `refname` is the
-/// branch ref HEAD follows, or `HEAD` for a detached head.
+/// The one way a branch moves to a commit: working tree first, ref second, so a
+/// failing checkout leaves the branch where it was. The tree is checked out
+/// against the tree HEAD stands on, so in [`CheckoutMode::Safe`] only the paths
+/// the move changes are written and a locally modified one ends in
+/// [`LocalChangesInTheWay`]. `refname` is the branch ref HEAD follows, or
+/// `HEAD` when detached.
 fn move_head_to(
     repo: &git2::Repository,
     refname: &str,
@@ -2468,20 +2176,18 @@ fn move_head_to(
     Ok(())
 }
 
-/// Fast-forward the branch to its tracking ref in a PERSON's repository:
-/// only the paths the move changes are written, and a local change in the
-/// way ends in [`LocalChangesInTheWay`] with nothing touched (VCS1-01).
-/// For the app and the CLI; a checkout joy owns calls
+/// Fast-forward the branch to its tracking ref in a person's repository: only
+/// the paths the move changes are written; a local change in the way ends in
+/// [`LocalChangesInTheWay`], nothing touched. A checkout joy owns calls
 /// [`ff_from_tracking_owned`].
 pub fn ff_from_tracking(repo_dir: &Path) -> anyhow::Result<()> {
     ff_from_tracking_in(repo_dir, CheckoutMode::Safe)
 }
 
-/// [`ff_from_tracking`] for a checkout that belongs to joy (the server's
-/// checkout, a platform-owned worktree): the working tree is made equal
-/// to the target and every hand change is discarded, because nobody can
-/// resolve a dirty file there and the checkout heals itself. Never call
-/// it on a person's repository.
+/// [`ff_from_tracking`] for a checkout that belongs to joy (server checkout,
+/// platform worktree): the tree is made equal to the target and hand changes
+/// are discarded, so the checkout heals itself. Never call it on a person's
+/// repository.
 pub fn ff_from_tracking_owned(repo_dir: &Path) -> anyhow::Result<()> {
     ff_from_tracking_in(repo_dir, CheckoutMode::Force)
 }
@@ -2561,13 +2267,11 @@ pub fn commit_joy(
     Ok(Some(oid.to_string()))
 }
 
-/// The tree a commit of `scope` carries (JP-017A-0C, JOY-02DC-DA): HEAD's
-/// tree with the index's entries under `scope` laid over it, and nothing
-/// else of the index. A server checkout never initialises its
-/// submodules, and a fast-forward leaves their index entries where the
-/// clone put them, so a tree written from the whole index turned every
-/// submodule pointer back to the clone's. A path is in scope when it is
-/// a scope entry or lies below one.
+/// The tree a commit of `scope` carries: HEAD's tree with the index entries
+/// under `scope` laid over it, nothing else of the index. A server checkout
+/// never initialises submodules, so a tree from the whole index would turn
+/// every submodule pointer back to the clone's. A path is in scope when it is a
+/// scope entry or below one.
 fn tree_of_scope(
     repo: &git2::Repository,
     index: &git2::Index,
@@ -2600,23 +2304,16 @@ fn tree_of_scope(
     tree.write_tree_to(repo)
 }
 
-/// Push the current branch back to the forge.
-/// Ask the forge whether it would let us WRITE, without writing anything
-/// (operator 2026-07-27).
-///
-/// A public repository can be read by anyone and written by nobody without
-/// credentials, so a project can look perfectly healthy until the first
-/// push — which may be hours later, in the middle of something. The push
-/// side of the protocol answers this question during its handshake: the
-/// connection authenticates and the server advertises its refs, and no
-/// object and no ref is sent. A refusal here is exactly the refusal a real
-/// push would meet.
+/// Ask the forge whether it would let us write, without writing: the push
+/// handshake authenticates and the server advertises its refs, and no object or
+/// ref is sent. A public repository can be read by anyone but written by nobody
+/// without credentials, so a refusal here is the one a real push would meet.
 pub fn probe_write_access(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     let span = tracing::info_span!("git.probe_write", repo = %repo_dir.display());
     let _s = span.enter();
-    // The probe runs on THE TRANSPORT THAT CARRIES THE CREDENTIAL for
-    // this operation, which is the first leg of the plan: where
-    // the push would go over the twin, the probe goes over the twin.
+    // The probe runs on the transport that carries the credential for this
+    // operation, which is the first leg of the plan: where the push would go
+    // over the twin, the probe goes over the twin.
     let kind = auth.host_kind();
     over_plan(
         repo_dir,
@@ -2656,10 +2353,9 @@ pub fn push(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
                 .shorthand()
                 .map_err(|_| anyhow::anyhow!("detached HEAD"))?
                 .to_string();
-            // Read before the push and never a precondition of it: a
-            // push libgit2 refuses keeps refusing in libgit2's own
-            // words, and a tracking ref is only written for a tip
-            // there really is.
+            // Read before the push and never a precondition of it: a push
+            // libgit2 refuses keeps refusing in libgit2's own words, and a
+            // tracking ref is only written for a tip there really is.
             let tip = head.target();
             let url = remote_url_of(remote);
             let proxy = proxy_for(&url, Some(repo))?;
@@ -2686,16 +2382,13 @@ pub fn push(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     result
 }
 
-// ---- generic ref plumbing (chats and other side refs) ------------------
-//
-// The chat SEMANTICS (adopt / fast-forward / message-union merge) live in
+// The chat semantics (adopt, fast-forward, message-union merge) live in
 // joy-chat-store; these are the raw verbs it composes. They never write
 // FETCH_HEAD either.
 
-/// Fetch one ref into a local destination ref. `Ok(false)` when the
-/// forge does not have the source ref (first-ever sync, or the ref was
-/// removed) — the stale destination is deleted then, so reconciles run
-/// against nothing rather than a stale state.
+/// Fetch one ref into a local destination ref. `Ok(false)` when the forge lacks
+/// the source ref (first sync, or removed); the stale destination is deleted
+/// then.
 pub fn fetch_ref(repo_dir: &Path, auth: &Auth, src: &str, dst: &str) -> anyhow::Result<bool> {
     let kind = auth.host_kind();
     let (src, dst) = (src.to_string(), dst.to_string());
@@ -2719,21 +2412,15 @@ pub fn fetch_ref(repo_dir: &Path, auth: &Auth, src: &str, dst: &str) -> anyhow::
     )
 }
 
-// ---- the ONE per-checkout gate (JP-00DB-61) ----------------------------
-
-/// Gates keyed by canonical checkout path. Lazy, never dropped: a gate
-/// is a few bytes and a process touches a handful of checkouts.
+/// Gates keyed by canonical checkout path. Created lazily and never dropped.
 static CHECKOUT_GATES: std::sync::Mutex<
     Option<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>,
 > = std::sync::Mutex::new(None);
 
-/// THE per-checkout gate (JP-00DB-61): one git actor per checkout,
-/// whoever the actor is. Every path that MOVES refs on a checkout —
-/// commits, syncs, polls — takes this gate first; reads stay lock-free.
-/// It lives in the engine so no host grows a private twin again (the
-/// desktop did on 2026-08-27, and a command's answer lost the race
-/// against a poll). Per process; cross-process safety is git's own
-/// ref locking plus the store's compare-and-swap.
+/// The per-checkout gate: one git actor per checkout. Every path that moves
+/// refs (commits, syncs, polls) takes it first; reads stay lock-free. Per
+/// process; across processes git's ref locking and the store's compare-and-swap
+/// apply.
 pub fn checkout_gate(repo_dir: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     let key = repo_dir
         .canonicalize()
@@ -2778,14 +2465,11 @@ pub fn push_ref(repo_dir: &Path, auth: &Auth, refname: &str) -> anyhow::Result<(
     )
 }
 
-/// The oid the forge holds for `refname`, without fetching anything
-/// (JP-008B-24: polls compare hashes and fetch only on a change). `None`
-/// when the forge does not have the ref. Callers hold a registered
-/// project, so the remote always advertises at least its working branch
-/// (a fully ref-less remote trips a git2 empty-list edge).
-///
-/// A caller that wants two refs asks [`ls_remote_refs`] for both at
-/// once: the advertisement it reads carries every ref anyway.
+/// The oid the forge holds for `refname`, without fetching: polls compare
+/// hashes and fetch only on a change. `None` when the forge lacks the ref.
+/// Callers hold a registered project, so the remote always advertises its
+/// working branch (a fully ref-less remote trips a git2 empty-list edge). For
+/// two refs use [`ls_remote_refs`].
 pub fn ls_remote_ref(
     repo_dir: &Path,
     auth: &Auth,
@@ -2794,12 +2478,10 @@ pub fn ls_remote_ref(
     Ok(ls_remote_refs(repo_dir, auth, &[refname])?.remove(refname))
 }
 
-/// The oids the forge holds for SEVERAL refs, from one advertisement.
-/// `connection.list()` downloads the forge's whole ref list, so
-/// asking for a second ref costs nothing on top; asking twice costs a
-/// second connection and, on a private https remote, a second 401
-/// challenge. One poll tick that watches two refs therefore makes one
-/// contact. Refs the forge does not have are absent from the map.
+/// The oids the forge holds for several refs, from one advertisement:
+/// `connection.list()` returns every ref anyway, while a second call costs a
+/// connection and, on a private https remote, another 401 challenge. Refs the
+/// forge lacks are absent from the map.
 pub fn ls_remote_refs(
     repo_dir: &Path,
     auth: &Auth,
@@ -2808,12 +2490,9 @@ pub fn ls_remote_refs(
     ls_remote_refs_over(repo_dir, auth, refnames, false)
 }
 
-/// [`ls_remote_ref`] as a POLL: a contact no person asked for, made by
-/// a loop that watches the forge. A poll is the one contact the no
-/// anonymous polling rule holds back, so a public https remote
-/// nobody is signed in for is asked at most once every fifteen minutes
-/// per host and the refusal says why. Every other caller asks
-/// [`ls_remote_ref`].
+/// [`ls_remote_ref`] as a poll: a contact no person asked for. The no anonymous
+/// polling rule holds it back: a public https remote nobody is signed in for is
+/// asked at most once per fifteen minutes per host, and the refusal says why.
 pub fn ls_remote_ref_poll(
     repo_dir: &Path,
     auth: &Auth,
@@ -2867,31 +2546,27 @@ fn ls_remote_refs_over(
     )
 }
 
-/// Pull with a REAL merge (ADR JAPP-00D8): fetch, fast-forward when
-/// possible, otherwise three-way-merge the histories. Conflicting
-/// `.joy/*.yaml` files merge through joy-core's YAML engine (the same
-/// logic as the git merge driver); a conflict in any other file is not
-/// resolved but ends the merge with [`UnresolvedConflicts`], and a local
-/// change the merge would overwrite with [`LocalChangesInTheWay`].
-/// Divergence is the NORMAL case under write-behind, not an
-/// error. The merge commit carries the acting member (JP-00DE-11): the
-/// write that made the checkout dirty is whose work this merge finishes.
+/// Pull with a real merge: fetch, fast-forward when possible, else
+/// three-way-merge. Conflicting `.joy/*.yaml` merge through joy-core's YAML
+/// engine; a conflict in any other file ends with [`UnresolvedConflicts`], a
+/// local change the merge would overwrite with [`LocalChangesInTheWay`].
+/// Divergence is normal under write-behind, not an error. The merge commit
+/// carries the acting member.
 pub fn pull_merge(
     repo_dir: &Path,
     auth: &Auth,
     author_name: &str,
     author_email: &str,
 ) -> anyhow::Result<()> {
-    // the shared fetch half: honest about a vanished branch, and it
-    // never touches FETCH_HEAD (JP-00DB-61)
+    // the shared fetch half: honest about a vanished branch, and it never
+    // touches FETCH_HEAD
     fetch_branch(repo_dir, auth)?;
     merge_from_tracking(repo_dir, author_name, author_email)
 }
 
-/// [`pull_merge`] for a checkout that belongs to joy: a local change in
-/// the way is discarded instead of stopping the merge (see
-/// [`ff_from_tracking_owned`]). A conflict outside joy's own files takes
-/// the forge side. Never call it on a person's repository.
+/// [`pull_merge`] for a checkout that belongs to joy: a local change in the way
+/// is discarded, and a conflict outside joy's own files takes the forge side.
+/// Never call it on a person's repository.
 pub fn pull_merge_owned(
     repo_dir: &Path,
     auth: &Auth,
@@ -2902,12 +2577,10 @@ pub fn pull_merge_owned(
     merge_from_tracking_owned(repo_dir, author_name, author_email)
 }
 
-/// The local half of [`pull_merge`]: bring the branch up to its
-/// tracking ref as [`fetch_branch`] left it, a fast-forward where it
-/// can and a yaml-aware three-way merge where it must. No forge is
-/// contacted, so a caller that keeps its checkout under a gate holds
-/// the gate for this half alone and lets the round trip run outside
-/// (JP-0169-C8).
+/// The local half of [`pull_merge`]: bring the branch to its tracking ref as
+/// [`fetch_branch`] left it, fast-forward where possible, else a yaml-aware
+/// three-way merge. No forge is contacted, so a caller can hold its gate for
+/// this half only.
 pub fn merge_from_tracking(
     repo_dir: &Path,
     author_name: &str,
@@ -2957,7 +2630,6 @@ fn merge_from_tracking_in(
         )?;
         return Ok(());
     }
-    // three-way merge
     let local = repo
         .find_commit(
             head.target()
@@ -3046,14 +2718,12 @@ fn side_bytes(repo: &git2::Repository, entry: &Option<git2::IndexEntry>) -> Vec<
         .unwrap_or_default()
 }
 
-/// Resolve the conflicts of a merged `index` in place by joy's own rules
-/// and return the paths it resolved ([`resolve_joy_conflict`]: a joy
-/// YAML file through the YAML engine, a log united, ciphertext newer side
-/// wins). The ONE rule set of every merge path ([`merge_from_tracking`]
-/// and [`land_branch_yaml`]). A file outside joy's own is a real
-/// disagreement and belongs to a person: any such
-/// conflict ends in [`UnresolvedConflicts`] listing every path, and the
-/// caller has written nothing yet (VCS1-02).
+/// Resolve the conflicts of a merged `index` in place by joy's rules and return
+/// the resolved paths ([`resolve_joy_conflict`]: joy YAML through the YAML
+/// engine, a log united, ciphertext newer side wins). The one rule set of every
+/// merge path ([`merge_from_tracking`], [`land_branch_yaml`]). A conflict in
+/// any other file ends in [`UnresolvedConflicts`] listing every path; nothing
+/// is written yet.
 fn resolve_joy_conflicts(
     repo: &git2::Repository,
     index: &mut git2::Index,
@@ -3111,8 +2781,6 @@ fn resolve_joy_conflicts(
     Ok(resolved)
 }
 
-// ---- repo lifecycle (seeding, harnesses, volume facts) ------------------
-
 /// Initialize a bare repository on `branch` (a local stand-in forge for
 /// harnesses).
 pub fn init_bare(dir: &Path, branch: &str) -> anyhow::Result<()> {
@@ -3123,7 +2791,6 @@ pub fn init_bare(dir: &Path, branch: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Initialize a plain repository on `branch`.
 pub fn init_repo(dir: &Path, branch: &str) -> anyhow::Result<()> {
     git_environment();
     let repo = git2::Repository::init(dir).map_err(err)?;
@@ -3132,11 +2799,8 @@ pub fn init_repo(dir: &Path, branch: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-// ---- working-copy verbs of joy init (JOY-0288-72) ------------------------
-//
-// joy init used to reach these through the git binary, which a host
-// without one (the platform) cannot run. They answer the way the git
-// commands they replace did, for every caller of the Vcs trait.
+// They answer the way the git commands they replace do, for every caller of the
+// Vcs trait.
 
 /// Is `dir` inside a repository's working tree? A bare repository is not.
 pub fn is_worktree(dir: &Path) -> bool {
@@ -3161,9 +2825,9 @@ pub fn init_worktree(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The person's `user.email`, answered like `git config user.email` in
-/// the current directory: the repository's config when it runs inside
-/// one (local over global over system), else the global and system files.
+/// The person's `user.email`, answered like `git config user.email` in the
+/// current directory: the repository's config when it runs inside one (local
+/// over global over system), else the global and system files.
 pub fn user_email() -> Option<String> {
     git_environment();
     let config = open(Path::new("."))
@@ -3176,14 +2840,10 @@ pub fn user_email() -> Option<String> {
         .filter(|email| !email.trim().is_empty())
 }
 
-/// `user.name` and `user.email` as `dir`'s merged config answers them
-/// (local over global over system), each `None` when it is unset or
-/// empty.
-///
-/// Unlike [`repo_identity`] this asks for neither of the two: libgit2's
-/// `Repository::signature` refuses to answer at all when `user.email` is
-/// missing, which would take the display NAME with it. The rule uses the name
-/// on its own, as a prefill, so the two values are read separately.
+/// `user.name` and `user.email` from `dir`'s merged config (local over global
+/// over system), each `None` when unset or empty. Read separately because
+/// libgit2's `Repository::signature` refuses when `user.email` is missing,
+/// which would lose the name used as a prefill.
 pub fn user_identity(dir: &Path) -> (Option<String>, Option<String>) {
     git_environment();
     let config = match open(dir)
@@ -3214,11 +2874,9 @@ pub fn local_config_get(dir: &Path, key: &str) -> Option<String> {
     local.get_string(key).ok()
 }
 
-/// Several values of the repository's own config file with ONE open of
-/// the repository, in the order of `keys`; `None` when `dir` is in no
-/// working tree. An open costs some three dozen file accesses, so a
-/// path that every joy invocation takes asks its questions together
-/// (JOY-02BA-45).
+/// Several values of the repository's own config file with one open of the
+/// repository, in the order of `keys`; `None` when `dir` is in no working tree.
+/// An open costs some three dozen file accesses.
 pub fn local_config_values(dir: &Path, keys: &[&str]) -> Option<Vec<Option<String>>> {
     let repo = open(dir).ok()?;
     repo.workdir()?;
@@ -3260,15 +2918,10 @@ pub fn remotes(dir: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The remote joy contacts for this checkout: `origin` when it is
-/// configured, otherwise the first one git2 lists.
-///
-/// This is [`origin_or_first`]'s rule by name, so a caller that asks
-/// which remote it is talking to and the engine that talks to it name
-/// the same one. The git process this replaced answered `git remote`
-/// and took the first line, which is alphabetical order: in a checkout
-/// with a `backup` remote beside `origin` the two disagreed, and the
-/// person was told about a host joy never contacted.
+/// The remote joy contacts: `origin` when configured, else the first one git2
+/// lists. Same rule as [`origin_or_first`], so a caller and the engine name one
+/// remote; `git remote` lists alphabetically and would put `backup` before
+/// `origin`.
 pub fn default_remote_name(dir: &Path) -> Option<String> {
     let repo = open(dir).ok()?;
     origin_or_first(&repo)
@@ -3303,27 +2956,19 @@ pub fn is_ignored(dir: &Path, path: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Stage `paths` (relative to `dir`) the way `git add` does: new and
-/// changed files go in, deleted ones come out, untracked ignored ones stay
-/// out.
-///
-/// A file is staged by its own path and costs nothing but that path.
-/// `git_index_add_all` and `git_index_update_all` compare the WHOLE
-/// index with the WHOLE working tree before they look at the pathspec
-/// (index.c, `index_apply_to_wd_diff`), so naming one file to them cost
-/// two walks of the checkout, and a joy write stages at least two files
-/// (JOY-02B9-B0). Only a directory still goes that way, because staging
-/// one means finding what changed beneath it.
+/// Stage `paths` (relative to `dir`) as `git add` does: new and changed files
+/// in, deleted ones out, untracked ignored ones stay out. A file is staged by
+/// its own path; `git_index_add_all` and `git_index_update_all` compare the
+/// whole index with the whole working tree before looking at the pathspec
+/// (index.c, `index_apply_to_wd_diff`), so only a directory goes that way.
 pub fn stage_paths(dir: &Path, paths: &[&str]) -> anyhow::Result<()> {
     let repo = open(dir).map_err(err)?;
     stage_in(&repo, dir, paths, Ignored::KeepsUntrackedOut).map(|_| ())
 }
 
-/// [`stage_paths`] for joy's own writes: a path a `.gitignore` rule
-/// matches is left out, tracked or not, and the paths that were staged
-/// come back. This is `is_ignored` and `stage_paths` over one open of
-/// the repository, where asking the two one after the other opened it
-/// twice for every file joy wrote (JOY-02BA-45).
+/// [`stage_paths`] for joy's own writes: a path a `.gitignore` rule matches is
+/// left out, tracked or not, and the paths that were staged come back. This is
+/// `is_ignored` and `stage_paths` over one open of the repository.
 pub fn stage_unignored_paths<'p>(dir: &Path, paths: &[&'p str]) -> anyhow::Result<Vec<&'p str>> {
     let repo = open(dir).map_err(err)?;
     stage_in(&repo, dir, paths, Ignored::IsLeftOut)
@@ -3404,21 +3049,13 @@ fn stage_in<'p>(
     Ok(staged)
 }
 
-/// Stage every change in the working tree, as `git add -A` does: new and
-/// changed files go in, deleted ones come out, ignored ones are left
-/// alone. The pathspec is the whole tree, so it does not matter where
-/// inside the checkout `dir` sits.
-///
-/// Callers in a PERSON's checkout should prefer [`stage_paths`]: this
-/// one sweeps whatever else the person had lying around into the index.
-/// It stays for the checkouts joy owns.
-///
-/// A path an external content filter governs is refused by name and
-/// nothing is written: this is the verb that turns a file into a blob,
-/// and libgit2 runs no filter program, so staging a changed
-/// `filter=lfs` asset here puts the file's own bytes where the pointer
-/// belongs. The refusal happens before the index is written, so
-/// the checkout is left exactly as it was.
+/// Stage every change in the working tree, as `git add -A`: new and changed
+/// files in, deleted ones out, ignored left alone. The pathspec is the whole
+/// tree, wherever `dir` sits. For checkouts joy owns: in a person's checkout it
+/// sweeps in whatever else lies around, so prefer [`stage_paths`]. A path an
+/// external content filter governs is refused by name before the index is
+/// written: libgit2 runs no filter program, so a changed `filter=lfs` asset
+/// would be staged as its own bytes.
 pub fn stage_all(dir: &Path) -> anyhow::Result<()> {
     let repo = open(dir).map_err(err)?;
     let mut index = repo.index().map_err(err)?;
@@ -3439,24 +3076,19 @@ pub fn stage_all(dir: &Path) -> anyhow::Result<()> {
     index.write().map_err(err)
 }
 
-/// The staging callback of the sweeping verbs: skip a path an external
-/// content filter governs and remember it for [`refuse_filtered_paths`].
-///
-/// libgit2 calls this only for paths that really differ from the index
-/// (`git_index_add_all` walks the index to worktree diff, index.c:3599),
-/// so a filtered asset nobody touched costs nothing and an unchanged
-/// pointer git wrote stays exactly as git wrote it.
+/// The staging callback of the sweeping verbs: skip a path an external content
+/// filter governs and remember it for [`refuse_filtered_paths`]. libgit2 calls
+/// it only for paths that differ from the index (index.c:3599), so an untouched
+/// pointer stays as git wrote it.
 fn skip_filtered<'a>(
     repo: &'a git2::Repository,
     filtered: &'a std::cell::RefCell<Vec<String>>,
 ) -> impl FnMut(&Path, &[u8]) -> i32 + 'a {
     move |path: &Path, _spec: &[u8]| -> i32 {
-        // A path that is GONE from the working tree is a deletion, and
-        // a deletion writes no content: there is no blob a filter could
-        // have rewritten, so removing the entry is exactly what
-        // `git add -A` does and joy lets it through. Asked with
-        // `symlink_metadata`, so a dangling symlink counts as present
-        // rather than as a deletion.
+        // A path gone from the working tree is a deletion that writes no
+        // content, so no filter could have rewritten it; removing the entry is
+        // what `git add -A` does. Checked with `symlink_metadata`: a dangling
+        // symlink counts as present.
         let present = repo
             .workdir()
             .map(|workdir| workdir.join(path).symlink_metadata().is_ok())
@@ -3478,13 +3110,10 @@ fn skip_filtered<'a>(
     }
 }
 
-/// Every local tag whose name starts with `v` or `V`, newest first:
-/// `git tag --list --sort=-v:refname` without a git process.
-///
-/// The order is git's version order and not a string sort, so `v1.10.0`
-/// comes before `v1.9.0`. A name that carries no numbers at all keeps
-/// its place among its equals by name, descending, which is what git's
-/// version sort falls back to.
+/// Every local tag starting with `v` or `V`, newest first (`git tag --list
+/// --sort=-v:refname`, no git process). Version order, not string order:
+/// `v1.10.0` before `v1.9.0`. A name without numbers sorts among equals by
+/// name, descending, as git's version sort falls back.
 pub fn version_tags(dir: &Path) -> Vec<String> {
     let Ok(repo) = open(dir) else {
         return Vec::new();
@@ -3522,12 +3151,8 @@ fn version_key(name: &str) -> Vec<u64> {
     parts
 }
 
-/// The newest `v*` tag REACHABLE from HEAD:
-/// `git describe --tags --abbrev=0 --match 'v*'`.
-///
-/// Not the same question as [`latest_version_tag`], which takes the
-/// newest tag in the repository whether HEAD can see it or not. A
-/// release branch that has not merged the newest tag needs this one.
+/// The newest `v*` tag reachable from HEAD (`git describe --tags --abbrev=0
+/// --match 'v*'`), unlike [`latest_version_tag`], which ignores reachability.
 pub fn describe_version_tag(dir: &Path) -> Option<String> {
     let repo = open(dir).ok()?;
     let mut options = git2::DescribeOptions::new();
@@ -3554,15 +3179,10 @@ pub fn head_is_tagged(dir: &Path) -> bool {
         .is_ok()
 }
 
-/// Whether the index tracks `path`, a file or a directory:
-/// `git ls-files --error-unmatch -- <path>`.
-///
-/// The match is literal, the way every other path rule in this file
-/// matches (`commit_index_paths`): the entry itself, or an entry under
-/// it when `path` names a directory. joy's own paths are literal
-/// (`AGENTS.md`, `.vibe/`, `.joy/capabilities/`), never globs, and a
-/// libgit2 pathspec would answer a different question for a name that
-/// happens to carry a glob character.
+/// Whether the index tracks `path`, a file or a directory (`git ls-files
+/// --error-unmatch -- <path>`). The match is literal: the entry itself or an
+/// entry below it; a libgit2 pathspec would treat glob characters in a name
+/// differently.
 pub fn path_is_tracked(dir: &Path, path: &str) -> bool {
     let Ok(repo) = open(dir) else {
         return false;
@@ -3577,10 +3197,9 @@ pub fn path_is_tracked(dir: &Path, path: &str) -> bool {
     tracked
 }
 
-/// The files the index tracks under `dir`, relative to it, sorted:
-/// `git ls-files` asked in `dir`. For a host that lets a person pick a
-/// file of the project (the documents a project names); joy's own
-/// bookkeeping under `.joy/` is not among them.
+/// The files the index tracks under `dir`, relative to it, sorted: `git
+/// ls-files` asked in `dir`. joy's own bookkeeping under `.joy/` is not among
+/// them.
 pub fn tracked_files(dir: &Path) -> Vec<String> {
     let Ok(repo) = open(dir) else {
         return Vec::new();
@@ -3610,10 +3229,9 @@ pub fn tracked_files(dir: &Path) -> Vec<String> {
     files
 }
 
-/// The index entries `spec` covers, as repository relative paths: the
-/// entry that IS the path, plus everything below it when the path names
-/// a directory. A trailing slash is part of how joy writes a directory
-/// and is not part of the entry name.
+/// The index entries `spec` covers, repository relative: the entry itself, plus
+/// everything below it for a directory. A trailing slash is not part of the
+/// entry name.
 fn index_paths_under<'i>(index: &'i git2::Index, spec: &str) -> impl Iterator<Item = PathBuf> + 'i {
     let spec = spec.trim_end_matches('/').to_string();
     let below = format!("{spec}/");
@@ -3641,12 +3259,9 @@ pub fn untrack_path(dir: &Path, path: &str) -> anyhow::Result<usize> {
     Ok(doomed.len())
 }
 
-/// Drop `path` from the index AND from the working tree:
-/// `git rm -r --ignore-unmatch -- <path>`.
-///
-/// The file goes whether or not the index tracked it, which is what the
-/// one caller (joy's own legacy artefact cleanup) means and what it had
-/// to write a second `remove_dir_all` for around the git process.
+/// Drop `path` from the index and from the working tree: `git rm -r
+/// --ignore-unmatch -- <path>`. The file goes whether or not the index tracked
+/// it.
 pub fn remove_path(dir: &Path, path: &str) -> anyhow::Result<()> {
     untrack_path(dir, path)?;
     let full = dir.join(path);
@@ -3677,12 +3292,9 @@ pub fn commit_unix_time(dir: &Path, rev: &str) -> Option<i64> {
     Some(seconds)
 }
 
-/// The paths the index adds, changes or renames against HEAD:
-/// `git diff --cached --name-only --diff-filter=ACMR`, repository
-/// relative and in the order the diff reports them.
-///
-/// A repository with no commit yet compares against the empty tree, so
-/// the first commit's staged files are named like any other.
+/// The paths the index adds, changes or renames against HEAD (`git diff
+/// --cached --name-only --diff-filter=ACMR`), repository relative, in diff
+/// order. A repository with no commit compares against the empty tree.
 pub fn staged_paths(dir: &Path) -> Vec<String> {
     let Ok(repo) = open(dir) else {
         return Vec::new();
@@ -3767,18 +3379,11 @@ pub fn set_unborn_branch(dir: &Path, branch: &str) -> anyhow::Result<()> {
     repo.set_head(&format!("refs/heads/{branch}")).map_err(err)
 }
 
-/// Commit exactly what the index holds, as `author`: joy init stages the
-/// files it wrote, and a host commits them without guessing which.
-///
-/// It commits the WHOLE index, so it belongs to a host that staged what
-/// it wanted and to no other. A path an external content filter governs
-/// is refused by name here as well, wherever its index entry came from:
-/// the rule is absolute for a person's checkout ("joy never commits
-/// such a path"), and this verb is the one the desktop's release record
-/// still reaches. That also refuses a pointer git's own filter wrote
-/// correctly, and that is the safe direction on purpose: joy cannot
-/// tell the two entries apart, and the sentence it prints ("commit them
-/// with git") is the right instruction for both.
+/// Commit exactly what the index holds, as `author`. It commits the whole
+/// index, so it belongs to a host that staged what it wanted. A path an
+/// external content filter governs is refused by name wherever its entry came
+/// from, even a pointer git's own filter wrote correctly: joy cannot tell the
+/// two apart, and its sentence ("commit them with git") is right for both.
 pub fn commit_index(
     repo_dir: &Path,
     message: &str,
@@ -3810,24 +3415,13 @@ pub fn commit_index(
     Ok(oid.to_string())
 }
 
-/// The commit joy writes for itself after a command
-/// (`auto_git_post_command`), scoped to the paths joy wrote.
-///
-/// The tree is the parent's tree with the entries under `pathspecs`
-/// replaced by what the index holds there, so nothing else in the index
-/// reaches the commit: a person's half finished `git add -p` is neither
-/// swept into a "joy: ..." commit nor able to hide joy's own change
-/// behind a whole tree comparison. After the git2 only move there is no
-/// pre-commit hook left to stand in the way, which is why the rule lives
-/// in the commit path itself.
-///
-/// `Ok(None)` when that scoped tree is the parent's: the "nothing to
-/// commit" the git binary used to answer.
-///
-/// A pathspec is a literal path relative to the repository root, and it
-/// covers everything below it when it names a directory. joy's own paths
-/// are literal (`.joy`, `SECURITY.md`, a version file a release bumped),
-/// never globs.
+/// The commit joy writes for itself after a command (`auto_git_post_command`),
+/// scoped to the paths joy wrote: the parent's tree with the entries under
+/// `pathspecs` replaced by the index's, so a person's half finished `git add
+/// -p` is neither swept in nor able to hide joy's change. No pre-commit hook
+/// runs, so the rule lives here. `Ok(None)` when that tree equals the parent's.
+/// A pathspec is a literal path relative to the repository root, covering
+/// everything below a directory; never a glob.
 pub fn commit_index_paths(
     repo_dir: &Path,
     pathspecs: &[String],
@@ -3904,7 +3498,6 @@ fn entry_path(entry: &git2::IndexEntry) -> Option<PathBuf> {
     std::str::from_utf8(&entry.path).ok().map(PathBuf::from)
 }
 
-/// Configure a named remote.
 pub fn add_remote(dir: &Path, name: &str, url: &str) -> anyhow::Result<()> {
     let repo = open(dir).map_err(err)?;
     repo.remote(name, url).map_err(err)?;
@@ -3961,15 +3554,11 @@ pub fn changed_paths_between(
     Ok(paths)
 }
 
-/// Stage EVERYTHING and commit it (seeding and harness use; product
-/// writes go through [`commit_joy`] / [`commit_all`], which respect the
-/// `.joy` boundary).
-///
-/// Only for a checkout joy OWNS: in a person's checkout this
-/// sweeps up whatever they had lying around, and there is no pre-commit
-/// hook left to stand in the way of that. A path an external content
-/// filter governs is refused by name rather than written wrong, because
-/// libgit2 runs no filter program.
+/// Stage everything and commit it (seeding and harness use; product writes use
+/// [`commit_joy`] / [`commit_all`], which respect the `.joy` boundary). Only
+/// for a checkout joy owns: in a person's it sweeps up whatever lies around. A
+/// path an external content filter governs is refused by name, as libgit2 runs
+/// no filter program.
 pub fn commit_everything(
     repo_dir: &Path,
     message: &str,
@@ -4004,9 +3593,8 @@ pub fn commit_everything(
     Ok(oid.to_string())
 }
 
-/// Whether ANY path (untracked included) differs from HEAD — the volume
-/// GC's conservative dirt check. Unreadable answers dirty: never delete
-/// on doubt.
+/// Whether any path (untracked included) differs from HEAD: the volume GC's
+/// conservative dirt check. Unreadable answers dirty: never delete on doubt.
 pub fn worktree_dirty(repo_dir: &Path) -> bool {
     let Ok(repo) = open(repo_dir) else {
         return true;
@@ -4017,8 +3605,6 @@ pub fn worktree_dirty(repo_dir: &Path) -> bool {
         .map(|s| !s.is_empty())
         .unwrap_or(true)
 }
-
-// ---- checkout observation (status surfaces) ----------------------------
 
 /// Changed paths under `.joy/` (worktree or index), untracked included.
 pub fn joy_dirty_paths(repo_dir: &Path) -> anyhow::Result<Vec<String>> {
@@ -4034,9 +3620,9 @@ pub fn joy_dirty_paths(repo_dir: &Path) -> anyhow::Result<Vec<String>> {
         .collect())
 }
 
-/// The dirty `.joy/` paths WITH their status flags — the change
-/// fingerprint the app's debounce uses (a status change without a path
-/// change must still arm it).
+/// The dirty `.joy/` paths with their status flags: the change fingerprint the
+/// app's debounce uses (a status change without a path change must still arm
+/// it).
 pub fn joy_dirty_fingerprint(repo_dir: &Path) -> Vec<String> {
     let Ok(repo) = open(repo_dir) else {
         return Vec::new();
@@ -4054,16 +3640,11 @@ pub fn joy_dirty_fingerprint(repo_dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Every path of a checkout that differs from HEAD, untracked included
-/// and ignored left out, with what the file holds at this moment
-/// (`gone` for a path that is no file any more).
-///
-/// Two pictures taken around a write say which paths that write changed,
-/// whatever else lay changed in the checkout before (JOY-02CF-EE): a path
-/// the second one shows for the first time, or shows holding something
-/// else. Staging alone changes nothing here, so a file joy merely added
-/// to the index is not taken for one it wrote. A repository that cannot
-/// be read gives an empty picture.
+/// Every path of a checkout that differs from HEAD, untracked included and
+/// ignored left out, with what the file holds now (`gone` for a missing file).
+/// Two pictures around a write name the paths it changed: a path new in the
+/// second, or holding something else; staging alone changes nothing. An
+/// unreadable repository gives an empty picture.
 pub fn checkout_picture(repo_dir: &Path) -> std::collections::BTreeMap<String, String> {
     let mut picture = std::collections::BTreeMap::new();
     let Ok(repo) = open(repo_dir) else {
@@ -4087,28 +3668,18 @@ pub fn checkout_picture(repo_dir: &Path) -> std::collections::BTreeMap<String, S
     picture
 }
 
-/// The commit signature of the acting member: the ONE place that decides what git2 stamps on
-/// a commit joy writes.
+/// The commit signature of the acting member: the one place that decides what
+/// git2 stamps on a commit joy writes. `project` decides the rule, not the
+/// shape of `member`: an address handed in an anonymous project is resolved to
+/// its opaque id before signing.
 ///
-/// `project` is the project the commit lands in, and it is what decides
-/// the rule, never the shape of `member`: the caller may hand this an
-/// address (every auth and crypt path may still hold one),
-/// and in an anonymous project that address is resolved to its opaque id
-/// before anything is signed. Deciding by shape would have signed the
-/// address that was handed in, which is exactly what ADR-042 forbids.
-///
-/// * Open mode: the e-mail is the member id (the member's address) and
-///   the name is `config_name` when the caller established that git
-///   config maps to THIS member, else the member id. joy never signs with
-///   a name it cannot attribute.
-/// * Anonymous mode (ADR-042): the opaque `m-<id>` in BOTH fields, never
-///   the address and never a person's name, so a git2 commit cannot undo
-///   the privacy mode. An address the project cannot map to a member is
-///   refused rather than signed with: in an anonymous project there is no
-///   safe way to write it down.
-/// * Both fields are guaranteed non-empty, because `git_signature_new`
-///   refuses an empty name or e-mail; when no member is known at all the
-///   caller gets the typed error instead of a commit signed by nobody.
+/// * Open mode: the e-mail is the member id (the address); the name is
+///   `config_name` when git config is established to map to this member, else
+///   the member id. joy never signs with a name it cannot attribute.
+/// * Anonymous mode: the opaque `m-<id>` in both fields, never the address or a
+///   person's name. An address the project cannot map is refused.
+/// * Both fields are non-empty (`git_signature_new` refuses empty ones); with
+///   no known member the caller gets the typed error.
 pub fn member_signature(
     project: Option<&crate::model::project::Project>,
     member: &str,
@@ -4145,17 +3716,12 @@ pub fn member_signature(
     Ok((name.to_string(), key))
 }
 
-/// The ONE way joy builds a `git2::Signature`: every commit, tag
-/// and merge joy writes goes through here, so the rule cannot be true in
-/// one function and false in the next.
-///
-/// It applies [`member_signature`] to what the caller carries, against
-/// the project in `repo_dir`, which guarantees the three things libgit2
-/// and ADR-042 need: both strings are non-empty (`git_signature_new`
-/// refuses an empty name or e-mail, signature.c:68-99), an anonymous
-/// project signs with the opaque member id whether the caller carried the
-/// id or the address, and a caller with no member at all gets the typed
-/// `UnknownActingMember` instead of libgit2's "failed to parse signature".
+/// The one way joy builds a `git2::Signature`: every commit, tag and merge goes
+/// through here. It applies [`member_signature`] against the project in
+/// `repo_dir`: both strings non-empty (signature.c:68-99), an anonymous project
+/// signs with the opaque id whether given id or address, and no member gives
+/// the typed `UnknownActingMember` instead of libgit2's "failed to parse
+/// signature".
 fn signature_now(
     repo_dir: &Path,
     author_name: &str,
@@ -4166,19 +3732,9 @@ fn signature_now(
     git2::Signature::now(&name, &email).map_err(err)
 }
 
-/// PREFILL ONLY: the identity the repository's git config carries.
-/// It is a suggestion for a mask, never the identity of a commit and
-/// never a member key on its own. Demoted from "what the CLI commits
-/// as": a Joy commit is signed for the acting member, which joy resolves
-/// through `joy_core::identity`, and a project may have no git config at
-/// all.
-///
-/// No joy command calls this any more. `commit_signature` used to take
-/// the display name from it and lost the name whenever `user.email` went
-/// missing, because `Repository::signature` answers only when both are
-/// set; it asks [`user_identity`] for the two values separately now.
-/// This stays public for the desktop, whose two callers
-/// The rule moves onto the acting member.
+/// Prefill only: the identity the repository's git config carries, a suggestion
+/// for a mask and never a commit identity or member key; a commit is signed for
+/// the acting member, and a project may have no git config.
 pub fn repo_identity(repo_dir: &Path) -> anyhow::Result<(String, String)> {
     let repo = open(repo_dir).map_err(err)?;
     let sig = repo.signature().map_err(|e| {
@@ -4221,9 +3777,9 @@ pub fn branch_names(repo_dir: &Path) -> Vec<String> {
     names
 }
 
-/// The forge's branch names as the clone knows them: the remote-tracking
-/// refs without HEAD (JP-0126-72). The list a member chooses a branch
-/// from; local-only branches (a job's working branches) are not on it.
+/// The forge's branch names as the clone knows them: the remote-tracking refs
+/// without HEAD. The list a member chooses a branch from; local-only branches
+/// (a job's working branches) are not on it.
 pub fn remote_branch_names(repo_dir: &Path) -> Vec<String> {
     let Ok(repo) = open(repo_dir) else {
         return Vec::new();
@@ -4243,15 +3799,8 @@ pub fn remote_branch_names(repo_dir: &Path) -> Vec<String> {
     names
 }
 
-/// The URL of the remote joy actually contacts: `origin`, or the
-/// first configured one ([`origin_or_first`]). Forge detection lives
-/// with the caller.
-///
-/// This used to read `remotes.get(0)` while every contact took
-/// `origin`. In a checkout with more than one remote the
-/// two disagreed, and with them the throttle key, the credential
-/// shape, the transport memory and the ownership join key - all keyed
-/// on a host joy was not talking to.
+/// The URL of the remote joy actually contacts: `origin`, or the first
+/// configured one ([`origin_or_first`]). Forge detection lives with the caller.
 pub fn remote_url(repo_dir: &Path) -> Option<String> {
     let repo = open(repo_dir).ok()?;
     let remote = origin_or_first(&repo).ok()?;
@@ -4271,10 +3820,9 @@ pub fn head_oid(repo_dir: &Path) -> Option<String> {
     oid
 }
 
-/// The author e-mail of the checkout's HEAD commit. The fallback merge
-/// author for leftover dirt whose writer is no longer known (commits
-/// found AHEAD after a restart): the merge finishes THAT member's
-/// delivery, so it rides under the same name (JP-00DE-11).
+/// The author e-mail of the checkout's HEAD commit: the fallback merge author
+/// for leftover dirt whose writer is unknown (commits found ahead after a
+/// restart); the merge finishes that member's delivery.
 pub fn head_author(repo_dir: &Path) -> Option<String> {
     let repo = open(repo_dir).ok()?;
     let head = repo.head().ok()?.peel_to_commit().ok()?;
@@ -4282,9 +3830,8 @@ pub fn head_author(repo_dir: &Path) -> Option<String> {
     email
 }
 
-/// The commit time of the checkout's HEAD, in seconds since the epoch:
-/// when the project last changed, for the platform's project list
-/// (JP-0184-A6, JOY-02E3-09).
+/// The commit time of the checkout's HEAD, in seconds since the epoch: when the
+/// project last changed, for the platform's project list.
 pub fn head_time(repo_dir: &Path) -> Option<i64> {
     let repo = open(repo_dir).ok()?;
     let head = repo.head().ok()?.peel_to_commit().ok()?;
@@ -4292,8 +3839,8 @@ pub fn head_time(repo_dir: &Path) -> Option<i64> {
     Some(seconds)
 }
 
-/// Local commits not on the remote-tracking branch and vice versa, as of
-/// the last fetch (the sync button's honest counters).
+/// Local commits not on the remote-tracking branch and vice versa, as of the
+/// last fetch.
 pub fn ahead_behind(repo_dir: &Path) -> anyhow::Result<(u32, u32)> {
     let repo = open(repo_dir).map_err(err)?;
     let head = repo.head().map_err(err)?;
@@ -4315,11 +3862,10 @@ pub fn ahead_behind(repo_dir: &Path) -> anyhow::Result<(u32, u32)> {
     Ok((ahead as u32, behind as u32))
 }
 
-/// Stage the given pathspecs (relative to the repo root) and commit them
-/// as the acting account; returns the commit id, or None when nothing
-/// under the pathspecs changed. Unlike [`commit_joy`] this stages
-/// arbitrary paths: `joy release bump` patches version files OUTSIDE
-/// `.joy/`, and a shared server checkout must never stay dirty.
+/// Stage the given pathspecs (relative to the repo root) and commit them as the
+/// acting account; returns the commit id, or None when nothing under them
+/// changed. Unlike [`commit_joy`] it stages arbitrary paths: `joy release bump`
+/// patches version files outside `.joy/`.
 pub fn commit_paths(
     repo_dir: &Path,
     pathspecs: &[String],
@@ -4360,8 +3906,8 @@ pub fn commit_paths(
     Ok(Some(oid.to_string()))
 }
 
-/// Create an annotated tag on HEAD (the release record's tag), replacing
-/// an existing tag of the same name (re-record after a failed publish).
+/// Create an annotated tag on HEAD (the release record's tag), replacing an
+/// existing tag of the same name.
 pub fn tag_annotated(
     repo_dir: &Path,
     name: &str,
@@ -4386,7 +3932,6 @@ pub fn tag_lightweight(repo_dir: &Path, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Push one tag to the forge (joy release publish's tag push).
 pub fn push_tag(repo_dir: &Path, auth: &Auth, tag: &str) -> anyhow::Result<()> {
     let kind = auth.host_kind();
     let tag = tag.to_string();
@@ -4412,8 +3957,8 @@ pub fn push_tag(repo_dir: &Path, auth: &Auth, tag: &str) -> anyhow::Result<()> {
     )
 }
 
-/// Push every local tag to the forge, which is what `git push --tags`
-/// did: one refspec, one connection, whatever the tags are called.
+/// Push every local tag to the forge, as `git push --tags` does: one refspec,
+/// one connection, whatever the tags are called.
 pub fn push_all_tags(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     let kind = auth.host_kind();
     over_plan(
@@ -4437,10 +3982,8 @@ pub fn push_all_tags(repo_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     )
 }
 
-/// The newest local `v*` version tag by semver order, or None (no tags,
-/// or not a git repo). The git2 counterpart of the CLI's shelled
-/// `latest_version_tag` — headless callers stay on the one git engine
-/// (JP-0034).
+/// The newest local `v*` version tag by semver order, or None (no tags, or not
+/// a git repo).
 pub fn latest_version_tag(repo_dir: &Path) -> Option<String> {
     let repo = open(repo_dir).ok()?;
     let names = repo.tag_names(Some("v*")).ok()?;
@@ -4477,7 +4020,6 @@ pub fn create_worktree(
     worktree_path: &Path,
 ) -> anyhow::Result<PathBuf> {
     let repo = open(repo_dir).map_err(err)?;
-    // Branch off the current HEAD commit.
     let head = repo.head().map_err(err)?.peel_to_commit().map_err(err)?;
     if repo.find_branch(branch, git2::BranchType::Local).is_err() {
         repo.branch(branch, &head, false).map_err(err)?;
@@ -4492,25 +4034,15 @@ pub fn create_worktree(
     Ok(worktree_path.to_path_buf())
 }
 
-/// Stage every change in the worktree EXCEPT `.joy/` and commit as the AI
-/// member. Returns None when that leaves nothing to commit. Unlike
-/// `commit_joy` this commits code, and it is the fallback for work an agent
-/// left uncommitted — item state never rides a job branch (JP-006D-28), so
-/// `.joy` paths are excluded from staging (and any `.joy` change the agent
-/// staged itself is unstaged first).
-///
-/// Only for a checkout joy OWNS, which for this verb is the platform's
-/// job worktree. A path an external content filter governs is
-/// left OUT of the commit and named in the log, rather than refused:
-/// libgit2 runs no filter program, so committing a `filter=lfs` path
-/// here would store the file where the pointer belongs and nobody would
-/// notice until the next clone, but this worktree has no person at it.
-/// `refuse_filtered_paths`' advice ("commit them with git, or take them
-/// out of this working tree") is advice for somebody who can act, and
-/// aborting the whole job commit for one such path would throw away
-/// every other path the agent wrote in that job. the absolute
-/// refusal is written for a person's checkout, and [`commit_everything`]
-/// and [`commit_index`] keep it.
+/// Stage every change in the worktree except `.joy/` and commit as the AI
+/// member; None when nothing is left. It is the fallback for work an agent left
+/// uncommitted; item state never rides a job branch, so `.joy` is excluded (a
+/// `.joy` change the agent staged is unstaged first). Only for a checkout joy
+/// owns (the platform's job worktree). A path an external content filter
+/// governs is left out and named in the log, not refused: libgit2 runs no
+/// filter program, but nobody can act on a refusal here and aborting would
+/// discard the agent's other paths. [`commit_everything`] and [`commit_index`]
+/// keep the refusal.
 pub fn commit_all(
     worktree_dir: &Path,
     message: &str,
@@ -4551,9 +4083,8 @@ pub fn commit_all(
             }),
         )
         .map_err(err)?;
-    // Skipped and said, not refused: see this function's own doc. The
-    // job's log is where a platform host says such a thing, and the
-    // rest of the agent's work still lands.
+    // Skipped and said, not refused (see this function's doc); the job's log is
+    // where a platform host says it.
     let skipped = filtered.into_inner();
     if !skipped.is_empty() {
         tracing::warn!(
@@ -4582,18 +4113,16 @@ pub fn commit_all(
     Ok(Some(oid.to_string()))
 }
 
-/// Push the worktree's branch to the forge with the account token.
 pub fn push_branch(worktree_dir: &Path, auth: &Auth) -> anyhow::Result<()> {
     push(worktree_dir, auth)
 }
 
-/// Remove a linked worktree and its registration in the checkout.
 pub fn prune_worktree(repo_dir: &Path, worktree_name: &str, worktree_path: &Path) {
     std::fs::remove_dir_all(worktree_path).ok();
     if let Ok(repo) = open(repo_dir) {
         if let Ok(wt) = repo.find_worktree(worktree_name) {
-            // best effort by contract — a stale registration only blocks
-            // the next create_worktree, but the cause belongs in the log
+            // best effort by contract: a stale registration only blocks the
+            // next create_worktree, but the cause belongs in the log
             if let Err(e) = wt.prune(Some(git2::WorktreePruneOptions::new().valid(true))) {
                 tracing::warn!(worktree = %worktree_name, error = %e.message(),
                     "worktree registration prune failed");
@@ -4602,17 +4131,13 @@ pub fn prune_worktree(repo_dir: &Path, worktree_name: &str, worktree_path: &Path
     }
 }
 
-// ---- job sandbox: the joywork checkout (JP-006D-28) ---------------------
-//
-// jobs/<job-id>/joywork is the agent's item-state surface: a git2 worktree
-// of the project checkout at MAIN's tip. refs/heads/main is already checked
-// out in the platform checkout and a branch cannot be checked out twice, so
-// the joywork worktree sits on a per-job LOCAL branch
-// `joy/jobwork/<job-id>` forked at main's tip (never pushed). After the run
-// the platform commits joywork's `.joy` changes on that branch and lands
-// them on main via [`land_branch_yaml`].
+// jobs/<job-id>/joywork is the agent's item-state surface: a git2 worktree of
+// the project checkout at main's tip. main is already checked out in the
+// platform checkout and a branch cannot be checked out twice, so it sits on a
+// per-job local branch `joy/jobwork/<job-id>` forked at main's tip (never
+// pushed). After the run the platform commits its `.joy` changes there and
+// lands them on main via [`land_branch_yaml`].
 
-/// The local (never pushed) branch carrying a job's joywork checkout.
 pub fn jobwork_branch(job_id: &str) -> String {
     format!("joy/jobwork/{job_id}")
 }
@@ -4621,10 +4146,9 @@ fn jobwork_worktree_name(job_id: &str) -> String {
     format!("jobwork-{job_id}")
 }
 
-/// Create the joywork worktree for a job: fork `joy/jobwork/<job-id>` at
-/// the checkout's current HEAD (main's tip) and check it out at
-/// `joywork_path`. A stale registration or branch from a crashed run is
-/// replaced.
+/// Create the joywork worktree: fork `joy/jobwork/<job-id>` at HEAD (main's
+/// tip) and check it out at `joywork_path`, replacing a stale registration or
+/// branch of a crashed run.
 pub fn create_joywork(
     repo_dir: &Path,
     job_id: &str,
@@ -4664,9 +4188,9 @@ pub fn prune_joywork(repo_dir: &Path, job_id: &str, joywork_path: &Path) {
     }
 }
 
-/// Which branch every linked worktree of the clone has checked out
-/// (JP-0126-72): (worktree name, branch). A worktree on a detached HEAD
-/// or one that cannot be opened is left out.
+/// Which branch every linked worktree of the clone has checked out: (worktree
+/// name, branch). A worktree on a detached HEAD or one that cannot be opened is
+/// left out.
 pub fn worktree_branches(repo_dir: &Path) -> Vec<(String, String)> {
     let Ok(repo) = open(repo_dir) else {
         return Vec::new();
@@ -4709,13 +4233,11 @@ fn any_branch_tip(repo: &git2::Repository, branch: &str) -> anyhow::Result<git2:
         .map_err(|_| anyhow::anyhow!("unknown branch: {branch}"))
 }
 
-/// A READ-ONLY view of `branch` in its own worktree (JP-0126-72): git
-/// keeps a branch in one worktree, and a job holds its branch in its
-/// own, so a member who wants to read that branch gets a worktree with a
-/// DETACHED head standing at the branch's tip: no branch of its own,
-/// nothing to push, nothing to list. Calling again moves the head to the
-/// tip the branch has now. A view of an earlier make that stood on a
-/// mirror branch is detached here and the mirror dropped.
+/// A read-only view of `branch` in its own worktree: git keeps a branch in one
+/// worktree and a job holds its branch, so the view has a detached head at the
+/// branch's tip (no branch of its own, nothing to push). Calling again moves
+/// the head to the current tip. A view standing on a mirror branch is detached
+/// and the mirror dropped.
 pub fn ensure_view_worktree(
     repo_dir: &Path,
     name: &str,
@@ -4766,7 +4288,6 @@ pub fn ensure_view_worktree(
     Ok(())
 }
 
-/// The commit id a local branch points at.
 pub fn branch_tip(repo_dir: &Path, branch: &str) -> anyhow::Result<String> {
     let repo = open(repo_dir).map_err(err)?;
     Ok(repo
@@ -4776,10 +4297,9 @@ pub fn branch_tip(repo_dir: &Path, branch: &str) -> anyhow::Result<String> {
 }
 
 /// Validate a job branch's own commits (fork-point..HEAD of the worktree):
-/// returns the first commit whose diff against its first parent touches a
-/// path under `.joy/`, as `(commit-description, path)`. Item state never
-/// rides a job branch — the agent's `.joy` writes belong in the joywork
-/// checkout (JP-006D-28). `None` means the branch is clean.
+/// returns the first commit whose diff against its first parent touches a path
+/// under `.joy/`, as `(commit-description, path)`; `None` means clean. Item
+/// state never rides a job branch.
 pub fn joy_commit_on_branch(
     checkout_dir: &Path,
     worktree_dir: &Path,
@@ -4832,9 +4352,9 @@ pub fn joy_commit_on_branch(
     Ok(None)
 }
 
-/// The first path under `.joy/` in the diff of `branch` against its merge
-/// base with HEAD (main) — AcceptJob's second line of defense, which also
-/// catches direct commits pushed to the branch on the forge.
+/// The first path under `.joy/` in the diff of `branch` against its merge base
+/// with HEAD (main). AcceptJob's second line of defense, which also catches
+/// direct commits pushed to the branch on the forge.
 pub fn branch_touches_joy(repo_dir: &Path, branch: &str) -> anyhow::Result<Option<String>> {
     let repo = open(repo_dir).map_err(err)?;
     let head = repo.head().map_err(err)?.peel_to_commit().map_err(err)?;
@@ -4869,12 +4389,11 @@ pub fn branch_touches_joy(repo_dir: &Path, branch: &str) -> anyhow::Result<Optio
     Ok(None)
 }
 
-/// Land a jobwork branch's `.joy` commit(s) onto the current branch (main)
-/// of the checkout: fast-forward when main has not moved since the fork,
-/// otherwise a three-way merge whose conflicting `.joy/*.yaml` files
-/// resolve through joy-core's YAML engine (same policy as [`pull_merge`]).
-/// Does NOT push — the caller lands this in the same gate-locked phase as
-/// the attempt write and pushes main once.
+/// Land a jobwork branch's `.joy` commit(s) onto the current branch (main):
+/// fast-forward when main has not moved since the fork, else a three-way merge
+/// with conflicting `.joy/*.yaml` resolved through joy-core's YAML engine (as
+/// [`pull_merge`]). Does NOT push: the caller lands this in the same
+/// gate-locked phase as the attempt write and pushes main once.
 pub fn land_branch_yaml(
     repo_dir: &Path,
     branch: &str,
@@ -4949,10 +4468,10 @@ fn land_branch_yaml_inner(
 }
 
 /// Best-effort refresh of a local branch from the forge before AcceptJob's
-/// checks: fetch `refs/heads/<branch>` and point the local ref at the
-/// remote tip (the forge is the source of truth — this is how direct
-/// commits pushed to the branch become visible to the `.joy` freeze and
-/// the merge). Errors (offline, unborn remote ref) leave the local state.
+/// checks: fetch `refs/heads/<branch>` and point the local ref at the remote
+/// tip, so direct commits pushed to the branch become visible to the `.joy`
+/// freeze and the merge. Errors (offline, unborn remote ref) leave the local
+/// state.
 pub fn refresh_branch_from_forge(repo_dir: &Path, branch: &str, auth: &Auth) {
     let refresh = || -> anyhow::Result<()> {
         let kind = auth.host_kind();
@@ -5051,9 +4570,9 @@ fn resolve_joy_conflict(
     if is_joy_log(path) {
         return Some(union_lines(&ours, &theirs));
     }
-    // the log of JOY-02FF-73: a writer file is the longer side or both
-    // sides' lines; a flush file is immutable and named by its content,
-    // so two that collide are the same file
+    // the event log: a writer file is the longer side or both sides' lines; a
+    // flush file is immutable and named by its content, so two that collide are
+    // the same file
     if crate::event_log::files::is_writer_path(path) {
         let text = |b: &[u8]| String::from_utf8_lossy(b).to_string();
         return Some(
@@ -5075,8 +4594,8 @@ fn resolve_joy_conflict(
     }
     let text = |b: Vec<u8>| String::from_utf8(b).ok();
     let (base, ours, theirs) = (text(base)?, text(ours)?, text(theirs)?);
-    // an item says no more when it changed (JOY-02FF-73): the newest
-    // event about it in each side's log does
+    // an item says no more when it changed: the newest event about it in each
+    // side's log does
     let id = [&ours, &theirs].iter().find_map(|t| {
         let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(t).ok()?;
         v.get("id")?.as_str().map(String::from)
@@ -5094,25 +4613,23 @@ fn resolve_joy_conflict(
         .map(|s| crate::items::merged_file_text(path, s).into_bytes())
 }
 
-/// Every Joy YAML file the merge resolves: any `.yaml` under `.joy/`
-/// (items, job items, config, members, ...), as it always did.
+/// Every Joy YAML file the merge resolves: any `.yaml` under `.joy/` (items,
+/// job items, config, members, ...).
 fn is_joy_yaml(path: &str) -> bool {
     path.starts_with(".joy/") && path.ends_with(".yaml")
 }
 
-/// Files outside `.joy` that joy renders itself (`SECURITY.md`, the
-/// `.gitattributes` and the managed block of `.gitignore`). Different joy
-/// versions on the desktop and on the server render them differently, so
-/// a conflict in one is nobody's work: the forge side stands and the
-/// reconcile renders them again afterwards.
+/// Files outside `.joy` that joy renders itself (`SECURITY.md`,
+/// `.gitattributes`, the managed block of `.gitignore`). Joy versions on
+/// desktop and server render them differently, so a conflict is nobody's work:
+/// the forge side stands and the reconcile renders them again.
 fn is_joy_rendered_file(path: &str) -> bool {
     matches!(path, "SECURITY.md" | ".gitattributes" | ".gitignore")
 }
 
-/// The forge side of a file that holds joy's managed block next to a
-/// person's own lines: the forge's text, plus the local lines outside
-/// joy's block that the forge side lacks, so a person's own ignore entry
-/// is not lost with the block.
+/// The forge side of a file with joy's managed block next to a person's lines:
+/// the forge's text plus the local lines outside joy's block it lacks, so a
+/// person's own ignore entry survives.
 fn forge_side_keeping_own_lines(ours: &[u8], theirs: Vec<u8>) -> Vec<u8> {
     let ours = String::from_utf8_lossy(ours).to_string();
     let mut out = String::from_utf8_lossy(&theirs).to_string();
@@ -5154,10 +4671,9 @@ fn union_lines(ours: &[u8], theirs: &[u8]) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// AcceptJob's merge (JP-006D-28): refuse when the branch diff (merge
-/// base..branch) touches `.joy/` — job branches must not carry item state;
-/// `.joy` changes ride main via the joywork landing — then merge the
-/// branch into main.
+/// AcceptJob's merge: refuse when the branch diff (merge base..branch) touches
+/// `.joy/`, because job branches must not carry item state (`.joy` changes ride
+/// main via the joywork landing); then merge the branch into main.
 pub fn merge_job_branch(
     repo_dir: &Path,
     branch: &str,
@@ -5183,10 +4699,9 @@ pub fn merge_job_branch(
     result
 }
 
-/// Merge `branch` into the current branch (main) with a merge commit and
-/// return the new commit id. Code changes (branch) and record changes
-/// (main) touch different files, so the merge is clean; a genuine conflict
-/// is surfaced as an error rather than a fake success.
+/// Merge `branch` into the current branch (main) with a merge commit and return
+/// its id. Code (branch) and record changes (main) touch different files, so
+/// the merge is clean; a real conflict is an error.
 pub fn merge_branch(
     repo_dir: &std::path::Path,
     branch: &str,
@@ -5248,7 +4763,6 @@ pub fn branch_diff(repo_dir: &std::path::Path, branch: &str) -> anyhow::Result<V
     let mut opts = git2::DiffOptions::new();
     let diff = repo.diff_tree_to_tree(Some(&base_tree), Some(&their_tree), Some(&mut opts))?;
 
-    // Collect per-file patches by walking the diff.
     let mut files: Vec<DiffFile> = Vec::new();
     let num_deltas = diff.deltas().len();
     for i in 0..num_deltas {
@@ -5273,8 +4787,8 @@ pub fn branch_diff(repo_dir: &std::path::Path, branch: &str) -> anyhow::Result<V
     Ok(files)
 }
 
-/// Branch state of a checkout for the web header (JP-0062): current branch,
-/// all local branches, ahead/behind vs the remote counterpart.
+/// Branch state of a checkout for the web header: current branch, all local
+/// branches, ahead/behind vs the remote counterpart.
 pub struct BranchState {
     pub branch: String,
     pub branches: Vec<String>,
@@ -5326,10 +4840,10 @@ pub fn branch_state(repo_dir: &Path) -> anyhow::Result<BranchState> {
     })
 }
 
-/// Make sure `branch` exists as a LOCAL branch, creating it from the
-/// remote-tracking ref when only the forge has it (JP-0126-72: a member's
-/// worktree starts on the branch's forge tip, never on somebody's HEAD).
-/// Errors when neither side knows the branch. Never moves HEAD.
+/// Make sure `branch` exists as a local branch, created from the
+/// remote-tracking ref when only the forge has it (a member's worktree starts
+/// on the forge tip, not on somebody's HEAD). Errors when neither side knows
+/// it. Never moves HEAD.
 pub fn ensure_local_branch(repo_dir: &Path, branch: &str) -> anyhow::Result<()> {
     let repo = open(repo_dir).map_err(err)?;
     if repo.find_branch(branch, git2::BranchType::Local).is_ok() {
@@ -5356,11 +4870,9 @@ pub fn ensure_local_branch(repo_dir: &Path, branch: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// Bring EVERY branch of the forge into the remote-tracking refs, the way
-/// [`fetch_branch`] does for the working branch alone (JP-0126-72: the
-/// branch list a member chooses from is the forge's, not the clone's
-/// memory of its first day). FETCH_HEAD is not touched. Returns the
-/// branch names the forge advertises.
+/// Bring every branch of the forge into the remote-tracking refs, as
+/// [`fetch_branch`] does for the working branch. FETCH_HEAD is not touched.
+/// Returns the advertised branch names.
 pub fn fetch_heads(repo_dir: &Path, auth: &Auth) -> anyhow::Result<Vec<String>> {
     let span = tracing::info_span!("git.fetch-heads", repo = %repo_dir.display());
     let _s = span.enter();
@@ -5372,11 +4884,9 @@ pub fn fetch_heads(repo_dir: &Path, auth: &Auth) -> anyhow::Result<Vec<String>> 
         super::contact::ContactDirection::Fetch,
         false,
         move |repo, remote, leg_auth, _leg| {
-            // The tracking refs are named after the CONFIGURED remote,
-            // which is read before the contact: the contact itself may
-            // run over an anonymous remote, either because the ssh
-            // config renames the host (`contact_remote`) or because it
-            // is the https twin, and an anonymous remote has no name.
+            // The tracking refs are named after the configured remote, read
+            // before the contact: the contact may run over an anonymous remote
+            // (renamed ssh host, or the https twin), which has no name.
             let remote_name = {
                 let configured = origin_or_first(repo)?;
                 configured
@@ -5438,8 +4948,8 @@ pub fn fetch_heads(repo_dir: &Path, auth: &Auth) -> anyhow::Result<Vec<String>> 
     )
 }
 
-/// The forge's default branch as the clone recorded it (`origin/HEAD`,
-/// JP-0126-72): `None` when the clone carries no such pointer.
+/// The forge's default branch as the clone recorded it (`origin/HEAD`): `None`
+/// when the clone carries no such pointer.
 pub fn remote_head_branch(repo_dir: &Path) -> Option<String> {
     let repo = open(repo_dir).ok()?;
     let remote = origin_or_first(&repo).ok()?;
@@ -5453,11 +4963,10 @@ pub fn remote_head_branch(repo_dir: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Switch the checkout to `branch` — creating a local branch from the
-/// remote-tracking ref when only the remote has it. Tree first, HEAD
-/// second: the reverse order leaves HEAD on the new branch with the old
-/// worktree when checkout fails or is partial, which reads as dirty and
-/// blocks every further switch (JAPP-0097).
+/// Switch the checkout to `branch`, creating a local branch from the
+/// remote-tracking ref when only the remote has it. Tree first, HEAD second:
+/// the reverse leaves HEAD on the new branch with the old tree when checkout
+/// fails or is partial, which reads as dirty and blocks every further switch.
 pub fn checkout_branch(repo_dir: &Path, branch: &str) -> anyhow::Result<()> {
     let repo = open(repo_dir).map_err(err)?;
     let refname = format!("refs/heads/{branch}");
@@ -5503,7 +5012,6 @@ mod init_on_git2_tests {
         set_unborn_branch(&repo_dir, "trunk").unwrap();
         assert!(is_repository(&repo_dir));
         assert_eq!(head_branch(&repo_dir).as_deref(), Some("trunk"));
-        // a directory inside the repository is not a repository of its own
         std::fs::create_dir_all(repo_dir.join("inner")).unwrap();
         assert!(!is_repository(&repo_dir.join("inner")));
         std::fs::write(repo_dir.join("staged.md"), "in").unwrap();
@@ -5521,7 +5029,6 @@ mod init_on_git2_tests {
             "only what was staged"
         );
         assert_eq!(tree_paths(&repo_dir, "HEAD"), vec!["staged.md".to_string()]);
-        // a branch that has a commit is not moved
         set_unborn_branch(&repo_dir, "other").unwrap();
         assert_eq!(repo.head().unwrap().name().ok(), Some("refs/heads/trunk"));
     }
@@ -5531,11 +5038,8 @@ mod init_on_git2_tests {
 mod clean_filter_tests {
     use super::*;
 
-    /// The audit the rule asks for, as a fact rather than an assumption:
-    /// libgit2 runs NO external filter. A `filter=lfs` path committed
-    /// through git2 would carry the file's own bytes where git would
-    /// have stored a pointer, and nobody would notice until the next
-    /// clone.
+    /// libgit2 runs no external filter: a `filter=lfs` path committed through
+    /// git2 carries the file's own bytes where git would have stored a pointer.
     #[test]
     fn libgit2_runs_no_clean_filter_so_the_content_would_be_the_blob() {
         let dir = tempfile::tempdir().unwrap();
@@ -5557,7 +5061,6 @@ mod clean_filter_tests {
             "the whole file, not a pointer",
             "libgit2 stored the file itself, which is why the guard exists"
         );
-        // ...and the attribute is readable, which is what the guard reads.
         assert_eq!(
             external_filter(&repo, Path::new("big.bin")).as_deref(),
             Some("lfs")
@@ -5565,8 +5068,6 @@ mod clean_filter_tests {
         assert_eq!(external_filter(&repo, Path::new(".gitattributes")), None);
     }
 
-    /// So a commit path with a person behind it refuses such a path by
-    /// name instead of writing it wrong.
     #[test]
     fn the_sweeping_commit_path_refuses_a_filtered_path_by_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -5583,21 +5084,17 @@ mod clean_filter_tests {
         assert!(text.contains("runs none"), "{text}");
     }
 
-    /// A DELETED filtered path is not refused: there is no content for a
-    /// filter to have rewritten, so committing the deletion is what
-    /// `git add -A` followed by `git commit` did, and refusing it would
-    /// leave a person unable to record a release after deleting an
-    /// asset.
+    /// A deleted filtered path is not refused: there is no content for a filter
+    /// to have rewritten.
     #[test]
     fn a_deleted_filtered_path_is_not_a_refusal() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let repo = git2::Repository::init(root).unwrap();
         std::fs::write(root.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
-        // Tracked the way git would have left it: the pointer git's own
-        // clean filter wrote, committed. Seeded through git2 directly,
-        // because joy's own commit verbs are the ones under test and
-        // they refuse exactly this.
+        // Tracked the way git would have left it: the pointer git's own clean
+        // filter wrote, committed. Seeded through git2 directly, because joy's
+        // own commit verbs are under test and refuse exactly this.
         std::fs::write(root.join("big.bin"), "version https://git-lfs/spec/v1\n").unwrap();
         let mut index = repo.index().unwrap();
         index.add_path(Path::new(".gitattributes")).unwrap();
@@ -5629,10 +5126,8 @@ mod clean_filter_tests {
         );
     }
 
-    /// `commit_all` is the platform's job worktree, where nobody can act
-    /// on that refusal and where an all-or-nothing abort throws away
-    /// every other path the agent wrote in the job. It leaves the
-    /// filtered path out, says so in the log, and commits the rest.
+    /// `commit_all` leaves the filtered path out, says so in the log, and
+    /// commits the rest.
     #[test]
     fn the_job_worktree_keeps_the_rest_of_the_work() {
         let dir = tempfile::tempdir().unwrap();
@@ -5658,17 +5153,13 @@ mod clean_filter_tests {
             tree.get_path(Path::new("big.bin")).is_err(),
             "the filtered path is not, because its blob would be the file"
         );
-        // ...and it is still there for whoever can commit it properly.
         assert!(root.join("big.bin").is_file());
     }
 
-    /// The two verbs a PERSON's checkout still reaches, which the first
-    /// audit missed because they were new: the desktop's
-    /// release record is `add_all` plus `commit` (release_ops.rs:343),
-    /// and before the git2 only move those were `git add -A` and
-    /// `git commit`, which DID run the person's clean filter. Now they
-    /// refuse the path instead of writing the file where the pointer
-    /// belongs, and the index is left exactly as it was.
+    /// The two verbs a person's checkout reaches: the desktop's release record
+    /// is `add_all` plus `commit` (release_ops.rs:343). Both refuse the path
+    /// instead of writing the file where the pointer belongs, and the index is
+    /// left as it was.
     #[test]
     fn the_verbs_a_persons_checkout_reaches_refuse_a_filtered_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -5677,7 +5168,7 @@ mod clean_filter_tests {
         std::fs::write(root.join(".gitattributes"), "*.psd filter=lfs -text\n").unwrap();
         std::fs::write(root.join("art.psd"), "pointer, please").unwrap();
 
-        // 1. the staging verb: this is where a file becomes a blob.
+        // the staging verb: this is where a file becomes a blob.
         let failed = stage_all(root).expect_err("a filtered path is refused");
         let text = failed.to_string();
         assert!(text.contains("art.psd"), "{text}");
@@ -5688,7 +5179,7 @@ mod clean_filter_tests {
             "nothing was written to the index"
         );
 
-        // 2. the commit verb, for an entry that got in some other way.
+        // the commit verb, for an entry that got in some other way.
         let mut index = repo.index().unwrap();
         index.add_path(Path::new("art.psd")).unwrap();
         index.write().unwrap();
@@ -5699,9 +5190,6 @@ mod clean_filter_tests {
         assert!(repo.head().is_err(), "no commit was written: {text}");
     }
 
-    /// ...and the same two verbs are untouched in a checkout that has
-    /// no such attribute, including the release record shape the
-    /// desktop runs: stage everything, commit the index.
     #[test]
     fn the_same_verbs_commit_an_ordinary_checkout_as_before() {
         let dir = tempfile::tempdir().unwrap();
@@ -5720,19 +5208,17 @@ mod clean_filter_tests {
             .get_path(Path::new("Cargo.toml"))
             .is_ok());
 
-        // A second round, where the path is tracked and CHANGED: that is
-        // `update_all`'s half of `git add -A`, and the guard sits on it
-        // too.
+        // Tracked and CHANGED: `update_all`'s half of `git add -A`, which the
+        // guard covers too.
         std::fs::write(root.join("Cargo.toml"), "version = \"0.0.3\"\n").unwrap();
         stage_all(root).unwrap();
         assert!(commit_index(root, "bump to v0.0.3 [no-item]", "T", "t@example.com").is_ok());
     }
 
-    /// The sentence `joy release record` prints when something of the
-    /// person's was skipped has to be true. `worktree_dirty` counts
-    /// untracked files and answers `true` on an unreadable checkout, so
-    /// it said so in nearly every real repository, including ones where
-    /// nothing of the person's was staged at all.
+    /// The sentence `joy release record` prints when something of the person's
+    /// was skipped must be true: only a tracked change outside joy's paths
+    /// counts (`worktree_dirty` also counts untracked files and unreadable
+    /// checkouts).
     #[test]
     fn only_a_tracked_change_outside_joys_paths_counts_as_skipped() {
         let dir = tempfile::tempdir().unwrap();
@@ -5769,8 +5255,6 @@ mod clean_filter_tests {
         assert_eq!(changes_outside(root, &joys), vec!["src.rs".to_string()]);
     }
 
-    /// A repository without such an attribute is untouched by the
-    /// guard: every ordinary checkout commits exactly as before.
     #[test]
     fn an_ordinary_checkout_commits_as_it_always_did() {
         let dir = tempfile::tempdir().unwrap();
@@ -5796,11 +5280,8 @@ mod clean_filter_tests {
 mod tests {
     use super::*;
 
-    /// The proxy of THIS contact reaches the failure.
-    /// joy's own decision travels in a cell, because the alternative is
-    /// a parameter on fifteen call sites, and `contact_failed` puts it
-    /// into the evidence: a 407 then names the machine in the middle
-    /// and never the forge.
+    /// The proxy decision travels in a cell and `contact_failed` puts it into
+    /// the evidence: a 407 names the machine in the middle and never the forge.
     #[test]
     fn a_407_behind_a_proxy_names_the_proxy_and_the_cell_is_per_contact() {
         let libgit2 = || {
@@ -5843,11 +5324,10 @@ mod tests {
         );
     }
 
-    /// the promise is absolute: the proxy password never appears in
-    /// a log line or an error text. libgit2 has one message that echoes
-    /// the proxy URL joy built straight back ("invalid URL: '%s'",
-    /// http.c:340-342), so the detail line takes the credential out of
-    /// libgit2's own words whenever this contact carried one.
+    /// The proxy password never appears in a log line or an error text. libgit2
+    /// echoes the proxy URL joy built ("invalid URL: '%s'", http.c:340-342), so
+    /// the detail line removes the credential from libgit2's words whenever the
+    /// contact carried one.
     #[test]
     fn a_libgit2_message_that_carries_the_proxy_url_loses_the_password() {
         let libgit2 = || {
@@ -5898,15 +5378,12 @@ mod tests {
         super::super::proxy::forget();
     }
 
-    /// Open mode: the e-mail is the member, and the display name is
-    /// the git config name only when that config maps to this member.
     #[test]
     fn an_open_mode_signature_carries_the_member_as_the_address() {
         assert_eq!(
             member_signature(None, "scotty@example.com", Some("Scotty")).unwrap(),
             ("Scotty".to_string(), "scotty@example.com".to_string())
         );
-        // no name joy can attribute: the member id stands in for it
         assert_eq!(
             member_signature(None, "scotty@example.com", None).unwrap(),
             (
@@ -5924,8 +5401,6 @@ mod tests {
         );
     }
 
-    /// Anonymous mode (ADR-042): the opaque id in BOTH fields, and
-    /// no git config name can smuggle a person's name into a commit.
     #[test]
     fn an_anonymous_signature_is_the_opaque_id_in_both_fields() {
         let id = crate::member_id::opaque_member_id(&"ab".repeat(32)).unwrap();
@@ -5936,9 +5411,8 @@ mod tests {
         );
     }
 
-    /// The gate every commit goes through: `signature_now` is
-    /// the only way joy builds a signature, so an empty display name can
-    /// no longer reach libgit2 as "failed to parse signature", and an
+    /// `signature_now` is the only way joy builds a signature: an empty display
+    /// name cannot reach libgit2 as "failed to parse signature", and an
     /// anonymous member id cannot pick up a name on the way in.
     #[test]
     fn every_commit_passes_the_signature_gate() {
@@ -5948,7 +5422,7 @@ mod tests {
         stage_paths(dir.path(), &["a.txt"]).unwrap();
 
         // A member with no configured name: the member stands in for it,
-        // where git2 would have refused the empty string outright.
+        // because git2 refuses the empty string.
         let oid = commit_index(dir.path(), "first", "", "scotty@example.com").unwrap();
         let commit = repo
             .find_commit(git2::Oid::from_str(&oid).unwrap())
@@ -5956,8 +5430,6 @@ mod tests {
         assert_eq!(commit.author().name().ok(), Some("scotty@example.com"));
         assert_eq!(commit.author().email().ok(), Some("scotty@example.com"));
 
-        // An anonymous member id keeps both fields, whatever name a
-        // caller carries beside it.
         let id = crate::member_id::opaque_member_id(&"cd".repeat(32)).unwrap();
         std::fs::write(dir.path().join("a.txt"), "b").unwrap();
         stage_paths(dir.path(), &["a.txt"]).unwrap();
@@ -5968,14 +5440,10 @@ mod tests {
         assert_eq!(commit.author().name().ok(), Some(id.as_str()));
         assert_eq!(commit.author().email().ok(), Some(id.as_str()));
 
-        // Nobody at all: the typed error, not libgit2's parse failure.
         let err = commit_index(dir.path(), "third", "Scotty", "  ").unwrap_err();
         assert!(err.to_string().starts_with("not signed in"), "{err}");
     }
 
-    /// A commit joy writes carries joy's own paths and nothing
-    /// else, and a person's half staged work neither rides along nor
-    /// hides joy's change behind a whole tree comparison.
     #[test]
     fn a_scoped_commit_leaves_the_persons_staged_work_alone() {
         let dir = tempfile::tempdir().unwrap();
@@ -6008,7 +5476,6 @@ mod tests {
                 .is_none()
         );
 
-        // A deletion under joy's own paths is a change like any other.
         std::fs::remove_file(dir.path().join(".joy/project.yaml")).unwrap();
         stage_paths(dir.path(), &[".joy"]).unwrap();
         let oid = commit_index_paths(dir.path(), &scope, "joy: gone", "m", "m@e.c")
@@ -6023,8 +5490,6 @@ mod tests {
         assert!(tree.get_path(Path::new("src.rs")).is_err());
     }
 
-    /// Two pictures around a write name the paths that write changed,
-    /// and only those (JOY-02CF-EE).
     #[test]
     fn two_pictures_name_what_was_written_between_them() {
         let dir = tempfile::tempdir().unwrap();
@@ -6035,7 +5500,6 @@ mod tests {
         stage_paths(dir.path(), &["kept.txt", "gone.txt", ".gitignore"]).unwrap();
         commit_index(dir.path(), "first", "m", "m@e.c").unwrap();
 
-        // what lay around before: one edit of the person's, one new file
         std::fs::write(dir.path().join("kept.txt"), "the person's edit").unwrap();
         std::fs::write(dir.path().join("theirs.txt"), "untracked").unwrap();
         let before = checkout_picture(dir.path());
@@ -6045,8 +5509,6 @@ mod tests {
             "a clean path is not in the picture"
         );
 
-        // the write: a new file, a removed one, an ignored one; and the
-        // person's untracked file is merely staged
         std::fs::write(dir.path().join("written.txt"), "new").unwrap();
         std::fs::remove_file(dir.path().join("gone.txt")).unwrap();
         std::fs::write(dir.path().join("ignored.txt"), "never seen").unwrap();
@@ -6072,10 +5534,6 @@ mod tests {
         Some(String::from_utf8_lossy(blob.content()).into_owned())
     }
 
-    /// JOY-02B9-B0: staging one file touches that file's entry and no
-    /// other. What else changed in the working tree, tracked or new,
-    /// stays out of the index, as it did when the path was a filter on
-    /// a walk of the whole tree.
     #[test]
     fn staging_one_path_leaves_the_rest_of_the_tree_alone() {
         let dir = tempfile::tempdir().unwrap();
@@ -6100,7 +5558,6 @@ mod tests {
         );
         assert_eq!(staged_content(&repo, "new.rs"), None);
 
-        // A change to the staged file goes in on the next call.
         std::fs::write(dir.path().join(".joy/items/a.yaml"), "id: a\ntitle: b").unwrap();
         stage_paths(dir.path(), &[".joy/items/a.yaml"]).unwrap();
         assert_eq!(
@@ -6109,9 +5566,6 @@ mod tests {
         );
     }
 
-    /// A file that is gone leaves the index, a directory that is gone
-    /// takes its entries with it, and a path the index never held is
-    /// not an error.
     #[test]
     fn staging_a_path_that_is_gone_removes_it_from_the_index() {
         let dir = tempfile::tempdir().unwrap();
@@ -6142,8 +5596,6 @@ mod tests {
         stage_paths(dir.path(), &["never/was/here.yaml"]).unwrap();
     }
 
-    /// `.gitignore` keeps an untracked file out and does not stop a
-    /// tracked one from being updated, which is what `git add` does.
     #[test]
     fn tracked_files_are_the_index_under_the_directory_without_joys_own() {
         let dir = tempfile::tempdir().unwrap();
@@ -6172,9 +5624,7 @@ mod tests {
             tracked_files(root),
             vec!["VISION.md", "docs/arch.md", "sub/docs/own.md"]
         );
-        // asked in a subdirectory: what lies under it, relative to it
         assert_eq!(tracked_files(&root.join("sub")), vec!["docs/own.md"]);
-        // no repository: nothing, no failure
         let bare = tempfile::tempdir().unwrap();
         assert!(tracked_files(bare.path()).is_empty());
     }
@@ -6198,10 +5648,6 @@ mod tests {
         );
     }
 
-    /// JOY-02BA-45: joy's own writes are staged with the ignore check
-    /// and the staging over one open. An ignored path is left out even
-    /// when it is tracked, which is the rule `auto_git_add` always had,
-    /// and the paths that were staged come back for the commit scope.
     #[test]
     fn joys_own_writes_leave_ignored_paths_out_even_when_tracked() {
         let dir = tempfile::tempdir().unwrap();
@@ -6227,20 +5673,15 @@ mod tests {
             "an ignored entry is not refreshed"
         );
 
-        // Nothing but ignored paths: nothing staged, and no error.
         let staged = stage_unignored_paths(dir.path(), &[".joy/local.yaml"]).unwrap();
         assert!(staged.is_empty());
 
-        // A deletion of joy's own file is staged like any other write.
         std::fs::remove_file(dir.path().join(".joy/items/a.yaml")).unwrap();
         let staged = stage_unignored_paths(dir.path(), &[".joy/items/a.yaml"]).unwrap();
         assert_eq!(staged, vec![".joy/items/a.yaml"]);
         assert_eq!(staged_content(&repo, ".joy/items/a.yaml"), None);
     }
 
-    /// Several local config values come back in the order they were
-    /// asked for, an unset one as `None`, and outside a working tree
-    /// there is no answer at all.
     #[test]
     fn local_config_values_are_read_together() {
         let dir = tempfile::tempdir().unwrap();
@@ -6259,8 +5700,6 @@ mod tests {
         );
     }
 
-    /// A directory is still staged as a whole: what is new or changed
-    /// beneath it goes in, and nothing beside it.
     #[test]
     fn staging_a_directory_takes_what_changed_beneath_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -6282,8 +5721,6 @@ mod tests {
         assert_eq!(staged_content(&repo, "beside.rs"), None);
     }
 
-    /// `dir` may sit below the repository root; the path is given
-    /// relative to it.
     #[test]
     fn staging_from_a_subdirectory_resolves_the_path_from_there() {
         let dir = tempfile::tempdir().unwrap();
@@ -6298,7 +5735,6 @@ mod tests {
         );
     }
 
-    /// No member, no commit, and the sentence says what to do.
     #[test]
     fn a_signature_without_a_member_is_the_typed_error() {
         let err = member_signature(None, "   ", Some("Scotty")).unwrap_err();
@@ -6308,10 +5744,10 @@ mod tests {
         assert!(matches!(err, crate::error::JoyError::UnknownActingMember));
     }
 
-    /// JP-017A-0C, JOY-02DC-DA: a server checkout never initialises its
-    /// submodules, and a fast-forward leaves their index entries at the
-    /// clone's pointers. A .joy commit (and a commit of named paths) takes
-    /// every other path from HEAD, so it never turns a pointer back.
+    /// A server checkout never initialises submodules, and a fast-forward
+    /// leaves their index entries at the clone's pointers. A .joy commit (or
+    /// commit of named paths) takes every other path from HEAD, so a pointer is
+    /// never turned back.
     #[test]
     fn a_scoped_commit_keeps_the_submodule_pointers_of_head() {
         let base = tempfile::tempdir().unwrap();
@@ -6371,7 +5807,6 @@ mod tests {
 
         let checkout = base.path().join("checkout");
         clone_full(up.to_str().unwrap(), &Auth::token("irrelevant"), &checkout).expect("clone");
-        // the submodule moves on the forge after the clone
         gitlink(&forge, new);
         commit(&forge, "bump the submodule");
         let repo = git2::Repository::open(&checkout).unwrap();
@@ -6398,7 +5833,6 @@ mod tests {
         .unwrap()
         .expect("a commit of named paths");
         assert_eq!(pointer(&repo, &paths), new);
-        // and each carried its own change
         let file = |rev: &str, path: &str| {
             let commit = repo.find_commit(git2::Oid::from_str(rev).unwrap()).unwrap();
             let entry = commit.tree().unwrap().get_path(Path::new(path)).unwrap();
@@ -6417,7 +5851,6 @@ mod tests {
         std::fs::create_dir_all(&forge).unwrap();
         git2::Repository::init_bare(&forge).unwrap();
 
-        // Seed the forge with an initial commit holding a .joy marker.
         let seed = base.join("seed");
         let seed_repo = git2::Repository::init(&seed).unwrap();
         std::fs::create_dir_all(seed.join(".joy")).unwrap();
@@ -6454,7 +5887,6 @@ mod tests {
         .expect("clone");
         assert!(checkout.join(".joy/marker").exists());
 
-        // Write, commit, push, and see it arrive via a second pull.
         std::fs::write(checkout.join(".joy/item.yaml"), "id: X-1").unwrap();
         let committed =
             commit_joy(&checkout, "test: item", "Tester", "tester@example.com").expect("commit");
@@ -6472,10 +5904,8 @@ mod tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
-    /// A job worktree: branch off the checkout, change code (not just .joy),
-    /// commit all, push the branch to the bare forge, verify it landed —
-    /// and verify `.joy` changes never reach the branch commit
-    /// (JP-006D-28: item state rides main, not job branches).
+    /// `.joy` changes never reach the branch commit: item state rides main, not
+    /// job branches.
     #[test]
     fn worktree_branch_commit_push_roundtrip() {
         let base = std::env::temp_dir().join(format!("jp-wt-test-{}", std::process::id()));
@@ -6512,7 +5942,6 @@ mod tests {
         let checkout = base.join("checkout");
         clone_full(forge.to_str().unwrap(), &Auth::token("x"), &checkout).expect("clone");
 
-        // job worktree on a fresh branch
         let wt = base.join("wt");
         let job_branch = "joy/claude/X-1-abc";
         create_worktree(&checkout, "job-abc", job_branch, &wt).expect("worktree");
@@ -6528,7 +5957,6 @@ mod tests {
         assert!(committed.is_some());
         push_branch(&wt, &Auth::token("x")).expect("push");
 
-        // the branch is on the forge with the code change, .joy untouched
         let forge_repo = git2::Repository::open_bare(&forge).unwrap();
         let branch_ref = forge_repo
             .find_reference(&format!("refs/heads/{job_branch}"))
@@ -6558,15 +5986,12 @@ mod tests {
             ".joy edit did not ride the fallback commit"
         );
 
-        // a worktree with ONLY .joy noise yields no commit at all
         assert!(commit_all(&wt, "noise", "c", "c@e").unwrap().is_none());
 
         prune_worktree(&checkout, "job-abc", &wt);
         std::fs::remove_dir_all(&base).ok();
     }
 
-    /// AcceptJob's freeze (JP-006D-28): a job branch whose diff touches
-    /// `.joy/` is refused; a clean branch merges.
     #[test]
     fn merge_job_branch_refuses_item_state_on_the_branch() {
         let base = std::env::temp_dir().join(format!("jp-freeze-{}", std::process::id()));
@@ -6599,7 +6024,6 @@ mod tests {
         let checkout = base.join("checkout");
         clone_full(forge.to_str().unwrap(), &Auth::token("x"), &checkout).unwrap();
 
-        // a dirty branch: code plus a direct .joy commit
         let wt = base.join("wt-dirty");
         create_worktree(&checkout, "wt-dirty", "joy/claude/dirty", &wt).unwrap();
         std::fs::write(wt.join("ok.txt"), "fine\n").unwrap();
@@ -6627,7 +6051,6 @@ mod tests {
             "clear refusal: {err}"
         );
 
-        // a clean branch passes the freeze and merges
         let wt2 = base.join("wt-clean");
         create_worktree(&checkout, "wt-clean", "joy/claude/clean", &wt2).unwrap();
         std::fs::write(wt2.join("ok.txt"), "fine\n").unwrap();
@@ -6707,9 +6130,7 @@ mod engine_invariant_tests {
             .unwrap();
     }
 
-    /// A branch born on the forge after the clone (JP-0126-72): fetch_heads
-    /// learns it, ensure_local_branch stands it up at the forge's tip with
-    /// its upstream, and neither writes FETCH_HEAD.
+    /// Neither `fetch_heads` nor `ensure_local_branch` writes FETCH_HEAD.
     #[test]
     fn a_forge_branch_the_clone_never_saw_becomes_a_local_branch_at_its_tip() {
         let rig = rig();
@@ -6748,12 +6169,9 @@ mod engine_invariant_tests {
             "feat",
             "HEAD stays where it was"
         );
-        // idempotent
         ensure_local_branch(&rig.clone_dir, "feat").unwrap();
     }
 
-    /// The list a member chooses from is the forge's (JP-0126-72): a
-    /// local-only branch stays off it, a forge branch is on it.
     #[test]
     fn the_choosable_branches_are_the_forges_not_the_clones_private_ones() {
         let rig = rig();
@@ -6769,9 +6187,6 @@ mod engine_invariant_tests {
         assert!(!names.iter().any(|n| n == "HEAD"));
     }
 
-    /// A branch a worktree holds (a job's) is listed with its worktree,
-    /// and a member still gets a read-only view of it beside the job's
-    /// tree that follows the branch as it moves (JP-0126-72).
     #[test]
     fn a_branch_held_by_a_worktree_is_readable_through_a_view_that_follows_it() {
         let rig = rig();
@@ -6808,7 +6223,6 @@ mod engine_invariant_tests {
             "a detached view holds no branch"
         );
 
-        // the job commits on its branch; the view follows on the next call
         let job_repo = git2::Repository::open(&job_tree).unwrap();
         std::fs::write(job_tree.join("work.txt"), "done\n").unwrap();
         commit_everything(&job_repo, "job work");
@@ -6822,9 +6236,6 @@ mod engine_invariant_tests {
         assert!(!rig.clone_dir.join(".git/FETCH_HEAD").exists());
     }
 
-    /// A job forks from the member's branch (platform JP-0128-0F): its
-    /// worktree is added FROM the branch's linked worktree, and the clone
-    /// still registers and lists it like every other.
     #[test]
     fn a_worktree_added_from_a_linked_worktree_belongs_to_the_clone() {
         let rig = rig();
@@ -6858,7 +6269,6 @@ mod engine_invariant_tests {
             .any(|(w, _)| w == "job-J-1"));
     }
 
-    /// The clone remembers the forge's default branch (origin/HEAD).
     #[test]
     fn the_clone_knows_the_forges_default_branch() {
         let rig = rig();
@@ -6870,9 +6280,6 @@ mod engine_invariant_tests {
         );
     }
 
-    /// THE invariant this engine exists for: no verb ever writes
-    /// FETCH_HEAD. It is the one file git updates without a lock, and
-    /// sharing it tore syncs apart twice (JP-00DB-61, JAPP-0198-EA).
     #[test]
     fn no_verb_ever_writes_fetch_head() {
         let rig = rig();
@@ -6888,7 +6295,6 @@ mod engine_invariant_tests {
         }
         ff_from_tracking(&rig.clone_dir).unwrap();
         assert!(!fetch_head.exists(), "ff wrote FETCH_HEAD");
-        // an absent side ref (chats of a project that never pushed them)
         assert!(!fetch_ref(
             &rig.clone_dir,
             &auth,
@@ -6915,15 +6321,10 @@ mod engine_invariant_tests {
         );
     }
 
-    /// ONE advertisement answers for several refs: the working
-    /// branch and a side ref come back from the same contact, and a ref
-    /// the forge does not have is simply absent. This is what turns a
-    /// poll tick that watches two refs into one contact.
     #[test]
     fn one_advertisement_answers_for_several_refs() {
         let rig = rig();
         let auth = Auth::token("");
-        // a side ref on the forge, the way the chat store pushes one
         let forge_repo = git2::Repository::open_bare(&rig.forge).unwrap();
         let tip = forge_repo.head().unwrap().target().unwrap();
         forge_repo
@@ -6949,7 +6350,6 @@ mod engine_invariant_tests {
         assert_eq!(found["refs/joy/chats"], tip.to_string());
         assert!(!found.contains_key("refs/joy/absent"));
 
-        // the single ref verb is that same advertisement, one name wide
         assert_eq!(
             ls_remote_ref(&rig.clone_dir, &auth, "refs/joy/chats").unwrap(),
             Some(tip.to_string())
@@ -6960,15 +6360,11 @@ mod engine_invariant_tests {
         );
     }
 
-    /// The 30-second re-clone loop of 2026-08-25: a forge WITHOUT
-    /// refs/joy/chats must not poison anything — every round lands, and
-    /// a stale tracking ref from earlier days is cleaned up.
     #[test]
     fn a_forge_without_a_chats_ref_is_harmless() {
         let rig = rig();
         let auth = Auth::token("");
         let repo = git2::Repository::open(&rig.clone_dir).unwrap();
-        // a stale tracking ref from an earlier sync
         let head = repo.head().unwrap().target().unwrap();
         repo.reference("refs/joy/chats-tracking", head, true, "stale")
             .unwrap();
@@ -6989,8 +6385,6 @@ mod engine_invariant_tests {
         );
     }
 
-    /// A branch renamed or deleted on the forge is said out loud
-    /// (JP-00DB-61 follow-up de0d186), not reported as corruption.
     #[test]
     fn a_vanished_branch_is_named() {
         let rig = rig();
@@ -7008,15 +6402,10 @@ mod engine_invariant_tests {
         assert!(!msg.contains("corrupted"), "{msg}");
     }
 
-    /// Divergence is the NORMAL case under write-behind: the remote moves,
-    /// the local side has its own `.joy` commit, and pull_merge produces a
-    /// YAML-merged commit carrying the ACTING MEMBER as author
-    /// (JP-00DE-11), never the server.
     #[test]
     fn diverged_histories_merge_yaml_aware_under_the_members_name() {
         let rig = rig();
         let auth = Auth::token("");
-        // the one shared item file, in the place joy keeps items
         let seed_repo = git2::Repository::open(&rig.seed).unwrap();
         std::fs::create_dir_all(rig.seed.join(".joy/items")).unwrap();
         std::fs::write(
@@ -7028,7 +6417,6 @@ mod engine_invariant_tests {
         push_current_branch(&seed_repo);
         fetch_branch(&rig.clone_dir, &auth).unwrap();
         ff_from_tracking(&rig.clone_dir).unwrap();
-        // remote side: title changes
         std::fs::write(
             rig.seed.join(".joy/items/X-1.yaml"),
             "id: X-1\ntitle: forge\n",
@@ -7036,7 +6424,6 @@ mod engine_invariant_tests {
         .unwrap();
         commit_everything(&seed_repo, "remote change");
         push_current_branch(&seed_repo);
-        // local side: a new field
         std::fs::write(
             rig.clone_dir.join(".joy/items/X-1.yaml"),
             "id: X-1\ntitle: one\npriority: high\n",
@@ -7058,13 +6445,11 @@ mod engine_invariant_tests {
         let head = repo.head().unwrap().peel_to_commit().unwrap();
         assert_eq!(head.parents().len(), 2, "a real merge commit");
         assert_eq!(head.author().email().ok(), Some("member@example.com"));
-        // and the result pushes: nothing left ahead or behind afterwards
         push(&rig.clone_dir, &auth).unwrap();
         let (ahead, behind) = ahead_behind(&rig.clone_dir).unwrap();
         assert_eq!((ahead, behind), (0, 0));
     }
 
-    /// Seed two tracked files on the forge and bring the clone to them.
     fn rig_with_two_files() -> Rig {
         let rig = rig();
         let seed_repo = git2::Repository::open(&rig.seed).unwrap();
@@ -7078,7 +6463,6 @@ mod engine_invariant_tests {
         rig
     }
 
-    /// The remote changes `file` to `text` and the clone fetches it.
     fn remote_changes(rig: &Rig, file: &str, text: &str) {
         let seed_repo = git2::Repository::open(&rig.seed).unwrap();
         std::fs::write(rig.seed.join(file), text).unwrap();
@@ -7087,8 +6471,6 @@ mod engine_invariant_tests {
         fetch_branch(&rig.clone_dir, &Auth::token("")).unwrap();
     }
 
-    /// VCS1-01: a person's uncommitted change to a tracked file the
-    /// fast-forward does not touch stays; the paths it does change move.
     #[test]
     fn a_fast_forward_keeps_a_local_change_it_does_not_touch() {
         let rig = rig_with_two_files();
@@ -7106,9 +6488,6 @@ mod engine_invariant_tests {
         assert_eq!(ahead_behind(&rig.clone_dir).unwrap(), (0, 0));
     }
 
-    /// VCS1-01: when the fast-forward would overwrite the change, it
-    /// stops with the typed error naming the path, and neither the branch
-    /// nor the file moved.
     #[test]
     fn a_fast_forward_that_would_overwrite_local_work_names_the_path() {
         let rig = rig_with_two_files();
@@ -7125,7 +6504,6 @@ mod engine_invariant_tests {
             std::fs::read_to_string(rig.clone_dir.join("a.txt")).unwrap(),
             "my work"
         );
-        // the merge verb takes the same road
         let error = merge_from_tracking(&rig.clone_dir, "t", "t@example.com")
             .expect_err("local work is in the way");
         assert!(error.downcast_ref::<LocalChangesInTheWay>().is_some());
@@ -7140,8 +6518,6 @@ mod engine_invariant_tests {
         rig
     }
 
-    /// VCS1-01: a real merge keeps a locally modified tracked file it
-    /// does not touch (the file really differs from HEAD).
     #[test]
     fn a_merge_keeps_a_local_change_it_does_not_touch() {
         let rig = rig_diverged_on_a();
@@ -7163,8 +6539,6 @@ mod engine_invariant_tests {
         );
     }
 
-    /// VCS1-01: a merge that would change a locally modified tracked
-    /// file stops with the typed error and moves nothing.
     #[test]
     fn a_merge_that_would_change_a_locally_modified_file_stops() {
         let rig = rig_diverged_on_a();
@@ -7184,7 +6558,6 @@ mod engine_invariant_tests {
         );
     }
 
-    /// The owner of a checkout (the server) overwrites the dirty file.
     #[test]
     fn the_owned_fast_forward_overwrites_a_dirty_tracked_file() {
         let rig = rig_with_two_files();
@@ -7198,7 +6571,6 @@ mod engine_invariant_tests {
         assert_eq!(ahead_behind(&rig.clone_dir).unwrap(), (0, 0));
     }
 
-    /// The owned merge overwrites the dirty file the merge changes.
     #[test]
     fn the_owned_merge_overwrites_a_dirty_tracked_file() {
         let rig = rig_diverged_on_a();
@@ -7230,9 +6602,6 @@ mod engine_invariant_tests {
         (rig, result)
     }
 
-    /// VCS1-02: a conflict in any file the `.gitattributes` block names
-    /// still merges through the YAML engine (members, boards and the
-    /// project defaults among them).
     #[test]
     fn a_conflict_in_a_joy_yaml_path_still_merges() {
         for path in [
@@ -7254,7 +6623,6 @@ mod engine_invariant_tests {
         }
     }
 
-    /// Every `.yaml` under `.joy/` goes through the YAML merge, as before.
     #[test]
     fn the_merge_rule_names_every_yaml_under_joy() {
         assert!(is_joy_yaml(".joy/members/a.yaml"));
@@ -7265,8 +6633,6 @@ mod engine_invariant_tests {
         assert!(!is_joy_yaml("README.yaml"));
     }
 
-    /// VCS1-02: a conflict in a file joy renders itself takes the forge
-    /// side; the reconcile renders it again.
     #[test]
     fn a_conflict_in_security_md_takes_the_forge_side() {
         let (rig, result) = conflict_on("SECURITY.md");
@@ -7280,8 +6646,6 @@ mod engine_invariant_tests {
         );
     }
 
-    /// A conflict in `.gitignore` takes the forge side but keeps a
-    /// person's own line outside joy's block.
     #[test]
     fn a_conflict_in_gitignore_keeps_the_persons_own_line() {
         let rig = rig();
@@ -7302,8 +6666,6 @@ mod engine_invariant_tests {
         );
     }
 
-    /// VCS1-02: both sides changed `README.md`; the merge is no business of
-    /// joy's, so it ends with the paths and changes nothing.
     #[test]
     fn a_conflict_outside_joy_ends_the_merge_and_changes_nothing() {
         let rig = rig();
@@ -7330,8 +6692,6 @@ mod engine_invariant_tests {
         );
     }
 
-    /// On a checkout joy owns the same conflict takes the forge side and
-    /// the merge succeeds, as it always did on the server.
     #[test]
     fn the_owned_merge_takes_the_forge_side_of_a_conflict_outside_joy() {
         let rig = rig();
@@ -7358,8 +6718,6 @@ mod engine_invariant_tests {
         open(dir).unwrap().head().unwrap().target().unwrap()
     }
 
-    /// A hand-wired repo may call its remote anything: the tracking ref
-    /// follows the RESOLVED remote's name, never a hardwired "origin".
     #[test]
     fn a_remote_by_any_other_name_works() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -7383,8 +6741,6 @@ mod engine_invariant_tests {
         assert_eq!(ahead_behind(&work).unwrap(), (0, 0));
     }
 
-    /// The plain catch-up: remote moved, local clean, the fetch + ff pair
-    /// brings the clone current without inventing commits.
     #[test]
     fn a_clean_clone_fast_forwards() {
         let rig = rig();
@@ -7466,7 +6822,6 @@ mod pull_merge_tests {
         .unwrap();
         commit_all(&b, "b: m3");
 
-        // push rejects (non-ff), merge unites, push succeeds
         assert!(push(&b_dir, &Auth::token("")).is_err());
         pull_merge(&b_dir, &Auth::token(""), "t", "t@example.com").unwrap();
         push(&b_dir, &Auth::token("")).unwrap();
@@ -7483,15 +6838,11 @@ mod pull_merge_tests {
 mod credential_shape_tests {
     use super::*;
 
-    /// The user name and the password inside a plaintext credential.
-    ///
-    /// git2 0.21 exposes no accessor for either (`Cred` holds one raw
-    /// pointer and hands out only `credtype`), so the test reads
-    /// libgit2's own public struct, `git_credential_userpass_plaintext`
-    /// from include/git2/credential.h: the credential header, then the
-    /// two strings. This is the only way to see what joy would send
-    /// over the wire. The credential is leaked, which is what a test
-    /// can afford.
+    /// git2 0.21 exposes no accessor for the user name and password of a
+    /// plaintext credential (`Cred` holds one raw pointer), so the test reads
+    /// libgit2's public struct `git_credential_userpass_plaintext`
+    /// (include/git2/credential.h): the header, then the two strings. The
+    /// credential is leaked.
     fn userpass(cred: git2::Cred) -> (String, String) {
         #[repr(C)]
         struct RawUserpass {
@@ -7521,11 +6872,6 @@ mod credential_shape_tests {
         cred.credtype() == git2::Cred::userpass_plaintext("u", "p").unwrap().credtype()
     }
 
-    /// The claim decides the shape, and the FIRST attempt carries it.
-    /// This is the acceptance sentence for a GitHub Enterprise
-    /// Server host whose name says nothing about GitHub: without the
-    /// claim there is no first attempt that can be right, because the
-    /// engine's table knows three hosts and guesses at none.
     #[test]
     fn a_claimed_ghes_host_is_sent_x_access_token_on_the_first_attempt() {
         let url = "https://source.acme-internal.example/o/r.git";
@@ -7563,8 +6909,6 @@ mod credential_shape_tests {
             ("x-access-token".to_string(), "tok".to_string()),
             "the empty-password shape is never one of the two"
         );
-        // Then the chain, and its sentence names the token as well as
-        // what came after it.
         let exhausted = match credentials(unknown, None, git2::CredentialType::USER_PASS_PLAINTEXT)
         {
             Ok(_) => panic!("nothing else to offer"),
@@ -7603,11 +6947,9 @@ mod credential_shape_tests {
         );
     }
 
-    /// The callback honours the `allowed` mask. Without
-    /// it, an insteadOf rewrite to ssh makes libgit2 answer
-    /// "authentication callback returned unsupported credentials type"
-    /// (ssh_libssh2.c:415-418) and the person is told the token is
-    /// wrong.
+    /// Without honouring the `allowed` mask, an insteadOf rewrite to ssh makes
+    /// libgit2 answer "authentication callback returned unsupported credentials
+    /// type" (ssh_libssh2.c:415-418) and the person is told the token is wrong.
     #[test]
     fn a_mask_without_user_and_password_never_gets_the_token() {
         let mut credentials =
@@ -7629,10 +6971,9 @@ mod credential_shape_tests {
             "the token was never offered, so it was never refused: {refused}"
         );
 
-        // And the ssh URL an insteadOf rewrite produces: libgit2 asks
-        // for the user name first, then for a key. Whatever this
-        // machine's agent and key files hold, a user-and-password
-        // credential is the one answer that must not come back.
+        // The ssh URL an insteadOf rewrite produces: libgit2 asks for the user
+        // name first, then a key. A user-and-password credential must never
+        // come back, whatever the agent and key files hold.
         let ssh = "ssh://git@nothing.example.invalid/o/r.git";
         let user = credentials(ssh, None, git2::CredentialType::USERNAME)
             .expect("the one user name of this contact");
@@ -7670,9 +7011,9 @@ mod credential_shape_tests {
         }
     }
 
-    /// Each forge wants its own name in front of the token. Sending
-    /// GitHub's convention to Codeberg is what made a valid token look
-    /// like an unsupported authentication method (JP-00D8-94).
+    /// Each forge wants its own name in front of the token; GitHub's convention
+    /// sent to Codeberg makes a valid token look like an unsupported
+    /// authentication method.
     #[test]
     fn every_forge_gets_the_name_it_expects() {
         assert_eq!(token_user("github.com", None), "x-access-token");
@@ -7684,13 +7025,6 @@ mod credential_shape_tests {
         assert_eq!(token_user("gitea.int.joydev.com", None), "oauth2");
     }
 
-    /// The table knows three hosts and guesses at no other, which is
-    /// what the rules say it holds. A Gitea that answers at
-    /// `github.internal.example` would otherwise be classified as
-    /// GitHub Enterprise by its name alone, be sent `x-access-token`,
-    /// and never be offered `oauth2` either, because the second shape
-    /// is kept for hosts no table knows: a valid token would look
-    /// refused.
     #[test]
     fn the_engine_table_holds_three_hosts_and_guesses_at_none() {
         assert_eq!(known_forge_kind("github.com"), Some(ForgeKind::GitHub));
@@ -7775,7 +7109,6 @@ mod credential_shape_tests {
             HostKind::Interactive
         );
         assert!(Auth::local(HostKind::Interactive).host_kind().may_prompt());
-        // A token host is the platform or a worker: never asked.
         assert_eq!(Auth::token("t").host_kind(), HostKind::Background);
         assert_eq!(
             Auth::token_for("t", ForgeKind::GitLab).claimed_kind(),
@@ -7784,17 +7117,15 @@ mod credential_shape_tests {
         assert_eq!(Auth::token("t").claimed_kind(), None);
     }
 
-    /// The normal case stays the normal case: a remote the ssh config
-    /// does not rename is handed to libgit2 exactly as configured, with
-    /// its name and its refspecs. The rewrite itself, and the settings
-    /// that keep coming from the alias's own `Host` block, are pinned
-    /// in tests/components/ssh_config_alias.rs, which owns HOME.
-    /// `remote.<name>.pushurl`, which git honours for a push and
-    /// libgit2 only half does: it picks the transport from the push url
-    /// and then hands the local transport `remote->url`
-    /// (transports/local.c:396-397), so the shape "fetch from the forge,
-    /// push to a path on this machine" failed with "failed to resolve
-    /// path <the https url>". joy dials the push url itself.
+    /// A remote the ssh config does not rename is handed to libgit2 as
+    /// configured. The rewrite is pinned in
+    /// tests/components/ssh_config_alias.rs, which owns HOME.
+    ///
+    /// git honours `remote.<name>.pushurl` for a push, libgit2 only half: it
+    /// picks the transport from the push url and the local transport pushes to
+    /// `remote->url` (transports/local.c:396-397), so "fetch from the forge,
+    /// push to a local path" fails with "failed to resolve path <the https
+    /// url>". joy dials the push url itself.
     #[test]
     fn a_push_goes_to_the_push_url_and_a_fetch_does_not() {
         let dir = tempfile::tempdir().unwrap();
@@ -7819,8 +7150,6 @@ mod credential_shape_tests {
         );
     }
 
-    /// A remote without a push url is the named remote in both
-    /// directions, so nothing about the ordinary case changes.
     #[test]
     fn a_remote_without_a_push_url_is_the_named_one_either_way() {
         let dir = tempfile::tempdir().unwrap();
@@ -7856,10 +7185,10 @@ mod credential_shape_tests {
         );
     }
 
-    /// git applies an `insteadOf` rule before ssh ever reads its
-    /// config, and so does libgit2 (remote.c:254-255, :509-510). Where
-    /// there is such a rule, joy's own `HostName` rewrite stands back,
-    /// so the rule's target is what is dialled.
+    /// git applies an `insteadOf` rule before ssh reads its config, and so does
+    /// libgit2 (remote.c:254-255, :509-510). Where there is such a rule, joy's
+    /// own `HostName` rewrite stands back, so the rule's target is what is
+    /// dialled.
     #[test]
     fn an_insteadof_rule_keeps_joys_own_rewrite_out_of_the_way() {
         let dir = tempfile::tempdir().unwrap();
@@ -7892,8 +7221,6 @@ mod credential_shape_tests {
         );
         assert_eq!(state.host, "gitea.example.com");
         assert_eq!(state.steps.len(), 1);
-        // With no git config in hand the chain is exhausted at once,
-        // and the sentence says which host and why.
         let mut chain = LocalChain::new(HostKind::Background);
         let error = match chain.credential(
             "https://gitea.example.com/o/r.git",
@@ -7917,23 +7244,15 @@ mod credential_shape_tests {
         let _ = state.take_next(git2::CredentialType::USER_PASS_PLAINTEXT);
     }
 
-    /// JOY-02A7-A2 finding 5: a machine with NO credential for a host is
-    /// not signed in, and the classifier has to be able to read that off
-    /// the error the chain returns. `Error::from_str` carried class
-    /// `Invalid` and the generic code, which falls through every rule of
-    /// The rule to `error`: the person was told "GitHub answered with an
-    /// error." with no next step, for a forge that had answered nothing
-    /// at all.
     #[test]
     fn an_exhausted_chain_is_needs_sign_in_and_not_an_error() {
         for url in ["https://github.com/o/r.git", "ssh://git@github.com/o/r.git"] {
             let mut chain = LocalChain::new(HostKind::Background);
             let mut error = None;
-            // The https chain offers the helper and the ssh chain its
-            // own candidates; both end with nothing, which is the case
-            // under test. DEFAULT is answered once with "I have
-            // nothing" before the chain gives up, exactly as libgit2
-            // re-enters the callback.
+            // The https chain offers the helper and the ssh chain its own
+            // candidates; both end with nothing. DEFAULT is answered once with
+            // "I have nothing" before the chain gives up, as libgit2 re-enters
+            // the callback.
             for _ in 0..8 {
                 match chain.credential(
                     url,
@@ -7966,11 +7285,8 @@ mod credential_shape_tests {
         }
     }
 
-    /// JOY-02A7-A2 finding 6: on Windows the agent is offered even when
-    /// joy's own probe found none, and the note that goes with it says
-    /// joy does not know what that agent holds. The refusal note then
-    /// may not claim it held identities: the two sentences stood side
-    /// by side in one detail line and contradicted each other.
+    /// On Windows the agent is offered even when joy's own probe found none, so
+    /// the refusal note must not claim it held identities.
     #[test]
     fn an_agent_offered_blind_is_not_reported_as_having_refused() {
         let blind = super::super::ssh_auth::chain_for(
@@ -7995,7 +7311,6 @@ mod credential_shape_tests {
             state.notes.last().unwrap(),
             "no ssh agent answered for github.com"
         );
-        // An agent joy DID find keeps the sentence it earned.
         state.blind_agent = false;
         state.presented = Some(Presented::Agent);
         state.note_refusal("ssh://git@github.com/o/r.git");
@@ -8019,7 +7334,6 @@ mod credential_shape_tests {
             assert!(state.user_name().is_ok());
             assert_eq!(state.user, first);
         }
-        // And it does not loop for ever when a forge keeps asking.
         assert!(state.user_name().is_err());
     }
 
@@ -8044,21 +7358,15 @@ mod credential_shape_tests {
         assert!(guard_transport(Some("/srv/git/local.git")).is_ok());
     }
 
-    /// the pre-validation, at the one place it acts: an ssh contact
-    /// stops before libgit2 opens a socket and reads the line number
-    /// instead of "error reading known_hosts", and no other transport
-    /// even looks at the file. The host is a name no ssh config can
-    /// hold an opinion about, so the answer is the guard's and not the
-    /// machine's.
+    /// The host is a name no ssh config can hold an opinion about, so the
+    /// answer is the guard's and not the machine's.
     #[test]
     fn a_broken_known_hosts_file_stops_an_ssh_contact_with_the_line_number() {
         let sentence = || Some("/home/troi/.ssh/known_hosts line 7: ... ".to_string());
         let ssh = "git@known-hosts.invalid:owner/repo.git";
         let refused = guard_transport_with(Some(ssh), sentence).expect_err("the file is broken");
         assert!(refused.to_string().contains("line 7"), "{refused}");
-        // a file libssh2 can read lets the same contact through
         assert!(guard_transport_with(Some(ssh), || None).is_ok());
-        // and nothing else reads known_hosts at all
         for other in ["https://github.com/o/r.git", "/srv/git/local.git"] {
             assert!(
                 guard_transport_with(Some(other), || { panic!("{other} read known_hosts") })
@@ -8071,11 +7379,9 @@ mod credential_shape_tests {
 
 #[cfg(test)]
 mod resolver_assembly_tests {
-    //! The rules the engine applies BETWEEN two legs of a plan.
-    //! The twin push itself has a
-    //! real forge behind it in `tests/end-to-end/rust/network/forge_twin_push.rs`; what is
-    //! decided here is which failure is followed and which row it
-    //! writes, and neither needs a socket.
+    //! The rules between two legs of a plan: which failure is followed and
+    //! which row it writes. No socket needed; the twin push is tested in
+    //! `tests/end-to-end/rust/network/forge_twin_push.rs`.
     use super::*;
     use crate::vcs::resolver::{HostToken, SshProbe, SshSignals, TransportState};
 
@@ -8119,10 +7425,6 @@ mod resolver_assembly_tests {
         }
     }
 
-    /// The rule names ONE refusal, and the engine follows that one
-    /// and no other. A DNS fault or a refused host key says nothing
-    /// about the person's ssh credential, and following it to the twin
-    /// would spend a second contact and report the wrong cause.
     #[test]
     fn only_an_ssh_authentication_failure_is_followed_to_the_twin() {
         use super::super::contact::Failure;
@@ -8134,13 +7436,6 @@ mod resolver_assembly_tests {
         );
     }
 
-    /// The twin has exactly one refusal it may be followed for too: the
-    /// token it carried was refused. Every other verdict is one the
-    /// forge already gave about this operation, and following it would
-    /// hand the person the LAST leg's error instead - an ssh sign in
-    /// prompt for an organisation that has not approved Joy, a second
-    /// push of a ref the forge rejected by name, a second contact for a
-    /// fault inside this checkout.
     #[test]
     fn a_twin_is_followed_only_when_the_token_it_carried_was_refused() {
         use super::super::contact::Failure;
@@ -8200,8 +7495,6 @@ mod resolver_assembly_tests {
         });
     }
 
-    /// A contact that handed nothing over proves nothing about a
-    /// transport: a public repository answers the first request.
     #[test]
     fn a_contact_that_presented_nothing_writes_no_row() {
         crate::vcs::resolver::with_state_file(|_| {
@@ -8216,10 +7509,8 @@ mod resolver_assembly_tests {
         });
     }
 
-    /// The one place that implements it: the row is
-    /// dropped as soon as one of the facts it was written under changes.
-    /// Nothing else in the tree drops it, so deleting this rule's body
-    /// has to fail here.
+    /// Nothing else in the tree drops the row, so deleting this rule's body has
+    /// to fail here.
     #[test]
     fn a_no_ssh_credential_row_is_dropped_when_the_machine_changes_under_it() {
         crate::vcs::resolver::with_state_file(|_| {
@@ -8243,7 +7534,6 @@ mod resolver_assembly_tests {
                 notes: Vec::new(),
             };
 
-            // The same machine: the row stands.
             row(&written);
             assert_eq!(
                 fresh_memory("github.com", &probe(&written), true)
@@ -8252,7 +7542,6 @@ mod resolver_assembly_tests {
                 TransportState::NoSshCredential
             );
 
-            // An agent that appears is exactly the change the rule names.
             let with_an_agent = SshSignals {
                 agent_socket: Some("/tmp/agent.sock".to_string()),
                 agent_identities: 2,
@@ -8264,7 +7553,6 @@ mod resolver_assembly_tests {
                 "and the row is gone, not merely unread"
             );
 
-            // So is a key file whose mtime moved.
             row(&written);
             let key_touched = SshSignals {
                 keys: [("/home/scotty/.ssh/id_ed25519".to_string(), 222)]
@@ -8274,11 +7562,9 @@ mod resolver_assembly_tests {
             };
             assert!(fresh_memory("github.com", &probe(&key_touched), true).is_none());
 
-            // The two states rule 3a does not name keep their rows
-            // whatever the machine looks like: `ssh-failed` is the
-            // forge's verdict and `ssh-worked` is a fact about the
-            // credential, and neither is a claim about this machine's
-            // chain.
+            // `ssh-failed` (the forge's verdict) and `ssh-worked` (a fact about
+            // the credential) keep their rows whatever the machine looks like;
+            // neither is a claim about this machine's chain.
             for state in [TransportState::SshFailed, TransportState::SshWorked] {
                 crate::vcs::resolver::remember(
                     "github.com",
@@ -8294,11 +7580,9 @@ mod resolver_assembly_tests {
         });
     }
 
-    /// The same rule, from the other side: an https or a local remote
-    /// runs no probe at all, so the empty signals it carries are not
-    /// evidence that the machine changed. Two projects on one host, one
-    /// over ssh and one over https, are the normal case, and every
-    /// operation on the https one used to delete the ssh one's row.
+    /// An https or a local remote runs no probe at all, so the empty signals it
+    /// carries are not evidence that the machine changed. Two projects on one
+    /// host, one over ssh and one over https, are the normal case.
     #[test]
     fn a_remote_that_is_not_ssh_never_drops_the_ssh_row_beside_it() {
         crate::vcs::resolver::with_state_file(|_| {
@@ -8325,11 +7609,9 @@ mod resolver_assembly_tests {
         });
     }
 
-    /// A review finding: the thread local rule 3b is
-    /// read and cleared, and a refusal one operation left behind is
-    /// never read as the next one's. `clone` fails outside any plan and
-    /// clears nothing, so the clearing has to happen where the next leg
-    /// starts.
+    /// The thread local ssh refusal is read and cleared, so one operation's
+    /// leftover is never the next's. `clone` fails outside any plan and clears
+    /// nothing, so clearing happens where the next leg starts.
     #[test]
     fn a_refusal_left_by_an_earlier_contact_is_not_this_leg_s() {
         let auth_failure = git2::Error::new(
@@ -8349,9 +7631,6 @@ mod resolver_assembly_tests {
         );
     }
 
-    /// With neither an ssh credential nor a token there is
-    /// nothing to probe with, and the answer is `needs_sign_in` and
-    /// never `no_push_rights`. This is the Windows case rule 5.
     #[test]
     fn a_machine_with_nothing_to_present_is_not_probed_at_all() {
         assert!(nothing_to_present(&plan_of(
@@ -8475,9 +7754,8 @@ mod one_contact_fetch_tests {
         assert_eq!(failure(&[(CHATS_REF, CHATS_TRACKING_REF)]), failure(&[]));
     }
 
-    /// The branch and another ref land in one contact (JP-0169-C8); a
-    /// ref the forge has not got takes its stale tracking ref away; a
-    /// branch the forge has not got is the fault it always was.
+    /// A ref the forge has not got takes its stale tracking ref away; a branch
+    /// the forge has not got is a fault.
     #[test]
     fn the_branch_and_the_chats_ref_come_in_one_contact() {
         let tmp = tempfile::tempdir().unwrap();
@@ -8500,7 +7778,6 @@ mod one_contact_fetch_tests {
             &["clone", origin.to_str().unwrap(), clone.to_str().unwrap()],
             tmp.path(),
         );
-        // the forge moves on, and grows a chats ref
         std::fs::write(seed.join("b.txt"), "b").unwrap();
         sh(&["add", "."], &seed);
         sh(&["commit", "-m", "two"], &seed);
@@ -8529,7 +7806,6 @@ mod one_contact_fetch_tests {
             )
         );
 
-        // the forge loses its chats ref: the stale tracking ref goes
         git2::Repository::open(&origin)
             .unwrap()
             .find_reference(CHATS_REF)
@@ -8540,7 +7816,6 @@ mod one_contact_fetch_tests {
         assert_eq!(tips, vec![None]);
         assert_eq!(ref_tip(&clone, CHATS_TRACKING_REF), None);
 
-        // a branch the forge has not got
         sh(&["checkout", "-q", "-b", "elsewhere"], &clone);
         let e = fetch_branch_and(&clone, &auth, &[]).expect_err("no such branch on the forge");
         assert!(e.to_string().contains("not found on the forge"), "{e}");

@@ -1,37 +1,28 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Which certificates the connector's own client trusts (applied
-//! to the connector: "the client honours ... the same OS trust
-//! store").
+//! Which certificates the connector's own client trusts. The default is the
+//! operating system's own store, through rustls' platform verifier: the Windows
+//! certificate store, the macOS system anchors plus the Keychain trust
+//! settings, and on Linux the OpenSSL style default paths
+//! (`update-ca-certificates`, `SSL_CERT_FILE`). A corporate CA installed the
+//! normal way is trusted with no joy setting.
 //!
-//! The default is the operating system's own store, through rustls'
-//! platform verifier: the Windows certificate store, the macOS system
-//! anchors plus the Keychain trust settings, and on Linux the OpenSSL
-//! style default paths, which is what `update-ca-certificates` and
-//! `SSL_CERT_FILE` write. A corporate CA installed the normal way is
-//! therefore trusted with no joy setting anywhere.
+//! The one escape hatch is Linux only: `ca_bundle` / `ca_dir` in `forges.yaml`,
+//! and `http.sslCAInfo` / `http.sslCAPath` from git config. On macOS and
+//! Windows those are refused with one sentence per entry that names the entry,
+//! where it came from and the step that works there, because the engine cannot
+//! honour them either (`GIT_OPT_SET_SSL_CERT_LOCATIONS` is compiled for OpenSSL
+//! and mbedTLS only).
 //!
-//! The one escape hatch is joy's own and Linux only:
-//! `ca_bundle` / `ca_dir` in `forges.yaml`, and `http.sslCAInfo` /
-//! `http.sslCAPath` from git config, because that is the setting a
-//! corporate workstation image already carries. On macOS and Windows
-//! those are refused with one sentence per entry that names the entry,
-//! where it came from and the step that does work there, because the
-//! engine cannot honour them there either
-//! (`GIT_OPT_SET_SSL_CERT_LOCATIONS` is compiled for OpenSSL and
-//! mbedTLS only).
-//!
-//! What joy will not do is listed and holds here: no
-//! `http.sslVerify`, no way to turn verification off, no client
-//! certificate.
+//! Not supported: `http.sslVerify`, any way to turn verification off, client
+//! certificates.
 
 use std::path::{Path, PathBuf};
 
 use crate::config::Instance;
 use crate::gitconfig::GitConfig;
 
-/// What the client trusts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trust {
     /// The operating system's own store.
@@ -47,19 +38,15 @@ pub enum Trust {
 const FORGES_YAML: &str = "forges.yaml";
 const GIT_CONFIG: &str = "git config";
 
-/// The sentence a person reads when they set a CA location on an
-/// operating system whose store joy cannot replace.
-///
-/// It is word for word the sentence `joy_core::vcs::proxy` prints for
-/// the same entry on the engine side, and its per OS step is the
-/// `tls_untrusted` next step, so a person behind an
-/// intercepting CA reads ONE instruction and not two, whichever half of
-/// joy made the contact.
+/// The sentence a person reads when they set a CA location on an operating
+/// system whose store joy cannot replace. It is the sentence
+/// `joy_core::vcs::proxy` prints for the same entry, and its per OS step is the
+/// `tls_untrusted` next step, so a person behind an intercepting CA reads one
+/// instruction.
 pub fn foreign_ca_sentence(key: &str, source: &str) -> String {
-    // The connector ships for Linux, macOS and Windows and nothing else,
-    // and Linux never
-    // reaches this sentence, so the two stores that refuse are the
-    // whole of the choice.
+    // The connector ships for Linux, macOS and Windows only, and Linux never
+    // reaches this sentence, so the two stores that refuse are the whole
+    // choice.
     let step = if cfg!(windows) {
         "your administrator must install the CA in the Windows certificate store"
     } else {
@@ -127,8 +114,8 @@ pub fn decide(
         return Trust::Platform;
     }
     if !cfg!(target_os = "linux") {
-        // One sentence per entry and not one for the pair: somebody who
-        // set two keys is told about both, by name.
+        // One sentence per entry, not one for the pair: a person who set two
+        // keys is told about both, by name.
         for entry in [&bundle, &dir].into_iter().flatten() {
             report(&foreign_ca_sentence(entry.key, entry.source));
         }
@@ -169,9 +156,8 @@ pub fn certificates(bundle: Option<&Path>, dir: Option<&Path>) -> Result<Vec<Vec
     Ok(ders)
 }
 
-/// The DER bodies of every CERTIFICATE block in a PEM file. A minimal
-/// reader on purpose: the connector needs certificates out of a file a
-/// distribution wrote, not a PEM library.
+/// The DER bodies of every CERTIFICATE block in a PEM file. A minimal reader:
+/// it only needs certificates out of a file a distribution wrote.
 fn read_pem(path: &Path) -> Result<Vec<Vec<u8>>, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("{} is not readable: {e}", path.display()))?;
@@ -270,9 +256,8 @@ mod tests {
         }
     }
 
-    // The rule quotes this sentence, and `joy_core::vcs::proxy::ca_refusal`
-    // builds the same one for the same entry on the engine side. The
-    // half of joy that refuses is not the half CI runs on, so the
+    // The wording matches `joy_core::vcs::proxy::ca_refusal` on the engine
+    // side. The half of joy that refuses is not the half CI runs on, so the
     // wording is checked here on every operating system.
     #[test]
     fn the_refusal_names_the_entry_its_source_and_the_step_of_this_system() {

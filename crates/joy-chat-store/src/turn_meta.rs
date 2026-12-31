@@ -1,17 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The execution record of ONE AI chat turn: which level it ran under,
-//! which model answered, what it cost and how many tokens it burned.
+//! The execution record of ONE AI chat turn: which level it ran under, which
+//! model answered, what it cost and how many tokens it burned.
 //!
-//! This lives here, in the shared chat crate, because BOTH hosts write it
-//! and one shared reader renders it. The platform folds it in after a
-//! server-side turn, the desktop after a local ACP turn, and the app's
-//! chat channel parses the identical keys either way. When the two hosts
-//! each kept their own copy of this logic, the desktop silently wrote a
-//! poorer record than the web: no level beside the member's name, no
-//! model, no cost, no tokens in the turn-info popover (operator
-//! 2026-07-26). One producer, one shape, no host-specific truth.
+//! Both hosts write it and one shared reader renders it: the platform folds it
+//! in after a server-side turn, the desktop after a local ACP turn, and the
+//! app's chat channel parses the identical keys either way.
 
 /// What a finished turn reports about itself. Every field is optional:
 /// a host contributes what it can observe, and the rest stays absent
@@ -25,7 +20,7 @@ pub struct TurnMeta<'a> {
     pub cost_cents: Option<u64>,
     /// Tokens this turn used, from the ACP usage update.
     pub tokens: Option<u64>,
-    /// The interaction level the turn actually ran under (JI-0166-D8 §5).
+    /// The interaction level the turn actually ran under.
     pub interaction_level: Option<&'a str>,
     /// The member's spend after this turn (platform only).
     pub spent_cents: Option<u64>,
@@ -35,9 +30,8 @@ pub struct TurnMeta<'a> {
 
 impl TurnMeta<'_> {
     /// Whether there is anything worth folding in. `spent_cents` does not
-    /// count: a running total is a companion to a record, never a reason
-    /// to start one — a turn that reports nothing about itself should not
-    /// grow a details blob just to say "spent nothing".
+    /// count: a running total is a companion to a record, never a reason to
+    /// start one.
     fn is_empty(&self) -> bool {
         self.model.is_none_or(str::is_empty)
             && self.cost_cents.is_none()
@@ -47,13 +41,11 @@ impl TurnMeta<'_> {
     }
 }
 
-/// Fold the turn's execution record into the activity details JSON
-/// (JI-014A/JI-0162): the message's info popover shows the level, the
-/// model, this call's cost and tokens, and — where a budget exists — the
-/// spend against the cap.
+/// Fold the turn's execution record into the activity details JSON: the
+/// message's info popover shows the level, the model, this call's cost and
+/// tokens, and, where a budget exists, the spend against the cap.
 ///
-/// It rides in `details`, which is already persisted and sealed per
-/// message, so neither the wire nor the joy-core schema has to change.
+/// It rides in `details`, which is already persisted and sealed per message.
 /// Returns the input unchanged when there is nothing to add.
 pub fn augment_details(details: Option<String>, meta: &TurnMeta<'_>) -> Option<String> {
     // Nothing to fold in leaves the block byte-identical: re-serializing an
@@ -78,9 +70,8 @@ pub fn augment_details(details: Option<String>, meta: &TurnMeta<'_>) -> Option<S
     if let Some(tokens) = meta.tokens {
         obj.insert("tokens".into(), serde_json::json!(tokens));
     }
-    // The level this turn actually ran under: the execution record for
-    // the turn header, so an effective level is verifiable after the
-    // fact (E2E, activity UI) instead of only being current policy.
+    // The level this turn actually ran under, kept in the record so it is
+    // verifiable after the fact.
     if let Some(level) = meta.interaction_level.filter(|l| !l.is_empty()) {
         obj.insert("interactionLevel".into(), serde_json::json!(level));
     }

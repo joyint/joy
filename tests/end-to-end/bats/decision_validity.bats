@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# Decision validity field and replaced_by link (JOY-01B4-65).
-# A decision binds when status=closed AND validity=accepted; closing a
-# decision defaults validity to accepted; replaced_by implies validity=replaced.
+# A decision binds when status=closed AND validity=accepted; closing a decision
+# defaults validity to accepted; replaced_by implies validity=replaced.
 
 load setup
 
@@ -64,8 +63,8 @@ load setup
     run joy show "$ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Validity"* ]]
-    # Renders proposed; "pro" matches both the short and the full form,
-    # since the project's display mode may abbreviate.
+    # Renders proposed; "pro" matches both the short and the full form, since
+    # the project's display mode may abbreviate.
     [[ "$output" == *"pro"* ]]
 }
 

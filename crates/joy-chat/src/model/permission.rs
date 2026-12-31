@@ -1,37 +1,20 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! THE permission policy for agent tool calls (JI-0179-4F step 2).
+//! The permission policy for agent tool calls: one rule, one place.
 //!
-//! Until 2026-07 this question was answered three times: the desktop's
-//! streaming session had a per-mode match, the desktop's chat turn had a
-//! kind allowlist, and the platform's container lanes had a third
-//! expression. They disagreed, and the disagreements were bugs the
-//! operator found one at a time: chat turns refused to READ (so an agent
-//! could not answer), and refused `switch_mode` (so vibe stayed stranded
-//! in its own plan mode, JAPP-0140-8B) — fixed on the desktop, still
-//! broken on the platform until this module.
-//!
-//! One rule now, one place:
-//!
-//! * a `joy` invocation is ALWAYS allowed (operator 2026-07-21): it is
-//!   the agents' governed item interface and enforces its own
-//!   capability and mode rules;
-//! * everything non-mutating is always allowed — reading, searching,
-//!   thinking, fetching, and switching the agent's OWN session mode.
-//!   This gate runs per tool call, so the agent's internal mode grants
-//!   it no rights, and refusing a read only makes the agent unable to
-//!   answer;
-//! * mutations follow the interaction level's derived agent mode:
-//!   autonomous allows them, accept-edits allows EDITS and denies the
-//!   rest, plan denies them all;
-//! * an unknown or absent tool kind counts as mutating, so a kind we do
-//!   not know yet starts safe rather than permitted.
+//! * a `joy` invocation is ALWAYS allowed: it is the governed item interface
+//!   and enforces its own capability and mode rules;
+//! * everything non-mutating is allowed: reading, searching, thinking,
+//!   fetching, switching the agent's OWN session mode (the gate runs per tool
+//!   call, so that grants no rights);
+//! * mutations follow the derived agent mode: autonomous allows them,
+//!   accept-edits allows EDITS and denies the rest, plan denies all;
+//! * an unknown or absent tool kind counts as mutating.
 //!
 //! A [`Decision::Deny`] is escalatable: a lane turn with a present person
-//! (`joy_ai::acp_lane::TurnGate`, JOY-028A-DC) asks them; a chat turn
-//! without one, and every container lane today, rejects. That difference
-//! is WHO can answer, not what the rule is.
+//! (`joy_ai::acp_lane::TurnGate`) asks them; a chat turn without one, and every
+//! container lane, rejects.
 
 use crate::model::AgentMode;
 
@@ -63,7 +46,6 @@ impl ToolAction {
     }
 }
 
-/// The policy's answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow,
@@ -73,7 +55,6 @@ pub enum Decision {
     Deny,
 }
 
-/// The one permission decision for an agent tool call.
 pub fn permission_decision(mode: AgentMode, action: ToolAction, is_joy: bool) -> Decision {
     if is_joy {
         return Decision::Allow;
@@ -91,11 +72,10 @@ pub fn permission_decision(mode: AgentMode, action: ToolAction, is_joy: bool) ->
     }
 }
 
-/// Whether a permission request is for a `joy` invocation. The request
-/// itself may carry no command (vibe leaves it null, spec-legal), so
-/// callers pass whatever they recovered: the tool call's title and its
-/// raw input. Execute/bash tools carry the command under "command" (or
-/// "cmd"), as a shell string or an argv array whose first item is the
+/// Whether a permission request is for a `joy` invocation. The request may
+/// carry no command (vibe leaves it null), so callers pass the tool call's
+/// title and raw input. Execute/bash tools carry the command under "command"
+/// (or "cmd"), as a shell string or an argv array whose first item is the
 /// program.
 pub fn command_invokes_joy(title: Option<&str>, raw_input: Option<&serde_json::Value>) -> bool {
     let mut candidates: Vec<String> = Vec::new();
@@ -122,10 +102,10 @@ pub fn command_invokes_joy(title: Option<&str>, raw_input: Option<&serde_json::V
     candidates.iter().any(|c| is_bare_joy_command(c))
 }
 
-/// A single, un-chained `joy` invocation: `argv0` basename is exactly `joy`
-/// and there is no shell operator that could run another program. Substring
-/// matching would be unsafe (`echo joy`, `rm -rf; joy`, `sh -c joy`), so we
-/// match the program actually run and refuse chaining/substitution/redirect.
+/// A single, un-chained `joy` invocation: `argv0` basename is exactly `joy` and
+/// no shell operator could run another program. Substring matching is unsafe
+/// (`echo joy`, `rm -rf; joy`, `sh -c joy`), so the program actually run is
+/// matched and chaining/substitution/redirect refused.
 fn is_bare_joy_command(cmd: &str) -> bool {
     let cmd = cmd.trim();
     if !is_one_plain_command(cmd) {
@@ -137,24 +117,11 @@ fn is_bare_joy_command(cmd: &str) -> bool {
     base == "joy"
 }
 
-/// Whether the string runs exactly ONE program, with nothing in it that
-/// could start a second.
-///
-/// The scan honours quoting, and that is the whole point of it. A plain
-/// substring test used to reject any command CONTAINING a newline, which
-/// made `joy add --description "two\nlines"` stop being a joy invocation
-/// (JOY-027E-D6):
-/// `is_joy` went false, and below autonomous the turn was denied with no
-/// human to ask. Which adapter it hit was accident, since the caller
-/// offers several candidates and an argv array is represented by its
-/// program name alone - so one AI could file a multi-line item and the
-/// next could not.
-///
-/// A newline inside quotes is text. Everything that genuinely starts
-/// another program stays disqualifying, and substitution disqualifies
-/// inside double quotes too, where the shell still performs it; single
-/// quotes make everything literal. An unterminated quote is a string we
-/// cannot reason about, so it counts as not plain.
+/// Whether the string runs exactly ONE program, with nothing that could start a
+/// second. The scan honours quoting: a newline inside quotes is text (`joy add
+/// --description "two\nlines"` stays a joy invocation). Substitution
+/// disqualifies inside double quotes too; single quotes make everything
+/// literal. An unterminated quote counts as not plain.
 fn is_one_plain_command(cmd: &str) -> bool {
     let chars: Vec<char> = cmd.chars().collect();
     let mut i = 0;
@@ -207,9 +174,8 @@ mod tests {
 
     #[test]
     fn reading_is_allowed_in_every_mode() {
-        // The chat-turn stranding class (JAPP-0140-8B): an agent that may
-        // not read cannot answer, and refusing switch_mode strands it in
-        // its own plan mode.
+        // An agent that may not read cannot answer, and refusing switch_mode
+        // strands it in its own plan mode.
         for mode in [
             AgentMode::Plan,
             AgentMode::AcceptEdits,
@@ -263,8 +229,8 @@ mod tests {
 
     #[test]
     fn joy_is_never_blocked() {
-        // operator 2026-07-21: joy is the governed interface; it enforces
-        // its own capability and mode rules
+        // joy is the governed interface; it enforces its own capability and
+        // mode rules.
         assert_eq!(
             permission_decision(AgentMode::Plan, ToolAction::Mutating, true),
             Decision::Allow
@@ -286,14 +252,10 @@ mod tests {
             Some(json!({"command": "joy add task \"fix bug\""}))
         ));
         assert!(joy(None, Some(json!({"command": "joy start JI-0001"}))));
-        // argv array form.
         assert!(joy(None, Some(json!({"command": ["joy", "ls", "--tree"]}))));
-        // absolute path to joy.
         assert!(joy(None, Some(json!({"command": "/usr/local/bin/joy ls"}))));
-        // title-only fallback.
         assert!(joy(Some("joy show JI-0002"), None));
 
-        // NOT joy: chaining, substitution, wrappers, substrings.
         assert!(!joy(None, Some(json!({"command": "rm -rf .joy; joy ls"}))));
         assert!(!joy(None, Some(json!({"command": "echo joy"}))));
         assert!(!joy(None, Some(json!({"command": "joy ls | rm -rf x"}))));
@@ -315,10 +277,7 @@ mod tests {
         let joy =
             |t: Option<&str>, r: Option<serde_json::Value>| command_invokes_joy(t, r.as_ref());
 
-        // The report (JOY-027E-D6): an item whose description has
-        // real line breaks. Every one of these was refused below
-        // autonomous, so an AI could file only single-line items, and the
-        // refusal read as the AI declining.
+        // An item description with real line breaks stays a joy invocation.
         assert!(joy(
             None,
             Some(json!({"command": "joy add task \"T\" --description \"line one\nline two\""}))
@@ -338,8 +297,8 @@ mod tests {
             Some(json!({"command": "joy add task \"T\" \\\n  --priority low"}))
         ));
 
-        // ...and everything that really starts a second program still is
-        // refused, quoted or not.
+        // Everything that really starts a second program is still refused,
+        // quoted or not.
         assert!(!joy(
             None,
             Some(json!({"command": "joy add task \"T\"\nrm -rf /"}))

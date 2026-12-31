@@ -11,7 +11,6 @@ pub struct DeauthArgs {
     pub member: Option<String>,
 }
 
-/// `joy deauth [member]` — end a session.
 pub fn run(args: DeauthArgs) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;

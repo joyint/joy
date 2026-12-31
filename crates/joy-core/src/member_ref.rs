@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Who resolves an opaque member id, and to what (ADR-042).
-//!
-//! The TYPE and the guarantee live in `joy-model`, so they also hold where
-//! joy-core cannot go (the browser). What lives here is the data behind the
-//! resolution: the project's privacy mode and, in anonymous mode, the
-//! decrypted `members.yaml`. [`install`] hands that to joy-model as a
-//! closure, once per command.
+//! Who resolves an opaque member id, and to what. The TYPE and its guarantee
+//! live in `joy-model`, so they hold where joy-core cannot go (the browser);
+//! this module holds the data behind the resolution (privacy mode and, in
+//! anonymous mode, the decrypted `members.yaml`) and [`install`] hands it to
+//! joy-model as a closure once per command.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -22,10 +20,9 @@ pub use joy_model::member_ref::{
     Resolved, AUTH_REQUIRED,
 };
 
-/// Resolves opaque member ids to a display value for the current command.
-///
-/// Built once (from the project privacy mode and, in anonymous mode, the
-/// decrypted `members.yaml`) and installed via [`install`].
+/// Resolves opaque member ids to a display value for the current command. Built
+/// once from the privacy mode and (anonymous) the decrypted `members.yaml`,
+/// installed via [`install`].
 #[derive(Debug, Clone, Default)]
 pub struct MemberResolver {
     anonymous: bool,
@@ -51,9 +48,9 @@ impl MemberResolver {
         }
     }
 
-    /// The decrypted members file behind an unlocked anonymous resolver,
-    /// for a host that needs name and address apart (the desktop's member
-    /// list, JOY-02C3-85). None in open mode and while locked.
+    /// The decrypted members file behind an unlocked anonymous resolver, for a
+    /// host that needs name and address apart (the desktop's member list). None
+    /// in open mode and while locked.
     pub fn members(&self) -> Option<&MembersFile> {
         self.members.as_ref()
     }
@@ -89,16 +86,11 @@ pub fn install(resolver: MemberResolver) {
     joy_model::member_ref::install(Rc::new(move |id: &str| resolver.resolve(id)));
 }
 
-/// The resolver for the project at `root`, built the one way every host
-/// builds it (JOY-02C3-85): an open project passes ids through; an
-/// anonymous project decrypts `members.yaml` with the members-zone key
-/// the acting member's live session caches, and is locked without one.
-/// A directory that is no project resolves like an open one, since there
-/// are no opaque ids in it to protect.
-///
-/// The CLI installed this per command and the desktop never did, so the
-/// same anonymous project named its members in a terminal and showed
-/// opaque ids in the app (operator validation 2026-10-07).
+/// The resolver for the project at `root`, built the one way every host builds
+/// it: open projects pass ids through; anonymous projects decrypt
+/// `members.yaml` with the members-zone key the acting member's live session
+/// caches, and are locked without one. A non-project directory resolves like an
+/// open one (no opaque ids to protect).
 pub fn resolver_for(root: &Path) -> MemberResolver {
     let Ok(project) = crate::store::load_project(root) else {
         return MemberResolver::open();
@@ -117,11 +109,10 @@ pub fn install_for(root: &Path) -> MemberResolver {
     resolver
 }
 
-/// One member as every host lists it (JOY-0302-D4): what joy resolves
-/// for the viewer, and nothing a host adds. The address is there where
-/// the viewer can read it (every member of an open project, an AI member,
-/// a person of an anonymous project once the members file is open), the
-/// name where the members file holds one. The ref is what is stored.
+/// One member as every host lists it: what joy resolves for the viewer, nothing
+/// a host adds. Address where the viewer can read it (open project, AI member,
+/// anonymous person once the members file is open), name where the members file
+/// has one. The ref is what is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberView {
     pub member_ref: String,
@@ -217,8 +208,6 @@ mod tests {
         project
     }
 
-    // Every host lists the same (JOY-0302-D4): an open project's person by
-    // the address, an AI member by its name, no platform.
     #[test]
     fn an_open_project_lists_its_members_by_address() {
         let views = views(&project_with(false), &MemberResolver::open());
@@ -230,8 +219,6 @@ mod tests {
         assert_eq!(ai.address.as_deref(), Some("claude"));
     }
 
-    // An anonymous person shows nothing while locked, and address and
-    // name once the members file is open.
     #[test]
     fn an_anonymous_person_resolves_only_with_the_members_file() {
         let project = project_with(true);
@@ -253,7 +240,6 @@ mod tests {
         assert_eq!(person.name.as_deref(), Some("Geordi"));
     }
 
-    /// A directory that is no project protects no ids (JOY-02C3-85).
     #[test]
     fn a_directory_without_a_project_resolves_openly() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -264,9 +250,6 @@ mod tests {
         uninstall();
     }
 
-    /// An anonymous project on a machine where nobody signed in is
-    /// locked: the id stays behind the sign-in affordance, never shown
-    /// (JOY-02C3-85).
     #[test]
     fn an_anonymous_project_without_a_session_is_locked() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -351,7 +334,6 @@ mod tests {
             );
             mf
         })));
-        // ai actor stays readable, the delegating human resolves to e-mail.
         let m = MemberRef::new("claude delegated-by:m-human");
         assert_eq!(m.to_string(), "claude delegated-by:human@joydev.com");
         uninstall();
@@ -367,7 +349,6 @@ mod tests {
         let m = MemberRef::new("m-abc");
         // Default (persistence): raw id.
         assert_eq!(serde_json::to_string(&m).unwrap(), "\"m-abc\"");
-        // Presentation: resolved.
         with_presentation(|| {
             assert_eq!(serde_json::to_string(&m).unwrap(), "\"horst@joydev.com\"");
         });

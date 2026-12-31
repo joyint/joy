@@ -1,16 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A host that is only reachable through a jump is refused BY NAME.
+//! A host that is only reachable through a jump is refused by name. libssh2
+//! never opens a socket (the string "proxy" does not occur in its sources) and
+//! libgit2 opens a plain TCP connection to the host in the URL, so a
+//! `ProxyCommand` host would fail with a DNS or connect error that names the
+//! wrong cause.
 //!
-//! libssh2 never opens a socket - the string "proxy" does not occur
-//! anywhere in its sources - and libgit2 opens a plain TCP connection
-//! to the host in the URL. A `ProxyCommand` host therefore failed with
-//! a DNS or connect error that named the wrong cause, and a person had
-//! no way to tell "your jump rule is not supported" from "the forge is
-//! down". joy reads the ssh config and says which it is.
-//!
-//! Its own process: it moves HOME, which is process state.
+//! Own process: it moves HOME, which is process state.
 
 use joy_core::vcs::forge::Auth;
 use joy_core::vcs::{contact, ssh_config, HostKind};
@@ -43,23 +40,18 @@ fn a_jump_host_is_refused_by_name_and_never_looked_up() {
             .expect("the jump host is refused")
             .contains("ProxyJump")
     );
-    // A host without a rule is not refused, and neither is https.
     assert!(ssh_config::refusal_for_url("git@plain.example.invalid:o/r.git").is_none());
     assert!(ssh_config::refusal_for_url("https://jump.example.invalid/o/r.git").is_none());
-    // The `Match exec` block at the end of the file carries a
-    // ProxyJump, and ssh2-config does not know the `Match` keyword, so
-    // without joy's own scoping that rule would belong to the `Host *`
-    // block above it and joy would refuse EVERY ssh remote on this
-    // machine (refused by name, for the host that carries
-    // the rule).
+    // ssh2-config does not know the `Match` keyword: without joy's own scoping,
+    // the ProxyJump of the `Match exec` block at the end of the file would
+    // belong to the `Host *` block above it and joy would refuse every ssh
+    // remote.
     assert!(ssh_config::refusal_for_url("git@github.com:o/r.git").is_none());
     assert!(ssh_config::refusal_for_url("git@plain.example.invalid:o/r.git").is_none());
 
-    // And the contact itself stops before any lookup: the error is the
-    // sentence, not a name resolution failure. A refusal that opens no
-    // socket also spends no turn of the host's gap, so two of them in
-    // a row do not sit out a throttle wait for a contact that never
-    // happened.
+    // The contact stops before any lookup. A refusal opens no socket, so it
+    // spends no turn of the host's gap and two in a row do not wait out a
+    // throttle.
     contact::set_gaps("jump.example.invalid=5000,default=0");
     let dest = tempfile::tempdir().unwrap();
     let started = std::time::Instant::now();

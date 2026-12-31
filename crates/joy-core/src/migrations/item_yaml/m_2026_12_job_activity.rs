@@ -3,9 +3,8 @@
 
 //! A job's execution records are its `activity`.
 //!
-//! A job file written before JOY-027B-09 keeps them under `attempts`:
-//! here they read as `activity`, and the file says `activity` when the job
-//! is next saved.
+//! A job file that keeps them under `attempts` reads here as `activity`, and
+//! the file says `activity` when the job is next saved.
 
 use serde_yaml_ng::Value;
 
@@ -13,7 +12,7 @@ pub fn migrate(mut value: Value) -> (Value, bool) {
     let moved = (|| {
         let job = value.get_mut("job")?.as_mapping_mut()?;
         let records = job.remove("attempts")?;
-        // a file that says both keeps what it says under the word of today
+        // a file that says both keeps what it says under `activity`
         if !job.contains_key("activity") {
             job.insert("activity".into(), records);
         }

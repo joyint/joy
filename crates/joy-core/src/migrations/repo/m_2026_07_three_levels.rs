@@ -1,32 +1,26 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-07 Interaction Levels 2.0 hard switch (JI-0166-D8, JOY-0221-09).
+//! Interaction Levels 2.0 hard switch. Five levels become three and the keys
+//! carry the full term: `interaction:` -> `interaction-level:`, member floor
+//! `max-interaction:` -> `max-interaction-level:`, per-item `mode:` ->
+//! `interaction-level:`. Values: `pairing`/`interactive`/`collaborative` ->
+//! `proposing`, `supervised` -> `confirmed`, `autonomous` unchanged. Afterwards
+//! old keys and values are a hard error (the enum refuses them with a `joy
+//! update` pointer), so `joy update` must run before any other command touches
+//! pre-2.0 data.
 //!
-//! The five interaction levels shrink to three and the config keys carry
-//! the full term: `interaction:` becomes `interaction-level:`, the member
-//! capability floor `max-interaction:` becomes `max-interaction-level:`,
-//! and the per-item override `mode:` becomes `interaction-level:`. Values
-//! map `pairing`/`interactive`/`collaborative` -> `proposing`,
-//! `supervised` -> `confirmed`; `autonomous` is unchanged. After this
-//! reconcile the old keys and values are a hard error (the enum refuses
-//! them with a `joy update` pointer), so `joy update` must run before any
-//! other command touches pre-2.0 data.
-//!
-//! Files touched under `.joy/`:
+//! Files under `.joy/`:
 //! - `config.yaml` / `config.defaults.yaml`: `interaction:` ->
 //!   `interaction-level:` plus value map.
 //! - `project.yaml`: same section rename, and every member capability's
 //!   `max-interaction:` -> `max-interaction-level:` plus value map.
 //! - `items/*.yaml`: `mode:` -> `interaction-level:` plus value map.
 //!
-//! Chained AFTER `m_2026_07_mode_to_interaction` so a repo still on the
-//! ancient `modes:`/`max-mode:` keys migrates through the `interaction`
-//! stage in the same `joy update` run. Idempotent: a document already on
-//! the new names/values is a no-op; when both the old and new key are
-//! present the old one is dropped (the new name wins). Remove this module
-//! and its entry in `repo::apply` / `repo::pending` after the deprecation
-//! window.
+//! Chained AFTER `m_2026_07_mode_to_interaction`, so a repo on
+//! `modes:`/`max-mode:` migrates through both in one `joy update`. Idempotent;
+//! when old and new key both exist the old is dropped. Remove with its entry in
+//! `repo::apply` / `repo::pending` after the deprecation window.
 
 use std::path::{Path, PathBuf};
 
@@ -74,10 +68,10 @@ fn map_levels_in_section(section: &mut Value) -> bool {
     changed
 }
 
-/// Rename a top-level `interaction:` section to `interaction-level:` and
-/// map its values. Returns whether the document changed. If the new key
-/// already exists the stray old section is dropped (new name wins), but
-/// its values are still mapped in place first so nothing pre-2.0 survives.
+/// Rename a top-level `interaction:` section to `interaction-level:` and map
+/// its values; returns whether the document changed. If the new key exists the
+/// old section is dropped (new name wins), but its values are mapped first so
+/// nothing pre-2.0 survives.
 fn rename_section(map: &mut Mapping) -> bool {
     let mut changed = false;
     if let Some(mut value) = map.remove("interaction") {
@@ -434,7 +428,6 @@ mod tests {
             cfg.get("max-interaction-level").unwrap().as_str(),
             Some("proposing")
         );
-        // Unrelated fields survive.
         assert_eq!(cfg.get("max-cost-per-job").unwrap().as_f64(), Some(5.0));
     }
 

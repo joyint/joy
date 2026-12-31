@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! AI members by their names in project.yaml (JI-019D-46).
-//!
-//! A project written before AI members were known by their names keys
-//! them in the legacy form: in its member map, in each person's
-//! delegations and in the zone wraps of the crypt section. Every one of
-//! those keys is read through the one rule
-//! ([`crate::migrations::ai_member_name`]), first of all migrations, so
-//! that the ones after it and the model see names only.
-//!
-//! Nothing is rewritten for it: the file is read this way for as long as
-//! it stands, and the next regular write carries the names.
+//! AI members by their names in project.yaml: legacy-form keys in the member
+//! map, each person's delegations and the crypt zone wraps are read through
+//! [`crate::migrations::ai_member_name`], first of all migrations, so later
+//! ones and the model see names only. Nothing is rewritten; the next regular
+//! write carries the names.
 
 use serde_yaml_ng::{Mapping, Value};
 

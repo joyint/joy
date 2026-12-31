@@ -1,23 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `resolve_identity`'s order after the operator's 2026-09-19 correction
-//! (JOY-02AE-1A) and
-//! the operator's addition of 2026-09-27: a delegation session first,
-//! then the person who signed in at this terminal, then git config
-//! (repository before global), then the forge account, and nothing
-//! else. The device pin is retired from this order for good; no
-//! case here depends on it.
-//!
-//! ONE test in its own process, on purpose (the same reason as
-//! acting_member.rs and git_config_nosystem.rs): HOME, libgit2's config
-//! search paths, the plugin search directories and JOY_SESSION are all
-//! process state, and the case only means something when it moves them
-//! step by step.
-//!
-//! Unix only: step 4's stub connector is a shell script, exactly as
-//! forge_plugin_runner.rs's are; a Windows stub is a different file
-//! format and is out of scope here.
+//! `resolve_identity`'s order: a delegation session, then the person signed in
+//! at this terminal, then git config (repository before global), then the forge
+//! account, and nothing else. ONE test in its own process: HOME, libgit2's
+//! config paths, the plugin search directories and JOY_SESSION are process
+//! state. Unix only: step 4's stub connector is a shell script.
 
 #![cfg(unix)]
 
@@ -33,10 +21,8 @@ use joy_core::identity::{acting_member_key, resolve_identity};
 use joy_core::init::{init, InitOptions};
 use joy_core::model::project::{AiDelegationEntry, Member, MemberCapabilities};
 
-/// A machine with no git identity anywhere: no global config, no XDG
-/// config, no system config, and a working directory outside every
-/// repository. Copied from `acting_member.rs`'s helper of the same name
-/// and purpose.
+/// A machine with no git identity anywhere: no global config, no XDG config, no
+/// system config, and a working directory outside every repository.
 fn a_machine_without_a_git_identity() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("HOME", home.path());
@@ -64,7 +50,6 @@ fn a_machine_without_a_git_identity() -> tempfile::TempDir {
     home
 }
 
-/// Write a global `user.email`, the way `git config --global` would.
 fn git_config_says_globally(home: &Path, email: &str) {
     std::fs::write(
         home.join(".gitconfig"),
@@ -80,7 +65,6 @@ fn forget_the_global_git_config(home: &Path) {
     }
 }
 
-/// Write the repository's OWN `user.email` (`git config --local`).
 fn git_config_says_locally(root: &Path, email: &str) {
     joy_core::vcs::forge::local_config_set(root, "user.email", email).unwrap();
 }
@@ -92,8 +76,8 @@ fn forget_the_local_git_config(root: &Path) {
         .unwrap()
         .open_level(git2::ConfigLevel::Local)
         .unwrap();
-    // Absent to begin with on a fresh repository; either way the
-    // key must not survive this call.
+    // Absent to begin with on a fresh repository; either way the key must not
+    // survive this call.
     let _ = local.remove("user.email");
 }
 
@@ -107,9 +91,9 @@ fn add_member(root: &Path, address: &str) {
 }
 
 /// Sign `member` in at this terminal: give them a verify key and save the
-/// session `joy auth --user <member>` would leave behind, signed with
-/// the matching identity key. The seed is the member's own, so two
-/// members never share a key.
+/// session `joy auth --user <member>` would leave behind, signed with the
+/// matching identity key. The seed is the member's own, so two members never
+/// share a key.
 fn a_human_session(root: &Path, member: &str) {
     let mut seed = [21u8; 32];
     for (at, byte) in member.bytes().enumerate().take(32) {
@@ -143,8 +127,6 @@ fn found(root: &Path, founder: &str) {
     .unwrap();
 }
 
-/// Write one executable stub and hand back its path (copied from
-/// `forge_plugin_runner.rs`'s helper of the same name and purpose).
 fn stub(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
     {
@@ -180,12 +162,9 @@ esac
         .replace("__IDENTITY__", identity_json)
 }
 
-/// Register a live, redeemable AI delegation from `human` to `ai` and
-/// return the `JOY_SESSION` value for it: the real path (`joy auth token
-/// add` then `joy auth --token`) collapsed into one call, the same way
-/// `crate::auth::redeem`'s own unit tests build one, so step 1 is
-/// exercised through the real redemption code rather than a hand rolled
-/// session file.
+/// Register a live, redeemable AI delegation from `human` to `ai` and return
+/// its `JOY_SESSION` value: the real path (`joy auth token add`, `joy auth
+/// --token`) in one call, so step 1 runs through the real redemption code.
 fn a_delegation_session(root: &Path, human: &str, ai: &str) -> String {
     let delegator = IdentityKeypair::from_seed(&[11u8; 32]);
     let delegation_seed = [12u8; 32];
@@ -242,23 +221,15 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
-    // Before a project even exists, resolve_identity answers with an
-    // empty member: the state a fresh `joy init` starts from, and the
-    // precursor of the "no members yet" failure shape the item
-    // describes. The person may found themselves as the first member
-    // (`joy init --user <address>`, `joy auth init`), which is
-    // unaffected by this correction and is exercised in
-    // founder_identity.rs, not repeated here.
+    // Before a project exists, resolve_identity answers with an empty member:
+    // the state a fresh `joy init` starts from. Founding as the first member is
+    // exercised in founder_identity.rs.
     assert_eq!(resolve_identity(root).unwrap().member.id(), "");
 
     found(root, "a@b.c");
     add_member(root, "bea@example.com");
     add_member(root, "carol@example.com");
 
-    // The device pin this project's founding wrote is not read by
-    // `resolve_identity` any more (operator decision 2026-09-19,
-    // JOY-02AE-1A): forget it up front, so nothing below can be passing
-    // by accident because of it.
     let pin = session::app_state_project_file(root).unwrap();
     if pin.exists() {
         std::fs::remove_file(&pin).unwrap();
@@ -269,11 +240,9 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
         "no git config and no forge account yet: nobody answers, pin or not"
     );
 
-    // Step 2 on its own (operator, 2026-09-27): with no git identity
-    // anywhere, the person who signed in at this terminal is the
-    // member, authenticated. This is what "name yourself once" means on
-    // a machine with no git config: `joy auth --user <address>` leaves
-    // exactly this session behind.
+    // Step 2 on its own: with no git identity anywhere, the person who signed
+    // in at this terminal is the member, authenticated. `joy auth --user
+    // <address>` leaves exactly this session behind.
     a_human_session(root, "bea@example.com");
     let signed_in = resolve_identity(root).unwrap();
     assert_eq!(
@@ -284,11 +253,9 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
     assert!(signed_in.authenticated);
     assert_eq!(signed_in.delegated_by, None);
 
-    // Step 1: a delegation session outranks everything, even a git
-    // config that already names a different, human member, and even the
-    // human session that just answered. Unchanged by either correction,
-    // and checked here because the member key it used to compare
-    // against (the pin) is gone.
+    // Step 1: a delegation session outranks everything, even a git config that
+    // names a different, human member, and even the human session that just
+    // answered.
     git_config_says_locally(root, "a@b.c");
     let session_env = a_delegation_session(root, "a@b.c", "claude");
     std::env::set_var("JOY_SESSION", &session_env);
@@ -298,10 +265,9 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
         "a live delegation session outranks git config and a human session"
     );
 
-    // A delegation that no longer stands never turns the agent into the
-    // person who signed in here. Bea's session is live at this very
-    // terminal, and the process still carries JOY_SESSION: it goes on as
-    // unproven as git config, and never as bea.
+    // A delegation that has ended never turns the agent into the person who
+    // signed in here: the process still carries JOY_SESSION and goes on as
+    // unproven as git config, never as bea.
     let project_file = joy_core::store::joy_dir(root).join(joy_core::store::PROJECT_FILE);
     let with_delegation = std::fs::read_to_string(&project_file).unwrap();
     let mut project = joy_core::store::load_project(root).unwrap();
@@ -322,25 +288,23 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
         "and never with the session a person made here"
     );
     std::fs::write(&project_file, with_delegation).unwrap();
-    // the same for a value that names no session at all
     std::env::set_var("JOY_SESSION", "joy_s_not-a-session");
     let nobody = resolve_identity(root).unwrap();
     assert_ne!(nobody.member.id(), "bea@example.com");
     assert!(!nobody.authenticated);
     std::env::remove_var("JOY_SESSION");
 
-    // Step 2 before step 3: git config names a@b.c, bea's session names
-    // bea, and bea it is. This is how a second person acts at a checkout
-    // whose config names the first, without touching that config.
+    // Step 2 before step 3: git config names a@b.c, bea's session names bea,
+    // and bea it is. This is how a second person acts at a checkout whose
+    // config names the first.
     assert_eq!(
         resolve_identity(root).unwrap().member.id(),
         "bea@example.com",
         "the session of this terminal outranks git config"
     );
 
-    // A second sign-in replaces the first: `save_session` keeps one
-    // person per project and device (operator, 2026-09-27), so carol's
-    // session is the only one left and the one that answers.
+    // A second sign-in replaces the first: `save_session` keeps one person per
+    // project and device.
     a_human_session(root, "carol@example.com");
     assert_eq!(
         resolve_identity(root).unwrap().member.id(),
@@ -356,8 +320,8 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
     );
 
     // Step 0: a name on the call itself (`--user`, carried as JOY_USER)
-    // outranks every session and is never remembered: unauthenticated,
-    // like git config, and gone with the variable.
+    // outranks every session and is never remembered: unauthenticated, like git
+    // config, and gone with the variable.
     std::env::set_var("JOY_USER", "a@b.c");
     let named = resolve_identity(root).unwrap();
     assert_eq!(named.member.id(), "a@b.c", "the name on the call wins");
@@ -369,9 +333,9 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
         "nothing of the name remains"
     );
 
-    // A session that ran out is not honoured, and it is cleared away the
-    // first time it is met, so its end is said once and not on every
-    // command after it.
+    // A session that ran out is not honoured, and it is cleared away the first
+    // time it is met, so its end is said once and not on every command after
+    // it.
     {
         let keypair = IdentityKeypair::from_seed(&[33u8; 32]);
         let project_id = session::project_id(root).unwrap();
@@ -381,7 +345,6 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
             &project_id,
             Some(chrono::Duration::hours(-1)),
         );
-        // saving it replaces carol's, as every sign-in does
         session::save_session(&project_id, &ended).unwrap();
         assert!(session::load_session(&project_id, "bea@example.com")
             .unwrap()
@@ -397,7 +360,6 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
         );
     }
 
-    // Signing out gives git config its turn again.
     sign_out(root, "carol@example.com");
     sign_out(root, "bea@example.com");
     assert_eq!(
@@ -424,10 +386,8 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
          local file has none"
     );
 
-    // Local shadows global when both are set and disagree: git2's own
-    // config precedence, which is the whole reason steps 3 and 4 are one
-    // function rather than two. Guards against a future change
-    // accidentally reading the global file first.
+    // Local shadows global when both are set and disagree: git2's own config
+    // precedence, which is why steps 3 and 4 are one function.
     git_config_says_locally(root, "bea@example.com");
     assert_eq!(
         resolve_identity(root).unwrap().member.id(),
@@ -437,11 +397,9 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
     forget_the_local_git_config(root);
     forget_the_global_git_config(home.path());
 
-    // Step 5: neither local nor global names a member; the forge account
-    // for the remote's host does. The stub plays the connector and
-    // shadows whatever real gh/glab/tea backed plugin this machine may
-    // have installed: `set_plugin_dirs` is searched before PATH,
-    // so the stub answers even where a real one exists.
+    // Step 5: neither local nor global names a member; the forge account for
+    // the remote's host does. The stub plays the connector and shadows any real
+    // gh/glab/tea backed plugin: `set_plugin_dirs` is searched before PATH.
     let repo = git2::Repository::open(root).unwrap();
     repo.remote("origin", "git@github.example.com:o/r.git")
         .unwrap();
@@ -462,10 +420,9 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
         "the forge account is asked last, and answers when git config does not"
     );
 
-    // Failure shape: git config names nobody (already forgotten above)
-    // and the forge account names nobody the project knows either. A
-    // read command keeps working with an empty member; a write asks for
-    // one, and the sentence names the git config the person can set.
+    // Failure shape: git config and the forge account name nobody the project
+    // knows. A read command works with an empty member; a write asks for one,
+    // naming the git config the person can set.
     stub(
         stub_path.parent().unwrap(),
         forge_plugins::COMBINED_BINARY,

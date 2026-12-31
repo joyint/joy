@@ -143,21 +143,17 @@ pub fn run(args: AiArgs) -> anyhow::Result<()> {
     }
 }
 
-// The canonical AI Tutorial lives at docs/ai/Tutorial.md in the repo
-// root. We ship an in-crate copy at crates/joy-cli/docs/ai/Tutorial.md
-// because `cargo package` builds the crate in isolation and cannot
-// reach files outside the crate root. The two files must stay
-// byte-identical; `just sync-tutorial` refreshes the copy and the
-// unit test below catches drift. Same pattern as the user-facing
-// tutorial, see JOY-017F-FD.
+// The canonical AI Tutorial is docs/ai/Tutorial.md in the repo root; an
+// in-crate copy at crates/joy-cli/docs/ai/Tutorial.md exists because `cargo
+// package` cannot reach files outside the crate. The two must stay
+// byte-identical: `just sync-tutorial` refreshes the copy and the unit test
+// catches drift.
 const AI_TUTORIAL: &str = include_str!("../../docs/ai/Tutorial.md");
 
 fn ai_tutorial(args: AiTutorialArgs) -> anyhow::Result<()> {
-    // `joy ai tutorial` is targeted at AI consumption, so it opts out of
-    // the pager unconditionally. Even when stdout is a TTY (an AI tool
-    // runner that wires stdio through a PTY), spawning `less` would
-    // block the runner waiting for keyboard input. A human who wants
-    // scrolling can pipe to their own pager.
+    // `joy ai tutorial` is for AI consumption, so it never uses the pager: even
+    // on a TTY (an AI tool runner on a PTY), `less` would block the runner
+    // waiting for keyboard input.
     joy_core::tutorial::run_markdown(AI_TUTORIAL, args.interactive, false)?;
     Ok(())
 }
@@ -176,12 +172,9 @@ fn in_crate_ai_tutorial_matches_canonical() {
     );
 }
 
-/// Run the AI init flow with default prompts. Used by the `joy` welcome
-/// wizard after a fresh `joy init`.
-/// `joy ai add <name>`: one AI member, ready to work. It is registered
-/// with what the project gives a new AI member, the tool that runs it is
-/// set up in this checkout, and its token is printed, all with one
-/// passphrase.
+/// `joy ai add <name>`: one AI member, ready to work. It is registered with
+/// what the project gives a new AI member, the tool that runs it is set up in
+/// this checkout, and its token is printed, all with one passphrase.
 fn add(args: AddArgs) -> anyhow::Result<()> {
     let name = args.name.clone();
     let adapter = match args.adapter.as_deref() {
@@ -225,7 +218,6 @@ fn ai_init(args: InitArgs) -> anyhow::Result<()> {
     dprintln!("{}", color::header("AI Init"));
     dprintln!();
 
-    // Ensure project.defaults.yaml exists
     joy_core::embedded::sync_files(&root, joy_core::init::PROJECT_FILES)?;
 
     if let Some(bootstrapped) = ensure_human_auth_initialized(&root)? {
@@ -265,25 +257,19 @@ struct AiInitPayload {
     configured_tools: Vec<String>,
 }
 
-/// Ensure the acting human has authentication initialised before AI tool
-/// setup runs. Without a registered public key, member registration will
-/// fail partway through `setup_new_tools()`, leaving doc templates and AI
-/// tool configs written but no members attested. Detecting and resolving
-/// here keeps the flow in one pass.
+/// Ensure the acting human has authentication initialised before AI tool setup
+/// runs; without a registered public key, member registration fails partway
+/// through `setup_new_tools()`, leaving doc templates and tool configs written
+/// but no members attested.
 ///
-/// Returns `Some(passphrase)` if auth was just bootstrapped, so the caller
-/// can pass it forward to subsequent operations such as AI member
-/// attestations in `setup_new_tools` without re-prompting. Returns `None`
-/// if auth was already initialised.
+/// Returns `Some(passphrase)` if auth was just bootstrapped, so the caller can
+/// pass it on without re-prompting; `None` if already initialised.
 fn ensure_human_auth_initialized(root: &Path) -> anyhow::Result<Option<String>> {
     let project = joy_core::store::load_project(root)?;
-    // The human this command sets authentication up for: the name given
-    // to this call (`--user`), else the operator behind a delegation
-    // session, else the person signed in at this terminal, else this
-    // repository's own git config, else the forge account. It is already
-    // an at-rest member key, so anonymous mode (ADR-042) needs no second
-    // lookup path, and it is the same member `joy auth init` resolves,
-    // so the two cannot disagree about who is being initialised.
+    // The human this command sets authentication up for: `--user`, else the
+    // operator behind a delegation session, else the person signed in at this
+    // terminal, else this repository's git config, else the forge account. It
+    // is an at-rest member key, the same member `joy auth init` resolves.
     let member_key = joy_core::identity::acting_human_key(root)?;
     let member = project.member_by_key(&member_key).ok_or_else(|| {
         anyhow::anyhow!(
@@ -303,16 +289,14 @@ fn ensure_human_auth_initialized(root: &Path) -> anyhow::Result<Option<String>> 
             "AI tool members are attested with your project key, so authentication is required before registration."
         )
     );
-    // No session is left behind (operator, 2026-09-27): only `joy auth`
-    // makes one. The passphrase chosen here still serves the rest of this
-    // run, which is why it is handed back.
+    // No session is left behind: only `joy auth` makes one. The passphrase
+    // chosen here still serves the rest of this run, which is why it is handed
+    // back.
     let bootstrapped = crate::commands::auth::run_init(None, false, false)?;
     dprintln!();
     Ok(Some(bootstrapped))
 }
 
-/// Check if a tool's generated files are up to date by re-rendering expected
-/// content and comparing against on-disk files.
 /// Look up an ALL_TOOLS entry by id; exposed for the update registry.
 pub(crate) fn tool_display_name(id: &str) -> Option<&'static str> {
     ALL_TOOLS
@@ -325,10 +309,10 @@ pub(crate) fn tool_ids() -> &'static [&'static str] {
     &["claude", "qwen", "vibe", "agy", "copilot"]
 }
 
-/// Is the tool on this machine? For the READ-ONLY surfaces (`joy update
-/// --check` and the auto-sync report), so it never starts a program: a
-/// command that promises to write nothing must not make `gh` write its
-/// device id. See `joy_ai::ai_setup::is_tool_present_without_probing`.
+/// Whether the tool is on this machine, for READ-ONLY surfaces (`joy update
+/// --check`, auto-sync report): never starts a program, since a command
+/// promising to write nothing must not make `gh` write its device id. See
+/// `joy_ai::ai_setup::is_tool_present_without_probing`.
 pub(crate) fn is_tool_installed(id: &str) -> bool {
     joy_ai::ai_setup::is_tool_present_without_probing(id)
 }
@@ -533,8 +517,8 @@ fn check_docs(root: &Path, args: &InitArgs) -> anyhow::Result<()> {
         } else {
             dprintln!("  {}{}", color::cross_mark(), color::warning(&chosen));
             let name = chosen.rsplit('/').next().unwrap_or(&chosen);
-            // The doc's purpose is explained before the path prompt now
-            // (JOY-01C9-A0), so this only needs to offer the action.
+            // The purpose is explained before the path prompt, so this only
+            // needs to offer the action.
             dprint!("    Create {} template? [Y/n] ", name);
             let input = ask_line()?.unwrap_or_default();
             let trimmed = input.trim();
@@ -627,8 +611,7 @@ fn resolve_doc_path(
     }
 
     // Explain what the document is for BEFORE asking for its path, so the user
-    // knows what to point at while choosing -- not only afterwards on the
-    // "Create template?" line (JOY-01C9-A0).
+    // knows what to point at while choosing.
     dprintln!(
         "    {}",
         color::inactive(&format!(
@@ -655,9 +638,8 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("No Joy project found (run `joy init` first)"))?;
 
     // Per tool: joy-managed paths only. Shared files (CLAUDE.md, QWEN.md,
-    // AGENTS.md, copilot-instructions.md) are listed separately so reset
-    // strips only the joy block instead of deleting the whole file
-    // (JOY-00D1-3C).
+    // AGENTS.md, copilot-instructions.md) are listed separately so reset strips
+    // only the joy block instead of deleting the whole file.
     let all_tools: &[(&str, &str, &[&str])] = &[
         (
             "Claude Code",
@@ -720,7 +702,6 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         all_tools.to_vec()
     };
 
-    // Collect the local config files that exist for the selected tools.
     let resetting: Vec<&str> = tools.iter().map(|(_, id, _)| *id).collect();
     let keep_shared = shared_agents_md_needed(&root, &resetting);
     let mut to_remove: Vec<(&str, &str)> = Vec::new();
@@ -736,11 +717,10 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         }
     }
 
-    // Compute the shared project.yaml changes, if any. Removing a member is a
-    // mutation of versioned, shared state, so it is deliberately kept separate
-    // from deleting per-developer config files: a member is only ever removed
-    // when it is orphaned (no operator still delegates it), never merely because
-    // the local config happens to be gone (JOY-01CD-D5).
+    // Compute the shared project.yaml changes, if any. Removing a member
+    // mutates versioned, shared state, so it is separate from deleting
+    // per-developer config files: a member is removed only when orphaned (no
+    // operator still delegates it), never because the local config is gone.
     let mut project = joy_core::store::load_project(&root).ok();
     let caller_key = project.as_ref().and_then(|_| {
         joy_core::identity::resolve_identity(&root)
@@ -749,7 +729,6 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
     });
     let mut plans: Vec<MemberResetPlan> = Vec::new();
     if let Some(ref p) = project {
-        // The members named after the tools.
         let member_ids: Vec<String> = tools
             .iter()
             .map(|(_, id, _)| joy_ai::naming::member_id(id))
@@ -768,7 +747,6 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Show the full plan before touching anything.
     dprintln!("{}", color::header("AI Reset"));
     dprintln!();
     if !to_remove.is_empty() {
@@ -826,7 +804,6 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         }
     }
 
-    // 1) Remove local config files.
     for (name, path) in &to_remove {
         let full = root.join(path);
         // Shared instruction files: strip the joy-block but keep the rest
@@ -846,7 +823,7 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         dprintln!("  {}{:<24} removed", color::check_mark(), name);
     }
 
-    // 2) Apply the project.yaml changes: drop the caller's own delegation, and
+    // Apply the project.yaml changes: drop the caller's own delegation, and
     // remove the member only when it is thereby orphaned.
     if let Some(ref mut p) = project {
         let mut project_changed = false;
@@ -902,10 +879,9 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         }
     }
 
-    // If no AI members remain on the project, shrink the gitignore block
-    // and clean up .joy/ai/. Membership is the repo-portable signal; the
-    // machine-local marker files must not decide committed content
-    // (JOY-0264-89).
+    // If no AI members remain on the project, shrink the gitignore block and
+    // clean up .joy/ai/. Membership is the repo-portable signal; the
+    // machine-local marker files must not decide committed content.
     let any_remaining = joy_ai::ai_setup::has_ai_member(&root);
     if !any_remaining {
         joy_core::init::update_gitignore_block(&root, joy_core::init::GITIGNORE_BASE_ENTRIES)?;
@@ -920,7 +896,6 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
                     .unwrap_or(false);
 
             if jobs_has_content {
-                // Remove everything in ai/ except jobs/
                 for entry in fs::read_dir(&ai_dir)? {
                     let entry = entry?;
                     if entry.file_name() != "jobs" {
@@ -964,20 +939,18 @@ fn setup_new_tools(root: &Path, only: Option<&str>) -> anyhow::Result<Vec<&'stat
     let mut configured_tools: Vec<&'static str> = Vec::new();
     let mut newly_configured = 0;
 
-    // Load project for member registration
     let mut project = joy_core::store::load_project(root)?;
     let mut project_changed = false;
 
-    // The acting human's identity keypair, derived lazily on the first
-    // new member registration so attestations match what
-    // `joy project member add` produces (JOY-011E-CF). Repeated
-    // registrations within the same `joy ai init` reuse the keypair.
+    // The acting human's identity keypair, derived lazily on the first new
+    // member registration so attestations match what `joy project member add`
+    // produces. Repeated registrations within the same `joy ai init` reuse the
+    // keypair.
     let mut acting: Option<(String, joy_core::auth::IdentityKeypair)> = None;
 
     for (name, id, detect, configure) in ALL_TOOLS {
         match only {
-            // an explicit --tool wins over auto-detection: the operator
-            // (or the app's settings toggle) asked for exactly this one
+            // An explicit --tool wins over auto-detection.
             Some(filter) => {
                 if *id != filter {
                     continue;
@@ -1038,13 +1011,11 @@ fn setup_new_tools(root: &Path, only: Option<&str>) -> anyhow::Result<Vec<&'stat
                 joy_core::model::project::MemberCapabilities::Specific(map)
             };
 
-            // Derive the attesting human's keypair on first need.
             if acting.is_none() {
-                // The attester is the human this command acts for,
-                // named by their on-disk member key: in anonymous mode
-                // (ADR-042) the stored attester is then the opaque id and
-                // never a cleartext address, and verification resolves it
-                // through the member map, which is keyed by that id. An AI
+                // The attester is the human this command acts for, by on-disk
+                // member key: in anonymous mode the stored attester is the
+                // opaque id, never a cleartext address, and verification
+                // resolves it through the member map keyed by that id. An AI
                 // cannot attest, so a delegation session attests as the
                 // operator whose passphrase opens the identity.
                 let attester_id = joy_core::identity::acting_human_key(root)?;
@@ -1063,8 +1034,8 @@ fn setup_new_tools(root: &Path, only: Option<&str>) -> anyhow::Result<Vec<&'stat
                 &mut new_member,
                 joy_core::auth::vouch::Occasion::New,
             );
-            // Record the ACP adapter on the member (JI-0164): the adapter lives
-            // in project.yaml now, so the platform can route turns without a
+            // Record the ACP adapter on the member: the adapter lives in
+            // project.yaml, so the platform can route turns without a
             // per-member agent file.
             new_member.adapter = joy_ai::naming::tool_adapter(id).map(String::from);
             project.register_member(&member_id, new_member)?;
@@ -1131,7 +1102,6 @@ fn confirm_default_yes() -> anyhow::Result<bool> {
 fn check_nested_projects(root: &Path) -> anyhow::Result<()> {
     let mut unconfigured: Vec<String> = Vec::new();
 
-    // Collect installed tools to check against
     let tools: Vec<&str> = ALL_TOOLS
         .iter()
         .filter(|(_, _, detect, _)| detect())
@@ -1142,7 +1112,6 @@ fn check_nested_projects(root: &Path) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Scan 2 levels deep for .joy/project.yaml
     for entry in fs::read_dir(root)?.filter_map(|e| e.ok()) {
         let path = entry.path();
         if !path.is_dir()
@@ -1153,7 +1122,6 @@ fn check_nested_projects(root: &Path) -> anyhow::Result<()> {
             continue;
         }
         check_nested_at(&path, root, &tools, &mut unconfigured);
-        // Level 2
         if let Ok(sub_entries) = fs::read_dir(&path) {
             for sub_entry in sub_entries.filter_map(|e| e.ok()) {
                 let sub_path = sub_entry.path();
@@ -1209,13 +1177,11 @@ mod tests {
         DOC_SPECS.iter().find(|s| s.key == "architecture").unwrap()
     }
 
-    // --- JOY-01CD-D5: joy ai reset member-removal safety ---
-    //
-    // A member is removed only when it is orphaned (no operator delegates it);
-    // while any delegation remains the shared entry is kept and only the
-    // caller's own delegation is dropped. The decision must not depend on local
-    // config files. `project_id` on a non-existent root fails, so `active_session`
-    // is always false in these unit tests (no session on disk).
+    // A member is removed only when orphaned (no operator delegates it); while
+    // any delegation remains only the caller's own delegation is dropped. The
+    // decision must not depend on local config files. `project_id` on a
+    // non-existent root fails, so `active_session` is always false in these
+    // tests.
 
     #[test]
     fn flag_overrides_configured_and_scan() {
@@ -1281,8 +1247,8 @@ mod tests {
 
     #[test]
     fn auto_detects_default_path_when_present() {
-        // The built-in default is itself a candidate -- if the file exists at
-        // the default location, that should also be auto-detected silently.
+        // The built-in default is itself a candidate: if the file exists at the
+        // default location, that is also auto-detected silently.
         let tmp = tempfile::tempdir().unwrap();
         let default_path = joy_core::model::project::Docs::DEFAULT_ARCHITECTURE;
         let full = tmp.path().join(default_path);
@@ -1318,9 +1284,9 @@ mod tests {
     #[test]
     fn suggestion_skips_missing_candidates_in_order() {
         let tmp = tempfile::tempdir().unwrap();
-        // Only the last candidate (docs/architecture.md) exists -- it should be
-        // returned despite all earlier candidates (root ARCHITECTURE.md and the
-        // nested README paths) being absent.
+        // Only the last candidate (docs/architecture.md) exists: it is returned
+        // despite all earlier candidates (root ARCHITECTURE.md and the nested
+        // README paths) being absent.
         let docs = tmp.path().join("docs");
         fs::create_dir_all(&docs).unwrap();
         fs::write(docs.join("architecture.md"), "stub").unwrap();

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# Verify that short-form item ID references in `parent` and `deps`
-# are normalized at load time so that hierarchy and dependency views
-# work regardless of whether the user typed the short or full form.
+# Short-form item ID references in `parent` and `deps` are normalized at load
+# time so that hierarchy and dependency views work whether the user typed the
+# short or full form.
 
 load setup
 
@@ -16,7 +16,6 @@ load setup
     run joy ls --tree
     [ "$status" -eq 0 ]
 
-    # Child must appear indented under Parent (tree connector before child)
     echo "$output" | grep -q "Parent A"
     echo "$output" | grep -E "(└──|├──).*Child B" >/dev/null
 }

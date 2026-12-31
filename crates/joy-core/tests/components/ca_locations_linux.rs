@@ -3,34 +3,22 @@
 
 //! The Linux only certificate authority escape hatch.
 //!
-//! Four things are proven here, and one is stated rather than proven.
+//! - Nothing configured applies nothing: OpenSSL's default verify paths decide
+//!   (git2 fills them with openssl-probe, git2 lib.rs:766-771), so a CA
+//!   installed with `update-ca-certificates` is trusted with no joy setting.
+//!   joy owes only to set nothing, and that is asserted.
+//! - `ca_bundle` and `ca_dir` from `forges.yaml` and `http.sslCAInfo` and
+//!   `http.sslCAPath` from git config are read, joy's file winning for the same
+//!   kind.
+//! - A location libgit2 will not take is REPORTED by name with its key and
+//!   file.
+//! - The applied locations reach libgit2: a readable PEM is accepted by
+//!   `git2::opts::set_ssl_cert_file`.
 //!
-//! - A machine with nothing configured applies nothing: OpenSSL's own
-//!   default verify paths decide, which git2 fills with openssl-probe
-//!   at init (git2 lib.rs:766-771, openssl-probe src/lib.rs:29-53), so
-//!   an intercepting CA installed with `update-ca-certificates` is
-//!   trusted with no joy setting at all. That the installed CA is then
-//!   trusted is OpenSSL's behaviour and needs a machine wide install to
-//!   observe; what joy owes is to set nothing, and that is asserted.
-//! - `ca_bundle` and `ca_dir` from `forges.yaml` and `http.sslCAInfo`
-//!   and `http.sslCAPath` from git config are read, joy's own file
-//!   winning for the same kind.
-//! - A location libgit2 will not take is REPORTED by name, with the key
-//!   it came from and the file it names, instead of leaving a person
-//!   with a CA they believe is installed.
-//! - The applied locations really reach libgit2: a readable PEM is
-//!   accepted by `git2::opts::set_ssl_cert_file`.
-//!
-//! Only the last of those needs a TLS backend, so only it runs under
-//! `forge-net`: without that feature libgit2 is compiled with no TLS
-//! backend and `GIT_OPT_SET_SSL_CERT_LOCATIONS` answers "TLS backend
-//! doesn't support certificate locations" (settings.c:207-223) on every
-//! target, Linux included. The three criteria a person's day depends on
-//! run in the default suite, because a criterion nobody runs is not
-//! met.
-//!
-//! The file owns its process: HOME, XDG_CONFIG_HOME and the libgit2
-//! option it sets are process state.
+//! Only the last needs a TLS backend and runs under `forge-net`: without it
+//! `GIT_OPT_SET_SSL_CERT_LOCATIONS` answers "TLS backend doesn't support
+//! certificate locations" (settings.c:207-223). The file owns its process:
+//! HOME, XDG_CONFIG_HOME and the libgit2 option are process state.
 
 #![cfg(target_os = "linux")]
 
@@ -71,10 +59,9 @@ impl tracing::Subscriber for Recorder {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
-/// A certificate authority bundle joy can hand to OpenSSL. Any PEM with
-/// a certificate in it does; the machine's own bundle is the one that
-/// is certainly valid and certainly present on a Linux host that has
-/// ever spoken TLS.
+/// A certificate authority bundle joy can hand to OpenSSL: any PEM with a
+/// certificate in it. The machine's own bundle is certainly valid and present
+/// on a Linux host that has spoken TLS.
 #[cfg(feature = "forge-net")]
 fn a_real_bundle() -> Option<std::path::PathBuf> {
     [
@@ -91,7 +78,6 @@ fn a_real_bundle() -> Option<std::path::PathBuf> {
 /// at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// A HOME with nothing in it, which is what "no joy setting" means.
 fn an_empty_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().expect("tempdir");
     std::env::set_var("HOME", home.path());
@@ -100,17 +86,14 @@ fn an_empty_home() -> tempfile::TempDir {
     home
 }
 
-/// The acceptance criterion: an intercepting CA installed with
-/// `update-ca-certificates` is trusted on Linux with NO joy setting.
-/// What joy owes for that is to set nothing at all, so that OpenSSL's
-/// default verify paths are what decides, and that is what this asserts.
+/// An intercepting CA installed with `update-ca-certificates` is trusted on
+/// Linux with NO joy setting. joy owes nothing but to set nothing, so that
+/// OpenSSL's default verify paths decide; that is what this asserts.
 #[test]
 fn nothing_configured_is_nothing_applied_and_the_system_store_decides() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let _home = an_empty_home();
     assert_eq!(joy_core::ca_locations(), CaDecision::Nothing);
-    // and applying that decision touches no libgit2 option and says
-    // nothing, because there is nothing to say
     let recorder = Recorder::default();
     tracing::subscriber::with_default(recorder.clone(), || {
         joy_core::apply_ca_decision(CaDecision::Nothing)
@@ -121,10 +104,8 @@ fn nothing_configured_is_nothing_applied_and_the_system_store_decides() {
     );
 }
 
-/// Both sources are read, and joy's own file wins over whatever the
-/// workstation image left in git config for the same kind. The paths
-/// here name nothing that exists: this half is the READING, and it is
-/// the same on every Linux host.
+/// The paths name nothing that exists: this tests the READING, which is the
+/// same on every Linux host.
 #[test]
 fn the_hatch_reads_forges_yaml_and_the_two_git_config_keys() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -137,9 +118,8 @@ fn the_hatch_reads_forges_yaml_and_the_two_git_config_keys() {
          ca_dir: /etc/acme/certs\n",
     )
     .expect("write forges.yaml");
-    // The key a corporate workstation image already carries, which
-    // libgit2 reads nothing of (zero hits for http.sslCAInfo in the
-    // whole 1.9.6 tree).
+    // `http.sslCAInfo` is the key a corporate workstation image already
+    // carries; libgit2 does not read it.
     std::fs::write(
         home.path().join(".gitconfig"),
         "[http]\n\tsslCAInfo = /etc/image/ca.pem\n\tsslCAPath = /etc/image/certs\n",
@@ -166,15 +146,11 @@ fn the_hatch_reads_forges_yaml_and_the_two_git_config_keys() {
     assert_eq!(entries[1].value, "/etc/acme/certs");
 }
 
-/// A location libgit2 will not take is reported BY NAME, which is what
-/// keeps a person from believing a CA is installed when it is not.
-///
-/// This drives the applying half with the decision as a parameter,
-/// because the one time wrapper around it can be spent only once per
-/// process. Why libgit2 refuses differs with the build and does not
-/// matter to the branch under test: under `forge-net` OpenSSL refuses a
-/// file that holds no certificate, and without a TLS backend libgit2
-/// refuses the option itself (settings.c:207-223).
+/// A location libgit2 will not take is reported BY NAME. The applying half is
+/// driven with the decision as a parameter, because the one time wrapper can be
+/// spent once per process. Under `forge-net` OpenSSL refuses a file with no
+/// certificate; without a TLS backend libgit2 refuses the option
+/// (settings.c:207-223).
 #[test]
 fn a_location_libgit2_will_not_take_is_reported_by_name() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -206,8 +182,6 @@ fn a_location_libgit2_will_not_take_is_reported_by_name() {
     );
 }
 
-/// Every refused entry of a macOS or Windows machine is said out loud,
-/// and no libgit2 option is touched for it.
 #[test]
 fn a_refused_entry_is_said_out_loud() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -226,17 +200,15 @@ fn a_refused_entry_is_said_out_loud() {
     );
 }
 
-/// And the locations really reach libgit2: the option exists on this
-/// build (it is compiled for OpenSSL and mbedTLS alone,
-/// settings.c:207-223) and it takes a real bundle.
+/// The option exists on this build (compiled for OpenSSL and mbedTLS alone,
+/// settings.c:207-223) and takes a real bundle.
 #[test]
 #[cfg(feature = "forge-net")]
 fn an_applied_bundle_reaches_libgit2() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(bundle) = a_real_bundle() else {
-        // A Linux host with no certificate bundle at all cannot say
-        // anything about this criterion, and inventing a PEM here would
-        // test the test.
+        // A host with no certificate bundle cannot test this, and inventing a
+        // PEM would test the test.
         eprintln!("no system certificate bundle on this host; the apply half is not run");
         return;
     };

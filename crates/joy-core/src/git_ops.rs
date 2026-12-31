@@ -15,20 +15,14 @@ use crate::model::project::Project;
 use crate::store;
 use crate::vcs::default_vcs;
 
-/// Read the configured auto-git level.
 pub fn auto_git_level() -> AutoGit {
     store::load_config().workflow.auto_git
 }
 
-/// Stage the given paths if auto-git >= Add.
-/// Paths are relative to the project root.
-/// Errors are printed as warnings and swallowed.
-///
-/// Paths that match `.gitignore` are silently skipped before `git
-/// add` runs. Without that filter an accidental write to an ignored
-/// path -- or a stale index entry that survived an earlier
-/// ordering bug -- would either pollute the index or print git's
-/// "paths are ignored" warning on every subsequent run.
+/// Stage the given paths (relative to the project root) if auto-git >= Add;
+/// errors are warnings. Paths matching `.gitignore` are skipped silently, so an
+/// ignored write or stale index entry does not pollute the index or print git's
+/// "paths are ignored" warning.
 pub fn auto_git_add(root: &Path, paths: &[&str]) {
     let level = auto_git_level();
     if !level.should_add() || paths.is_empty() {
@@ -45,10 +39,8 @@ pub fn auto_git_add(root: &Path, paths: &[&str]) {
 }
 
 /// The paths joy itself staged in this process, per project root.
-/// [`auto_git_post_command`] commits these and nothing else, so a commit
-/// joy writes carries joy's own writes and never a person's half staged
-/// work. Process state on purpose: it is the record of what THIS run did,
-/// and it must not outlive the run or travel to another checkout.
+/// [`auto_git_post_command`] commits only these, never a person's half staged
+/// work. Process state: it records what THIS run did and must not outlive it.
 static JOY_STAGED: OnceLock<Mutex<HashMap<PathBuf, BTreeSet<String>>>> = OnceLock::new();
 
 fn joy_staged() -> &'static Mutex<HashMap<PathBuf, BTreeSet<String>>> {
@@ -71,11 +63,10 @@ fn remember_joy_paths(root: &Path, paths: &[&str]) {
     }
 }
 
-/// What the next commit in `root` may touch: joy's own directory, which
-/// is joy's by definition, plus every path this run staged (SECURITY.md,
-/// `.gitignore`, `.gitattributes`, a version file a release bumped).
-/// Taken out of the record, so a second command in the same process does
-/// not re-commit the first one's scope.
+/// What the next commit in `root` may touch: joy's own directory plus every
+/// path this run staged (SECURITY.md, `.gitignore`, `.gitattributes`, a bumped
+/// version file). Taken out of the record, so a second command in the same
+/// process does not re-commit it.
 fn take_joy_paths(root: &Path) -> Vec<String> {
     let mut paths = BTreeSet::from([store::JOY_DIR.to_string()]);
     if let Ok(mut staged) = joy_staged().lock() {
@@ -94,21 +85,16 @@ fn return_joy_paths(root: &Path, paths: Vec<String>) {
     }
 }
 
-/// After a mutating command completes, commit and optionally push
-/// if auto-git >= Commit.
+/// After a mutating command, commit and optionally push if auto-git >= Commit.
 ///
-/// `summary` is the commit subject line (e.g. "add JOY-005D Auto-add...").
-/// `identity` is the Joy identity string for the commit signature and delegation, as
+/// `summary` is the subject line. `identity` is the Joy identity string as
 /// [`crate::identity::Identity::log_user`] writes it: the acting member,
 /// optionally followed by `delegated-by:<human>`.
 ///
-/// The commit is signed for that acting member, not for whatever
-/// `git config` on this machine says: joy knows who acts, the machine
-/// setting is a prefill for the display name, and in an anonymous project
-/// the opaque member id is the only thing that may reach a commit
-/// (ADR-042). This is also why the commit itself is written through git2
-/// rather than by a git process: a project founded without a git config
-/// has nothing for `git commit` to sign with.
+/// The commit is signed for the acting member, not for `git config`; in an
+/// anonymous project only the opaque member id may reach a commit. It goes
+/// through git2 because a project without a git config has nothing for `git
+/// commit` to sign with.
 pub fn auto_git_post_command(root: &Path, summary: &str, identity: &str) {
     let level = auto_git_level();
     if !level.should_commit() {
@@ -148,7 +134,6 @@ pub fn auto_git_post_command(root: &Path, summary: &str, identity: &str) {
     push_if_asked(root, level);
 }
 
-/// Push what joy just committed when `workflow.auto-git` says `push`.
 fn push_if_asked(root: &Path, level: AutoGit) {
     if !level.should_push() {
         return;
@@ -165,7 +150,7 @@ fn push_if_asked(root: &Path, level: AutoGit) {
     }
 }
 
-/// What became of the changes a sync made in a checkout (JOY-02CF-EE).
+/// What became of the changes a sync made in a checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateCommit {
     /// One commit carries them; this is its id.
@@ -178,11 +163,9 @@ pub enum UpdateCommit {
     Left(String),
 }
 
-/// The message of the commit a sync's changes go into: what this joy did,
-/// under a subject that names no item, because no item asked for it. It
-/// names no version the files came from: the only one joy knows is the
-/// last sync of this clone (`joy.last-sync-version` in its git config),
-/// which says nothing about what the repository held.
+/// The message of the commit a sync's changes go into: what this joy did, under
+/// a subject that names no item. It names no version, since the only one joy
+/// knows is this clone's last sync, which says nothing about the repository.
 pub fn project_update_message(to: &str, delegator: Option<&str>) -> String {
     let subject = format!("chore(joy): project files refreshed by joy {to} [no-item]");
     let body =
@@ -193,16 +176,11 @@ pub fn project_update_message(to: &str, delegator: Option<&str>) -> String {
     }
 }
 
-/// Commit what a sync changed, as ONE commit that carries exactly those
-/// paths (JOY-02CF-EE).
-///
-/// `changed` is [`crate::update::changed_since`]'s answer and `identity`
-/// the acting member in the event-log form, as for
-/// [`auto_git_post_command`]; an empty one lets the project say who acts
-/// in this checkout. Unlike a command's own commit this one does not wait
-/// for `workflow.auto-git: commit`: what a sync leaves uncommitted is
-/// taken for a leftover and thrown away. Only `off` holds it back, where
-/// joy touches git for nobody.
+/// Commit what a sync changed as ONE commit with exactly those paths. `changed`
+/// is [`crate::update::changed_since`]'s answer; `identity` is the acting
+/// member in event-log form (empty: the project says who acts). It does not
+/// wait for `workflow.auto-git: commit`, since uncommitted sync changes are
+/// taken for a leftover and thrown away; only `off` holds it back.
 pub fn commit_project_update(
     root: &Path,
     changed: &crate::update::Changed,
@@ -223,9 +201,9 @@ fn commit_project_update_at(
     if level == AutoGit::Off {
         return UpdateCommit::Off;
     }
-    // Nothing is a leftover of an earlier state where there is no earlier
-    // state: a commit of joy's own would be the first one and hold a part
-    // of what the person's first commit is for (JOY-02D3-83).
+    // Without an earlier commit nothing is a leftover: a commit of joy's own
+    // would be the first one and hold a part of what the person's first commit
+    // is for.
     if crate::vcs::forge::head_oid(root).is_none() {
         return UpdateCommit::Left(
             "this repository has no commit yet; the files go into its first one".to_string(),
@@ -258,27 +236,19 @@ fn commit_project_update_at(
     }
 }
 
-/// How this host says a forge refusal that is NOT the command's answer.
-///
-/// `root` is the checkout whose remote was contacted, `headline` says
-/// what did not happen and `tail` what happens next; the error carries
-/// the classifier's verdict.
+/// How this host says a forge refusal that is not the command's answer. `root`
+/// is the contacted checkout, `headline` what did not happen, `tail` what
+/// happens next; the error carries the classifier's verdict.
 pub type ContactAside = fn(root: &Path, headline: &str, tail: &str, error: &JoyError);
 
 static CONTACT_ASIDE: OnceLock<ContactAside> = OnceLock::new();
 
-/// Lend joy-core this host's way of saying such a refusal.
-///
-/// The auto-git push is a forge contact, and with `workflow.auto-git:
-/// push` it runs after nearly every joy write, so its failure has to
-/// speak the one vocabulary like every other contact: the state
-/// word, the plain sentence, the one next step, and in `--json` mode one
-/// object on stderr rather than a line of prose. The words live here
-/// (`vcs::contact`), the `--json` decision and the CLI's own next steps
-/// live in joy-cli, so the host installs its sink once at its entry
-/// point. A host that installs nothing still says the same three
-/// things, without the JSON and without a `joy` command in the help
-/// line, so no path is left silent.
+/// Lend joy-core this host's way of saying a forge refusal. The auto-git push
+/// is a forge contact and speaks the one contact vocabulary: state word, plain
+/// sentence, one next step, in `--json` mode one object on stderr. The `--json`
+/// decision and the CLI's next steps live in joy-cli, so the host installs its
+/// sink once at its entry point; without one the same is said without JSON and
+/// without a `joy` command.
 pub fn set_contact_aside(sink: ContactAside) {
     let _ = CONTACT_ASIDE.set(sink);
 }
@@ -308,13 +278,10 @@ fn say_contact_aside(root: &Path, headline: &str, tail: &str, error: &JoyError) 
     }
 }
 
-/// The two signature fields for the member `identity` names.
-///
-/// `identity` is the event-log form, so the acting member is its first
-/// word and a `delegated-by:` note may follow it. When the caller could
-/// not name anybody (no session, no pin, no git config), the project's
-/// own answer is asked for before giving up, so the message a person sees
-/// is the typed one and not git2's parse error.
+/// The two signature fields for the member `identity` names (event-log form:
+/// the acting member first, a `delegated-by:` note may follow). When nobody can
+/// be named, the project's own answer is asked, so the person sees the typed
+/// message and not git2's parse error.
 fn acting_signature(
     root: &Path,
     identity: &str,
@@ -329,17 +296,11 @@ fn acting_signature(
     crate::identity::commit_signature(root, &member)
 }
 
-/// The acting member as this project writes it down (ADR-042), for the
-/// signature and delegation trailer of a commit message.
-///
-/// `identity` is usually already at rest, because
-/// [`crate::identity::Identity::log_user`] writes the member's id. The
-/// auth and crypt paths hand over a raw address instead,
-/// and in an anonymous project that address may not be committed, in the
-/// signature nor in the message. A member the project cannot resolve is
-/// left as it is: the signature gate refuses such a member before any
-/// commit happens, so the fallthrough is unreachable where it would
-/// matter.
+/// The acting member as this project writes it down, for a commit's signature
+/// and delegation trailer. `identity` is usually already at rest; auth and
+/// crypt paths hand over a raw address, which in an anonymous project may
+/// appear in neither signature nor message. A member the project cannot resolve
+/// is left as is: the signature gate refuses such a member before any commit.
 fn at_rest_identity(identity: &str, project: Option<&Project>) -> String {
     let Some(project) = project else {
         return identity.to_string();
@@ -362,14 +323,9 @@ fn at_rest_identity(identity: &str, project: Option<&Project>) -> String {
     }
 }
 
-/// The item reference rule, applied to joy's own commit.
-///
-/// libgit2 runs no hooks, so `.joy/hooks/commit-msg` never sees the
-/// commits joy writes for itself and the rule it enforces for a person's
-/// `git commit` would be enforced for nobody here. It WARNS and proceeds,
-/// as the rule decides: refusing would strand the write joy just made with
-/// uncommitted `.joy` changes and no way for the person to fix a message
-/// they never typed.
+/// The item reference rule applied to joy's own commit. libgit2 runs no hooks,
+/// so `.joy/hooks/commit-msg` never sees it. It warns and proceeds: refusing
+/// would strand the write joy already made.
 fn warn_about_a_missing_item(message: &str, project: Option<&Project>) {
     let Some(acronym) = project.and_then(|p| p.acronym.as_deref()) else {
         return;
@@ -387,8 +343,6 @@ mod tests {
         let level = auto_git_level();
         assert_eq!(level, AutoGit::Add);
     }
-
-    // -- the commit a sync's changes go into (JOY-02CF-EE) ---------------
 
     use crate::update::Changed;
     use crate::vcs::forge;
@@ -476,7 +430,6 @@ mod tests {
             "the person's work is still theirs to commit"
         );
 
-        // nothing of the sync is left, so a second call writes nothing
         assert_eq!(
             commit_project_update_at(root, &changed, "horst@joydev.test", AutoGit::Add),
             UpdateCommit::Nothing
@@ -520,17 +473,14 @@ mod tests {
                 .unwrap()
         };
 
-        // auto-git off: joy touches git for nobody
         assert_eq!(
             commit_project_update_at(root, &changed, "horst@joydev.test", AutoGit::Off),
             UpdateCommit::Off
         );
-        // nobody acts here that joy could name
         assert!(matches!(
             commit_project_update_at(root, &changed, "", AutoGit::Add),
             UpdateCommit::Left(_)
         ));
-        // the sync changed nothing
         assert_eq!(
             commit_project_update_at(root, &Changed::default(), "horst@joydev.test", AutoGit::Add),
             UpdateCommit::Nothing
@@ -538,10 +488,6 @@ mod tests {
         assert_eq!(head(), first);
     }
 
-    /// In a repository without a commit nothing is a leftover of an
-    /// earlier state: what a sync changes there goes into the person's
-    /// first commit with everything else, and joy writes none of its own
-    /// that would hold a part of it (JOY-02D3-83).
     #[test]
     fn nothing_is_committed_before_the_persons_first_commit() {
         let dir = tempfile::tempdir().unwrap();
@@ -575,7 +521,6 @@ mod tests {
         );
         assert!(message.contains("in line with version 0.23.0"), "{message}");
         assert!(!message.contains("from"), "{message}");
-        // and the trailer of a delegated commit closes the message
         let delegated = project_update_message("0.23.0", Some("horst@joydev.test"));
         assert!(
             delegated.ends_with("Delegated-By: horst@joydev.test"),

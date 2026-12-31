@@ -1,26 +1,20 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Three-way YAML merge for Joy item / milestone / project files.
+//! Three-way YAML merge for Joy item / milestone / project files. Always yields
+//! valid YAML, never Git conflict markers; wired in via `.gitattributes`.
 //!
-//! Always resolves to a valid YAML document; never emits Git conflict
-//! markers. Intended to be wired in via `.gitattributes` so Git invokes
-//! it during `merge` operations. See JOY-00B0.
+//! Rules at every nesting level:
+//! - Both sides equal base: no change. One side changed: take it. Both changed
+//!   differently: the side with the later top-level `updated` wins
+//!   (deterministic last-write-wins).
+//! - Mappings merge key by key, recursively.
+//! - Sequences are 3-way set-merged by a stable element identity: `comments` by
+//!   `(author, date)`, `assignees` by `member`, others by the element value
+//!   (full-record equality for sub-mappings).
 //!
-//! Resolution rules at every nesting level:
-//! - If both sides equal the base, no change. If only one side changed
-//!   away from base, that change is taken. If both sides changed
-//!   differently, the side with the later top-level `updated` timestamp
-//!   wins (last-write-wins, deterministic).
-//! - Mappings are merged key-by-key, recursively.
-//! - Sequences are 3-way set-merged using a stable identity per element:
-//!   `comments` keyed by `(author, date)`, `assignees` by `member`, all
-//!   other sequences by the element value itself (full-record equality
-//!   for sub-mappings).
-//!
-//! The top-level `updated` field falls out of the same rule: the
-//! tiebreaker side already has the later timestamp, so taking its value
-//! is equivalent to `max(ours.updated, theirs.updated)`.
+//! The top-level `updated` falls out of the same rule (the tiebreaker side has
+//! the later one).
 
 use serde_yaml_ng::{Mapping, Value};
 
@@ -33,16 +27,14 @@ pub fn is_joycrypt_blob(bytes: &[u8]) -> bool {
     bytes.starts_with(b"JOYCRYPT")
 }
 
-/// Three-way merge of a YAML document.
 pub fn merge_yaml_doc(base: &str, ours: &str, theirs: &str) -> Result<String, JoyError> {
     merge_yaml_doc_with(base, ours, theirs, None)
 }
 
-/// [`merge_yaml_doc`] with the caller's word on which side changed the
-/// document last. An item file no longer holds `updated` (JOY-02FF-73):
-/// the caller looks the item's newest event up in each side's log and
-/// says which is newer. A document that still holds `updated` decides by
-/// it; one with neither falls back to the incoming side.
+/// [`merge_yaml_doc`] with the caller's word on which side changed the document
+/// last. An item file holds no `updated`: the caller looks up the item's newest
+/// event in each side's log. A document holding `updated` decides by it; with
+/// neither, the incoming side wins.
 pub fn merge_yaml_doc_with(
     base: &str,
     ours: &str,
@@ -179,7 +171,6 @@ fn merge_mapping(
                 result.insert(k.clone(), merged);
             }
             (Some(bv_), None) => {
-                // theirs removed this key.
                 if ov == bv_ {
                     // ours unchanged from base; respect the removal.
                 } else {
@@ -190,7 +181,6 @@ fn merge_mapping(
                 }
             }
             (None, None) => {
-                // ours-only addition.
                 result.insert(k.clone(), ov.clone());
             }
         }
@@ -204,11 +194,9 @@ fn merge_mapping(
         let bv = base.and_then(|b| b.get(k));
         match bv {
             None => {
-                // theirs-only addition.
                 result.insert(k.clone(), tv.clone());
             }
             Some(bv_) => {
-                // ours removed this key.
                 if tv == bv_ {
                     // theirs unchanged from base; respect the removal.
                 } else if matches!(tb, Side::Theirs) {
@@ -279,8 +267,8 @@ fn list_identity(path: &str, item: &Value) -> Value {
         ("assignees", Value::Mapping(m)) => {
             m.get(string_key("member")).cloned().unwrap_or(Value::Null)
         }
-        // chat timelines (ADR JAPP-00C9): the message id IS the identity;
-        // pre-channel messages fall back to (at, author, text)
+        // chat timelines: the message id IS the identity; pre-channel messages
+        // fall back to (at, author, text)
         ("messages", Value::Mapping(m)) => match m.get(string_key("id")) {
             Some(id) => id.clone(),
             None => Value::Sequence(vec![
@@ -311,9 +299,6 @@ fn sub_path(parent: &str, key: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// A project's format never sinks in a merge: the side that wrote
-    /// last may say the lower number, the merged project still holds what
-    /// the higher one stands for (JOY-02CA-EE).
     #[test]
     fn the_format_of_a_project_never_sinks() {
         let base = "name: P\nupdated: 2026-10-01T00:00:00Z\n";
@@ -408,7 +393,7 @@ mod tests {
     #[test]
     fn comment_dedup_uses_author_date_not_text() {
         // Pathological: same (author, date) on both sides with different text.
-        // Tiebreaker keeps one entry. We don't assert which text wins here.
+        // The tiebreaker keeps one entry; which text wins is not asserted.
         let base = "id: A\nupdated: 2026-01-01T00:00:00Z\ncomments: []\n";
         let ours = "id: A\nupdated: 2026-04-02T00:00:00Z\ncomments:\n  - author: alice\n    date: 2026-04-01T10:00:00Z\n    text: ours\n";
         let theirs = "id: A\nupdated: 2026-04-03T00:00:00Z\ncomments:\n  - author: alice\n    date: 2026-04-01T10:00:00Z\n    text: theirs\n";
@@ -476,7 +461,6 @@ mod tests {
 
     #[test]
     fn item_added_on_one_side_and_removed_on_other_falls_through_3way() {
-        // base has dep X. ours keeps it. theirs removes it.
         let base = "id: A\nupdated: 2026-01-01T00:00:00Z\ndeps: [X]\n";
         let ours = "id: A\nupdated: 2026-04-01T00:00:00Z\ndeps: [X]\n";
         let theirs = "id: A\nupdated: 2026-04-02T00:00:00Z\ndeps: []\n";
@@ -514,7 +498,6 @@ mod tests {
 
     #[test]
     fn nested_mapping_merges_recursively() {
-        // Both sides change different keys of a nested mapping.
         let base = yaml("a:\n  x: 1\n  y: 2\nupdated: 2026-01-01T00:00:00Z\n");
         let ours = yaml("a:\n  x: 10\n  y: 2\nupdated: 2026-04-01T00:00:00Z\n");
         let theirs = yaml("a:\n  x: 1\n  y: 20\nupdated: 2026-04-02T00:00:00Z\n");
@@ -589,9 +572,9 @@ mod delete_marks_tests {
 
     #[test]
     fn deleted_for_marks_survive_a_conflicting_merge() {
-        // the operator's fear (2026-07-05): a merge must never resurrect a
-        // chat by dropping delete-for-me marks — even when BOTH sides
-        // changed the file and the tiebreaker points at the other side
+        // A merge must never resurrect a chat by dropping delete-for-me marks,
+        // even when BOTH sides changed the file and the tiebreaker points at
+        // the other side.
         let base =
             "id: c\ntitle: T\nupdated: 2026-07-05T10:00:00Z\nparticipants: []\nmessages: []\n";
         let ours = "id: c\ntitle: T\nupdated: 2026-07-05T10:00:01Z\ndeleted_for:\n- horst@example.com\nparticipants: []\nmessages: []\n";

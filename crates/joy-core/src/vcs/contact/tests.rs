@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The classifier corpora and the budget tests of JOY-0295-36.
+//! The classifier corpora and the budget tests.
 //!
-//! The two corpora are the point: libgit2 compiles `http.c`
-//! everywhere except Windows and `winhttp.c` only on Windows, the two
-//! producers share no sentence, and every `GIT_ERROR_OS` message carries
-//! a tail the operating system wrote in the user's own language. Each
-//! corpus below is therefore read twice, once with an English tail and
-//! once with a German one, and both readings must give the same state.
+//! libgit2 compiles `http.c` everywhere except Windows and `winhttp.c` only on
+//! Windows, the two producers share no sentence, and every `GIT_ERROR_OS`
+//! message carries a tail the operating system wrote in the user's own
+//! language. Each corpus below is therefore read twice, once with an English
+//! tail and once with a German one, and both readings must give the same state.
 
 use super::*;
 use git2::{ErrorClass as Class, ErrorCode as Code};
@@ -54,10 +53,6 @@ fn https_fetch(err: git2::Error, host: &str) -> ContactEvidence {
     )
 }
 
-// ---- the vocabulary --------------------------------------------------
-
-/// Every state has its own word, and a reader that knows only the four
-/// old ones still gets a word it understands.
 #[test]
 fn every_state_has_a_word_and_an_old_word() {
     let all = [
@@ -88,7 +83,6 @@ fn every_state_has_a_word_and_an_old_word() {
             "{word} has a sentence"
         );
     }
-    // the sentence names the host, and never libgit2
     assert_eq!(
         Failure::NeedsSignIn.sentence("github.com"),
         "Sign in to GitHub to sync."
@@ -99,8 +93,6 @@ fn every_state_has_a_word_and_an_old_word() {
     );
 }
 
-/// The status number comes out of exactly the two formats libgit2
-/// prints, and out of no other digits in the sentence.
 #[test]
 fn the_status_number_comes_only_from_the_two_libgit2_formats() {
     assert_eq!(
@@ -113,29 +105,24 @@ fn the_status_number_comes_only_from_the_two_libgit2_formats() {
         Some(401),
         "the winhttp.c format of every Windows build"
     );
-    // digits that are NOT a status: today's substring scan called all
-    // three of these "denied" (contact.rs:88-96 before)
+    // digits that are NOT a status
     assert_eq!(http_status("cannot push refs/heads/fix-403"), None);
     assert_eq!(http_status("object 401f0a2 is missing"), None);
     assert_eq!(http_status("could not find /srv/401/repo.git"), None);
 }
 
-// ---- the OpenSSL corpus (every non Windows build) --------------------
-
-/// The Linux and macOS corpus: libgit2 built against `http.c`, with the
-/// operating system's own message appended to every `GIT_ERROR_OS` and
-/// `GIT_ERROR_NET` sentence. The German reading must equal the English
-/// one, because joy reads the code, the class and the status number and
-/// never the prose.
+/// The Linux and macOS corpus: libgit2 built against `http.c`, with the OS
+/// message appended to every `GIT_ERROR_OS` and `GIT_ERROR_NET` sentence. The
+/// German reading must equal the English one: joy reads code, class and status
+/// number, never the prose.
 #[test]
 fn the_openssl_corpus_reads_the_same_in_english_and_in_german() {
     // (code, class, english message, german message, state)
     //
-    // Every GIT_ERROR_OS and GIT_ERROR_NET row below is a real sentence
-    // of this build with the HOST interpolated by libgit2 and the
-    // operating system's `strerror` appended by git_error_vset
-    // (errors.c:182-203). None of them contains the word "host", which
-    // only the WinHTTP build writes.
+    // Every GIT_ERROR_OS and GIT_ERROR_NET row is a real sentence of this
+    // build: libgit2 interpolates the HOST and git_error_vset appends the OS
+    // `strerror` (errors.c:182-203). None contains the word "host", which only
+    // WinHTTP writes.
     let corpus: Vec<(Code, Class, String, String, Failure)> = vec![
         (
             // streams/socket.c:186, gai_strerror appended
@@ -146,11 +133,9 @@ fn the_openssl_corpus_reads_the_same_in_english_and_in_german() {
             Failure::Offline,
         ),
         (
-            // streams/socket.c:244, GIT_ERROR_OS with the host in the
-            // format string and errno's text appended: the forge is
-            // simply not reachable from this laptop, and reading it as
-            // "Codeberg answered with an error" sent the person into
-            // their own checkout
+            // streams/socket.c:244, GIT_ERROR_OS with the host in the format
+            // string and errno's text appended: the forge is simply not
+            // reachable from this machine
             Code::GenericError,
             Class::Os,
             "failed to connect to codeberg.org: Connection refused".into(),
@@ -191,11 +176,11 @@ fn the_openssl_corpus_reads_the_same_in_english_and_in_german() {
             Failure::Offline,
         ),
         (
-            // the wait bound joy sets itself (JOY-0278-85): an SSL
-            // syscall failure is silence, not a certificate fault. It is
-            // GIT_ERROR_OS (streams/openssl.c:325), so the tail is
-            // strerror(EAGAIN) in the user's own language and only
-            // libgit2's own half of the sentence is read
+            // the wait bound joy sets itself: an SSL syscall failure is
+            // silence, not a certificate fault. It is GIT_ERROR_OS
+            // (streams/openssl.c:325), so the tail is strerror(EAGAIN) in the
+            // user's own language and only libgit2's own half of the sentence
+            // is read
             Code::GenericError,
             Class::Os,
             "SSL error: syscall failure: Resource temporarily unavailable".into(),
@@ -234,8 +219,7 @@ fn the_openssl_corpus_reads_the_same_in_english_and_in_german() {
             Failure::NeedsSignIn,
         ),
         (
-            // JP-00D8-94: the SERVER sentence, which must not be read
-            // as the proxy one
+            // the SERVER sentence, which must not be read as the proxy one
             Code::Auth,
             Class::Http,
             "server requires authentication that we do not support".into(),
@@ -297,10 +281,8 @@ fn the_openssl_corpus_reads_the_same_in_english_and_in_german() {
         ),
     ];
 
-    // the two producers share no sentence: a WinHTTP literal in
-    // this corpus would prove nothing about this build, and one of them
-    // ("failed to connect to host") is exactly what hid a whole class of
-    // unreachable forges on Linux and macOS
+    // the two producers share no sentence: a WinHTTP literal in this corpus
+    // would prove nothing about this build
     for (_, _, english, german, _) in &corpus {
         for message in [english, german] {
             assert!(
@@ -317,10 +299,6 @@ fn the_openssl_corpus_reads_the_same_in_english_and_in_german() {
     }
 }
 
-/// The two proxy texts are told apart, and neither of them
-/// names the forge: a 407 is about the machine in the middle
-/// (`ContactEvidence::proxy`), and the forge host has nothing to do with
-/// it.
 #[test]
 fn a_proxy_407_names_the_proxy_and_the_two_texts_differ() {
     let through = |message: &str| {
@@ -351,7 +329,6 @@ fn a_proxy_407_names_the_proxy_and_the_two_texts_differ() {
     );
     assert_eq!(v.next_step.as_deref(), Some("sign in to the proxy"));
 
-    // the alternative rides the detail line, never the banner
     assert!(
         v.guidance
             .as_deref()
@@ -360,10 +337,9 @@ fn a_proxy_407_names_the_proxy_and_the_two_texts_differ() {
         v.guidance
     );
 
-    // the second text means, off Windows, that the proxy offered only
-    // NTLM or Negotiate (auth.c:65-71), which no password joy can ask
-    // for will satisfy. The BUTTON stays the same; what changes is the
-    // instruction behind it, which is prose and never a label.
+    // off Windows the second text means the proxy offered only NTLM or
+    // Negotiate (auth.c:65-71), which no password joy can ask for will satisfy.
+    // The button stays; the instruction behind it changes.
     let integrated = through("proxy requires authentication that we do not support");
     let v = verdict(&integrated);
     assert_eq!(v.failure, Failure::ProxyAuth);
@@ -379,7 +355,6 @@ fn a_proxy_407_names_the_proxy_and_the_two_texts_differ() {
         );
     }
 
-    // and with no proxy configured joy names none
     let unknown = https_fetch(
         error(
             Code::Auth,
@@ -396,8 +371,6 @@ fn a_proxy_407_names_the_proxy_and_the_two_texts_differ() {
     );
 }
 
-/// The ssh half of the same build (`ssh_libssh2.c`): four states, and
-/// the remote's own stderr never reaches the banner.
 #[test]
 fn the_ssh_corpus_separates_a_host_key_from_a_login_from_a_refusal() {
     let key = evidence(
@@ -414,14 +387,11 @@ fn the_ssh_corpus_separates_a_host_key_from_a_login_from_a_refusal() {
     );
     assert_eq!(classify(&key), Failure::NeedsHostTrust);
 
-    // JOY's OWN refusal, which is the one joy's own check produces: the
-    // `certificate_check` closure returns an error, and the class is
-    // whatever the closure set - `GIT_ERROR_NET` when it set nothing of
-    // its own (libgit2 supplies that itself), `Callback` when git2
-    // forwards the closure's own class (git2 0.21 error.rs:362-366).
-    // The CODE is `Certificate` in every one of these, and reading the
-    // class alone told a person with an unknown host key "No connection
-    // to github.com." with a retry button.
+    // joy's OWN refusal, which is the one joy's own check produces: the
+    // `certificate_check` closure returns an error, and the class is whatever
+    // the closure set: `GIT_ERROR_NET` when it set nothing (libgit2 supplies
+    // it), `Callback` when git2 forwards the closure's class (git2 0.21
+    // error.rs:362-366). The CODE is `Certificate` in every one.
     for class in [Class::Net, Class::Callback, Class::Ssh, Class::Ssl] {
         let own = evidence(
             error(Code::Certificate, class, "host key not trusted"),
@@ -482,18 +452,15 @@ fn the_ssh_corpus_separates_a_host_key_from_a_login_from_a_refusal() {
         Failure::NoPushRights
     );
     assert_eq!(classify(&refusal(ContactDirection::Fetch)), Failure::Denied);
-    // the forge's sentence is in the detail line, not in the banner
     let v = verdict(&refusal(ContactDirection::Push));
     assert!(!v.sentence.contains("Permission to joyint/joy.git"));
     assert!(v.detail.contains("Permission to joyint/joy.git"));
 }
 
-/// GIT_ERROR_SSH is not the same as "the remote refused this login":
-/// libgit2 marks the remote's own stderr with GIT_EEOF
-/// (ssh_libssh2.c:138-139) and uses the same class with a generic code
-/// for every transport fault of this machine. Reading those as `denied`
-/// told a person their forge refuses them, and blocked writes, for a key
-/// exchange that broke.
+/// GIT_ERROR_SSH is not the same as "the remote refused this login": libgit2
+/// marks the remote's own stderr with GIT_EEOF (ssh_libssh2.c:138-139) and uses
+/// the same class with a generic code for every transport fault of this
+/// machine.
 #[test]
 fn a_generic_ssh_transport_fault_is_not_a_refusal() {
     let faults = [
@@ -535,8 +502,6 @@ fn a_generic_ssh_transport_fault_is_not_a_refusal() {
     );
     assert_eq!(classify(&timed_out), Failure::Offline);
 }
-
-// ---- the WinHTTP corpus (every Windows build) ------------------------
 
 /// The Windows corpus: `winhttp.c` shares no sentence with `http.c`, a
 /// 401 that no credential satisfies is not `GIT_EAUTH` at all
@@ -606,16 +571,10 @@ fn the_winhttp_corpus_reads_the_same_in_english_and_in_german() {
     }
 }
 
-// ---- the rules that need more than the error -------------------------
-
 /// A 404 on a fetch is never "offline": either the organisation has not
-/// approved Joy, or the repository is not there for this login.
-///
-/// Which of the two it is comes from the CONNECTOR and never from "a
-/// token authenticated here once" (JOY-02A9-48). On a signed-in machine
-/// that older reading turned every renamed repository under your own
-/// account into "Your organisation must approve Joy for this
-/// repository", with no page to go to.
+/// approved Joy, or the repository is not there for this login. Which of the
+/// two it is comes from the CONNECTOR and never from "a token authenticated
+/// here once".
 #[test]
 fn a_404_is_never_offline() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -682,8 +641,6 @@ fn a_404_is_never_offline() {
     assert_ne!(v.failure, Failure::Offline);
 }
 
-/// A push that is refused where a read worked is "you can read this and
-/// not write it", not "sign in".
 #[test]
 fn a_refused_push_after_a_working_read_is_no_push_rights() {
     for status in ["403", "404"] {
@@ -703,9 +660,6 @@ fn a_refused_push_after_a_working_read_is_no_push_rights() {
     }
 }
 
-/// GitLab's 403 on git is the failed authentication ban: it sends no
-/// header and cannot be cleared by signing in, so the wait comes from
-/// GitLab's own documentation and the connector is never asked.
 #[test]
 fn a_gitlab_403_waits_the_documented_ban_and_asks_nobody() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -758,9 +712,6 @@ impl RateLimitOracle for CountingOracle {
     }
 }
 
-/// The oracle hook: asked on a GitHub host after a 403, asked
-/// once per host per strike window, and its answer is the state - with
-/// the approval page it named, which is the action of that state.
 #[test]
 fn the_oracle_is_asked_once_per_host_and_decides_the_github_403() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -796,11 +747,8 @@ fn the_oracle_is_asked_once_per_host_and_decides_the_github_403() {
         "and survives the way to the caller"
     );
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
-    // The rule limits the CALL, not the verdict: inside the strike window
-    // the connector is not asked again AND its answer still stands, so a
-    // poll that meets the same wall every two seconds keeps the same
-    // banner and the same button instead of flipping to "GitHub answered
-    // with an error"
+    // The call is limited, not the verdict: inside the strike window the
+    // connector is not asked again AND its answer still stands.
     for _ in 0..5 {
         assert_eq!(classify(&forbidden()), Failure::NeedsOrgApproval);
     }
@@ -812,9 +760,6 @@ fn the_oracle_is_asked_once_per_host_and_decides_the_github_403() {
     assert_eq!(classify(&forbidden()), Failure::Error);
 }
 
-/// The rule writes the number into the sentence: "GitHub is rate limiting
-/// us, retrying in N minutes." The state alone cannot know N, the wait
-/// can, so the sentence is built where the wait is.
 #[test]
 fn the_rate_limit_sentence_carries_the_wait_when_there_is_one() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -829,9 +774,9 @@ fn the_rate_limit_sentence_carries_the_wait_when_there_is_one() {
             "github.com",
         )
     };
-    // without an oracle the number comes from the strike table, which
-    // is where the rule sends every host but GitHub anyway: the strike
-    // window is ten minutes, so the sentence can name it
+    // without an oracle the number comes from the strike table, which every
+    // host but GitHub uses anyway: the strike window is ten minutes, so the
+    // sentence can name it
     let v = verdict(&too_many());
     assert_eq!(v.failure, Failure::RateLimited);
     assert_eq!(v.wait, Some(STRIKE_LASTS));
@@ -870,15 +815,12 @@ fn the_rate_limit_sentence_carries_the_wait_when_there_is_one() {
     );
     clear_oracle();
 
-    // a wait under a minute reads as one minute: a person waiting is
-    // told to wait, not given a stopwatch
     assert_eq!(
         rate_limited_sentence("github.com", Duration::from_secs(20)),
         "GitHub is rate limiting us, retrying in 1 minute."
     );
 }
 
-/// The connector's own answers are states too (first four rows).
 #[test]
 fn the_connectors_answers_are_states() {
     assert_eq!(
@@ -901,8 +843,6 @@ fn the_connectors_answers_are_states() {
     );
 }
 
-/// The detail line's grammar: `source: outcome` parts joined by
-/// "; ", and it never reaches a surface.
 #[test]
 fn the_detail_line_lists_every_source_that_was_tried() {
     let mut detail = DetailLine::new();
@@ -923,8 +863,6 @@ fn the_detail_line_lists_every_source_that_was_tried() {
     );
 }
 
-/// A failure carries the plain sentence, and libgit2's words stay in the
-/// detail line where only a log and a details view can see them.
 #[test]
 fn the_error_shows_the_sentence_and_hides_the_engine() {
     let ev = https_fetch(
@@ -942,10 +880,6 @@ fn the_error_shows_the_sentence_and_hides_the_engine() {
     assert!(detail_of(&e).unwrap().contains("401"));
 }
 
-/// A store level API answers with `JoyError` and must not lose the
-/// verdict on the way (JOY-02A3-E4): the state, the sentence, the
-/// detail line and the next try all survive, and the operation's name
-/// joins the DETAIL line and never the sentence.
 #[test]
 fn a_contact_error_reaches_a_joy_error_with_its_verdict_intact() {
     let ev = https_fetch(
@@ -972,9 +906,6 @@ fn a_contact_error_reaches_a_joy_error_with_its_verdict_intact() {
     assert!(detail.contains("401"), "{detail}");
 }
 
-/// The other half: an error that never passed the classifier keeps the
-/// shape and the text it always had, so a caller that reads a git error
-/// reads the same string as before.
 #[test]
 fn an_error_that_is_no_contact_keeps_the_old_git_error() {
     let e = as_joy_error(
@@ -990,8 +921,6 @@ fn an_error_that_is_no_contact_keeps_the_old_git_error() {
     );
 }
 
-/// An error that never passed the classifier is not guessed at from its
-/// prose: the forge answered, so it is `error` and never `offline`.
 #[test]
 fn an_unclassified_error_is_not_read_for_words() {
     let e = anyhow::anyhow!("chat x is in the retired pre-sealing layout");
@@ -1005,11 +934,6 @@ fn an_unclassified_error_is_not_read_for_words() {
     );
 }
 
-/// A local fault of libgit2 INSIDE a contact does not become the
-/// sentence a person reads (wording rules), and joy's own plain
-/// sentence does survive: the engine's checkouts fail for reasons the
-/// classifier never sees, and the difference between the two is the
-/// type, never the prose.
 #[test]
 fn libgit2s_own_words_never_become_a_contacts_sentence() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1023,7 +947,6 @@ fn libgit2s_own_words_never_become_a_contacts_sentence() {
         "git",
         &error(Code::NotFound, Class::Reference, "reference not found"),
     );
-    // outside a contact it reads exactly as it always did
     assert_eq!(raw.to_string(), "git: reference not found");
 
     let e = run("https://engine.test/o/r", "fetch", true, || {
@@ -1059,10 +982,6 @@ fn libgit2s_own_words_never_become_a_contacts_sentence() {
     set_gaps("");
 }
 
-/// The connector's answers reach a surface the same way a libgit2
-/// failure does: a sentence, the button, and for `needs_sso`
-/// the URL from the `X-GitHub-SSO` header, which the rule calls the action
-/// (throwing it away left the button with nothing to open).
 #[test]
 fn a_connector_answer_carries_its_sentence_and_its_action() {
     let sso = PluginEvidence::NeedsSso {
@@ -1095,10 +1014,6 @@ fn a_connector_answer_carries_its_sentence_and_its_action() {
     );
 }
 
-/// The next step is the BUTTON and the guidance is what is
-/// behind it: a surface that renders the next step as a label
-/// used to print "add your organisation's CA with update-ca-certificates"
-/// on a button.
 #[test]
 fn the_button_is_a_label_and_the_instruction_is_behind_it() {
     let v = verdict(&https_fetch(
@@ -1141,8 +1056,6 @@ fn the_button_is_a_label_and_the_instruction_is_behind_it() {
     }
 }
 
-// ---- the budget, the poll period and the strikes ---------------------
-
 #[test]
 fn hosts_and_names_come_out_of_every_url_shape() {
     assert_eq!(host_of("https://codeberg.org/joyint/x.git"), "codeberg.org");
@@ -1162,11 +1075,9 @@ fn hosts_and_names_come_out_of_every_url_shape() {
     assert_eq!(transport_of("file:///tmp/forge.git"), Transport::Local);
 }
 
-/// The shapes a string scan got wrong and joy's one URL parser gets
-/// right (JOY-02A2-27): the scp-like colon introduces a PATH, the
-/// bracketed scp form is the one that carries a port, an IPv6 literal
-/// is one host and not the text before its first colon, and a port
-/// belongs to the key and never to the host name.
+/// The shapes a string scan gets wrong and the parser gets right: the scp-like
+/// colon introduces a PATH, the bracketed scp form carries a port, an IPv6
+/// literal is one host, and a port belongs to the key, not the host name.
 #[test]
 fn the_host_comes_out_of_the_one_url_parser() {
     assert_eq!(
@@ -1180,8 +1091,8 @@ fn the_host_comes_out_of_the_one_url_parser() {
     assert_eq!(host_of("https://[2001:db8::1]:8443/o/r.git"), "2001:db8::1");
     assert_eq!(host_of("git@[2001:db8::1]:o/r.git"), "2001:db8::1");
     assert_eq!(host_of("ssh://git@GitHub.com/o/r.git"), "github.com");
-    // A host that was taken out of a URL already: every sentence of
-    // The rule is built from one, and `forge_name` reads it here.
+    // A host that was taken out of a URL already: every sentence is built from
+    // one, and `forge_name` reads it here.
     assert_eq!(host_of("github.com"), "github.com");
     assert_eq!(forge_name("github.com"), "GitHub");
     assert_eq!(forge_name("git.example.org"), "git.example.org");
@@ -1191,16 +1102,14 @@ fn the_host_comes_out_of_the_one_url_parser() {
         forge_name(&host_of("https://[2001:db8::1]/o/r")),
         "2001:db8::1"
     );
-    // A path on this machine has no host and no forge.
     assert_eq!(host_of("../sibling.git"), "");
     assert_eq!(forge_name(&host_of("/tmp/forge.git")), "the forge");
 }
 
-/// A URL that is a URL in shape but not in detail (a port no port
-/// number fits) is still that forge's URL: the scheme is never the
-/// host, or every broken remote in the tree would share one throttle
-/// gate named `https`, and the transport is still the one the scheme
-/// names, or the classifier reads a forge fault as a local one.
+/// A URL that is one in shape but not in detail (a port no port number fits) is
+/// still that forge's: the scheme is never the host (else every broken remote
+/// shares a throttle gate named `https`), and the transport stays the scheme's
+/// (else a forge fault reads as local).
 #[test]
 fn a_url_the_parser_refuses_still_names_its_host_and_its_transport() {
     assert_eq!(host_of("https://github.com:99999/o/r.git"), "github.com");
@@ -1213,7 +1122,6 @@ fn a_url_the_parser_refuses_still_names_its_host_and_its_transport() {
         host_of("https://user@host.example.com:99999/o/r"),
         "host.example.com"
     );
-    // A scheme and nothing else names nothing.
     assert_eq!(host_of("https://"), "");
     assert_eq!(
         forge_name(&host_of("https://github.com:99999/o/r.git")),
@@ -1227,16 +1135,12 @@ fn a_url_the_parser_refuses_still_names_its_host_and_its_transport() {
         transport_of("ssh://git@github.com:99999/o/r.git"),
         Transport::Ssh
     );
-    // A scheme joy does not speak is nothing joy contacts.
     assert_eq!(
         transport_of("ftps://host.example.com/o/r"),
         Transport::Local
     );
 }
 
-/// The three words over the five shapes the parser knows:
-/// `http` rides the https branch, and the unauthenticated git protocol
-/// rides neither authenticated branch.
 #[test]
 fn every_parsed_shape_gets_one_of_the_three_transport_words() {
     assert_eq!(
@@ -1255,10 +1159,6 @@ fn every_parsed_shape_gets_one_of_the_three_transport_words() {
     assert_eq!(transport_of("C:\\src\\repo"), Transport::Local);
 }
 
-/// The request weights: the first request of a connection to a
-/// private repository is answered 401 and replayed, so a credentialed
-/// verb costs one request more; an ssh contact makes no HTTP request and
-/// pays the anonymous column; a path on this machine costs nothing.
 #[test]
 fn a_verb_costs_the_requests_the_design_counted() {
     assert_eq!(requests("ls-remote", Transport::Https, false), 1);
@@ -1276,8 +1176,6 @@ fn a_verb_costs_the_requests_the_design_counted() {
     assert_eq!(requests("fetch", Transport::Local, true), 0);
 }
 
-/// The budget table is canonical and every millisecond is derived from
-/// it: 1000 / budget, and nothing written down twice.
 #[test]
 fn every_millisecond_is_derived_from_the_budget_table() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1306,9 +1204,6 @@ fn every_millisecond_is_derived_from_the_budget_table() {
     set_gaps("");
 }
 
-/// The poll period, one rule: requests(verb) / budget, rounded up
-/// to the next whole second, times the number of open projects on the
-/// host. The requests per minute that come out stay inside the budget.
 #[test]
 fn the_poll_period_is_the_verbs_requests_over_the_hosts_budget() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1317,13 +1212,13 @@ fn the_poll_period_is_the_verbs_requests_over_the_hosts_budget() {
 
     // 2 requests / 0.9 = 2.222 s, rounded up
     assert_eq!(poll("codeberg.org"), Duration::from_secs(3));
-    // 2 / 2.0 = 1 s exactly (JOY-02C2-01)
+    // 2 / 2.0 = 1 s exactly
     assert_eq!(poll("github.com"), Duration::from_secs(1));
     // 2 / 5.0 = 0.4 s, and a poll never runs faster than once a second
     assert_eq!(poll("gitlab.com"), Duration::from_secs(1));
     assert_eq!(poll("git.acme.example"), Duration::from_secs(2));
 
-    // the acceptance criterion, in requests per minute per host
+    // requests per minute per host
     let per_minute = |host, budget: f64| {
         let period = poll(host).as_secs();
         let ticks = 60 / period;
@@ -1346,8 +1241,6 @@ fn the_poll_period_is_the_verbs_requests_over_the_hosts_budget() {
     set_gaps("");
 }
 
-/// No anonymous polling: a remote nobody is signed in for is
-/// checked once every fifteen minutes per host, and the surface says so.
 #[test]
 fn an_https_remote_without_a_credential_is_polled_every_fifteen_minutes() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1366,7 +1259,6 @@ fn an_https_remote_without_a_credential_is_polled_every_fifteen_minutes() {
     note_anonymous_poll("github.com");
     let next = anonymous_poll_due("github.com").expect("the next tick waits");
     assert!(next > SystemTime::now());
-    // another host is not held by this one
     assert!(anonymous_poll_due("codeberg.org").is_none());
     let why = anonymous_poll_reason("github.com");
     assert!(
@@ -1377,11 +1269,9 @@ fn an_https_remote_without_a_credential_is_polled_every_fifteen_minutes() {
     set_gaps("");
 }
 
-/// A public repository answers the first request, so a poll that carried
-/// a token never had to present it. The leg loop then says the token was
-/// in hand, and the host is not polled anonymously on the strength of a
-/// challenge that never came (JOY-02AC-C3, the case behind "Nobody is
-/// signed in for github.com" on a signed in machine).
+/// A public repository answers the first request, so a poll that carried a
+/// token never had to present it. The leg loop then says the token was in hand,
+/// so the host is not polled anonymously.
 #[test]
 fn a_token_in_hand_keeps_a_public_repository_out_of_the_anonymous_lane() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1410,14 +1300,9 @@ fn a_token_in_hand_keeps_a_public_repository_out_of_the_anonymous_lane() {
         .expect("the next poll is not held");
 }
 
-/// The ssh leg says nothing about the https twin behind it
-/// (JOY-02AC-C3). Horst met this on Windows on 2026-09-19: an ssh
-/// remote whose key libgit2 could not use, a connector that had a
-/// GitHub token all along, and a project that told him "GitHub is
-/// limiting our requests" and never contacted anything. The ssh
-/// refusal had taught the credential memory that nobody is signed in
-/// to github.com, and the twin, which exists for exactly this failure,
-/// was then held back by the no anonymous polling rule.
+/// The ssh leg says nothing about the https twin behind it: an ssh refusal must
+/// not teach the credential memory that nobody is signed in to the host for
+/// https.
 #[test]
 fn an_ssh_refusal_does_not_hold_back_the_https_twin_of_the_same_host() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1474,11 +1359,9 @@ fn an_ssh_refusal_does_not_hold_back_the_https_twin_of_the_same_host() {
     .expect("the twin contact goes out");
 }
 
-/// The rule bites where it was written for: on the
-/// desktop `Auth::Local` claims a credential for EVERY host, so the
-/// claim alone can never carry the gate. What carries it is what the
-/// credential callbacks really handed over, which `run` remembers per
-/// host.
+/// On the desktop `Auth::Local` claims a credential for EVERY host, so the
+/// claim alone can never carry the gate. What carries it is what the credential
+/// callbacks really handed over, which `run` remembers per host.
 #[test]
 fn a_host_nothing_was_ever_presented_to_is_polled_anonymously() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1512,7 +1395,6 @@ fn a_host_nothing_was_ever_presented_to_is_polled_anonymously() {
         "and polls it once every fifteen minutes"
     );
 
-    // and the door holds the next poll of the window, with the sentence
     let held = run_poll("https://desktop.test/o/r", "ls-remote", true, || Ok(()))
         .expect_err("the second anonymous poll is held");
     assert!(held.to_string().contains("15 minutes"), "{held}");
@@ -1535,10 +1417,6 @@ fn a_host_nothing_was_ever_presented_to_is_polled_anonymously() {
     set_gaps("");
 }
 
-/// A poll that never reached the forge burns no window (the
-/// host gets fifteen minutes of joy's attention, not of the network's), and
-/// a host that asked for a login teaches the memory the same way a
-/// success does.
 #[test]
 fn a_poll_that_found_nobody_home_keeps_its_slot() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1566,7 +1444,6 @@ fn a_poll_that_found_nobody_home_keeps_its_slot() {
     assert!(!credential_answers("down.test", Transport::Https, true));
     assert!(anonymous_poll_due("down.test").is_some());
 
-    // the window runs out by hand, and now the host is simply down
     reset_anonymous_polls();
     let offline = run_poll(url, "ls-remote", true, || -> anyhow::Result<()> {
         Err(failed(&https_fetch(
@@ -1586,9 +1463,6 @@ fn a_poll_that_found_nobody_home_keeps_its_slot() {
     set_gaps("");
 }
 
-/// The rule is not a constant, it is charged: the engine's poll door
-/// holds the second anonymous poll inside the window and says why, while
-/// a person's own command goes out.
 #[test]
 fn the_poll_door_holds_an_anonymous_https_poll_and_says_why() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1611,9 +1485,9 @@ fn the_poll_door_holds_an_anonymous_https_poll_and_says_why() {
     })
     .expect_err("the second poll inside the window is held");
     assert_eq!(contacts, 1, "the forge was contacted once");
-    // a held poll is a wait joy imposes on itself, never a refusal by
-    // the forge: `denied` is what `needs_sign_in` reads as for a
-    // pre-NG reader and it would have blocked writes
+    // a held poll is a wait joy imposes on itself, never a refusal by the
+    // forge: an older reader reads `needs_sign_in` as `denied` and would block
+    // writes
     assert_eq!(failure_of(&held), Failure::RateLimited);
     assert_eq!(failure_of(&held).old_word(), "rate_limited");
     assert!(
@@ -1624,10 +1498,8 @@ fn the_poll_door_holds_an_anonymous_https_poll_and_says_why() {
         next_try_of(&held).expect("the held poll names its next try") > SystemTime::now(),
         "and when it will be asked again"
     );
-    // no libgit2 text anywhere in it
     assert!(detail_of(&held).is_none());
 
-    // a person's own command is not a poll and is never held
     run(url, "ls-remote", false, || {
         contacts += 1;
         Ok(())
@@ -1635,7 +1507,6 @@ fn the_poll_door_holds_an_anonymous_https_poll_and_says_why() {
     .expect("a person's command goes out");
     assert_eq!(contacts, 2);
 
-    // a credentialed poll is not held either, and neither is another host
     run_poll("https://signed-in.test/o/r", "ls-remote", true, || Ok(())).expect("credentialed");
     run_poll("https://other-public.test/o/r", "ls-remote", false, || {
         Ok(())
@@ -1646,8 +1517,6 @@ fn the_poll_door_holds_an_anonymous_https_poll_and_says_why() {
     set_gaps("");
 }
 
-/// Contacts to one host are spaced by what the verb costs, and another
-/// host is not paced by them.
 #[test]
 fn contacts_to_one_host_are_spaced_by_what_the_verb_costs() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1680,8 +1549,6 @@ fn rate_limited(url: &str) -> anyhow::Error {
     ))
 }
 
-/// The 429 brake: the strike is the doubling exponent, it
-/// SURVIVES the next success, and every contact still goes out.
 #[test]
 fn a_429_doubles_the_gap_and_the_strike_survives_the_next_success() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1701,12 +1568,8 @@ fn a_429_doubles_the_gap_and_the_strike_survives_the_next_success() {
     assert!(limited_until("limited.test").is_some());
 
     // THE next contact, with nothing reset in between, already waits the
-    // doubled gap: 2 requests * 50 ms * 2^1 = 200 ms. The slot for it
-    // was reserved on the way out, BEFORE the forge said 429, so a
-    // strike that only widened the gap from here on reached the contact
-    // after next and let the very contact that runs back into the wall
-    // leave on the old gap ("after a 429 the next
-    // contact to that host waits at least twice the gap").
+    // doubled gap: 2 requests * 50 ms * 2^1 = 200 ms. Its slot was reserved on
+    // the way out, BEFORE the forge said 429.
     let mut called = false;
     let t0 = Instant::now();
     run(url, "ls-remote", true, || {
@@ -1731,9 +1594,7 @@ fn a_429_doubles_the_gap_and_the_strike_survives_the_next_success() {
         t0.elapsed()
     );
 
-    // THE change: the success above did not clear the
-    // strike (joy used to remove the entry and run straight back into
-    // the limit)
+    // the success above did not clear the strike
     assert!(
         limited_until("limited.test").is_some(),
         "the strike survives a success"
@@ -1751,7 +1612,6 @@ fn a_429_doubles_the_gap_and_the_strike_survives_the_next_success() {
         t0.elapsed()
     );
 
-    // another host is not affected
     assert!(run("https://other.test/x", "fetch", true, || Ok(1)).is_ok());
     assert!(limited_until("other.test").is_none());
 
@@ -1760,8 +1620,6 @@ fn a_429_doubles_the_gap_and_the_strike_survives_the_next_success() {
     set_gaps("");
 }
 
-/// The GitLab ban's documented wait is what the gate uses, not the ten
-/// minute default.
 #[test]
 fn a_documented_ban_sets_its_own_next_try() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1805,14 +1663,12 @@ fn a_documented_ban_sets_its_own_next_try() {
     set_gaps("");
 }
 
-/// A credentialed contact that worked is remembered per host: it is what
-/// tells a 403 on a push from a 403 on a fetch.
 #[test]
 fn a_credential_that_worked_is_remembered_for_the_host() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    // The fact outlives the process, so it is written to joy's own
-    // state file (JOY-02A9-48) - and a test writes it HERE and
-    // never into the person's own state directory.
+    // The fact outlives the process, so it is written to joy's own state file,
+    // and a test writes it HERE and never into the person's own state
+    // directory.
     let home = tempfile::tempdir().expect("tempdir");
     crate::vcs::resolver::set_state_file(Some(home.path().join("forge-state.json")));
     reset_limits();
@@ -1828,14 +1684,13 @@ fn a_credential_that_worked_is_remembered_for_the_host() {
     })
     .unwrap();
     assert!(token_worked_before("worked.test"));
-    // an anonymous contact proves nothing about a credential
     reset_token_memory();
     run("https://worked.test/a/b", "ls-remote", false, || Ok(())).unwrap();
     assert!(!token_worked_before("worked.test"));
-    // and neither does a contact that was never asked for one: a public
+    // and neither does a contact never asked for a credential: a public
     // repository answers the first request, the callback never runs, and
-    // `Auth::Local` says "credentialed" before it knows. A 404 after
-    // this must not read as "your organisation must approve Joy".
+    // `Auth::Local` says "credentialed" before it knows. A later 404 must not
+    // read as "your organisation must approve Joy".
     reset_token_memory();
     run("https://worked.test/a/b", "ls-remote", true, || Ok(())).unwrap();
     assert!(!token_worked_before("worked.test"));
@@ -1844,8 +1699,6 @@ fn a_credential_that_worked_is_remembered_for_the_host() {
     crate::vcs::resolver::set_state_file(None);
 }
 
-/// the one re-ask: only a token that has already worked here and is
-/// now refused is worth a refresh; anything else is a sign in.
 #[test]
 fn only_a_spent_token_is_worth_one_refresh() {
     let spent = https_fetch(
@@ -1872,9 +1725,6 @@ fn only_a_spent_token_is_worth_one_refresh() {
     assert!(!wants_token_refresh(&never_worked));
 }
 
-/// One forge queue per host AND credential (JP-0169-C8). A forge counts
-/// its requests per account; one queue per host made every account's
-/// contacts wait for every other's on a server.
 #[test]
 fn two_credentials_on_one_host_stand_in_queues_of_their_own() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1886,14 +1736,12 @@ fn two_credentials_on_one_host_stand_in_queues_of_their_own() {
 
     let first = turn(Some("account-a"));
     assert!(first.waited.is_zero(), "{:?}", first.waited);
-    // another account right behind: its own queue, no wait
     let other = turn(Some("account-b"));
     assert!(
         other.waited.is_zero(),
         "another credential waited {:?}",
         other.waited
     );
-    // and a contact with no credential of its own: the host's queue, no wait
     let nobody = turn(None);
     assert!(
         nobody.waited.is_zero(),
@@ -1908,7 +1756,6 @@ fn two_credentials_on_one_host_stand_in_queues_of_their_own() {
         "the same credential did not wait: {:?}",
         again.waited
     );
-    // the host's own queue is a queue too
     reset_throttle();
     assert!(turn(None).waited.is_zero());
     let nobody_again = turn(None);
@@ -1922,10 +1769,8 @@ fn two_credentials_on_one_host_stand_in_queues_of_their_own() {
     set_gaps("");
 }
 
-/// The lane is a fingerprint of the token: the same token the same
-/// lane, another token another lane, and the token itself appears
-/// nowhere in it. The machine's own credentials have no lane: they are
-/// one identity per machine and keep the host's queue.
+/// The machine's own credentials have no lane: they are one identity per
+/// machine and keep the host's queue.
 #[test]
 fn a_credentials_lane_is_a_fingerprint_and_never_the_token() {
     use crate::vcs::forge::{Auth, ForgeKind};
@@ -1939,7 +1784,6 @@ fn a_credentials_lane_is_a_fingerprint_and_never_the_token() {
     assert_eq!(a.len(), 16, "{a}");
     assert!(a.chars().all(|c| c.is_ascii_hexdigit()), "{a}");
     assert!(!a.contains("secret") && !a.contains("ghp_"), "{a}");
-    // the claimed form of the same token is the same account
     assert_eq!(
         Auth::token_for("ghp_secret_token_a", ForgeKind::GitHub)
             .lane()

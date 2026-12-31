@@ -1,11 +1,7 @@
 #!/usr/bin/env bats
-# Verify that human-readable author fields on items (Comment.author,
-# Item.created_by) record the full delegation chain when an AI acts
-# under delegation, matching what the event log records.
-#
-# The doctrine (vision/trustship/Auth.md, vision/traceability/Judge.md)
-# requires `[claude delegated-by:human@...]` wherever a human
-# reads attribution. Assignees stay member-only because they name a
+# Author fields on items (Comment.author, Item.created_by) record the full
+# delegation chain when an AI acts under delegation, as the event log does:
+# `[claude delegated-by:human@...]`. Assignees stay member-only: they name a
 # concrete responsible actor, not an audit attribution.
 
 load setup
@@ -36,7 +32,6 @@ load setup
     ITEM_ID=$(joy ls 2>/dev/null | grep "Direct human" | awk '{print $1}')
     joy comment "$ITEM_ID" "Human comment"
 
-    # Should be exactly the email, with no delegated-by suffix.
     grep -E "^- author: test@example.com\$" .joy/items/${ITEM_ID}-*.yaml
 }
 
@@ -48,7 +43,6 @@ load setup
     ITEM_ID=$(joy ls 2>/dev/null | grep "Assignment test" | awk '{print $1}')
     joy assign "$ITEM_ID"
 
-    # Assignee.member must NOT carry delegated-by.
     grep -E "^- member: testai\$" .joy/items/${ITEM_ID}-*.yaml
     ! grep "member: testai delegated-by" .joy/items/${ITEM_ID}-*.yaml
 }

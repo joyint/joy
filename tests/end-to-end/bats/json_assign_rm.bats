@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy assign + joy rm (JOY-0132-84, JOY-0133-1A, ADR-036 §1).
 
 load setup
 

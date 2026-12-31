@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! LIVE check that every launch the registry names for Copilot really
-//! speaks ACP through the PRODUCT's own spawn path — `AcpAgent::from_str`
-//! over the registry's entrypoint string, the same code the desktop runs.
+//! LIVE check that every launch the registry names for Copilot really speaks
+//! ACP through the PRODUCT's own spawn path (`AcpAgent::from_str` over the
+//! registry's entrypoint string, the same code the desktop runs).
 //!
 //! Ignored by default: it starts the real Copilot CLI and needs a signed-in
 //! machine and the network. Run it deliberately:
@@ -12,14 +12,12 @@
 //! cargo test -p joy-ai --features acp --test copilot_launches_live -- --ignored --nocapture
 //! ```
 //!
-//! It opens a session and reads the model roster. That costs no tokens
-//! (no prompt is sent), which is why it is a model listing and not a turn:
-//! it proves the argv parses, the process starts, the handshake completes
-//! and a session opens, without spending anyone's credits.
+//! It opens a session and reads the model roster, which costs no tokens (no
+//! prompt is sent): it proves the argv parses, the process starts, the
+//! handshake completes and a session opens.
 //!
-//! A launch whose program is absent is SKIPPED, not failed — a machine
-//! with only one of the two commands installed is a supported machine, and
-//! that is half the point of the launch list.
+//! A launch whose program is absent is SKIPPED, not failed: a machine with only
+//! one of the two commands installed is supported.
 
 use joy_ai::acp_lane::{list_models, LaneConfig};
 use joy_ai::adapters;

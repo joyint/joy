@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What a commit joy writes is signed with
-//! (JOY-0297-1A): the acting member decides both fields, git
-//! config is a prefill for the display name and nothing else, and an
-//! anonymous project never lets an address into a commit.
+//! What a commit joy writes is signed with: the acting member decides both
+//! fields, git config is a prefill for the display name and nothing else, and
+//! an anonymous project never lets an address into a commit.
 
 use std::path::Path;
 
@@ -103,12 +102,10 @@ fn a_commit_in_an_anonymous_project_carries_the_opaque_id_in_both_fields() {
     }
 }
 
-/// The rule is the PROJECT's, not the shape of the string the caller
-/// carries: hand the gate the person's address in an anonymous project
-/// and it signs with the opaque id all the same. Every auth and crypt
-/// path may still hold a raw address instead of going through
-/// `resolve_identity`, so this is the case that decides whether a git2
-/// commit can undo ADR-042.
+/// The rule is the PROJECT's, not the shape of the string passed in: given the
+/// person's address in an anonymous project the gate signs with the opaque id.
+/// Auth and crypt paths may hold a raw address instead of going through
+/// `resolve_identity`.
 #[test]
 fn an_address_in_an_anonymous_project_is_still_signed_as_the_opaque_id() {
     let dir = tempfile::tempdir().unwrap();
@@ -126,7 +123,6 @@ fn an_address_in_an_anonymous_project_is_still_signed_as_the_opaque_id() {
         .map(|(_, id)| id)
         .expect("the founder was rekeyed");
 
-    // The ADDRESS goes in, the opaque id comes out, in both fields.
     let (name, email) = joy_core::identity::commit_signature(root, "scotty@example.com").unwrap();
     assert_eq!(name, opaque);
     assert_eq!(email, opaque);
@@ -174,9 +170,8 @@ fn an_open_project_signs_with_the_member_and_a_name_it_can_attribute() {
         ("Scotty".to_string(), "scotty@example.com".to_string())
     );
 
-    // The same checkout, configured for somebody else: the name no longer
-    // maps to the acting member, so the member id stands in for it and
-    // the commit stays attributable.
+    // Configured for somebody else, the name does not map to the acting member,
+    // so the member id stands in for it and the commit stays attributable.
     joy_core::vcs::forge::local_config_set(root, "user.name", "Somebody Else").unwrap();
     joy_core::vcs::forge::local_config_set(root, "user.email", "else@example.com").unwrap();
     assert_eq!(

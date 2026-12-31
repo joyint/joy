@@ -35,11 +35,9 @@ pub const HOOK_FILES: &[EmbeddedFile] = &[
 /// the working tree, so it is the same value in every clone.
 pub const JOY_HOOKS_PATH: &str = ".joy/hooks";
 
-/// Where joy remembers the hook path it replaced.
-///
-/// A file joy writes, not a git config key, so it travels with the
-/// checkout of the person who has it and never with the team:
-/// `.joy/hooks/` is in the managed gitignore block.
+/// Where joy remembers the hook path it replaced. A file joy writes, not a git
+/// config key, so it stays with this checkout and never travels with the team
+/// (`.joy/hooks/` is in the managed gitignore block).
 pub const CHAINED_PATH_FILE: &str = "hooks/chained-path";
 
 pub const CONFIG_FILES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -83,13 +81,10 @@ impl InitOptions {
 }
 
 impl Default for InitOptions {
-    /// Everything unset and a background host, with an EMPTY root that
-    /// the caller is expected to replace ([`InitOptions::new`] does).
-    ///
-    /// It exists so an out-of-repo caller (the desktop's
-    /// `joy_init_project`) can write `InitOptions { root, user, ..
-    /// Default::default() }` and keep compiling when this struct grows a
-    /// field, instead of breaking on the next joy-core bump.
+    /// Everything unset and a background host, with an EMPTY root the caller
+    /// must replace ([`InitOptions::new`] does). It lets an out-of-repo caller
+    /// (the desktop's `joy_init_project`) write `InitOptions { root, user,
+    /// ..Default::default() }` and keep compiling when a field is added.
     fn default() -> Self {
         InitOptions {
             root: PathBuf::new(),
@@ -110,11 +105,10 @@ pub trait AskFounderAddress {
     /// The address the person typed, or `None` when they gave none.
     fn ask_founder_address(&mut self) -> Result<Option<String>, JoyError>;
 
-    /// Tell the person why the address they just typed was not taken, so
-    /// the next call can ask again. Only the forge alias guard produces
-    /// one of these: a typo in the shape is caught inside the ask itself.
-    /// The default says nothing, which is right for a mask that shows the
-    /// refusal on its own.
+    /// Tell the person why the typed address was not taken, so the next call
+    /// can ask again. Only the forge alias guard produces one (a shape typo is
+    /// caught inside the ask). The default says nothing, right for a mask that
+    /// shows the refusal itself.
     fn reject_founder_address(&mut self, _reason: &str) -> Result<(), JoyError> {
         Ok(())
     }
@@ -124,18 +118,18 @@ pub trait AskFounderAddress {
 /// up on this run. The same three the shape check inside the ask allows.
 const FOUNDER_ASK_TRIES: u32 = 3;
 
-/// The terminal ask: two sentences and one line of input. Generic over
-/// its reader and writer so a test drives it with a fake stdin.
+/// The terminal ask: two sentences and one line of input. Generic over its
+/// reader and writer.
 ///
-/// The question goes to the WRITER (the CLI passes stderr), so `joy init`
-/// keeps one thing on stdout.
+/// The question goes to the WRITER (the CLI passes stderr), so `joy init` keeps
+/// one thing on stdout.
 pub struct TerminalAsk<R: BufRead, W: Write> {
     input: R,
     output: W,
     tries: u32,
-    /// Whether the two opening sentences were already written. They say
-    /// why the question is being asked, which is worth saying once and
-    /// tiresome to repeat when a rejected answer brings the person back.
+    /// Whether the two opening sentences were already written; they say why the
+    /// question is asked and are written once, not again after a rejected
+    /// answer.
     introduced: bool,
 }
 
@@ -199,9 +193,9 @@ impl<R: BufRead, W: Write> AskFounderAddress for TerminalAsk<R, W> {
     }
 }
 
-/// The shape check the ask applies before it accepts a typed answer: one
-/// `@`, something on both sides, no whitespace. Deliberately not an RFC
-/// 5322 parser; it catches a typo, it does not judge an address.
+/// The shape check the ask applies before it accepts a typed answer: one `@`,
+/// something on both sides, no whitespace. Not an RFC 5322 parser; it catches a
+/// typo, it does not judge an address.
 fn looks_like_an_address(candidate: &str) -> bool {
     let Some((local, domain)) = candidate.split_once('@') else {
         return false;
@@ -218,8 +212,7 @@ pub struct InitResult {
     pub git_initialized: bool,
     pub git_existed: bool,
     /// The founding member this init registered. The caller's next step
-    /// (setting up authentication) takes it from here instead of asking
-    /// git config a second time.
+    /// (setting up authentication) takes it from here.
     pub founder: String,
 }
 
@@ -242,12 +235,12 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
         return Err(JoyError::AlreadyInitialized(joy_dir));
     }
 
-    // A Joy project must have a founding member: the root of the attestation
-    // chain. `joy project member add` later attests new members with the
-    // CALLER's key, so without a founder there is no way to bootstrap one. Resolve
-    // the founder's identity (--user or git user.email) BEFORE writing anything,
-    // and fail fast with guidance rather than leave a member-less project on disk
-    // that cannot be recovered without re-init (JOY-01CA-AF).
+    // A Joy project must have a founding member, the root of the attestation
+    // chain: `joy project member add` attests new members with the CALLER's
+    // key, so without a founder nothing can bootstrap. Resolve the founder
+    // (--user or git user.email) BEFORE writing anything and fail fast with
+    // guidance, rather than leave a member-less project that cannot be
+    // recovered without re-init.
     let founder_email = match resolve_founder_email(root, options.user.as_deref())? {
         Some(email) => email,
         // Nothing on file and nothing given. A host with a person in front
@@ -256,7 +249,6 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
         None => ask_for_founder_address(root, options.host, options.ask.as_deref_mut())?,
     };
 
-    // Detect or initialize git
     let vcs = default_vcs();
     let git_existed = vcs.is_repo(root);
     let mut git_initialized = false;
@@ -265,12 +257,10 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
         git_initialized = true;
     }
 
-    // Create directory structure. The legacy `.joy/ai/` stores are
-    // deliberately absent: jobs are items in `.joy/jobs/` (JOY-01FE-37)
-    // and AI members carry their execution config on project.yaml, not in
-    // `.joy/ai/agents/`. The 2026-07 repo migrations remove any leftover
-    // `.joy/ai/jobs/` and `.joy/ai/agents/`; creating them here would flag
-    // every fresh project as pending those migrations.
+    // No `.joy/ai/` stores: jobs are items in `.joy/jobs/`, AI members carry
+    // their config in project.yaml. Creating `.joy/ai/jobs/` or
+    // `.joy/ai/agents/` would flag every fresh project as pending the
+    // migrations that remove them.
     let dirs = [
         store::ITEMS_DIR,
         store::MILESTONES_DIR,
@@ -285,7 +275,6 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
         })?;
     }
 
-    // Derive project name and acronym
     let name = options.name.unwrap_or_else(|| {
         root.file_name()
             .and_then(|n| n.to_str())
@@ -294,7 +283,6 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
     });
     let acronym = options.acronym.unwrap_or_else(|| derive_acronym(&name));
 
-    // Write config and project defaults (embedded files)
     embedded::sync_files(root, CONFIG_FILES)?;
     embedded::sync_files(root, PROJECT_FILES)?;
 
@@ -317,21 +305,17 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
     let defaults_rel = format!("{}/{}", store::JOY_DIR, store::CONFIG_DEFAULTS_FILE);
     crate::git_ops::auto_git_add(root, &[&defaults_rel]);
 
-    // Ensure .joy/credentials.yaml is in .gitignore
     ensure_gitignore(root)?;
 
-    // Register the YAML / log merge driver in .gitattributes and git config.
     ensure_gitattributes(root)?;
 
     register_merge_driver(root)?;
 
-    // Install hooks
     install_hooks(root)?;
 
-    // Stamp the per-clone version marker so the first joy invocation
-    // after init does not re-trigger the auto-sync routine. The CLI
-    // caller is responsible for the cargo-pkg version string; we use
-    // the joy-core version here as a stable proxy.
+    // Stamp the per-clone version marker so the first joy invocation after init
+    // does not re-trigger the auto-sync routine. The CLI caller is responsible
+    // for the cargo-pkg version string; the joy-core version stands in here.
     let _ = set_last_sync_version(root, env!("CARGO_PKG_VERSION"));
 
     Ok(InitResult {
@@ -342,16 +326,11 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
     })
 }
 
-/// The founding address from the person at this terminal, or the named
-/// refusal. An `Interactive` host without an ask (a `--json` run,
-/// a piped stdin) refuses like a background host: there is nobody to answer.
-///
-/// A typed address passes the same alias guard as `--user`, and a refused
-/// one is ASKED AGAIN rather than ending the run: the person who pastes
-/// the noreply address their forge shows them has made the same kind of
-/// mistake as a typo, and the ask already exists to let them correct one.
-/// After [`FOUNDER_ASK_TRIES`] answers joy gives up with the same named
-/// refusal a host that cannot ask gets.
+/// The founding address from the person at this terminal, or the named refusal.
+/// An `Interactive` host without an ask (`--json`, piped stdin) refuses like a
+/// background host. A typed address passes the `--user` alias guard; a refused
+/// one is ASKED AGAIN, up to [`FOUNDER_ASK_TRIES`] answers, then the same named
+/// refusal.
 fn ask_for_founder_address(
     root: &Path,
     host: HostKind,
@@ -380,13 +359,11 @@ fn ask_for_founder_address(
     Err(JoyError::NoFounderIdentity)
 }
 
-/// Resolve the founding member's e-mail: an explicit `--user` override, else the
-/// git `user.email`. `Ok(None)` when neither is available.
-///
-/// Capture guard (JOY-0253-8A, epic JOY-0251-AA): a forge ALIAS address
-/// must never become a member key — it would split the person's identity
-/// (JP-00BF-94). Whether an address is an alias is the responsible forge
-/// plugin's judgement alone; without remotes or plugins nothing changes.
+/// Resolve the founding member's e-mail: `--user`, else git `user.email`;
+/// `Ok(None)` when neither. Capture guard: a forge ALIAS address must never
+/// become a member key, it would split the person's identity. The responsible
+/// forge plugin alone judges what an alias is; without remotes or plugins
+/// nothing changes.
 fn resolve_founder_email(
     root: &Path,
     user_override: Option<&str>,
@@ -401,17 +378,12 @@ fn resolve_founder_email(
     Ok(email)
 }
 
-/// The capture guard itself, applied to EVERY founding address: the one
-/// from git config, the one `--user` names, and the one a person types at
-/// the ask. Decided this way on purpose: an explicit override is
-/// not a reason to let a forge alias become a member key, because the
-/// split identity it produces is the same in both cases, and the person
-/// who typed it cannot see that their forge handed them an alias. The
-/// surfaces that OFFER addresses filter aliases out before they show them,
-/// so a person only meets this refusal when they type one themselves.
-///
-/// Whether an address is an alias stays the responsible plugin's judgement
-/// alone; without remotes or plugins nothing changes.
+/// The capture guard, applied to EVERY founding address (git config, `--user`,
+/// typed at the ask): an explicit override is no reason to let a forge alias
+/// become a member key, and a typing person cannot see that their forge handed
+/// them an alias. Surfaces that OFFER addresses filter aliases out first. The
+/// plugin alone judges what an alias is; without remotes or plugins nothing
+/// changes.
 fn refuse_forge_alias(root: &Path, email: &str) -> Result<(), JoyError> {
     let remotes = default_vcs().all_remotes(root).unwrap_or_default();
     let ctx = crate::forge_plugins::CallContext::in_project(root);
@@ -433,18 +405,11 @@ pub enum FounderHeal {
     NoIdentity,
 }
 
-/// Register a founding member on an already-initialized project that has none.
-///
-/// Recovers a project that an older Joy `init`ed before a git identity was
-/// configured, when the founder step was silently skipped (JOY-01CA-AF). New
-/// projects can no longer reach that state because [`init`] now fails fast.
-/// Idempotent: does nothing when the project already has members.
-///
-/// `host` and `ask` are the same two the fresh path takes, and for the
-/// same reason: this is the command a person runs to repair a
-/// project, so a person at a terminal is asked for the address here too
-/// instead of being sent to `git config`. A background host answers
-/// [`FounderHeal::NoIdentity`] as before.
+/// Register a founding member on an initialized project that has none; recovers
+/// a project `init`ed before a git identity was configured. Idempotent: nothing
+/// when members exist. `host` and `ask` are the fresh path's: a person at a
+/// terminal is asked for the address instead of being sent to `git config`; a
+/// background host answers [`FounderHeal::NoIdentity`].
 pub fn ensure_founder(
     root: &Path,
     user_override: Option<&str>,
@@ -493,7 +458,6 @@ fn install_hooks(root: &Path) -> Result<OnboardResult, JoyError> {
     let actions = embedded::sync_files(root, HOOK_FILES)?;
     let hooks_installed = actions.iter().any(|a| a.action != "up to date");
 
-    // Set core.hooksPath if not already pointing to .joy/hooks
     let vcs = default_vcs();
     let current = vcs.config_get(root, "core.hooksPath").unwrap_or_default();
     let already_set = current == JOY_HOOKS_PATH;
@@ -511,20 +475,14 @@ fn install_hooks(root: &Path) -> Result<OnboardResult, JoyError> {
     })
 }
 
-/// Remember the hook path joy is about to replace, so every joy hook
-/// can run it afterwards, and say so ONCE.
+/// Remember the hook path joy replaces, so every joy hook can run it
+/// afterwards, and say so ONCE. `core.hooksPath` replaces the hook location
+/// entirely, so owning it and chaining keeps husky, lefthook and pre-commit
+/// alive and joy's commit-msg check active.
 ///
-/// `core.hooksPath` replaces the hook location entirely, so the
-/// alternative - not setting it - means joy's commit-msg check is absent
-/// from the person's active hook path and the item rule is enforced for
-/// nobody on exactly the team repositories it is written for. Owning the
-/// path and chaining keeps husky, lefthook and pre-commit alive beside
-/// it.
-///
-/// Nothing is written when there was no previous value: joy's hooks then
-/// chain to git's own `$GIT_DIR/hooks`, which is what git would have run.
-/// Nothing is written for joy's own path either, so a second `joy update`
-/// cannot overwrite the recorded path with `.joy/hooks` and break the
+/// Nothing is written when there was no previous value (joy's hooks chain to
+/// `$GIT_DIR/hooks`) or when the previous value is joy's own path, so a second
+/// `joy update` cannot overwrite the record with `.joy/hooks` and break the
 /// chain.
 pub fn record_chained_hooks(root: &Path, previous: &str) -> Result<Option<String>, JoyError> {
     let previous = previous.trim();
@@ -542,9 +500,8 @@ pub fn record_chained_hooks(root: &Path, previous: &str) -> Result<Option<String
         path: path.clone(),
         source: e,
     })?;
-    // Said once, here, because this is the one moment the takeover
-    // happens: afterwards `core.hooksPath` is joy's and nothing records
-    // anything again. stderr, so a `--json` answer stays one envelope.
+    // Said once: afterwards `core.hooksPath` is joy's and nothing records
+    // anything again. On stderr, so a `--json` answer stays one envelope.
     eprintln!("joy installed its hooks and kept yours: {previous} still runs after joy's.");
     Ok(Some(previous.to_string()))
 }
@@ -565,9 +522,9 @@ pub const GITIGNORE_BASE_ENTRIES: &[(&str, &str)] = &[
     (".joy/logs/*/*.tmp", "a log file being written"),
 ];
 
-/// The entries of each AI tool's files, by tool id. They live here, beside
-/// the base entries, because joy-core writes the block itself (`joy init`
-/// and the activation before every command) and has to know all of it.
+/// The entries of each AI tool's files, by tool id. joy-core writes the block
+/// itself (`joy init` and the activation before every command), so it holds all
+/// of them.
 pub const TOOL_GITIGNORE_ENTRIES: &[(&str, &[(&str, &str)])] = &[
     ("claude", &[(".claude/", "Claude Code")]),
     ("qwen", &[(".qwen/", "Qwen Code")]),
@@ -605,17 +562,16 @@ pub const TOOL_GITIGNORE_ENTRIES: &[(&str, &[(&str, &str)])] = &[
             (".github/copilot/", "GitHub Copilot"),
             (".github/agents/", "GitHub Copilot"),
             (".github/skills/", "GitHub Copilot"),
-            // joy no longer writes `.github/prompts/`; the entry stays so
-            // a project set up before the skill does not suddenly show
-            // the leftover as untracked before a reset clears it.
+            // Entry for leftover `.github/prompts/` files, so they do not show
+            // as untracked before a reset clears them.
             (".github/prompts/", "GitHub Copilot"),
         ],
     ),
 ];
 
 /// The full, fixed set of entries in the joy-managed `.gitignore` block: the
-/// base entries plus the ignore entries for every known AI tool. What a
-/// project with an AI member carries (JOY-01FE-98).
+/// base entries plus the ignore entries for every known AI tool. What a project
+/// with an AI member carries.
 pub fn managed_gitignore_entries() -> Vec<(&'static str, &'static str)> {
     let mut entries = GITIGNORE_BASE_ENTRIES.to_vec();
     for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
@@ -624,13 +580,10 @@ pub fn managed_gitignore_entries() -> Vec<(&'static str, &'static str)> {
     entries
 }
 
-/// Whether this project has an AI member, which is the repo-portable sign
-/// that people use AI tools in it: the machine-local marker files are
-/// ignored themselves, so a fresh checkout does not have them
-/// (JOY-0264-89).
-///
-/// `None` when there is a project that cannot be read (a merge conflict, a
-/// newer format): nobody knows then, and no caller may take that for "no".
+/// Whether this project has an AI member, the repo-portable sign that AI tools
+/// are used (the machine-local marker files are ignored). `None` when the
+/// project cannot be read (merge conflict, newer format): no caller may take
+/// that for "no".
 pub fn project_has_ai_member(root: &Path) -> Option<bool> {
     if !store::joy_dir(root).join(store::PROJECT_FILE).exists() {
         return Some(false);
@@ -642,21 +595,14 @@ pub fn project_has_ai_member(root: &Path) -> Option<bool> {
     Some(any_ai)
 }
 
-/// The entries the managed block of this project should carry: THE one
-/// rule for everything that writes the block by itself. All or nothing,
-/// never per tool (JOY-01FE-98): the full fixed set as soon as the project
-/// has an AI member or the block carries any tool entry already, else the
-/// base entries.
-///
-/// So what joy does by itself only ever adds. Tool files outlive the
-/// membership (a member removed, a branch from before `joy ai init`, a
-/// setup that stopped halfway), and an entry removed by mistake lets
-/// personal files into everybody's checkout, while one too many costs
-/// nothing (JOY-0319-BF). Only `joy ai reset`, which deletes the tool
-/// files, takes the entries out.
-///
-/// `None` when the block has no tool entry and the project cannot be read:
-/// the block stays as it is.
+/// The entries the managed block should carry: THE one rule for everything that
+/// writes the block by itself. All or nothing: the full fixed set once the
+/// project has an AI member or the block carries any tool entry, else the base
+/// entries. So it only adds: tool files outlive the membership (member removed,
+/// branch from before `joy ai init`, half-finished setup), a wrongly removed
+/// entry lets personal files into everybody's checkout, an extra one costs
+/// nothing. Only `joy ai reset` takes entries out. `None` when the block has no
+/// tool entry and the project cannot be read: the block stays.
 pub fn expected_gitignore_entries(root: &Path) -> Option<Vec<(&'static str, &'static str)>> {
     if block_has_tool_entry(root) || project_has_ai_member(root)? {
         Some(managed_gitignore_entries())
@@ -752,13 +698,11 @@ pub fn ensure_gitignore(root: &Path) -> Result<(), JoyError> {
 pub const GITATTRIBUTES_BLOCK_START: &str = "### joy:start -- managed by joy, do not edit manually";
 pub const GITATTRIBUTES_BLOCK_END: &str = "### joy:end";
 
-/// Path-pattern -> Git attribute lines for the joy-managed
-/// `.gitattributes` block. The YAML driver covers every Joy YAML file
-/// (items, milestones, releases, project metadata). The sync merge reads
-/// this list too and adds a few paths of its own
-/// ([`crate::vcs::forge`]). A writer file of the log (one per branch,
-/// checkout and UTC day, JOY-02FF-73) goes through the same driver, which
-/// knows it by its path; the old `.log` files keep Git's union driver.
+/// Path-pattern -> Git attribute lines for the joy-managed `.gitattributes`
+/// block. The YAML driver covers every Joy YAML file. The sync merge reads this
+/// list too and adds a few paths ([`crate::vcs::forge`]). The log's writer
+/// files (one per branch, checkout and UTC day) go through the same driver,
+/// which knows them by path; `.log` files keep Git's union driver.
 pub const GITATTRIBUTES_BASE_ENTRIES: &[&str] = &[
     ".joy/items/*.yaml merge=joy-yaml",
     ".joy/milestones/*.yaml merge=joy-yaml",
@@ -841,34 +785,26 @@ fn ensure_gitattributes(root: &Path) -> Result<(), JoyError> {
     update_gitattributes_block(root, GITATTRIBUTES_BASE_ENTRIES)
 }
 
-/// Best-effort registration check, called before every joy invocation
-/// that has a project root. Brings `.gitattributes` and the local git
-/// merge-driver config in line with the current binary, so users who
-/// upgraded joy without re-running `joy init` still get the merge
-/// driver. See JOY-0162.
-///
-/// Idempotent and silent: the file write is skipped when the block is
-/// already up to date, and `register_merge_driver` only writes when the
-/// stored values differ.
+/// Best-effort check before every joy invocation with a project root: brings
+/// `.gitattributes` and the local merge-driver config in line with the binary,
+/// so users who upgraded without `joy init` still get the driver. Idempotent
+/// and silent: the block is rewritten only when out of date,
+/// `register_merge_driver` only when values differ.
 pub fn ensure_lazy_activation(root: &Path) -> Result<(), JoyError> {
     let vcs = default_vcs();
     if !vcs.is_repo(root) {
         return Ok(());
     }
     ensure_gitattributes(root)?;
-    // the log's lock and half-written files (JOY-02FF-73) stay out of git
-    // in clones made before joy wrote them
+    // The log's lock and half-written files stay out of git in existing clones.
     ensure_gitignore(root)?;
     register_merge_driver(root)?;
     Ok(())
 }
 
-/// What every joy invocation asks of this clone before it runs, read
-/// with one open of the repository: the version that last synced it and
-/// whether the merge driver is registered as this binary writes it.
-/// Asked one by one through [`last_sync_version`] and
-/// [`ensure_lazy_activation`], the same answers opened the repository
-/// eight times before the command had started (JOY-02BA-45).
+/// What every joy invocation asks of this clone before it runs, read with one
+/// open of the repository: the version that last synced it and whether the
+/// merge driver is registered as this binary writes it.
 pub struct CloneState {
     pub last_sync_version: Option<String>,
     merge_driver_registered: bool,
@@ -908,17 +844,15 @@ pub fn ensure_lazy_activation_for(root: &Path, state: &CloneState) -> Result<(),
     Ok(())
 }
 
-/// Per-clone git config key recording the joy version that last synced
-/// this repo. Compared against `env!("CARGO_PKG_VERSION")` to drive the
-/// auto-sync hook. See JOY-0164-B5.
+/// Per-clone git config key recording the joy version that last synced this
+/// repo. Compared against `env!("CARGO_PKG_VERSION")` to drive the auto-sync
+/// hook.
 pub const LAST_SYNC_VERSION_KEY: &str = "joy.last-sync-version";
 
-/// Read the recorded last-sync version from this clone's git config.
-/// `None` if not a repo or the key is unset.
-///
-/// TODO: route through a `Vcs::config_get` trait method so non-Git
-/// backends can implement (ADR-010). Today it's a `GitVcs` inherent
-/// method, which constrains the abstraction.
+/// Read the last-sync version from this clone's git config; `None` if not a
+/// repo or the key is unset. TODO: route through a `Vcs::config_get` trait
+/// method so non-Git backends can implement it; it is a `GitVcs` inherent
+/// method.
 pub fn last_sync_version(root: &Path) -> Option<String> {
     let vcs = default_vcs();
     if !vcs.is_repo(root) {
@@ -936,19 +870,17 @@ pub fn set_last_sync_version(root: &Path, version: &str) -> Result<(), JoyError>
     vcs.config_set(root, LAST_SYNC_VERSION_KEY, version)
 }
 
-/// One-shot core-side sync of a repo against the current binary:
-/// `ensure_lazy_activation` + stamp `joy.last-sync-version`. The full
-/// `joy update` orchestrator wraps this with the auth and AI refresh
-/// routines (see joy-cli's `commands::update::run_full_sync`).
+/// One-shot core-side sync against the binary: `ensure_lazy_activation` + stamp
+/// `joy.last-sync-version`. `joy update` (joy-cli
+/// `commands::update::run_full_sync`) adds the auth and AI refresh.
 pub fn run_sync(root: &Path, current_version: &str) -> Result<(), JoyError> {
     ensure_lazy_activation(root)?;
     set_last_sync_version(root, current_version)
 }
 
-/// Register the joy-yaml merge driver in the local Git config. Idempotent:
-/// repeated calls overwrite with the same value. The config is per-clone
-/// (Git does not transmit it through clone), so this is also called from
-/// `onboard` to bring fresh clones up to date.
+/// Register the joy-yaml merge driver in the local Git config. Idempotent.
+/// Per-clone (Git does not transmit it through clone), so `onboard` also calls
+/// it for fresh clones.
 fn register_merge_driver(root: &Path) -> Result<(), JoyError> {
     let vcs = default_vcs();
     if !vcs.is_repo(root) {
@@ -1000,7 +932,6 @@ mod tests {
         }
     }
 
-    /// The ask over a fake stdin: one line, and that line is the founder.
     #[test]
     fn the_terminal_ask_reads_the_address_from_its_input() {
         let mut asked = Vec::new();
@@ -1016,7 +947,6 @@ mod tests {
         assert!(shown.contains("Address: "), "{shown}");
     }
 
-    /// A typo is answered with the shape, not with a member named "oops".
     #[test]
     fn the_terminal_ask_asks_again_after_something_that_is_no_address() {
         let mut asked = Vec::new();
@@ -1032,8 +962,6 @@ mod tests {
             .contains("looks like you@example.com"));
     }
 
-    /// Three typos end the ask instead of looping forever, and a closed
-    /// stdin ends it at once: both are "nobody answered".
     #[test]
     fn the_terminal_ask_gives_up_instead_of_looping() {
         let mut asked = Vec::new();
@@ -1059,7 +987,6 @@ mod tests {
         );
     }
 
-    /// A host with a person in front of it takes the typed address.
     #[test]
     fn an_interactive_host_takes_the_address_the_person_types() {
         let dir = tempdir().unwrap();
@@ -1070,8 +997,6 @@ mod tests {
         assert_eq!(ask.asked, 1);
     }
 
-    /// A background or delegated host refuses with the named
-    /// sentence and asks nobody, even when an ask is at hand.
     #[test]
     fn a_host_with_nobody_at_it_refuses_by_name() {
         let dir = tempdir().unwrap();
@@ -1086,8 +1011,6 @@ mod tests {
         }
     }
 
-    /// An interactive host that brought no ask (a `--json` run, a piped
-    /// stdin) is in the same position as a background one.
     #[test]
     fn an_interactive_host_without_an_ask_refuses_too() {
         let dir = tempdir().unwrap();
@@ -1099,8 +1022,6 @@ mod tests {
         assert!(matches!(err, JoyError::NoFounderIdentity));
     }
 
-    /// The shape check the ask applies: enough to catch a typo, not a
-    /// judgement about the address.
     #[test]
     fn an_address_has_one_at_sign_and_no_spaces() {
         assert!(looks_like_an_address("a@b.c"));
@@ -1124,11 +1045,8 @@ mod tests {
 
         assert!(result.project_dir.join("items").is_dir());
         assert!(result.project_dir.join("milestones").is_dir());
-        // Legacy AI stores are retired: AI members carry their execution
-        // config on project.yaml and jobs are items in `.joy/jobs/`. A
-        // fresh init must create neither `.joy/ai/agents/` nor
-        // `.joy/ai/jobs/` (they would flag the 2026-07 remove-ai-* repo
-        // migrations as pending).
+        // A fresh init creates neither `.joy/ai/agents/` nor `.joy/ai/jobs/`:
+        // they would flag the remove-ai-* repo migrations as pending.
         assert!(!result.project_dir.join("ai/agents").exists());
         assert!(!result.project_dir.join("ai/jobs").exists());
         assert!(result.project_dir.join("logs").is_dir());
@@ -1210,7 +1128,6 @@ mod tests {
     #[test]
     fn init_does_not_duplicate_gitignore_block() {
         let dir = tempdir().unwrap();
-        // First init creates the block
         init(InitOptions {
             name: Some("Test".into()),
             acronym: None,
@@ -1220,7 +1137,6 @@ mod tests {
         .unwrap();
         let first = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
 
-        // Re-running ensure_gitignore should not duplicate
         super::ensure_gitignore(dir.path()).unwrap();
         let second = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
 
@@ -1269,9 +1185,6 @@ mod tests {
         entries.iter().map(|(p, _)| p.to_string()).collect()
     }
 
-    /// JOY-0319-BF: the activation before every command removed the AI tool
-    /// entries, and personal tool files were one `git add -A` away from
-    /// everybody's checkout.
     #[test]
     fn activation_keeps_the_ai_tool_entries_of_a_project_with_an_ai_member() {
         let full = managed_gitignore_entries();
@@ -1308,8 +1221,6 @@ mod tests {
         );
     }
 
-    /// The tool files are still there when the AI member is gone, or on a
-    /// branch that never had it.
     #[test]
     fn activation_keeps_the_ai_tool_entries_without_an_ai_member() {
         let full = managed_gitignore_entries();
@@ -1317,7 +1228,6 @@ mod tests {
         assert_eq!(block_after_activation(dir.path()), paths(&full));
     }
 
-    /// The layout of today's projects: every member in a file of its own.
     #[test]
     fn an_ai_member_in_a_member_file_counts() {
         let dir = project_with_block(WITHOUT_AI, GITIGNORE_BASE_ENTRIES);
@@ -1404,13 +1314,9 @@ mod tests {
         assert_eq!(second.matches(GITATTRIBUTES_BLOCK_START).count(), 1);
     }
 
-    /// JOY-02BA-45: the clone's state is read with one open and says
-    /// what the single reads say: the sync marker, and whether the merge
-    /// driver is registered as this binary writes it.
     #[test]
     fn the_clone_state_answers_what_the_single_reads_answer() {
         let dir = tempdir().unwrap();
-        // No repository: no clone to sync, as `last_sync_version` says.
         assert!(clone_state(dir.path()).is_none());
         assert_eq!(last_sync_version(dir.path()), None);
 
@@ -1419,7 +1325,6 @@ mod tests {
         assert_eq!(state.last_sync_version, None);
         assert!(!state.merge_driver_registered);
 
-        // A fresh clone gets the driver, and `.gitattributes`.
         ensure_lazy_activation_for(dir.path(), &state).unwrap();
         set_last_sync_version(dir.path(), "1.2.3").unwrap();
         let state = clone_state(dir.path()).unwrap();

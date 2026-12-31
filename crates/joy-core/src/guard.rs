@@ -1,15 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Centralized runtime validation for Joy's Trust Model.
+//! Centralized runtime validation for Joy's Trust Model: intercepts write
+//! operations and checks them against the project's member capabilities.
 //!
-//! Guard intercepts write operations and checks them against the project's
-//! member capabilities. It is the enforcement point for the Guardianship
-//! pillar of AI Governance (ADR-021).
-//!
-//! Guard is zero-overhead for simple setups: when no members are configured,
-//! or when the acting member has `capabilities: all`, checks return `Allow`
-//! without capability mapping.
+//! Zero overhead for simple setups: with no members configured, or when the
+//! acting member has `capabilities: all`, checks return `Allow` without
+//! capability mapping.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,14 +17,12 @@ use crate::model::item::{Capability, Item, Status};
 use crate::model::project::{Member, MemberCapabilities, MemberKind, Project};
 use crate::store;
 
-/// What operation is being attempted.
 #[derive(Debug, Clone)]
 pub enum Action {
     CreateItem,
-    /// Create a job, or make an item one: the jobs capability, as every
-    /// other step of a job (JOY-0300-09). An AI member holds it for the
-    /// person it acts for, as when it is given a job
-    /// (`grants::job_assignee`).
+    /// Create a job, or make an item one: the jobs capability, as every other
+    /// step of a job. An AI member holds it for the person it acts for, as when
+    /// it is given a job (`grants::job_assignee`).
     CreateJob,
     UpdateItem,
     DeleteItem,
@@ -35,15 +30,12 @@ pub enum Action {
         from: Status,
         to: Status,
     },
-    /// Status change on a `job` item. Separate from [`Action::ChangeStatus`]
-    /// because the whole job lifecycle is governed by the `jobs`
-    /// capability, and the triage gate (`new -> open`) denies AI members
-    /// by default -- setting a job to open lets its assignee take it and
-    /// spend, and that belongs to a human unless a `job: new -> open` status
-    /// rule explicitly says otherwise. See JOY-01FE-37.
-    /// The job's assignee rides along (JOY-027A-AB): a job is under its
-    /// assignee's control, so only the assignee moves it from open to
-    /// in-progress and from in-progress to review. None: no assignee yet.
+    /// Status change on a `job` item, separate from [`Action::ChangeStatus`]:
+    /// the job lifecycle is governed by the `jobs` capability, and the triage
+    /// gate (`new -> open`) denies AI members by default, since opening a job
+    /// lets its assignee take it and spend, unless a `job: new -> open` status
+    /// rule says otherwise. The assignee rides along: only it moves the job
+    /// open to in-progress and in-progress to review. None: no assignee yet.
     ChangeJobStatus {
         from: Status,
         to: Status,
@@ -54,16 +46,16 @@ pub enum Action {
     ManageProject,
     ManageMilestone,
     CreateRelease,
-    /// Write a saved board: its members decide who may (JOY-02E8-AC), the
-    /// guard only asks for proof of who acts.
+    /// Write a saved board: its members decide who may, the guard only asks for
+    /// proof of who acts.
     ChangeBoard,
     /// Set or clear `everyone` on a saved board.
     OpenBoardToAll,
 }
 
 impl Action {
-    /// The action of creating an item of `item_type`: a job needs the
-    /// jobs capability, every other kind create (JOY-0300-09).
+    /// The action of creating an item of `item_type`: a job needs the jobs
+    /// capability, every other kind create.
     pub fn create(item_type: &crate::model::item::ItemType) -> Action {
         if matches!(item_type, crate::model::item::ItemType::Job) {
             Action::CreateJob
@@ -100,7 +92,6 @@ impl Action {
     }
 }
 
-/// Result of a guard check.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Verdict {
     Allow,
@@ -142,10 +133,9 @@ impl Verdict {
                     Some(&reason),
                     &identity.log_user(),
                 );
-                // A machine that does not know who acts is not a member
-                // being denied a right: it is a question nobody answered.
-                // The typed error carries the remedy and no "guard
-                // denied:" in front of it.
+                // A machine that does not know who acts is not a member being
+                // denied a right: the typed error carries the remedy and no
+                // "guard denied:" prefix.
                 if identity.member.id().trim().is_empty() {
                     return Err(JoyError::UnknownActingMember);
                 }
@@ -169,14 +159,12 @@ pub fn enforce(root: &Path, action: &Action, target: &str) -> Result<(), JoyErro
         .enforce(root, target, &identity)
 }
 
-/// Configuration for a single transition gate.
 #[derive(Debug, Clone)]
 pub struct GateConfig {
     /// Whether AI members are allowed to perform this transition.
     pub allow_ai: bool,
 }
 
-/// Centralized runtime validation for the Trust Model.
 pub struct Guard {
     members: BTreeMap<String, Member>,
     gates: BTreeMap<String, GateConfig>,
@@ -190,12 +178,10 @@ pub struct Guard {
 }
 
 impl Guard {
-    /// Whether the project has an AI member, by the kind of its members.
     fn has_ai_members(&self) -> bool {
         self.members.values().any(|m| m.kind == MemberKind::Ai)
     }
 
-    /// Create a Guard from a loaded project (no gates).
     pub fn new(project: &Project) -> Self {
         Self {
             members: project
@@ -208,7 +194,6 @@ impl Guard {
         }
     }
 
-    /// Create a Guard with gates.
     pub fn with_gates(project: &Project, gates: BTreeMap<String, GateConfig>) -> Self {
         Self {
             members: project
@@ -221,7 +206,6 @@ impl Guard {
         }
     }
 
-    /// Load project.yaml and create a Guard, including gate config.
     pub fn load(root: &Path) -> Result<Self, JoyError> {
         let project_path = store::joy_dir(root).join(store::PROJECT_FILE);
         let project = store::load_project(root)?;
@@ -231,20 +215,16 @@ impl Guard {
         Ok(guard)
     }
 
-    /// Get the configured gates (for display in joy project).
     pub fn gates(&self) -> &BTreeMap<String, GateConfig> {
         &self.gates
     }
 
-    /// Check whether `action` on `target` is allowed for the identity:
-    /// what every host enforces with. `target` is the id of the item or
-    /// milestone, or `project` for a management action.
-    ///
-    /// Two kinds of member are held to WHAT they write, not only to how
-    /// (JI-01A7-0F): an AI member whose token is for one job writes that
-    /// job and the items it names, and a platform member writes two
-    /// things, a job of its own back to new and a comment on a job.
-    /// Everybody else is judged by [`Guard::check`].
+    /// Check whether `action` on `target` (item or milestone id, or `project`)
+    /// is allowed for the identity: what every host enforces with. Two kinds of
+    /// member are held to WHAT they write: an AI member whose token is for one
+    /// job writes that job and the items it names; a platform member writes a
+    /// job of its own back to new and comments on a job. Everybody else:
+    /// [`Guard::check`].
     pub fn check_at(&self, action: &Action, target: &str, identity: &Identity) -> Verdict {
         if self.project.kind_of(identity.member.id()) == MemberKind::Platform
             && self.project.has_member_key(identity.member.id())
@@ -301,10 +281,9 @@ impl Guard {
         Err(outside())
     }
 
-    /// What a platform member may write itself: one of its own jobs back
-    /// to new, and a comment on a job. Its jobs are those that name it in
-    /// `runs_on`; the comment is also allowed on a job that was taken
-    /// back from it, where it says what it left behind.
+    /// What a platform member may write itself: one of its own jobs (those
+    /// naming it in `runs_on`) back to new, and a comment on a job, also on one
+    /// taken back from it.
     fn platform_verdict(&self, action: &Action, target: &str, identity: &Identity) -> Verdict {
         let name = identity.member.id();
         if !identity.authenticated {
@@ -331,10 +310,9 @@ impl Guard {
         }
     }
 
-    /// Check whether an action is allowed for the given identity, where
-    /// no target is at hand. A member that is held to what it writes
-    /// ([`Guard::check_at`]) is refused here: without a target nothing
-    /// says the write is theirs to make.
+    /// Check an action where no target is at hand. A member held to what it
+    /// writes ([`Guard::check_at`]) is refused: without a target nothing says
+    /// the write is theirs to make.
     pub fn check(&self, action: &Action, identity: &Identity) -> Verdict {
         if let Some(job) = identity.job.as_deref() {
             return Verdict::Deny(format!("this session is for job {job} and nothing else"));
@@ -353,26 +331,19 @@ impl Guard {
     /// The rules of the trust model for a member that may write
     /// anything its capabilities allow.
     fn judge(&self, action: &Action, identity: &Identity) -> Verdict {
-        // No members configured: no restrictions
         if self.members.is_empty() {
             return Verdict::Allow;
         }
 
-        // Nobody is acting: no delegation session, no git config naming a
-        // member, and no forge account naming one either (operator
-        // decision 2026-09-19, JOY-02AE-1A).
-        // A fresh clone or a second machine with none of the three
-        // arrives here, and an empty name in front of "is not a
-        // registered project member" is not a sentence anybody can act
-        // on. [`Verdict::enforce`] turns this one into
+        // Nobody is acting: no delegation session, no git config, no forge
+        // account naming a member. [`Verdict::enforce`] turns this into
         // `UnknownActingMember`, whose text names the remedy.
         if identity.member.id().trim().is_empty() {
             return Verdict::Deny(JoyError::UnknownActingMember.to_string());
         }
 
-        // Look up the member
-        // By the key the project knows the member under: an AI session
-        // from before the member files still names it the older way.
+        // Look up the member by the key the project knows it under: an older AI
+        // session may still name it the older way.
         let member = match self.project.member_by_key(identity.member.id()) {
             Some(m) => m,
             None => {
@@ -383,16 +354,11 @@ impl Guard {
             }
         };
 
-        // A job is under its assignee's control (JOY-027A-AB): starting it
-        // and handing it to review are the assignee's, whoever else holds
-        // the jobs capability. Changing the assignee stays a plain
-        // assignment, which is how control is handed over.
-        //
-        // One more may start it: a person, when the assignee is an AI
-        // member. An approved job is the AI member's to take from the open
-        // ones; a person who sets it to in-progress themselves orders
-        // exactly this job to be worked now (operator 2026-10-08). Handing
-        // it to review stays the assignee's alone.
+        // A job is under its assignee's control: starting it and handing it to
+        // review are the assignee's, whoever else holds the jobs capability;
+        // changing the assignee hands control over. A person may also start it
+        // when the assignee is an AI member: that orders exactly this job to be
+        // worked now. Review stays the assignee's alone.
         if let Action::ChangeJobStatus { from, to, assignee } = action {
             let assignee_only = matches!(
                 (from, to),
@@ -450,12 +416,11 @@ impl Guard {
                 }
             }
 
-            // Two steps of a job are a person's, always (operator
-            // 2026-10-08): approving it (new -> open), which lets its
-            // assignee take it and spend, and accepting its result
-            // (review -> closed). No status rule opens them to an AI
-            // member. The other job steps follow `job: `-prefixed
-            // status_rules keys, open to AI members unless a rule says no.
+            // Two job steps are a person's, always: approving (new -> open),
+            // which lets the assignee take it and spend, and accepting the
+            // result (review -> closed). No status rule opens them to an AI
+            // member. Other job steps follow `job: `-prefixed status_rules
+            // keys, open to AI members unless a rule says no.
             if let Action::ChangeJobStatus { from, to, .. } = action {
                 let key = format!("job: {} -> {}", status_str(from), status_str(to));
                 let a_persons_step = matches!(
@@ -473,11 +438,9 @@ impl Guard {
             }
         }
 
-        // Auth enforcement (see `needs_authentication`): every action
-        // needs proof once AI members exist, a manage action needs it as
-        // soon as anybody has a key. A host that can ask asks for the
-        // passphrase BEFORE this check (the CLI's auth gate, operator
-        // 2026-09-27); this refusal is for the host that cannot.
+        // Auth enforcement (see `needs_authentication`). A host that can ask
+        // asks for the passphrase BEFORE this check (the CLI's auth gate); this
+        // refusal is for the host that cannot.
         if self.needs_authentication(action, identity) {
             let what = if self.has_ai_members() {
                 "this action"
@@ -490,17 +453,16 @@ impl Guard {
             ));
         }
 
-        // An AI member of a project with member files may do what two
-        // people signed for it, and nothing else (JI-019D-46): the
-        // project maximum and what its delegator allows. No signature,
-        // no capability; no capability, no action, whichever kind.
+        // An AI member of a project with member files may do what two people
+        // signed for it, and nothing else: the project maximum and what its
+        // delegator allows. No signature, no capability; no capability, no
+        // action, whichever kind.
         if self.project.is_ai(&identity.member) && crate::auth::grants::applies(&self.project) {
             let required = action.required_capability();
-            // A job step is no exception: the assignee that starts its
-            // own job holds the jobs capability for the person it acts
-            // for, the same rule that offered it the job and decided
-            // when the job was set to open (`grants::job_terms`). A
-            // member changed since then is refused here.
+            // A job step is no exception: the assignee starting its own job
+            // holds the jobs capability for the person it acts for
+            // (`grants::job_terms`). A member whose grant changed since is
+            // refused here.
             let delegator = identity
                 .delegated_by
                 .as_ref()
@@ -521,20 +483,18 @@ impl Guard {
             };
         }
 
-        // Fast path: capabilities: all allows everything
         if member.capabilities == MemberCapabilities::All {
             return Verdict::Allow;
         }
 
         let required = action.required_capability();
 
-        // Check if the member has the required capability
         if member.has_capability(&required) {
             Verdict::Allow
         } else if required.is_management() || required == Capability::Jobs {
-            // Management actions are hard-denied (not just warned), and so
-            // is everything done with a job: without jobs nothing is done
-            // with jobs (operator 2026-12-23, JOY-0300-09)
+            // Management actions are hard-denied (not just warned), and so is
+            // everything done with a job: without jobs nothing is done with
+            // jobs
             Verdict::Deny(format!(
                 "{} does not have '{}' capability",
                 identity.member, required
@@ -548,12 +508,10 @@ impl Guard {
         }
     }
 
-    /// Whether `check` would refuse `action` for want of proof, before
-    /// any capability is looked at: every action once AI members exist
-    /// (an AI must never piggyback on a person's file-based session),
-    /// and manage actions once anybody holds a key. A host that can ask
-    /// for the passphrase asks when this is true, instead of refusing
-    /// (operator, 2026-09-27).
+    /// Whether `check` would refuse `action` for want of proof, before any
+    /// capability is looked at: every action once AI members exist (an AI must
+    /// never piggyback on a person's file-based session), and manage actions
+    /// once anybody holds a key. A host that can ask does so when this is true.
     pub fn needs_authentication(&self, action: &Action, identity: &Identity) -> bool {
         if identity.authenticated {
             return false;
@@ -565,18 +523,12 @@ impl Guard {
         auth_active && action.required_capability() == Capability::Manage
     }
 
-    /// Check if removing a member (or stripping their manage) would leave
-    /// no HUMAN with the manage capability (JOY-022D-DC).
-    ///
-    /// Who counts as a surviving manager:
-    /// - never an AI member (Guard hard-denies AI the manage action, so a
-    ///   nominal grant on an AI is never "the last manager" and revoking
-    ///   it is always allowed);
-    /// - never a PENDING INVITE (enrollment_verifier set, no verify_key
-    ///   yet): until the invite is redeemed there is no one who can act,
-    ///   so it must not stand in for the last active manager. Plain
-    ///   unenrolled members (pre-auth projects, no verifier) count as
-    ///   before.
+    /// Whether removing a member (or stripping their manage) would leave no
+    /// HUMAN with the manage capability. Not counted as survivors:
+    /// - an AI member (the guard hard-denies it manage, so a nominal grant is
+    ///   revocable);
+    /// - a PENDING INVITE (enrollment_verifier set, no verify_key): nobody can
+    ///   act until it is redeemed. Plain unenrolled members count.
     pub fn is_last_manager(&self, member_id: &str) -> bool {
         if self.project.kind_of(member_id) != MemberKind::Person {
             return false;
@@ -685,8 +637,8 @@ mod tests {
     fn project_with_members(members: Vec<(&str, MemberCapabilities)>) -> Project {
         let mut project = Project::new("Test".into(), Some("TST".into()));
         for (name, caps) in members {
-            // as a project file holds them: an older one may name an AI
-            // member with every capability, which nobody can add today
+            // as a project file holds them: an older one may name an AI member
+            // with every capability
             project.insert_as_read(
                 name,
                 Member::of_kind(
@@ -707,10 +659,6 @@ mod tests {
         MemberCapabilities::Specific(map)
     }
 
-    /// JOY-0300-09: without the jobs capability nothing is done with a
-    /// job, refused outright: creating one, releasing it, starting it,
-    /// sending it back from review, any other step; any other item needs
-    /// create.
     #[test]
     fn creating_a_job_needs_the_jobs_capability() {
         use crate::model::item::ItemType;
@@ -750,7 +698,6 @@ mod tests {
             guard.check(&Action::CreateJob, &identity("lead@example.com")),
             Verdict::Allow
         );
-        // every step of a job, the member being its assignee or not
         for (from, to) in [
             (Status::New, Status::Open),
             (Status::Open, Status::InProgress),
@@ -781,9 +728,6 @@ mod tests {
         }
     }
 
-    /// A job is under its assignee's control (JOY-027A-AB): only the
-    /// assignee starts it and hands it to review; everyone with the jobs
-    /// capability still opens, stops, reopens or reassigns it.
     #[test]
     fn only_the_assignee_starts_a_job_and_hands_it_to_review() {
         let project = project_with_members(vec![
@@ -798,13 +742,10 @@ mod tests {
             to: Status::InProgress,
             assignee: Some(ai.clone()),
         };
-        // the assignee, delegated by a human: allowed
         assert_eq!(
             guard.check(&start, &ai_identity("vibe", "dev@example.com")),
             Verdict::Allow
         );
-        // a person starts an AI member's job: the explicit order to work
-        // exactly this one now
         assert_eq!(
             guard.check(&start, &identity("dev@example.com")),
             Verdict::Allow
@@ -822,7 +763,6 @@ mod tests {
             guard.check(&review, &identity("other@example.com")),
             Verdict::Deny(_)
         ));
-        // a human assignee starts their own job
         let mine = Action::ChangeJobStatus {
             from: Status::Open,
             to: Status::InProgress,
@@ -836,7 +776,6 @@ mod tests {
             guard.check(&mine, &identity("other@example.com")),
             Verdict::Deny(_)
         ));
-        // no assignee yet: nothing to start
         let nobody = Action::ChangeJobStatus {
             from: Status::Open,
             to: Status::InProgress,
@@ -846,8 +785,6 @@ mod tests {
             guard.check(&nobody, &identity("dev@example.com")),
             Verdict::Deny(_)
         ));
-        // the rest of the lifecycle is not the assignee's alone: open,
-        // stop, reopen
         for (from, to) in [
             (Status::New, Status::Open),
             (Status::InProgress, Status::Open),
@@ -866,11 +803,6 @@ mod tests {
         }
     }
 
-    /// In a project from before the member files an AI member without
-    /// the capability is refused for a MANAGEMENT action and only warned
-    /// for WORK, and the action runs: the validation saw exactly this.
-    /// It stays that way until a person brings the project over; with
-    /// member files the next case holds (JI-019D-46).
     #[test]
     fn an_ai_without_the_capability_is_refused_for_management_and_only_warned_for_work() {
         let project = project_with_members(vec![
@@ -895,8 +827,6 @@ mod tests {
         }
     }
 
-    /// With member files an AI member does what two people signed for
-    /// it and nothing else: no capability, no action, work or not.
     #[test]
     fn with_member_files_an_ai_without_the_capability_is_refused_whatever_the_action() {
         use crate::auth::vouch::{self, Occasion};
@@ -939,10 +869,6 @@ mod tests {
             to: Status::Closed,
         };
         assert_eq!(guard.check(&close, &ai), Verdict::Allow);
-        // its own job is no exception: taking a job needs the jobs
-        // capability, as the rule that offers the job says
-        // (`grants::job_assignee`); a member changed after the job was
-        // set to open is refused when it starts
         let take = Action::ChangeJobStatus {
             from: Status::Open,
             to: Status::InProgress,
@@ -995,10 +921,8 @@ mod tests {
         let guard = Guard::new(&project);
         let id = identity("dev@example.com");
 
-        // Has Create -> Allow
         assert_eq!(guard.check(&Action::CreateItem, &id), Verdict::Allow);
 
-        // Has Implement -> ChangeStatus to InProgress = Allow
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1010,19 +934,16 @@ mod tests {
             Verdict::Allow
         );
 
-        // Lacks Delete -> Deny (management capability)
         assert!(matches!(
             guard.check(&Action::DeleteItem, &id),
             Verdict::Deny(_)
         ));
 
-        // Lacks Manage -> Deny (management actions are hard-denied)
         assert!(matches!(
             guard.check(&Action::ManageProject, &id),
             Verdict::Deny(_)
         ));
 
-        // Lacks Review -> ChangeStatus to Closed = Warn
         assert!(matches!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1051,10 +972,8 @@ mod tests {
         let guard = Guard::new(&project);
         let id = ai_identity("claude", "dev@example.com");
 
-        // AI with Create -> CreateItem = Allow
         assert_eq!(guard.check(&Action::CreateItem, &id), Verdict::Allow);
 
-        // AI with Implement -> ChangeStatus to InProgress = Allow
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1066,7 +985,6 @@ mod tests {
             Verdict::Allow
         );
 
-        // AI attempting Manage -> Deny (regardless of capabilities)
         assert!(matches!(
             guard.check(&Action::ManageProject, &id),
             Verdict::Deny(_)
@@ -1081,10 +999,6 @@ mod tests {
         ));
     }
 
-    /// Approving a job and accepting its result are a person's steps for
-    /// good (operator 2026-10-08): no status rule opens them to an AI
-    /// member, while a normal item's steps stay open to it unless a rule
-    /// closes them.
     #[test]
     fn approving_and_accepting_a_job_stay_a_persons_whatever_the_rules_say() {
         let project = project_with_members(vec![
@@ -1117,7 +1031,6 @@ mod tests {
                 guard.check(&job_step, &identity("dev@example.com")),
                 Verdict::Allow
             );
-            // the same step of a normal item: no rule, so the AI member may
             assert_ne!(
                 std::mem::discriminant(&guard.check(&Action::ChangeStatus { from, to }, &ai)),
                 std::mem::discriminant(&Verdict::Deny(String::new()))
@@ -1147,7 +1060,6 @@ mod tests {
         let ai = ai_identity("claude", "dev@example.com");
         let human = identity("dev@example.com");
 
-        // AI blocked by gate
         assert!(matches!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1159,7 +1071,6 @@ mod tests {
             Verdict::Deny(_)
         ));
 
-        // Human not blocked
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1171,7 +1082,6 @@ mod tests {
             Verdict::Allow
         );
 
-        // AI can still do other transitions
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1193,7 +1103,6 @@ mod tests {
         let guard = Guard::new(&project); // no gates
         let ai = ai_identity("claude", "dev@example.com");
 
-        // Without gates, AI with Review can close
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1223,7 +1132,6 @@ mod tests {
         let ai = ai_identity("claude", "dev@example.com");
         let human = identity("dev@example.com");
 
-        // Without gate config, AI with Review capability CAN close items
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1235,7 +1143,6 @@ mod tests {
             Verdict::Allow
         );
 
-        // AI can submit for review
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1247,7 +1154,6 @@ mod tests {
             Verdict::Allow
         );
 
-        // Human can close items
         assert_eq!(
             guard.check(
                 &Action::ChangeStatus {
@@ -1291,36 +1197,25 @@ mod tests {
             )
         };
 
-        // InProgress needs Implement -> Allow
         assert_eq!(check_transition(Status::InProgress), Verdict::Allow);
-        // New needs Create -> Allow
         assert_eq!(check_transition(Status::New), Verdict::Allow);
-        // Review needs Review -> Warn (missing)
         assert!(matches!(check_transition(Status::Review), Verdict::Warn(_)));
-        // Closed needs Review -> Warn (missing)
         assert!(matches!(check_transition(Status::Closed), Verdict::Warn(_)));
-        // Open needs Plan -> Warn (missing)
         assert!(matches!(check_transition(Status::Open), Verdict::Warn(_)));
-        // Deferred needs Plan -> Warn (missing)
         assert!(matches!(
             check_transition(Status::Deferred),
             Verdict::Warn(_)
         ));
     }
 
-    /// A realistic team with lead, developer, and AI agent.
-    /// Verifies the full gate enforcement across a typical workflow.
     #[test]
     fn team_workflow_gate_enforcement() {
         let project = project_with_members(vec![
-            // Lead: full access
             ("lead@example.com", MemberCapabilities::All),
-            // Developer: can implement, test, create, but not review or manage
             (
                 "dev@example.com",
                 specific_caps(&[Capability::Implement, Capability::Test, Capability::Create]),
             ),
-            // AI agent: can implement, review, create
             (
                 "claude",
                 specific_caps(&[
@@ -1336,13 +1231,10 @@ mod tests {
         let dev = identity("dev@example.com");
         let ai = ai_identity("claude", "lead@example.com");
 
-        // === Creating items ===
-        // All three can create (all have Create)
         assert_eq!(guard.check(&Action::CreateItem, &lead), Verdict::Allow);
         assert_eq!(guard.check(&Action::CreateItem, &dev), Verdict::Allow);
         assert_eq!(guard.check(&Action::CreateItem, &ai), Verdict::Allow);
 
-        // === Starting work (-> InProgress needs Implement) ===
         let start = Action::ChangeStatus {
             from: Status::Open,
             to: Status::InProgress,
@@ -1351,38 +1243,27 @@ mod tests {
         assert_eq!(guard.check(&start, &dev), Verdict::Allow);
         assert_eq!(guard.check(&start, &ai), Verdict::Allow);
 
-        // === Submitting for review (-> Review needs Review) ===
         let submit = Action::ChangeStatus {
             from: Status::InProgress,
             to: Status::Review,
         };
         assert_eq!(guard.check(&submit, &lead), Verdict::Allow);
-        // Dev lacks Review -> Warn
         assert!(matches!(guard.check(&submit, &dev), Verdict::Warn(_)));
-        // AI has Review -> Allow
         assert_eq!(guard.check(&submit, &ai), Verdict::Allow);
 
-        // === Closing items (-> Closed needs Review + acceptance gate) ===
         let close = Action::ChangeStatus {
             from: Status::Review,
             to: Status::Closed,
         };
-        // Lead can close (capabilities: all)
         assert_eq!(guard.check(&close, &lead), Verdict::Allow);
-        // Dev lacks Review -> Warn
         assert!(matches!(guard.check(&close, &dev), Verdict::Warn(_)));
-        // Without gate config, AI with Review CAN close
         assert_eq!(guard.check(&close, &ai), Verdict::Allow);
 
-        // === Managing project ===
-        // Lead can manage
         assert_eq!(guard.check(&Action::ManageProject, &lead), Verdict::Allow);
-        // Dev lacks Manage -> Deny (management actions are hard-denied)
         assert!(matches!(
             guard.check(&Action::ManageProject, &dev),
             Verdict::Deny(_)
         ));
-        // AI cannot manage -> Deny
         assert!(matches!(
             guard.check(&Action::ManageProject, &ai),
             Verdict::Deny(_)
@@ -1391,7 +1272,6 @@ mod tests {
 
     #[test]
     fn required_capability_mapping_is_complete() {
-        // Verify every action maps to the expected capability
         assert_eq!(Action::CreateItem.required_capability(), Capability::Create);
         assert_eq!(Action::UpdateItem.required_capability(), Capability::Create);
         assert_eq!(Action::DeleteItem.required_capability(), Capability::Delete);
@@ -1410,7 +1290,6 @@ mod tests {
             Capability::Manage
         );
 
-        // Status transitions
         let cs = |to: Status| Action::ChangeStatus {
             from: Status::New,
             to,
@@ -1441,7 +1320,6 @@ mod tests {
         let id = identity("dev@example.com");
         let result = Verdict::Deny("blocked".into()).enforce(dir.path(), "TST-0001", &id);
         assert!(result.is_err());
-        // Verify event was logged
         let events = crate::event_log::read_events(dir.path(), None, None, 100).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "guard.denied");
@@ -1456,7 +1334,6 @@ mod tests {
         let id = identity("dev@example.com");
         let result = Verdict::Warn("caution".into()).enforce(dir.path(), "TST-0001", &id);
         assert!(result.is_ok());
-        // Verify event was logged
         let events = crate::event_log::read_events(dir.path(), None, None, 100).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "guard.warned");
@@ -1484,8 +1361,8 @@ mod tests {
 
     #[test]
     fn is_last_manager_pending_invite_does_not_stand_in() {
-        // JOY-022D-DC: an invited-but-unredeemed manager (verifier set, no
-        // key) cannot act yet — the last ACTIVE manager must stay.
+        // An invited-but-unredeemed manager (verifier set, no key) cannot act
+        // yet: the last ACTIVE manager must stay.
         let mut project = project_with_members(vec![
             ("lead@example.com", MemberCapabilities::All),
             ("invitee@example.com", MemberCapabilities::All),
@@ -1496,7 +1373,6 @@ mod tests {
         }
         let guard = Guard::new(&project);
         assert!(guard.is_last_manager("lead@example.com"));
-        // removing the pending INVITE itself stays fine: lead survives
         assert!(!guard.is_last_manager("invitee@example.com"));
     }
 
@@ -1522,14 +1398,11 @@ mod tests {
             ("claude", MemberCapabilities::All),
         ]);
         let guard = Guard::new(&project);
-        // AI members don't count as managers (Guard blocks AI from manage)
         assert!(guard.is_last_manager("lead@example.com"));
     }
 
     #[test]
     fn is_last_manager_false_for_ai_target() {
-        // Revoking an AI member's nominal manage grant is never "removing the
-        // last manager": the human manager still stands (JI-0161-C2).
         let project = project_with_members(vec![
             ("lead@example.com", MemberCapabilities::All),
             ("vibe", MemberCapabilities::All),
@@ -1548,9 +1421,7 @@ mod tests {
             ),
         ]);
         let guard = Guard::new(&project);
-        // lead is the only manager
         assert!(guard.is_last_manager("lead@example.com"));
-        // dev is not a manager
         assert!(!guard.is_last_manager("dev@example.com"));
     }
 
@@ -1566,7 +1437,6 @@ mod tests {
         let guard = Guard::new(&project);
         let unauth = unauthenticated_identity("dev@example.com");
 
-        // All write actions denied for unauthenticated members
         assert!(matches!(
             guard.check(&Action::CreateItem, &unauth),
             Verdict::Deny(_)
@@ -1586,7 +1456,6 @@ mod tests {
             Verdict::Deny(_)
         ));
 
-        // Authenticated member is allowed
         let auth = identity("dev@example.com");
         assert_eq!(guard.check(&Action::CreateItem, &auth), Verdict::Allow);
     }
@@ -1597,7 +1466,6 @@ mod tests {
         let guard = Guard::new(&project);
         let unauth = unauthenticated_identity("dev@example.com");
 
-        // No AI members -> unauthenticated access allowed (frictionless solo)
         assert_eq!(guard.check(&Action::CreateItem, &unauth), Verdict::Allow);
         assert_eq!(guard.check(&Action::AddComment, &unauth), Verdict::Allow);
     }

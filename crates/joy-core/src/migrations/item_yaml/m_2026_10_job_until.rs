@@ -1,18 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A job's window ends at `until`.
-//!
-//! Up to 2026-10 the end of a job's window was written `deadline`; since
-//! then it is `until`, the one word on every surface (JOY-02C9-70). A job
-//! file from before says `deadline`: here it reads as `until`, and the
-//! file says `until` when the job is next saved. That save also lifts the
-//! project's format to 3 (JOY-02CA-EE), because a joy from before reads
-//! `until` wrong.
-//!
-//! This is the only place that knows the old word. It can go when no
-//! job file says `deadline` any more, which nothing can tell today: a
-//! closed job is never saved again and keeps the old key (JOY-02CB-ED).
+//! A job's window ends at `until`. A file saying `deadline` reads as `until`
+//! and is written so at the next save, which also lifts the project format to 3
+//! (an older joy reads `until` wrong). Only place that knows the old word;
+//! removable when no job file says `deadline`, which nothing can tell: a closed
+//! job is never saved again and keeps it.
 
 use serde_yaml_ng::Value;
 
@@ -20,8 +13,8 @@ pub fn migrate(mut value: Value) -> (Value, bool) {
     let moved = (|| {
         let window = value.get_mut("job")?.get_mut("window")?.as_mapping_mut()?;
         let end = window.remove("deadline")?;
-        // a file that says both (two branches merged by plain git) keeps
-        // what it says under the word of today
+        // a file that says both (two branches merged by plain git) keeps what
+        // it says under `until`
         if !window.contains_key("until") {
             window.insert("until".into(), end);
         }
@@ -43,7 +36,6 @@ mod tests {
         let window = &out["job"]["window"];
         assert_eq!(window["until"], Value::from("2026-09-01T18:00:00Z"));
         assert!(window.get("deadline").is_none());
-        // the start is nobody's business here
         assert_eq!(window["not_before"], Value::from("2026-08-01T00:00:00Z"));
 
         // a second pass, an item that is no job, a job without a window

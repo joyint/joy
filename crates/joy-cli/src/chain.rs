@@ -1,17 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Chaining (JOY-02E1-10): `joy add task "X" | joy start`.
+//! Chaining: `joy add task "X" | joy start`.
 //!
-//! A command that makes or changes ONE item hands that item's ID to the
-//! command behind it. Typed alone, such a command says what it always
-//! said. Only where its stdout is not a terminal does the ID go there,
-//! alone on a line, and what the command says goes to stderr: it stays
-//! on the screen and stays out of the next command's input.
-//!
-//! The command behind it is written without an ID and reads it from its
-//! stdin, where that is not a terminal. Nothing arriving there is the
-//! missing ID it always was.
+//! A command that makes or changes ONE item hands its ID to the command behind
+//! it. Only where stdout is not a terminal does the ID go there, alone on a
+//! line, and the command's own words go to stderr. The command behind reads the
+//! ID from stdin when it is not a terminal; nothing arriving there counts as a
+//! missing ID.
 
 use std::io::{BufRead, IsTerminal};
 
@@ -38,16 +34,15 @@ macro_rules! say {
 }
 pub(crate) use say;
 
-/// Hand the item this command was about to the command behind it.
 pub fn pass_on(id: &str) {
     if passes_on() {
         println!("{id}");
     }
 }
 
-/// The item a command is about: the ID written, or the one a command in
-/// front handed over. `command` is the path of the subcommand, for the
-/// error a missing ID has always been.
+/// The item a command is about: the ID written, or the one a command in front
+/// handed over. `command` is the path of the subcommand, for the missing-ID
+/// error.
 pub fn item_id(given: Option<String>, command: &[&str]) -> String {
     if let Some(id) = given {
         return id;

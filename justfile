@@ -1,12 +1,6 @@
-# Joy -- Task Runner
-# See CONTRIBUTING.md for how joy is developed and tested
-
-# Load `.env` so release recipes can read credentials like
-# CARGO_REGISTRY_TOKEN from the environment. just searches from the
-# working directory upward and uses the closest file, so a local
-# `joy/.env` wins and otherwise the umbrella's `.env` is picked up.
-# This makes `just distribute` work when run directly inside this
-# submodule, not only through the umbrella's distribute-all.
+# Load `.env` so release recipes can read credentials like CARGO_REGISTRY_TOKEN
+# from the environment. just uses the closest file searching upward from the
+# working directory: a local `joy/.env` wins, otherwise the umbrella's `.env`.
 set dotenv-load
 
 # Where `just distribute` brings a release, in this order
@@ -16,11 +10,9 @@ channels := "crates.io winget homebrew aur packages"
 default:
     @just --list
 
-# The three kinds of tests are described in CONTRIBUTING.md (Testing).
-# Every run goes through cargo-nextest, which gives each case a process
-# of its own. joy-ai/acp: the ACP lane and its tests exist only with that
-# feature, and no member of this workspace turns it on (the platform and
-# the desktop do), so without it here the lane tests ran nowhere.
+# Tests are described in CONTRIBUTING.md (Testing); every run goes through
+# cargo-nextest. joy-ai/acp: the ACP lane exists only with that feature, which
+# no workspace member enables (platform and desktop do), so it is enabled here.
 
 # The unit tests: the #[cfg(test)] modules in src/ (a filter narrows the run)
 [positional-arguments]
@@ -72,10 +64,9 @@ _test:
 [positional-arguments]
 test-end-to-end *ARGS:
     #!/usr/bin/env bash
-    # The same memory as `just check` (_once, JI-01AC-24), per selection:
-    # the record is keyed by the exact arguments, a passed `bats` says
-    # nothing about `all`. The install group on Windows asks GitHub for
-    # the winget tag, an input no checkout holds: it always runs.
+    # Same memory as `just check` (_once), keyed by the exact arguments: a
+    # passed `bats` says nothing about `all`. The install group on Windows asks
+    # GitHub for the winget tag, an input no checkout holds, so it always runs.
     set -euo pipefail
     cd "{{justfile_directory()}}"
     force=() sel=()
@@ -147,17 +138,13 @@ fmt:
 fmt-check:
     cargo fmt --all -- --check
 
-# Lint all code. EVERY feature: the ACP lane (joy-ai `acp`) is only
-# compiled behind its feature, and without this flag it was never linted
-# here at all - a missing dependency and a duplicated attribute in it
-# surfaced from the desktop build instead (JOY-0280-A5, 2026-09-09).
+# Lint all code with EVERY feature: the ACP lane (joy-ai `acp`) is compiled only behind its feature.
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-# The Windows-only code (joy-process: CREATE_NO_WINDOW, GetConsoleWindow)
-# never compiles on a Linux or macOS box, so a typo there used to surface
-# on the windows-latest CI leg only. Type-checking it for the Windows
-# target needs no linker; the target's std is a one-time download.
+# The Windows-only code (joy-process: CREATE_NO_WINDOW, GetConsoleWindow) never
+# compiles on a Linux or macOS box. Type-checking it for the Windows target
+# needs no linker; the target's std is a one-time download.
 # Type-check the Windows-only code from any host
 check-windows:
     rustup target add x86_64-pc-windows-msvc >/dev/null
@@ -173,9 +160,9 @@ _toolchain-check:
         exit 1
     fi
 
-# Refresh the in-crate copy of the Tutorial used by `joy tutorial`.
-# The canonical doc is docs/user/Tutorial.md; cargo package needs a
-# copy inside the joy-cli crate. See JOY-017F-FD.
+# The canonical doc is docs/user/Tutorial.md; cargo package needs a copy inside
+# the joy-cli crate.
+# Refresh the in-crate copy of the Tutorial used by `joy tutorial`
 sync-tutorial:
     mkdir -p crates/joy-cli/docs/user crates/joy-cli/docs/ai
     cp docs/user/Tutorial.md crates/joy-cli/docs/user/Tutorial.md
@@ -185,7 +172,6 @@ sync-tutorial:
 # Run them, unless exactly these inputs passed before (--force)
 check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
 
-# The steps of `just check`
 [private]
 _check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env test
 
@@ -194,13 +180,11 @@ _check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-c
 _clean-env recipe:
     #!/usr/bin/env bash
     # No test sees the data of the person at this machine: not their home,
-    # accounts, tokens, keys or settings. This recipe is byte for byte the
-    # same in every Joyint justfile, keep the copies identical. The environment starts empty and gets a home of its
-    # own; what comes along is named below: the tools a build needs, and
-    # what the run itself was given (JOYINT_*). The invented person is
-    # signed in to the forges with tokens that are none, so a test that
-    # reaches a real forge is refused there and goes red. --no-dotenv: an
-    # .env holds release credentials.
+    # accounts, tokens, keys or settings. The environment starts empty with a
+    # home of its own; what comes along is named below. The invented person has
+    # invalid forge tokens, so a test that reaches a real forge fails.
+    # --no-dotenv: an .env holds release credentials. Byte for byte the same in
+    # every Joyint justfile, keep the copies identical.
     set -euo pipefail
     if [ -n "${JOYINT_CLEAN_ENV:-}" ]; then exec "{{just_executable()}}" --no-dotenv "{{recipe}}"; fi
     home=$(mktemp -d)
@@ -211,9 +195,9 @@ _clean-env recipe:
     printf 'hosts:\n    gitlab.com:\n        user: nobody\n        token: glpat-not-a-token\n' > "$home/.config/glab-cli/config.yml"
     printf 'logins:\n- name: codeberg\n  url: https://codeberg.org\n  user: nobody\n  token: not-a-token\n' > "$home/.config/tea/config.yml"
     cargo="${CARGO_HOME:-$HOME/.cargo}" rustup="${RUSTUP_HOME:-$HOME/.rustup}"
-    # The PATH in its own order, without what lies in the person's home,
-    # except where a tool of the build lies. The shell of this recipe comes
-    # first: Windows has a bash of its own (WSL).
+    # The PATH in its own order, without what lies in the person's home, except
+    # where a tool of the build lies. The shell of this recipe comes first:
+    # Windows has a bash of its own (WSL).
     tools=:
     for tool in cargo cargo-nextest cargo-llvm-cov just node yarn bats python3 nfpm dist winget; do
         tool=$(command -v "$tool") && tools+="$(dirname "$tool"):"
@@ -245,20 +229,22 @@ _clean-env recipe:
 [private]
 _once recipe inputs tools vars *ARGS:
     #!/usr/bin/env bash
-    # A green run is remembered (JI-01AC-24); this recipe is byte for byte
-    # the same in every Joyint justfile, keep the copies identical. Inputs:
-    # `./` or `./<path>` of this repository and `<repo>` or `<repo>:<path>`
-    # of a sibling it builds against, each as committed, `.joy/` left out
-    # (items and logs change no code); the output of each `tools` command;
-    # whether each variable in `vars` is set; the recipe. Any of them with
-    # uncommitted changes: run in full, remember nothing. Markers under
+    # Skips a run that passed on the same inputs. Byte for byte the same in
+    # every Joyint justfile, keep the copies identical.
+    #
+    # Inputs: `./` or `./<path>` of this repository and `<repo>` or
+    # `<repo>:<path>` of a sibling it builds against, each as committed, without
+    # `.joy/`; the output of each `tools` command; whether each variable in
+    # `vars` is set; the recipe. With uncommitted changes in any of them it runs
+    # in full and remembers nothing. Markers:
     # ${XDG_CACHE_HOME:-~/.cache}/joyint-check/<repo>/<recipe>/<key>, in CI
-    # under the runner's tool cache. One run per checkout at a time: `just
-    # test` starts with `cargo llvm-cov clean`, which removes the test
+    # under the runner's tool cache.
+    #
+    # One run per checkout at a time: `cargo llvm-cov clean` removes the test
     # binaries of a run in progress (nextest exit 104). A second run waits
-    # for the first (flock on a file next to the markers, held until this
-    # script ends, passed on to the recipes it starts); `--lock-only` takes
-    # the lock and remembers nothing.
+    # (flock on a file next to the markers, held until this script ends, passed
+    # on to the recipes it starts); `--lock-only` takes the lock and remembers
+    # nothing.
     set -euo pipefail
     recipe="{{recipe}}" name="{{trim_start_match(recipe, "_")}}" force=false lockonly=false
     for arg in {{ARGS}}; do
@@ -331,35 +317,15 @@ _once recipe inputs tools vars *ARGS:
         mv "$dir/$before.$$" "$dir/$before"
     fi
 
-# ZERO git processes (JOY-01FD-ED). Not "git lives in one
-# place" any more: joy runs on git2 alone, because the operator's reason
-# is mobile and the app has to work on a machine with no git binary at
-# all. joy-core/src/vcs is therefore no longer exempt - it is where the
-# last spawns were.
-#
-# Two things the old rule got wrong are fixed here:
-#
-#   1. It looked only for `joy_process::command("git")`. A plain
-#      `Command::new("git")` walked straight past it.
-#   2. It treated everything after ONE `#[cfg(test)]` as test code, so a
-#      file with production code after a test module had a free pass for
-#      the rest of its length. Taking the first `#[cfg(test)] mod`
-#      instead only narrowed the hole: `crates/joy-core/src/store.rs`
-#      carries `mod platform_dir_tests` at line 190 and roughly a
-#      thousand lines of production code after it. The boundary is now
-#      EVERY `#[cfg(test)]` region of the file, each one from its
-#      attribute to the end of the item it carries. rustfmt puts a top
-#      level item at column zero, so that end is the next line which is
-#      exactly `}`; an item whose signature wraps, and a nested
-#      (indented) test module, are not recognised at all, and a spawn
-#      inside one of those is REPORTED rather than excused. The guard
-#      errs towards refusing, which is the only direction a guard may
-#      err in.
-#
-# Test code may still build a fixture with git: a fixture is not the
-# product. joy-process is exempt as a whole because it names no program
-# - what it carries is the doc comment and the tests of the spawn
-# helper itself.
+# joy runs on git2 alone, so no product code spawns a git process: neither
+# `joy_process::command("git")` nor a plain `Command::new("git")`. Test code is
+# EVERY `#[cfg(test)]` region of a file, each from its attribute to the end of
+# the item it carries. rustfmt puts a top level item at column zero, so that end
+# is the next line exactly `}`; an item whose signature wraps, and a nested
+# (indented) test module, are not recognised, and a spawn inside one is
+# REPORTED. Test code may build a fixture with git. joy-process is exempt as a
+# whole: it names no program.
+# Guard that no product code spawns a git process
 guard-vcs:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -376,7 +342,7 @@ guard-vcs:
             pending { pending = 0 }
             start && /^\}$/ { print start ":" NR; start = 0 }
         ' "$f")
-        # a mention in a comment is prose, not a spawn
+        # a mention in a comment is no spawn
         for line in $(grep -nE "$spawn" "$f" | grep -vE '^[0-9]+: *(//|\*|/\*)' | cut -d: -f1); do
             sanctioned=0
             for region in $regions; do
@@ -392,25 +358,18 @@ guard-vcs:
     done
     exit $bad
 
-# A test inherits nothing of the developer's shell and session
-# (JOY-02BB-C7 - One list of the variables a test never inherits from the
-# person's shell). A developer's shell carries JOY_SESSION, sometimes
-# JOY_USER or JOY_PASSPHRASE, git's identity variables, a forge CLI that
-# is signed in, and their keychain. crates/joy-test-env says the rule
-# once, and this guard holds its two halves:
+# A test inherits nothing of the developer's shell and session.
+# crates/joy-test-env says the rule once; this guard holds its two halves:
 #
 #   1. Every test binary sweeps its process when it loads:
-#      `joy_test_env::isolate!();` stands in the root of every test
-#      target (crates/*/tests/components/main.rs and
-#      tests/end-to-end/rust/main.rs) and, under #[cfg(test)], in the
-#      root of every crate. The sweep also puts a credential store in
-#      front of keyring that answers nothing, so no case reaches the
-#      person's keychain. Left out are joy-test-env itself, whose own
-#      cases are about the sweep, joy-process, which joy-test-env is built
-#      on, and joy-forge-fake, which is test code with no cases of its own.
-#   2. A test starts a process with joy_test_env::command and no other
-#      way, which gives it the same rule and a session bus that answers
-#      nothing. A mention in a comment is prose, not a spawn.
+#      `joy_test_env::isolate!();` stands in the root of every test target
+#      (crates/*/tests/components/main.rs and tests/end-to-end/rust/main.rs)
+#      and, under #[cfg(test)], in the root of every crate. Left out:
+#      joy-test-env itself, joy-process (joy-test-env is built on it) and
+#      joy-forge-fake (test code with no cases of its own).
+#   2. A test starts a process with joy_test_env::command and no other way. A
+#      mention in a comment is prose, not a spawn.
+# Guard that tests inherit nothing of the developer's shell and session
 guard-test-env:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -436,22 +395,22 @@ guard-test-env:
     done < <(grep -rnE "$spawn" crates/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
     exit $bad
 
-# The ONE `certificate_check` closure. git2 0.21 holds
-# exactly one such slot per contact (remote_callbacks.rs:27), so a
-# second installer anywhere in the tree would silently take the ssh
-# host key decision away from joy_core::vcs::certificates and hand it
-# back to libgit2, which reads one file with strcmp. The module that
-# OWNS the closure may name it; exactly one call site may install it.
+# The ONE `certificate_check` closure. git2 holds exactly one such slot per
+# contact (remote_callbacks.rs:27), so a second installer anywhere in the tree
+# would silently take the ssh host key decision away from
+# joy_core::vcs::certificates and hand it back to libgit2, which reads one file
+# with strcmp. The module that OWNS the closure may name it; exactly one call
+# site may install it.
+# Guard the single `certificate_check` installer
 guard-certificate-check:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{justfile_directory()}}"
     owner='crates/joy-core/src/vcs/certificates'
     installer='crates/joy-core/src/vcs/forge.rs'
-    # EVERY Rust file of the workspace, not only crates/*/src: a
-    # builder in a test or in a build script takes the decision away
-    # from joy just as quietly as one beside the engine.
-    # Both spellings of the builder count, `new()` and `default()`.
+    # EVERY Rust file of the workspace, not only crates/*/src: a builder in a
+    # test or in a build script takes the decision away from joy just as
+    # quietly. Both spellings of the builder count, `new()` and `default()`.
     builder='RemoteCallbacks::(new|default)\('
     bad=0
     while IFS=: read -r file line _; do
@@ -468,9 +427,8 @@ guard-certificate-check:
         echo "guard-certificate-check: $installer installs certificate_check $installs times, expected exactly 1"
         bad=1
     fi
-    # and the other half of the same rule: the closure goes into EVERY
-    # RemoteCallbacks joy builds, which holds only while they are all
-    # built in the one place that installs it
+    # the closure goes into EVERY RemoteCallbacks joy builds, which holds only
+    # while they are all built in the one place that installs it
     while IFS=: read -r file line _; do
         case "$file" in
             "$owner".rs|"$owner"/*) continue ;;
@@ -486,28 +444,15 @@ guard-certificate-check:
     fi
     exit $bad
 
-# The interactive gate: `login`, `logout` and the token
-# paste are compiled OUT of every build that must not perform them, and
-# the platform is the build that must not. Three things can let that
-# drift back, so three things are checked here:
-#
-#   1. joy-core declares `interactive` and leaves it off by default.
-#   2. exactly one manifest in this workspace asks joy-core for it, and
-#      it is joy-cli's. The desktop's manifest lives in the app
-#      repository and is out of reach here, so nothing below can see
-#      whether it asks: that one is the app pipeline's to check.
-#   3. the platform's OWN resolved graph carries no `interactive`
-#      feature node, which is the check the rule writes down and the only
-#      one no manifest reading can replace. It needs the platform
-#      checked out beside joy; where it is not, the recipe says so and
-#      the manifest half still runs.
-#
-# The manifest path is a parameter so the guard can be pointed at a
-# fixture and shown to FAIL, which is half of what a guard has to prove.
-# The fixture needs no invention: this repository's OWN workspace graph
-# carries the feature, because joy-cli asks for it, so
-# `just guard-interactive Cargo.toml` prints the offending node and
-# exits 1.
+# The interactive gate: `login`, `logout` and the token paste are compiled out
+# of every build that must not perform them, the platform among them. Checked
+# here: joy-core declares `interactive` and leaves it off by default; only
+# joy-cli's manifest in this workspace asks for it (the app's pipeline checks
+# the desktop's); the platform's resolved graph carries no such feature node,
+# skipped with a note where the platform is not checked out beside joy. `just
+# guard-interactive Cargo.toml` shows it failing: this workspace's own graph
+# carries the feature.
+# Guard that joy-core's `interactive` feature stays off where it must
 guard-interactive manifest="../platform/Cargo.toml":
     #!/usr/bin/env bash
     set -uo pipefail
@@ -546,15 +491,13 @@ guard-interactive manifest="../platform/Cargo.toml":
     fi
     exit $bad
 
-# Take the pinned host keys off the three public forges again and check
-# them against crates/joy-core/data/pinned_keys.json, the pins compiled
-# into joy (the Codeberg pin is a blob taken once
-# and checked against a page that publishes fingerprints only). This is
-# the build step, and CI runs it every night
-# (.github/workflows/ci.yaml, job host-key-pins), so a rotation or a
-# hand-edited pin is noticed by a job and not by a person whose contact
-# failed. Needs the network; the offline half of the same check is the
-# unit test pins_match_the_published_fingerprints.
+# Compare the pinned host keys in crates/joy-core/data/pinned_keys.json
+# (compiled into joy; the Codeberg pin is a blob taken once and checked against
+# a page that publishes fingerprints only) with the three public forges. Needs
+# the network; the offline half is the unit test
+# pins_match_the_published_fingerprints. CI runs it every night
+# (.github/workflows/ci.yaml, job host-key-pins).
+# Check the compiled-in host key pins against the public forges
 check-host-key-pins:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -571,9 +514,9 @@ check-host-key-pins:
     done < <(jq -r '.hosts[] | .host as $h | .keys[] | "\($h) \(.type) \(.key) \(.fingerprint)"' "$pins")
     # 2. the host still serves exactly the recorded blobs
     while read -r host port; do
-        # a host that gives no key leaves the scan empty, and neither
-        # that nor a search without a hit ends the recipe here: the
-        # lines below name the host
+        # a host that gives no key leaves the scan empty, and neither that nor a
+        # search without a hit ends the recipe here: the lines below name the
+        # host
         scanned=$({ ssh-keyscan -T 20 -p "$port" -t rsa,ecdsa,ed25519 "$host" 2>/dev/null || true; } \
             | { grep -v '^#' || true; } | awk '{print $2" "$3}' | sort)
         if [ -z "$scanned" ]; then
@@ -588,11 +531,10 @@ check-host-key-pins:
             bad=1
         fi
     done < <(jq -r '.hosts[] | "\(.host) \(.port)"' "$pins")
-    # 3. the page each forge publishes still carries the recorded
-    # fingerprints: public pages, read without an account or a token. An
-    # answer that is not a plain 200 with a body is "could not fetch",
-    # named with the status and what came back, never "fingerprint
-    # missing".
+    # 3. the page each forge publishes still carries the recorded fingerprints
+    #    (public pages, no account or token). A response that is not a plain 200
+    #    with a body is "could not fetch", with status and body, never
+    #    "fingerprint missing".
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     check_page() {
@@ -610,9 +552,8 @@ check-host-key-pins:
     check_page https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints 'github\.com$'
     check_page https://docs.gitlab.com/user/gitlab_com/ 'gitlab\.com$'
     check_page https://docs.codeberg.org/security/ssh-fingerprint/ 'codeberg\.org$'
-    # 4. the page a refusal sends a person to still answers. A pinned
-    # host whose key rotated is refused with that URL in the sentence,
-    # so a moved page turns joy's one next step into a 404.
+    # 4. the page a refusal for a rotated host key points a person to still
+    #    answers.
     for page in $(jq -r '.hosts[].published_at' "$pins" | sort -u); do
         code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 30 "$page")
         if [ "$code" != "200" ]; then
@@ -694,8 +635,7 @@ setup:
     rustup component add llvm-tools-preview
     cargo install cargo-llvm-cov --locked
 
-# Install to ~/.local/bin/ (joy plus the plugins: joy-bi and the
-# connector joy-forge, side by side as an install has them, JOY-029E-9D)
+# Install to ~/.local/bin/ (joy plus the plugins: joy-bi and the connector joy-forge, side by side as an install has them)
 install:
     cargo build --release -p joy-cli -p joy-bi && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi ~/.local/bin/
 
@@ -718,13 +658,12 @@ auto-commit:
         echo "Committed pending changes."
     fi
 
-# Shows what will be released, asks once and does exactly that. --dry-run
-# ends after the overview and changes nothing. --test-run takes every step
-# here, publishes nothing and puts everything back. The release is cut from
-# the validated state, the branch integration as origin has it, and tests
-# nothing: that state passed every test before it was handed on for
-# validation. This recipe is the same text in every Joyint justfile, keep
-# the copies identical.
+# Shows what will be released, asks once and does exactly that. --dry-run ends
+# after the overview and changes nothing. --test-run takes every step here,
+# publishes nothing and puts everything back. The release is cut from the
+# validated state, the branch integration as origin has it, and runs no tests.
+# This recipe is the same text in every Joyint justfile, keep the copies
+# identical.
 # Release the branch integration: versions, tag, push, forge release (bump: patch, minor, or major; prerelease: e.g. alpha, beta, rc1; --dry-run: only the overview; --test-run: all of it, nothing published; --force: no question)
 release *ARGS:
     #!/usr/bin/env bash
@@ -840,12 +779,11 @@ release *ARGS:
     echo "Tagged $next; publishing it."
     just publish $mode
 
-# For an overview, which must change nothing here: joy writes its log and may
-# bring a project up to date on any call, and a fetch moves branches and
-# tags, so all of that happens to the copy. The copy stands where a release
-# starts, on the checkout's integration or, where that is missing or older,
-# on origin's, and has joy's own files as they lie in the checkout. The same
-# text in every Joyint justfile, keep the copies identical.
+# An overview must change nothing here, but joy writes its log and may migrate a
+# project on any call, and a fetch moves branches and tags: all of that happens
+# to the copy. It stands on the checkout's integration or, where that is missing
+# or older, on origin's, with joy's own files as in the checkout. The same text
+# in every Joyint justfile, keep the copies identical.
 # Copy the checkout <dir> into <to>, with origin's integration and tags
 [private]
 _look dir to:
@@ -871,11 +809,10 @@ _look dir to:
         ! value=$(git -C "$dir" config "$key") || git config "$key" "$value"
     done
 
-# The version joy gives a release after <current>, by the rule of `joy
-# release bump`: a prerelease (0.26.0-rc1) is finished by the release it was
-# for, and the same label again counts up (rc1.1). The release hands joy the
-# result, so what the overview names is what is recorded. The same text in
-# every Joyint justfile, keep the copies identical.
+# By the rule of `joy release bump`: a prerelease (0.26.0-rc1) is finished by
+# the release it was for, and the same label again counts up (rc1.1). The
+# release hands joy the result. The same text in every Joyint justfile, keep the
+# copies identical.
 # Print the version after <current> for a bump and a prerelease label
 [private]
 _next-version current bump prerelease="":
@@ -896,12 +833,9 @@ _next-version current bump prerelease="":
     fi
     echo "v$major.$minor.$patch${label:+-$label}"
 
-# Run by `release` before it records: a version whose crates cannot be
-# packaged is never tagged. Every crate of the workspace is packaged and
-# verified together and nothing is uploaded: one at a time, a crate whose
-# new dependency is not on crates.io yet could not be verified. For the same
-# reason the crates taken by path from a sibling repository stand in for
-# crates.io, where `just distribute` brings them later.
+# Run by `release` before it records. The crates are verified together: one at a
+# time, a crate whose new dependency is not on crates.io yet fails. Crates taken
+# by path from a sibling repository stand in for crates.io.
 # Package and verify the crates of the workspace, without an upload
 [private]
 _package-check:
@@ -916,9 +850,8 @@ _package-check:
     # --allow-dirty: the new versions are recorded only after this
     cargo publish --workspace --dry-run --allow-dirty ${siblings[@]+"${siblings[@]}"}
 
-# What is uploaded is the tag <version> and never the checkout, which may be
-# ahead of it. `just distribute` runs it, once everything it needs is there.
-# Versions on crates.io already are skipped, so it can be run again.
+# Uploads the tag <version>, never the checkout. Versions already on crates.io
+# are skipped, so it can be run again.
 # Upload the crates of a released version to crates.io
 [private]
 publish-crates version:
@@ -944,107 +877,38 @@ publish-crates version:
     done
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
     cd "$out/joy"
-    # Order matters: dependents after dependencies.
-    # joy-bi rides after joy-core (its only internal dependency);
-    # joy-forge-net rides after joy-core too, because the connector's
-    # refresh lock takes `joy_core::util::file_lock` and its NO_PROXY
-    # matcher is the engine's (JOY-02A3-E4); the three forge
-    # connectors ride after joy-forge-net, which is what they share,
-    # joy-telemetry rides after joy-core too, its only internal
-    # dependency; and joy-cli after all of them, because it links the
-    # three and ships the `joy-forge` binary (JOY-0298-E4).
-    # joy-telemetry is published rather than marked publish = false
-    # because joy-cli takes it with a version AND a path
-    # (JOY-02A4-89): cargo resolves such a dependency against the
-    # registry when it packages the dependent, so neither
-    # `cargo publish -p joy-cli` nor `cargo install joy-cli` can work
-    # while joy-telemetry is absent from crates.io. Every workspace
-    # member is either in this list or carries publish = false -- the
-    # gap that made JOY-0247-E1. Both halves of that rule are tests in
-    # joy-core/tests/publish_order.rs, and they hold exactly those two
-    # halves and nothing else:
-    # `every_crate_is_published_after_the_crates_it_depends_on` holds
-    # this list to the order rule, and
-    # `every_workspace_member_is_published_or_marked_unpublishable`
-    # holds it to the membership rule. A green
-    # `cargo publish --workspace --dry-run` says nothing about either:
-    # with --workspace cargo verifies each crate against the siblings
-    # it just packaged locally, while the loop below runs
-    # `cargo publish -p <crate>` one at a time and each of those
-    # resolves its version carrying dependencies against crates.io.
+    # Order matters: dependents after dependencies. joy-bi, joy-forge-net and
+    # joy-telemetry after joy-core; the three forge connectors after
+    # joy-forge-net; joy-cli last (it links them and ships `joy-forge`).
     #
-    # The third thing a per crate publish needs is that the versions
-    # agree after a bump, and that is the third test,
-    # `every_published_crate_has_its_version_bumped`.
-    # `joy release bump` rewrites the version only in the files of
-    # release.version-files in .joy/project.yaml, and that list names
-    # neither crates/joy-process/Cargo.toml nor
-    # crates/joy-forge-net/Cargo.toml nor
-    # crates/joy-telemetry/Cargo.toml, so those three used to keep the
-    # old version while every dependent was bumped past them, and
-    # `cargo publish -p joy-cli` then asked crates.io for a
-    # joy-telemetry that was never uploaded (JOY-02A4-89, the shape of
-    # JOY-0246-B7). That work may not edit
-    # .joy, so the three inherit instead: `version.workspace = true`
-    # against the `[workspace.package]` version of the root manifest,
-    # which is in the list, and their joy-core requirement inherits
-    # from `[workspace.dependencies]` in the same file. The test
-    # accepts a manifest in the list or a literal inherited from the
-    # root, and it fails on any other place a version literal could
-    # hide.
+    # joy-telemetry is published, not `publish = false`: joy-cli takes it with a
+    # version AND a path, and cargo resolves such a dependency against the
+    # registry when packaging, so `cargo publish -p joy-cli` and `cargo install
+    # joy-cli` fail while it is absent from crates.io. Every workspace member is
+    # in this list or has `publish = false`; both rules and the order rule are
+    # tests in joy-core/tests/publish_order.rs. A green `cargo publish
+    # --workspace --dry-run` proves none of them: it verifies against locally
+    # packaged siblings, the loop below publishes one at a time against
+    # crates.io.
     #
-    # The pre-flight below is the last line of defence and stays: it
-    # refuses to upload anything at all while the crate versions
-    # disagree, so a release stops before the first irreversible
-    # upload instead of after the twelfth.
+    # Versions must agree after a bump. `joy release bump` rewrites versions
+    # only in release.version-files of .joy/project.yaml, which omits
+    # joy-process, joy-forge-net and joy-telemetry; those three inherit
+    # `version.workspace = true` from the root `[workspace.package]` and their
+    # joy-core requirement from `[workspace.dependencies]`. The pre-flight below
+    # refuses to upload while versions disagree, so a release stops before the
+    # first irreversible upload.
     #
-    # FIRST UPLOAD, PERMANENT NAMES. Seven of the thirteen names below
-    # have never been uploaded, so the next successful run of this recipe
-    # claims them on crates.io for good: joy-process, joy-bi,
-    # joy-telemetry, joy-forge-net, joy-github, joy-gitlab and joy-gitea
-    # (asked of the crates.io API on 2026-09-17; joy-model, joy-chat,
-    # joy-core, joy-chat-store, joy-ai and joy-cli are already there). A
-    # taken crates.io name is never released again, only yanked version
-    # by version, so this is the operator's call and it is named here
-    # rather than hidden. joy-telemetry is in the list rather than
-    # carrying publish = false for the reason at the top of this comment
-    # (joy-cli takes it with a version AND a path), and claiming its
-    # name is part of that decision (JOY-02A4-89).
-    #
-    # What a per crate dry run proves today, crate by crate
-    # (`cargo publish -p <crate> --dry-run --allow-dirty`, all thirteen
-    # run on 2026-09-17 at version 0.20.0, JOY-02A4-89). Four pass:
-    # joy-process, joy-model, joy-chat, joy-bi. Nine fail, and not one
-    # of them fails on the order in this list:
-    #   - joy-core, joy-forge-net, joy-github, joy-gitlab, joy-gitea,
-    #     joy-ai and joy-cli fail with "no matching package named
-    #     joy-process / joy-forge-net found, location searched:
-    #     crates.io index". The dependency's NAME is not on the registry
-    #     yet, which is the first upload above and not a wrong order.
-    #   - joy-telemetry and joy-chat-store fail in verification: the
-    #     tarball resolves joy-core and joy-chat 0.20.0 from crates.io,
-    #     the same version number as this tree but older content, and
-    #     the compile fails (`state_base_dir` not found in
-    #     `joy_core::store`, `ChatMessage` has no field `attempt`). The
-    #     registry again, not the order.
-    # So a per crate dry run can only go green for a crate whose
-    # internal dependencies already sit on crates.io at exactly the
-    # version this tree asks for, and after a bump that is true of none
-    # of them until the upload before it has happened. That is why the
-    # order rule is held by a test in this repository and not by a dry
-    # run, and it is what "recording what could not be proven offline"
-    # comes to.
+    # A taken crates.io name is never released again, only yanked per version.
     crates=(joy-process joy-model joy-chat joy-core joy-bi joy-telemetry joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
-    # Pre-flight: one version for the whole list, checked before the
-    # first upload, because a crates.io version is permanent and only
-    # yankable.
+    # Pre-flight: one version for the whole list, checked before the first
+    # upload, because a crates.io version is permanent and only yankable.
     names=()
     versions=()
     for crate in "${crates[@]}"; do
-        # `|| true` is load bearing: under `set -e` a plain assignment
-        # takes the substitution's status, so a failing `cargo pkgid`
-        # would kill the recipe with no message and the `-z` guard below
-        # would never run (JOY-02A4-89).
+        # `|| true` is load bearing: under `set -e` a failing `cargo pkgid`
+        # would kill the recipe with no message and the `-z` guard below would
+        # never run.
         version=$(cargo pkgid --quiet -p "$crate" 2>/dev/null | sed 's/.*[#@]\(.*\)/\1/' || true)
         if [ -z "$version" ]; then
             echo "Warning: could not resolve a version for $crate, leaving it out of the version check." >&2
@@ -1057,13 +921,9 @@ publish-crates version:
         echo "Error: cargo resolved no version for any crate in the publish list." >&2
         exit 1
     fi
-    # The expectation is the version the MAJORITY of the list carries,
-    # not the first crate's. A bump goes wrong by leaving one or a few
-    # crates behind, and the first name in this list (joy-process) is one
-    # of the three that hold no version literal of their own, so seeding
-    # from it would print the stale version as the expectation and then
-    # name every correctly bumped crate as the mismatch, that is, every
-    # crate except the broken one (JOY-02A4-89).
+    # The expectation is the version the MAJORITY of the list carries, not the
+    # first crate's: a bump goes wrong by leaving a few crates behind, and the
+    # first crate (joy-process) holds no version literal of its own.
     expected=$(printf '%s\n' "${versions[@]}" | sort | uniq -c | sort -k1,1nr -k2,2 | head -1 | awk '{print $2}')
     mismatch=()
     for i in "${!names[@]}"; do
@@ -1085,15 +945,14 @@ publish-crates version:
             continue
         fi
         # Idempotency hint via cargo search (lags behind the registry by a
-        # minute or two, so we still need the post-publish guard below).
+        # minute or two, so the post-publish guard below is still needed).
         if cargo search "$crate" --limit 1 2>/dev/null | grep -qE "^$crate = \"$version\""; then
             echo "$crate $version already on crates.io, skipping."
             continue
         fi
         echo "Publishing $crate $version..."
-        # Capture output; treat "already uploaded" as success so a duplicate
-        # run (e.g. local + CI on the same tag) is harmless instead of
-        # erroring out the whole publish step.
+        # Capture output; treat "already uploaded" as success so a duplicate run
+        # (e.g. local + CI on the same tag) is harmless.
         if ! out=$(cargo publish -p "$crate" 2>&1); then
             # Two cargo error variants both mean "version already published":
             # - "is already uploaded": registry rejected the upload
@@ -1107,30 +966,25 @@ publish-crates version:
         else
             echo "$out"
         fi
-        # Brief wait so the next crate (which may depend on this one) sees
-        # the new version in the registry index.
+        # Brief wait so the next crate (which may depend on this one) sees the
+        # new version in the registry index.
         sleep 5
     done
     echo "crates.io uploads complete."
 
-# The macOS lane has no recipe here: the apple archives are built,
-# Developer ID signed and verified by the `build-local-artifacts` job of
-# .github/workflows/release.yml, which the tag this step pushes starts
-# (JOY-02A8-F4). What that lane REQUIRES, wherever it
-# runs, is one identity for both copies of the connector: the Developer
-# ID Application certificate of Joydev GmbH, the same one the desktop
-# app signs its sidecars with. On a GitHub hosted runner it arrives as
-# the APPLE_CERTIFICATE secret; on a self-hosted Mac it lives in the
-# runner user's login keychain, and that runner has to be in a logged-in
-# user session with the keychain unlocked. A runner started over ssh
-# cannot sign: macOS refuses the login keychain to a non-interactive
-# session with "User interaction is not allowed".
-# Push the commits and the tag. The forge release is NOT created here
-# (JOY-02E4-79): the Release workflow creates it together with
-# its archives (release.yml, "Create or update GitHub Release"), with
-# joy's notes from the annotated tag. Created here it was "Latest" for the
-# ten minutes the archives take to build, and every download of the
-# latest joy in that time got a 404.
+# The macOS lane has no recipe here: the apple archives are built, Developer ID
+# signed and verified by the `build-local-artifacts` job of
+# .github/workflows/release.yml, which the pushed tag starts. The lane REQUIRES
+# one identity for both copies of the connector: the Developer ID Application
+# certificate of Joydev GmbH. On a GitHub hosted runner it arrives as the
+# APPLE_CERTIFICATE secret; on a self-hosted Mac it lives in the runner user's
+# login keychain, and the runner has to be in a logged-in user session with the
+# keychain unlocked (over ssh macOS refuses with "User interaction is not
+# allowed"). The forge release is NOT created here: the Release workflow creates
+# it with its archives (release.yml, "Create or update GitHub Release"), with
+# joy's notes from the annotated tag. Created earlier it would be "Latest"
+# before its archives exist.
+# Push the commits and the tag
 publish *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1181,13 +1035,10 @@ distribute *ARGS:
     for channel in "${confirmed[@]}"; do just _distribute-to "$channel" "$version" || failed=1; done
     exit "$failed"
 
-# One line per channel, for `distribute` here and `distribute-all` in the
-# project: <channel>|<its name>|<version>|<state>|<what the overview
-# says>|<crates it uploads>|<crates it misses on crates.io>. State is
-# `ready`, `waits` (for those crates and nothing else) or `no`. It only
-# reads: the tags of origin, the runs of release.yml and distribute.yml, the
-# index of crates.io. The same text in every Joyint justfile that has it,
-# keep the copies identical.
+# One line per channel: <channel>|<its name>|<version>|<state>|<what the
+# overview says>|<crates it uploads>|<crates it misses on crates.io>. State is
+# `ready`, `waits` (for those crates and nothing else) or `no`. Read only. The
+# same text in every Joyint justfile that has it, keep the copies identical.
 # Say for each channel, or the one named, what can be done with a version
 [private]
 _channels version="" only="":
@@ -1209,8 +1060,8 @@ _channels version="" only="":
         git init -q --bare "$from"
         git -C "$from" fetch -q --depth 1 "$url" "refs/tags/$version" || stop "the tag $version cannot be fetched."
     fi
-    # Before there was a `distribute`, a release went to every channel by
-    # itself: such a version is not sent a second time.
+    # A version cut before `distribute` existed went to every channel with its
+    # release: it is not sent a second time.
     build="" sent="" with_release=""
     grep -q '^distribute ' <<< "$(git -C "$from" show "$at:justfile")" || with_release="went out with its release, before there was a just distribute"
     # Nothing goes out before the build the tag started is through.
@@ -1321,10 +1172,9 @@ _channels version="" only="":
         echo "$channel|$label|$version|$state|$text|$brings|$misses"
     done
 
-# What is possible is asked again right before: time has passed since the
-# overview. The crates are uploaded from here, everything else by a run of
-# distribute.yml, one per channel. The same text in every Joyint justfile
-# that has it, keep the copies identical.
+# Asks again right before what is possible: time has passed since the overview.
+# Crates are uploaded from here, everything else by a run of distribute.yml. The
+# same text in every Joyint justfile that has it, keep the copies identical.
 # Bring a released version to one channel, without a question
 [private]
 _distribute-to channel version:

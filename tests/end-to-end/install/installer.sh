@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Joydev GmbH (joydev.com)
 # SPDX-License-Identifier: MIT
-#
-# The installer of the release and `joy update`, before anything is
-# released: this checkout is the latest release of a GitHub on this machine
-# (release_server.py), with the installer scripts cargo-dist generates.
+# The installer of the release and `joy update`, run against a local GitHub
+# (release_server.py) whose latest release is this checkout. Each case has its
+# own HOME. Needs the network, curl and python3.
 #
 #   1. A fresh install, the installer piped into sh as the website says.
-#   2. joy 0.24.2, the last joy with the first updater, installed from the
-#      real GitHub: its `joy update` ends in this checkout's joy. Those
-#      installs are out there for good, so this case stays (JOY-030A-F0).
+#   2. joy 0.24.2, the last joy with the first updater, installed from the real
+#      GitHub: its `joy update` ends in this checkout's joy.
 #   3. This checkout's joy updates itself to the release after it.
-#   4. A joy outside the installer's directory is named its upgrade and
-#      not touched, although the receipt is there.
-#
-# Each case has a HOME of its own. Needs the network, curl and python3.
+#   4. A joy outside the installer's directory is named its upgrade and not
+#      touched, although the receipt is there.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
@@ -84,7 +80,6 @@ is_new() {
     cmp -s "$bin/joy-forge" target/release/joy-forge || fail "$2: joy-forge is not the released one"
 }
 
-# 1. a fresh install
 new="$work/new"
 mkdir -p "$new"
 curl -fsSL "$url/joy-cli-installer.sh" | as "$new" sh >"$work/log" 2>&1 || fail "the installer: $(tail -5 "$work/log")"
@@ -92,7 +87,6 @@ is_new "$new" "a fresh install"
 as "$new" "$new/.local/bin/joy" update --check >"$work/log" 2>&1 || fail "update --check: $(cat "$work/log")"
 grep -q "up to date ($version)" "$work/log" || fail "a current joy: $(cat "$work/log")"
 
-# 2. the joy that is out there
 old="$work/old"
 mkdir -p "$old"
 curl -fsSL "https://github.com/joyint/joy/releases/download/v$OLD/joy-cli-installer.sh" |
@@ -102,8 +96,8 @@ curl -fsSL "https://github.com/joyint/joy/releases/download/v$OLD/joy-cli-instal
 as "$old" "$old/.local/bin/joy" update >"$work/log" 2>&1 || fail "joy update of $OLD: $(cat "$work/log")"
 is_new "$old" "joy update of $OLD"
 
-# 3. this joy, once the next release is out. The archive is the same one,
-# so a missing joy-forge shows that it was really installed again.
+# The next release is out. The archive is the same one, so a missing joy-forge
+# shows that it was installed again.
 echo 999.0.0 >"$work/version"
 status=0
 as "$old" "$old/.local/bin/joy" update --check >"$work/log" 2>&1 || status=$?
@@ -120,7 +114,6 @@ assert (binary["state"], binary["new_version"]) == ("updated", "999.0.0"), binar
 PY
 is_new "$old" "joy update of $version"
 
-# 4. a joy the installer did not put where it is
 mkdir "$old/elsewhere"
 cp target/release/joy target/release/joy-forge "$old/elsewhere/"
 as "$old" "$old/elsewhere/joy" update >"$work/log" 2>&1 || fail "a joy elsewhere: $(cat "$work/log")"

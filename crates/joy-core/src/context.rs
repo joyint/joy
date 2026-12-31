@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Command context: identity, guard, project root.
-//!
-//! Loaded once per command, provides all the infrastructure that
-//! write operations need: who is acting, what are they allowed to do,
-//! and where is the project.
+//! Command context loaded once per command: identity, guard and project root.
 
 use std::path::PathBuf;
 
@@ -14,7 +10,6 @@ use crate::guard::{Action, Guard};
 use crate::identity::{self, Identity};
 use crate::store;
 
-/// Shared context for CLI commands.
 pub struct Context {
     pub root: PathBuf,
     pub identity: Identity,
@@ -32,7 +27,6 @@ impl Context {
         Self::load_at(&root)
     }
 
-    /// Load the context of the project at `root`.
     pub fn load_at(root: &std::path::Path) -> Result<Self, JoyError> {
         let root = root.to_path_buf();
         let identity = identity::resolve_identity(&root).unwrap_or(Identity {
@@ -65,7 +59,6 @@ impl Context {
         )
     }
 
-    /// Get the identity's log_user string for event logging.
     pub fn log_user(&self) -> String {
         self.identity.log_user()
     }

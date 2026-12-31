@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JOY-0198-BD: CLI surface for the forge: override in project.yaml.
 
 load setup
 
@@ -23,7 +22,6 @@ load setup
     [ "$status" -eq 0 ]
     [[ "$output" == "none" ]]
 
-    # Visible in the YAML so governance can audit it.
     members_grep -q "^forge: none"
 }
 
@@ -33,18 +31,17 @@ load setup
     run joy project set forge ""
     [ "$status" -eq 0 ]
 
-    # get exits non-zero on unset scalar to match existing convention
+    # get exits non-zero on an unset scalar, matching the existing convention
     run joy project get forge
     [ "$status" -ne 0 ]
 
-    # No stray `forge:` line in the YAML once cleared.
     run members_grep -q "^forge:"
     [ "$status" -ne 0 ]
 }
 
 @test "joy project set forge with unsupported value is rejected" {
-    # every registered plugin id is a valid value since JOY-0256-64;
-    # only a value naming NO registered plugin is a typo to reject
+    # every registered plugin id is a valid value; only a value naming NO
+    # registered plugin is a typo to reject
     setup_human_auth
     run joy project set forge sourcehut
     [ "$status" -ne 0 ]

@@ -1,15 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The GitHub knowledge: host matching, alias address forms, gh's
-//! config, the REST API. Everything a read query cannot answer degrades
-//! to "unknown"; the one write verb (`release`) reports instead.
+//! The GitHub knowledge: host matching, alias address forms, gh's config, the
+//! REST API. Everything a read query cannot answer degrades to "unknown"; the
+//! one write verb (`release`) reports instead.
 //!
-//! Since JOY-0298-E4 every API call is made in process
-//! over the connector's own HTTP client. curl and gh are gone from the
-//! API path: gh is still asked for a TOKEN, which is a
-//! different thing and the only device side credential source this wave
-//! has.
+//! Every API call is made in process over the connector's own HTTP client; gh
+//! is only asked for a TOKEN.
 
 use joy_forge_net::auth::oauth::{Flow, OAuth};
 use joy_forge_net::auth::Purpose;
@@ -24,23 +21,21 @@ use serde_json::{json, Value};
 /// Where the store lives inside a repository.
 const PROJECT_YAML: &str = ".joy/project.yaml";
 
-/// The API version header GitHub asks every caller to send.
 const ACCEPT_JSON: &str = "application/vnd.github+json";
 const ACCEPT_RAW: &str = "application/vnd.github.raw+json";
 
-/// Does this remote URL belong to GitHub? Handles the three wire forms;
-/// subdomains of github.com count (GitHub Enterprise Cloud), lookalike
-/// hosts (`github.com.evil`) do not.
+/// Whether this remote URL belongs to GitHub. Handles the three wire forms;
+/// subdomains of github.com count (GitHub Enterprise Cloud), lookalike hosts
+/// (`github.com.evil`) do not.
 pub fn claims_host(host: &str, configured: &[String]) -> bool {
     host == "github.com"
         || host.ends_with(".github.com")
         || configured.iter().any(|known| known == host)
 }
 
-/// Every host gh is signed in to, lowercased. That is how a GitHub
-/// Enterprise Server on any domain becomes reachable without putting
-/// somebody's instance into this code; `forges.yaml` is the other way,
-/// and the dispatcher consults it.
+/// Every host gh is signed in to, lowercased: how a GitHub Enterprise Server on
+/// any domain becomes reachable. `forges.yaml` is the other way, consulted by
+/// the dispatcher.
 pub fn configured_hosts() -> Vec<String> {
     gh_hosts().into_iter().map(|(host, _)| host).collect()
 }
@@ -52,7 +47,6 @@ pub struct Alias {
     pub user_id: Option<String>,
 }
 
-/// Parse an address as a GitHub noreply alias, if it is one.
 pub fn parse_alias(email: &str) -> Option<Alias> {
     let email = email.trim();
     // github.com and every Enterprise Server share the shape
@@ -98,9 +92,7 @@ pub fn gh_login(host: &str) -> Option<String> {
         .map(|(_, user)| user.clone())
 }
 
-/// The `user:` under a host block of gh's hosts.yml. Minimal line parse
-/// on purpose: the file is tiny, and a YAML dependency for two lines
-/// would be the heavier contract.
+/// The `user:` under a host block of gh's hosts.yml, by a minimal line parse.
 pub fn parse_hosts_yml(text: &str) -> Option<String> {
     let hosts = parse_hosts(text);
     hosts
@@ -135,13 +127,9 @@ pub fn parse_hosts(text: &str) -> Vec<(String, String)> {
     hosts
 }
 
-/// The API root of the GitHub a host runs: what an operator configured,
-/// else github.com's own API host, else a GitHub Enterprise
-/// Server's `/api/v3` ON ITS OWN DOMAIN.
-///
-/// The second bug the rule names lived here: every API call went to
-/// api.github.com, so a GHES instance was asked about a person it had
-/// never heard of.
+/// The API root of the GitHub a host runs: what an operator configured, else
+/// github.com's own API host, else a GitHub Enterprise Server's `/api/v3` ON
+/// ITS OWN DOMAIN.
 pub fn api_base(host: &str, ctx: &Ctx) -> String {
     if let Some(base) = ctx.instance(host).and_then(|i| i.api_base.clone()) {
         return base;
@@ -204,10 +192,8 @@ pub fn classify(answer: &Answer) -> &'static str {
     }
 }
 
-/// The account's verified addresses, best effort. With a token the
-/// instance's OWN API is asked; without one there is nothing to ask,
-/// and nothing is asked: an anonymous request cannot name an account,
-/// and joy never spends a contact it knows the answer to.
+/// The account's verified addresses, best effort. Without a token nothing is
+/// asked: an anonymous request cannot name an account.
 fn verified_emails(ctx: &Ctx, host: &str) -> Vec<String> {
     if ctx.token("github", host).is_none() {
         return Vec::new();
@@ -248,8 +234,8 @@ fn current_user(ctx: &Ctx, host: &str) -> Option<Value> {
 }
 
 /// The same `GET /user`, with the granted scope set that rides on its
-/// `X-OAuth-Scopes` header. One request carries both facts, and the
-/// budget counts requests, so the two are never asked apart.
+/// `X-OAuth-Scopes` header: one request carries both facts, and the budget
+/// counts requests.
 fn current_account(ctx: &Ctx, host: &str) -> Option<(Option<Value>, Option<Vec<String>>)> {
     // Nothing is asked without a credential: the endpoint is about the
     // account the token names.
@@ -276,7 +262,6 @@ pub fn identity_answer(target: &Target, ctx: &Ctx) -> Value {
     let Some(login) = ctx.login.clone().or_else(|| gh_login(&host)) else {
         return unknown();
     };
-    // Addresses come from the account the credentials speak for.
     let mut emails = verified_emails(ctx, &host);
     if !handed_in && ctx.token_env.is_none() {
         if let Some(public) = current_user(ctx, &host)
@@ -314,8 +299,6 @@ pub fn resolve_answer(email: &str) -> Value {
     }
 }
 
-// -- the store query (JP-013C-11) ---------------------------------------------
-
 /// The STORE answer for a remote. Without a token GitHub is asked
 /// anonymously, which only sees public repositories.
 pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
@@ -335,14 +318,11 @@ pub fn store_answer(target: &Target, ctx: &Ctx) -> Value {
     })
 }
 
-/// The decision over the two answers, pure. Anything but a clear 2xx or
-/// 404 leaves the question unanswered. The repository is only asked for
-/// where the file is missing.
-///
-/// The 404 rule is the one the rule corrects: GitHub answers 404 rather
-/// than 403 for a private repository the caller may not see, so a 404
-/// on a request that carried no token, or a token without `repo`, is
-/// NOT the verdict "your repository is gone".
+/// The decision over the two answers, pure. Anything but a clear 2xx or 404
+/// leaves the question unanswered; the repository is only asked for where the
+/// file is missing. GitHub answers 404 for a private repository the caller may
+/// not see, so a 404 without a token, or with a token without `repo`, is NOT
+/// the verdict "gone".
 fn store_verdict(
     file: Option<Answer>,
     authenticated: bool,
@@ -366,9 +346,9 @@ fn store_verdict(
             return if may_see_private(&repo, authenticated) {
                 json!({ "state": "gone" })
             } else {
-                // No token, or a token without `repo`: GitHub hides a
-                // private repository behind the same 404, so this is
-                // not a verdict about the repository at all.
+                // No token, or a token without `repo`: GitHub hides a private
+                // repository behind the same 404, so this says nothing about
+                // the repository.
                 unknown_state()
             };
         }
@@ -377,9 +357,9 @@ fn store_verdict(
     let Ok(body) = serde_json::from_str::<Value>(&repo.body) else {
         return unknown_state();
     };
-    // GitHub's repository `size` is KILOBYTES, and "Size is calculated
-    // hourly. When a repository is initially created, the size is 0."
-    // The unit is forge knowledge, so it is normalised here.
+    // GitHub's repository `size` is KILOBYTES, and "Size is calculated hourly.
+    // When a repository is initially created, the size is 0." The unit is
+    // normalised to bytes here.
     let size_bytes = body
         .get("size")
         .and_then(|v| v.as_u64())
@@ -406,7 +386,6 @@ fn may_see_private(answer: &Answer, authenticated: bool) -> bool {
         return false;
     }
     match granted_scopes(answer) {
-        // A classic token says what it may do.
         Some(scopes) => scope::missing("github", Group::RepositoryFacts, &scopes).is_empty(),
         // A fine grained token says nothing; it is still the person's
         // own credential, so its 404 is taken at face value.
@@ -414,9 +393,6 @@ fn may_see_private(answer: &Answer, authenticated: bool) -> bool {
     }
 }
 
-// -- the files query (JAPP-0293-A7) --------------------------------------------
-
-/// The FILES answer for a remote.
 pub fn files_answer(target: &Target, ctx: &Ctx) -> Value {
     let (Some(host), Some(path)) = (target.host(), target.repo_path()) else {
         return unknown_state();
@@ -460,20 +436,16 @@ fn files_verdict(answer: Option<Answer>) -> Value {
     json!({ "state": "files", "paths": paths, "truncated": truncated })
 }
 
-// -- the repository list ------------------------------------------------
-
-/// Entries per page: GitHub's maximum, so a 200 repository answer costs
-/// two requests and not eight.
+/// Entries per page: GitHub's maximum.
 const PAGE: usize = 100;
 
-/// The REPOSITORIES answer: what this account can reach, paginated.
 pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Value {
     let Some(host) = target.host() else {
         return unknown_state();
     };
     if ctx.token("github", &host).is_none() {
-        // `GET /user/repos` is the account's own list; anonymously
-        // there is no account and therefore no answer.
+        // `GET /user/repos` is the account's own list; anonymously there is no
+        // account and no answer.
         return json!({ "state": "needs_sign_in", "host": host });
     }
     let base = api_base(&host, ctx);
@@ -483,11 +455,9 @@ pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Val
         .and_then(|p| p.parse().ok())
         .unwrap_or(1);
     let limit = listing.limit.max(1);
-    // A cursor is a page number, so half a page has no number: the page
-    // size is bounded by the caller's limit as well as by the forge's
-    // maximum, and a page that would carry the answer past the limit is
-    // left unread for `next` to point at. Cutting one in half here
-    // would drop the rest of it out of every later answer too.
+    // A cursor is a page number, so the page size is bounded by the caller's
+    // limit as well as the forge's maximum, and a page that would carry the
+    // answer past the limit is left unread for `next` to point at.
     let per_page = limit.clamp(1, PAGE);
     let mut repositories: Vec<Value> = Vec::new();
     let mut more = false;
@@ -514,7 +484,6 @@ pub fn repositories_answer(target: &Target, listing: &Listing, ctx: &Ctx) -> Val
         repositories.extend(rows);
         page += 1;
         if !full_page {
-            // the forge had nothing more to give
             break;
         }
         if repositories.len() >= limit {
@@ -550,11 +519,6 @@ fn repository_row(entry: &Value, query: Option<&str>) -> Option<Value> {
     }))
 }
 
-// -- creating a repository ---------------------------------
-
-/// The CREATE-REPOSITORY answer. A project can only be brought to
-/// joyint.com when it has a remote repository, so this is what makes
-/// "picks or creates a repo" complete.
 pub fn create_repository_answer(target: &Target, new: &NewRepository, ctx: &Ctx) -> Value {
     let Some(host) = target.host() else {
         return unknown_state();
@@ -562,9 +526,8 @@ pub fn create_repository_answer(target: &Target, new: &NewRepository, ctx: &Ctx)
     if ctx.token("github", &host).is_none() {
         return json!({ "state": "needs_sign_in", "host": host });
     }
-    // The local pre check, cheapest first: the set
-    // the forge granted is stored beside the token, so a token that
-    // cannot create is refused before a single request is sent.
+    // The local pre check, cheapest first: the granted set is stored beside the
+    // token, so a token that cannot create is refused before a request is sent.
     if let Some(refused) =
         joy_forge_net::auth::verbs::stored_create_gate(ctx, "github", &host, new.private)
     {
@@ -646,15 +609,9 @@ fn message_of(answer: &Answer) -> String {
         .unwrap_or_else(|| format!("GitHub answered {}", answer.status))
 }
 
-// -- the release capability (JOY-0256-64, moved to REST) ---------------
-
-/// Create (or complete) the release for `tag` on GitHub, over REST.
-///
-/// Idempotent the way publish needs it: a release may already exist
-/// when this runs, because a tag-triggered forge workflow made it or an
-/// earlier publish pushed and then failed. That pre-made release
-/// carries only the installer section (JOY-0248-AE: v0.20.0 shipped
-/// without a changelog that way), so the notes still have to land: they
+/// Create (or complete) the release for `tag` on GitHub, over REST. Idempotent:
+/// a release may already exist (made by a tag-triggered workflow or an earlier
+/// failed publish) and then carries only the installer section, so the notes
 /// are prepended unless a prior run already did.
 pub fn release_answer(
     target: &Target,
@@ -672,8 +629,6 @@ pub fn release_answer(
         )
     })?;
     let token = ctx.token("github", &host).ok_or_else(|| {
-        // Name the variables this host reads, so the sentence is the
-        // fix and not a category.
         let variables = joy_forge_net::forge::token_variables("github", &host).join(" or ");
         anyhow!(
             "no GitHub credential for {host}\n  \
@@ -681,9 +636,9 @@ pub fn release_answer(
              with --token-env"
         )
     })?;
-    // The local pre check: a token whose stored set cannot
-    // carry a release is told so, instead of the forge's refusal being
-    // reported as a failed publish.
+    // The local pre check: a token whose stored set cannot carry a release is
+    // told so, instead of the forge's refusal being reported as a failed
+    // publish.
     if let Some(refused) = joy_forge_net::auth::verbs::stored_scope_gate(
         ctx,
         "github",
@@ -763,37 +718,23 @@ pub fn release_answer(
     }))
 }
 
-// No verb carries an asset yet. The rule names the asset upload on
-// uploads.github.com as part of the release move, and the upload host
-// is per release (GitHub puts it in the release's own `upload_url`,
-// which is what would make it work on an Enterprise Server too), but
-// `release` takes notes and nothing else in the verb catalogue of
-// And joy's own publish never uploaded one either. The code for
-// it lands with the argument that carries it.
-
-// -- the sign in half --------------------------------
-
-/// The scope set GitHub asks for. **One set covers A to G**:
-/// `repo user:email`. There is no read only private scope on GitHub, so
-/// the minimal scope demand cannot be met with an OAuth App; it is met
-/// later by a GitHub App or a fine grained token with Contents read,
-/// which is not promised now.
+/// The scope set GitHub asks for. **One set covers A to G**: `repo user:email`.
+/// GitHub has no read only private scope, so a minimal scope demand cannot be
+/// met with an OAuth App.
 pub const SCOPES: &str = "repo user:email";
 
-/// The sentence a read only member on GitHub hears. It is put
-/// on stderr because the connector has no screen: the host renders it.
+/// The sentence a read only member on GitHub hears. It goes to stderr because
+/// the connector has no screen: the host renders it.
 pub const READ_IS_WRITE: &str =
     "GitHub grants read and write in one scope, so this sign in asks for both. \
      joy never pushes without an explicit action.";
 
 /// The OAuth application for a host.
 ///
-/// github.com signs in through joy's own public client; GitHub
-/// Enterprise Server has instance local endpoints AND an instance local
-/// client id, and the app must be registered on the instance, which is
-/// what `forges.yaml` carries. A GHES host with no configured
-/// client has no door, and `login` says so rather than sending a
-/// request nobody can answer.
+/// github.com signs in through joy's own public client; a GitHub Enterprise
+/// Server has instance local endpoints AND an instance local client id, which
+/// `forges.yaml` carries. A GHES host with no configured client has no door,
+/// and `login` says so.
 pub fn oauth_for(host: &str, purpose: Purpose, ctx: &Ctx) -> Option<OAuth> {
     let instance = ctx.instance(host);
     let client_id = instance
@@ -823,13 +764,10 @@ pub fn oauth_for(host: &str, purpose: Purpose, ctx: &Ctx) -> Option<OAuth> {
     })
 }
 
-/// One API GET with a NAMED token, for the calls that validate a token
-/// the context does not hold yet (`token-store`, the probe).
-///
-/// The error half is a sentence and not a bare `None`, because a caller
-/// has to be able to tell "the instance said no" from "the instance
-/// said nothing at all" (JOY-02A8-F4). It is the client's own text,
-/// which never carries a header value, so no token can travel in it.
+/// One API GET with a NAMED token, for calls that validate a token the context
+/// does not hold yet (`token-store`, the probe). The error half is a sentence,
+/// not a bare `None`, so a caller tells "the instance said no" from "said
+/// nothing"; it is the client's own text and carries no header value.
 fn api_get_as(ctx: &Ctx, host: &str, url: &str, token: &str) -> Result<Answer, String> {
     let http = ctx.http(host).map_err(|error| error.to_string())?;
     match http
@@ -843,10 +781,9 @@ fn api_get_as(ctx: &Ctx, host: &str, url: &str, token: &str) -> Result<Answer, S
     }
 }
 
-/// [`api_get_as`] for a caller with nowhere to put the reason. The
-/// sentence is printed HERE, because this is where it would otherwise
-/// be lost; a caller that carries it onward must not print it as well,
-/// or the person reads the same failure twice (JOY-02A8-F4).
+/// [`api_get_as`] for a caller with nowhere to put the reason. The sentence is
+/// printed HERE, where it would otherwise be lost; a caller that carries it
+/// onward must not print it as well.
 fn api_get_as_or_say(ctx: &Ctx, host: &str, url: &str, token: &str) -> Option<Answer> {
     match api_get_as(ctx, host, url, token) {
         Ok(answer) => Some(answer),
@@ -857,9 +794,9 @@ fn api_get_as_or_say(ctx: &Ctx, host: &str, url: &str, token: &str) -> Option<An
     }
 }
 
-/// Who this token speaks for, asked of the instance's own API. This is
-/// the `identity` validation `token-store` runs before it stores
-/// anything, and what a finished `login` reports.
+/// Who this token speaks for, asked of the instance's own API: the validation
+/// `token-store` runs before it stores anything, and what a finished `login`
+/// reports.
 pub fn account_of(host: &str, token: &str, ctx: &Ctx) -> AccountAnswer {
     let base = api_base(host, ctx);
     let answer = match api_get_as(ctx, host, &format!("{base}/user"), token) {
@@ -904,29 +841,26 @@ pub fn account_of(host: &str, token: &str, ctx: &Ctx) -> AccountAnswer {
             .and_then(|v| v.as_i64())
             .map(|id| id.to_string()),
         emails,
-        // The granted set rides on the answer's own header; a fine
-        // grained token carries none, and an unknown set must never be
-        // reported as a missing one.
+        // The granted set rides on the answer's own header; a fine grained
+        // token carries none, and an unknown set is never reported as a missing
+        // one.
         scopes: granted_scopes(&answer).map(|scopes| scopes.join(" ")),
     })
 }
 
-/// Whether this token reaches `owner/repo`, and whether it may push
-/// (the probe). One request, per remote and never per contact,
-/// plus at most one more where the answer looks like an organisation
-/// wall.
+/// Whether this token reaches `owner/repo`, and whether it may push (the
+/// probe). One request per remote, never per contact, plus at most one more
+/// where the answer looks like an organisation wall.
 pub fn reaches_repo(host: &str, repo_path: &str, token: &str, ctx: &Ctx) -> Option<Reach> {
     let url = format!("{}/repos/{repo_path}", api_base(host, ctx));
     let answer = api_get_as_or_say(ctx, host, &url, token)?;
     if !answer.ok() {
-        // Two refusals wear these numbers, and they are not the same
-        // thing for the person (JOY-02A9-48):
+        // Two refusals wear these numbers:
         //
         // - the organisation owns the repository, has OAuth App access
-        //   restrictions switched on and has not approved Joy. GitHub
-        //   says so in the body of a 403, and answers 404 for a private
-        //   repository because it does not confirm what a token may not
-        //   see. NO login of this machine gets in;
+        //   restrictions switched on and has not approved Joy. GitHub says so
+        //   in the body of a 403, and answers 404 for a private repository. NO
+        //   login of this machine gets in;
         // - this login is simply not the one. Another login may be.
         if answer.status == 403 && classify(&answer) == "needs_org_approval" {
             return Some(Reach::org_wall());
@@ -944,32 +878,13 @@ pub fn reaches_repo(host: &str, repo_path: &str, token: &str, ctx: &Ctx) -> Opti
     })
 }
 
-/// Whether the OWNER organisation walls this application out of
-/// `owner/repo`, asked only where NO login reached the repository at
-/// all.
-///
-/// It is asked there and nowhere else because it costs a request, and
-/// because the question only arises then: a login that reads the
-/// repository has climbed no wall, and a login that does not is either
-/// the wrong login or behind one.
-///
-/// ONE reading, and it never invents a wall: the OWNER's own
-/// organisation record is refused with the restriction named
-/// (`GET /orgs/{owner}` answering 403 with the OAuth App access
-/// restrictions message). That is the forge saying the wall exists, for
-/// this application, on this organisation. Nothing else may name one.
-///
-/// Membership is deliberately NOT a reading (JOY-02A9-48). "The token's
-/// user belongs to the owner organisation and the repository answers
-/// 404" is true of every mistyped, renamed or deleted repository under
-/// an organisation a person belongs to, and of every private repository
-/// the token has no scope for, so it would send a member of `acme` who
-/// asked for `acme/widgts` to an owner with nothing to approve, which
-/// is exactly what this function must never do. It could not buy the
-/// right answer either: joy's own [`SCOPES`] carry no `read:org`, so
-/// `GET /user/orgs` is empty or refused for the tokens joy itself
-/// issues, and the reading fired only for a foreign `gh` token, which
-/// is the one case where it is also wrong.
+/// Whether the OWNER organisation walls this application out of `owner/repo`;
+/// asked only where NO login reached the repository, because it costs a
+/// request. The one reading, which never invents a wall: the OWNER's own
+/// organisation record (`GET /orgs/{owner}`) is refused with 403 and the OAuth
+/// App access restrictions message. Membership is NOT a reading: it holds for
+/// every mistyped or deleted repository under the person's organisation, and
+/// joy's [`SCOPES`] carry no `read:org`.
 pub fn organisation_wall(host: &str, repo_path: &str, token: &str, ctx: &Ctx) -> bool {
     let Some(owner) = repo_path.trim_matches('/').split('/').next() else {
         return false;
@@ -1000,16 +915,12 @@ pub fn org_approval_page(host: &str, owner: &str) -> Option<String> {
     ))
 }
 
-/// Revoke a token at GitHub: `DELETE /applications/{client_id}/token`,
-/// and never `.../grant`. Deleting the GRANT deletes every token of
-/// that app for the person, including the one another joy on another
-/// machine is using.
-///
-/// The endpoint authenticates with the application's own credentials.
-/// joy registers a PUBLIC client, which has no secret, so a real
-/// github.com refusal here is expected until the operator decides
-/// otherwise; the entry is removed locally either way and the answer
-/// says `"revoked": false` rather than pretending.
+/// Revoke a token at GitHub: `DELETE /applications/{client_id}/token`, never
+/// `.../grant`, which deletes every token of the app for the person, including
+/// one used on another machine. The endpoint authenticates with the
+/// application's credentials; joy's PUBLIC client has no secret, so a refusal
+/// from github.com is expected. The entry is removed locally either way and the
+/// answer says `"revoked": false`.
 pub fn revoke_token(host: &str, record: &joy_forge_net::auth::store::Record, ctx: &Ctx) -> bool {
     let Some(client_id) = record.client_id.as_deref() else {
         return false;
@@ -1024,8 +935,8 @@ pub fn revoke_token(host: &str, record: &joy_forge_net::auth::store::Record, ctx
         .basic(client_id, "")
         .send_json(&json!({ "access_token": record.token }))
     {
-        // 204 is the documented success; anything else is a refusal
-        // this connector reports honestly.
+        // 204 is the documented success; anything else is reported as a
+        // refusal.
         Ok(answer) => answer.status == 204,
         Err(error) => {
             eprintln!("joy-forge github: {error}");
@@ -1034,13 +945,11 @@ pub fn revoke_token(host: &str, record: &joy_forge_net::auth::store::Record, ctx
     }
 }
 
-/// Every login gh is signed in as on this host, the active one first
-/// (the probe candidate order).
+/// Every login gh is signed in as on this host, the active one first (the probe
+/// candidate order).
 ///
-/// gh keeps several accounts per host and documents the trap: "Without
-/// the --user flag, the active account for the host is chosen." A
-/// connector that asked `gh auth token --hostname H` and nothing else
-/// would hand back whichever account the person last switched to.
+/// gh keeps several accounts per host: "Without the --user flag, the active
+/// account for the host is chosen."
 pub fn gh_logins(host: &str) -> Vec<String> {
     match joy_forge_net::foreign::first_readable(&joy_forge_net::foreign::gh_config_files()) {
         Some((_, text)) => parse_logins(&text, host),
@@ -1127,9 +1036,6 @@ mod tests {
         assert!(!claims_host("gitlab.com", &[]));
     }
 
-    /// GitHub Enterprise Server runs on the customer's own domain, so a
-    /// remote is claimed when gh is signed in to that host. No instance
-    /// belongs in this code.
     #[test]
     fn an_enterprise_host_is_claimed_once_gh_knows_it() {
         let configured = vec!["github.acme.test".to_string()];
@@ -1170,8 +1076,6 @@ mod tests {
         assert_eq!(parse_hosts_yml("").as_deref(), None);
     }
 
-    /// The second hardcoded base: a GHES host must ask its own
-    /// `/api/v3`, never api.github.com.
     #[test]
     fn a_ghes_host_asks_its_own_api_v3() {
         let ctx = ctx();
@@ -1180,14 +1084,12 @@ mod tests {
             api_base("ghe.example.org", &ctx),
             "https://ghe.example.org/api/v3"
         );
-        // and therefore the addresses of the person on THAT instance
         assert_eq!(
             format!("{}/user/emails", api_base("ghe.example.org", &ctx)),
             "https://ghe.example.org/api/v3/user/emails"
         );
     }
 
-    /// And an operator's `forges.yaml` overrides even that.
     #[test]
     fn a_configured_instance_names_its_own_api_base() {
         let ctx = ctx().with_instances(
@@ -1245,24 +1147,18 @@ mod tests {
         });
         assert_eq!(missing["state"], "missing");
         assert_eq!(missing["may_create"], true);
-        // GitHub counts kilobytes; the protocol carries bytes
         assert_eq!(missing["size_bytes"], 4096);
-        // an anonymous answer carries no permissions: nothing to create with
         let anonymous = store_verdict(answer(404, "{}"), false, || answer(200, "{}"));
         assert_eq!(anonymous["state"], "missing");
         assert_eq!(anonymous["may_create"], false);
     }
 
-    /// GitHub answers 404 for a private repository the caller may
-    /// not see, so an anonymous 404 must not tell a person their
-    /// repository is gone.
     #[test]
     fn an_anonymous_404_is_not_the_verdict_gone() {
         assert_eq!(
             store_verdict(answer(404, "{}"), false, || answer(404, "{}")),
             json!({ "state": "unknown" })
         );
-        // a token WITHOUT repo is the same case
         assert_eq!(
             store_verdict(answer(404, "{}"), true, || with_scopes(
                 404,
@@ -1271,7 +1167,6 @@ mod tests {
             )),
             json!({ "state": "unknown" })
         );
-        // with repo it is a verdict
         assert_eq!(
             store_verdict(answer(404, "{}"), true, || with_scopes(
                 404,
@@ -1320,10 +1215,6 @@ mod tests {
         );
     }
 
-    /// The page an owner of the organisation acts on. It is the
-    /// instance's OWN web address, which on a GitHub Enterprise Server
-    /// is the host itself and never `api.github.com`; a person sent to
-    /// github.com for an internal organisation finds nothing there.
     #[test]
     fn the_approval_page_is_the_organisations_own_settings_page() {
         assert_eq!(
@@ -1344,8 +1235,6 @@ mod tests {
         assert_eq!(org_approval_page("github.com", " "), None);
     }
 
-    /// The classification rules that must never say `denied` for
-    /// a scope problem.
     #[test]
     fn a_refusal_is_classified_by_its_headers_and_never_by_prose() {
         let scope_problem = Answer::new(
@@ -1379,10 +1268,6 @@ mod tests {
         );
     }
 
-    /// Github.com signs in through joy's public client with the
-    /// device grant; a GitHub Enterprise Server has instance local
-    /// endpoints AND an instance local client id, and without one there
-    /// is no door at all.
     #[test]
     fn the_device_grant_endpoints_are_the_instances_own() {
         let ctx = ctx();
@@ -1401,8 +1286,6 @@ mod tests {
             !joy_forge_net::auth::oauth::clients::is_placeholder(&public.client_id),
             "github.com carries the registered Joyint Desktop client id"
         );
-        // A GHES host with nothing configured has no client id, so
-        // `login` says so instead of asking github.com about it.
         assert!(oauth_for("ghe.acme.test", Purpose::Write, &ctx).is_none());
         let configured = ctx.with_instances(
             joy_forge_net::config::Instances::from_text(
@@ -1418,23 +1301,18 @@ mod tests {
         );
     }
 
-    /// One set covers A to G on GitHub, so `--for` changes
-    /// nothing, and the rule says the person is told why.
     #[test]
     fn github_asks_for_one_set_whatever_the_access_level_is() {
         assert_eq!(SCOPES, "repo user:email");
         assert!(READ_IS_WRITE.contains("never pushes without an explicit action"));
     }
 
-    /// Gh keeps several accounts per host, and the active one is
-    /// the first candidate of the probe order.
     #[test]
     fn every_gh_account_of_a_host_is_a_probe_candidate_the_active_one_first() {
         let text = "github.com:\n    users:\n        work:\n            oauth_token: x\n        scotty:\n            oauth_token: y\n    user: scotty\n    git_protocol: ssh\ngithub.acme.test:\n    user: nobody\n";
         assert_eq!(parse_logins(text, "github.com"), vec!["scotty", "work"]);
         assert_eq!(parse_logins(text, "github.acme.test"), vec!["nobody"]);
         assert!(parse_logins(text, "gitlab.com").is_empty());
-        // a host block with one account and no `users:` map still lists it
         assert_eq!(
             parse_logins("github.com:\n    user: solo\n", "github.com"),
             vec!["solo"]

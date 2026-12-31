@@ -1,15 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The base board (JOY-02E7-1A, ADR JI-01AA-CE).
-//!
-//! A board is a name, what its groups are formed by, the groups
-//! shown and their order, a pinned filter, and how it is laid
-//! out. [`group`] turns items into groups; every front end draws from
-//! that one grouping.
+//! The base board: a name, what its groups are formed by, the groups shown and
+//! their order, a pinned filter, and the layout. [`group`] turns items into
+//! groups for every front end.
 //!
 //! The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`, `ideas`) are
-//! definitions in code with reserved names, never files.
+//! code definitions with reserved names, never files.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
@@ -43,7 +40,6 @@ pub fn is_reserved(name: &str) -> bool {
         .any(|reserved| reserved.eq_ignore_ascii_case(name))
 }
 
-/// The attribute a board forms its groups by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupBy {
@@ -67,9 +63,8 @@ impl GroupBy {
         GroupBy::Validity,
     ];
 
-    /// True if a board grouped by this attribute lists closed and
-    /// deferred items on its own: status has closed and deferred as
-    /// groups, and a decision that is closed and accepted belongs on the
+    /// True if the board lists closed and deferred items itself: status has
+    /// them as groups, and a closed and accepted decision belongs on the
     /// validity board. Every other board hides them unless asked.
     pub fn lists_closed(self) -> bool {
         matches!(self, GroupBy::Status | GroupBy::Validity)
@@ -103,34 +98,27 @@ impl FromStr for GroupBy {
     }
 }
 
-/// How the groups of a board stand to each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Direction {
-    /// Side by side, like columns.
     SideBySide,
-    /// Below each other, like sections.
     Below,
 }
 
-/// How the items inside a group are laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Nesting {
     Flat,
-    /// A child stands under its parent.
     ByParent,
 }
 
-/// A board definition.
 #[derive(Debug, Clone)]
 pub struct Board {
     pub name: String,
     pub group_by: GroupBy,
-    /// The values shown as groups, in order. Empty shows every value
-    /// there is: all values of status, type, priority and validity in
-    /// their natural order, the known milestones in project order, and
-    /// the assignees and tags found on the items, sorted.
+    /// The values shown as groups, in order. Empty shows every value: all of
+    /// status, type, priority and validity in natural order, known milestones
+    /// in project order, and the assignees and tags found on the items, sorted.
     pub groups: Vec<String>,
     /// The filter the board fixes. What a person filters on top of it
     /// narrows further and never widens it.
@@ -140,7 +128,6 @@ pub struct Board {
 }
 
 impl Board {
-    /// The fixed board called `name`, if there is one.
     pub fn fixed(name: &str) -> Option<Board> {
         match name.to_lowercase().as_str() {
             KANBAN => Some(Board::kanban()),
@@ -152,7 +139,6 @@ impl Board {
         }
     }
 
-    /// All fixed boards.
     pub fn fixed_boards() -> Vec<Board> {
         vec![
             Board::kanban(),
@@ -163,7 +149,6 @@ impl Board {
         ]
     }
 
-    /// Items by status.
     pub fn kanban() -> Board {
         Board {
             name: KANBAN.into(),
@@ -187,7 +172,6 @@ impl Board {
         }
     }
 
-    /// Jobs by status.
     pub fn jobs() -> Board {
         Board {
             name: JOBS.into(),
@@ -218,7 +202,6 @@ impl Board {
         }
     }
 
-    /// Ideas by status.
     pub fn ideas() -> Board {
         Board {
             name: IDEAS.into(),
@@ -271,9 +254,9 @@ const TYPE_VALUES: &[&str] = &[
 const PRIORITY_VALUES: &[&str] = &["low", "medium", "high", "critical", "extreme"];
 const VALIDITY_VALUES: &[&str] = &["proposed", "accepted", "rejected", "replaced", "retired"];
 
-/// The values a board grouped by `group_by` may name, where the
-/// attribute has a fixed list: status, type, priority and validity.
-/// Milestones, assignees and tags are open (JOY-02E8-AC).
+/// The values a board grouped by `group_by` may name, where the attribute has a
+/// fixed list: status, type, priority and validity. Milestones, assignees and
+/// tags are open.
 pub fn allowed_groups(group_by: GroupBy) -> Option<&'static [&'static str]> {
     match group_by {
         GroupBy::Status => Some(STATUS_VALUES),
@@ -284,7 +267,6 @@ pub fn allowed_groups(group_by: GroupBy) -> Option<&'static [&'static str]> {
     }
 }
 
-/// One group of a board.
 #[derive(Debug, Clone)]
 pub struct Group<'a> {
     /// The value this group stands for. `None` is the group of items
@@ -353,17 +335,13 @@ pub fn values_of(group_by: GroupBy, item: &Item, all_items: &[Item]) -> Vec<Stri
     }
 }
 
-/// Form the groups of `board` from `items`.
+/// Form the groups of `board` from `items`. `all_items` is where a milestone is
+/// inherited from a parent; `known` is the milestone order, used only for a
+/// milestone board with empty values.
 ///
-/// `all_items` is the set the items come from (a milestone is inherited
-/// from a parent found there). `known` is the order of the milestones
-/// of the project; it only matters for a milestone board whose values
-/// are empty.
-///
-/// The group of items with no shown value comes first and is left out
-/// while it is empty. Every other shown value is a group, empty or not.
-/// Wherever an attribute can hold several values on one item (tags,
-/// assignees), the item stands in every shown group it matches.
+/// The no-value group comes first and is left out while empty. Every other
+/// shown value is a group, empty or not. An item with several values (tags,
+/// assignees) stands in every shown group it matches.
 pub fn group<'a>(
     board: &Board,
     items: &[&'a Item],
@@ -407,7 +385,6 @@ pub fn group<'a>(
     }
 }
 
-/// Every value of the attribute, in its natural order.
 fn natural_values(group_by: GroupBy, per_item: &[Vec<String>], known: &[String]) -> Vec<String> {
     let fixed = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
     match group_by {
@@ -438,10 +415,9 @@ fn natural_values(group_by: GroupBy, per_item: &[Vec<String>], known: &[String])
     }
 }
 
-/// Every value a board with no listed values shows for `group_by`, in
-/// the order its groups stand in: the fixed lists in their order, the
-/// milestones in `known` (plus ids items refer to), and the assignees and
-/// tags found on `items`, sorted.
+/// Every value of a board with no listed values, in group order: fixed lists in
+/// order, milestones in `known` (plus ids items refer to), assignees and tags
+/// found on `items`, sorted.
 pub fn all_groups(group_by: GroupBy, items: &[Item], known: &[String]) -> Vec<String> {
     let per_item: Vec<Vec<String>> = items
         .iter()
@@ -450,7 +426,6 @@ pub fn all_groups(group_by: GroupBy, items: &[Item], known: &[String]) -> Vec<St
     natural_values(group_by, &per_item, known)
 }
 
-/// An item in a nested group with the items nested under it.
 #[derive(Debug, Clone)]
 pub struct Node<'a> {
     pub item: &'a Item,
@@ -459,19 +434,17 @@ pub struct Node<'a> {
     pub children: Vec<Node<'a>>,
 }
 
-/// Nest the items of one group by parent. An ancestor that is not in
-/// the group is pulled in as context so the hierarchy stays visible;
-/// roots and children keep the order of `items`, context after them in
-/// the order of `all_items`.
+/// Nest the items of one group by parent. An ancestor outside the group is
+/// pulled in as context; roots and children keep the order of `items`, context
+/// follows in the order of `all_items`.
 pub fn nest<'a>(items: &[&'a Item], all_items: &'a [Item]) -> Vec<Node<'a>> {
     nest_with(items, all_items, false)
 }
 
-/// [`nest`] with the children of the group's items as well: a child that
-/// is not in the group (another status, another value) stands under its
-/// parent as context, so a tile with children can be opened in place
-/// whatever group its children belong to. The ancestors come as in
-/// [`nest`]; the other children of an ancestor that is only context do not.
+/// [`nest`] plus the children of the group's items: a child outside the group
+/// stands under its parent as context, so a tile can be opened in place.
+/// Ancestors come as in [`nest`]; other children of a context-only ancestor do
+/// not.
 pub fn nest_family<'a>(items: &[&'a Item], all_items: &'a [Item]) -> Vec<Node<'a>> {
     nest_with(items, all_items, true)
 }
@@ -862,7 +835,6 @@ mod tests {
         let narrowed = decisions.select(&items, &free);
         assert_eq!(narrowed.len(), 1);
         assert_eq!(narrowed[0].id, "B");
-        // A free type filter cannot widen the pin.
         let widen = FilterSpec {
             item_type: vec![ItemType::Task],
             all: true,
@@ -893,7 +865,6 @@ mod tests {
         let mut grand = make("G");
         grand.parent = Some("C".into());
         let all = vec![parent, child, grand];
-        // The group holds only the grandchild: P and C come as context.
         let group_items: Vec<&Item> = vec![&all[2]];
         let tree = nest(&group_items, &all);
         assert_eq!(tree.len(), 1);
@@ -913,7 +884,6 @@ mod tests {
         b.parent = Some("A".into());
         let all = vec![a, b];
         let group_items: Vec<&Item> = vec![&all[0]];
-        // Must return, whatever it holds.
         let _ = nest(&group_items, &all);
     }
 

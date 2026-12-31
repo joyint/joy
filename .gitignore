@@ -1,19 +1,15 @@
-# Rust
 /target/
 
-# Node / App
 app/node_modules/
 app/.yarn/cache/
 app/dist/
 
-# IDE
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
 
-# OS
 .DS_Store
 Thumbs.db
 
@@ -45,7 +41,7 @@ AGENTS.md
 .github/prompts/
 ### joy:end
 
-# AI tool configs and Claude Code worktrees are generated (JOY-01D0-EB)
+# AI tool configs and Claude Code worktrees are generated
 .claude/
 
 # The release archive unpacked for the .deb and .rpm (packaging/linux/nfpm.yaml)

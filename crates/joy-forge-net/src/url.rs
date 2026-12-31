@@ -1,27 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The two readings of a remote URL every connector needs: which host
-//! is this, and which repository path is this.
-//!
-//! They lived three times over, once per forge crate, and drifted:
-//! this is the one copy (JOY-0298-E4). It stays deliberately small.
-//! joy-core has the full remote URL parser (JOY-02A2-27); a connector
-//! only ever sees the string a caller hands it and answers two
-//! questions about it.
+//! The two readings of a remote URL every connector needs: which host is this,
+//! and which repository path is this. Deliberately small: joy-core has the full
+//! remote URL parser, a connector only sees the string a caller hands it.
 
-/// The host part of a git remote URL, lowercased, port stripped, and
-/// without the brackets an IPv6 literal is written in.
-///
-/// Handles the three wire forms: `git@host:path`, `https://host/path`
-/// and `ssh://git@host/path`.
-///
-/// The bare address is what the engine answers too
-/// (`joy_core::vcs::remote_url::RemoteUrl::host`), and NO_PROXY is
-/// compared against this answer on both sides: read naively,
-/// `https://[::1]:8443/x` splits at the FIRST colon and yields the host
-/// `[`, and `NO_PROXY="[::1]"` then excluded the host for a git contact
-/// and not for a REST call (JOY-02A3-E4).
+/// The host part of a git remote URL, lowercased, port stripped, without the
+/// brackets of an IPv6 literal. Handles `git@host:path`, `https://host/path`
+/// and `ssh://git@host/path`. The bare address matches the engine's
+/// (`RemoteUrl::host`), which NO_PROXY is compared against: split at the first
+/// colon, `https://[::1]:8443/x` would yield `[`.
 pub fn host_of(url: &str) -> Option<String> {
     let url = url.trim();
     // scp-like: [user@]host:path - the ':' before the path is the first
@@ -107,7 +95,6 @@ mod tests {
             ("https://github.com/joyint/app.git", "github.com"),
             ("ssh://git@github.com/joyint/app.git", "github.com"),
             ("https://user@GitHub.com:443/joyint/app", "github.com"),
-            // an IPv6 literal, bare like the engine reads it
             ("https://[::1]:8443/joyint/app.git", "::1"),
             ("https://[2001:db8::1]/joyint/app", "2001:db8::1"),
             ("ssh://git@[::1]:2222/joyint/app.git", "::1"),

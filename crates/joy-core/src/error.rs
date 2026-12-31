@@ -14,19 +14,12 @@ pub enum JoyError {
     #[error("this project does not know who you are; run joy init --user <address>")]
     NoFounderIdentity,
 
-    /// A write needs an acting member and none is known: no `--user` on
-    /// this call, no delegation session, no session of this terminal,
-    /// no git config naming a member, and no forge account naming one
-    /// either (operator decisions 2026-09-19, JOY-02AE-1A, and
-    /// 2026-09-27). The app has a member picker for this; the command
-    /// line has the two remedies the sentence names, both of which every
-    /// command understands: `--user` is a global flag, and `joy auth`
-    /// makes the session; the passphrase is asked where it is needed
-    /// (operator, 2026-09-27: one line, no more).
+    /// A write needs an acting member and none is known: no `--user`, no
+    /// delegation session, no session of this terminal, no git config or forge
+    /// account naming one. Remedies: the global `--user`, or `joy auth`.
     #[error("not signed in: run `joy auth`, or pass `--user <address>`")]
     UnknownActingMember,
 
-    // The capture guard on the founding address: JOY-0253-8A.
     #[error(
         "{0} is a forge alias address, not an identity.\n\
          Set your real address first:\n  git config user.email \"you@example.com\"\n\
@@ -85,14 +78,10 @@ pub enum JoyError {
     #[error("git error: {0}")]
     Git(String),
 
-    /// A forge contact that failed, carried TYPED (JOY-02A3-E4): the
-    /// classifier's verdict travels with the error instead of being
-    /// flattened into prose, so a surface names the state and offers
-    /// its one action rather than parsing a sentence.
-    ///
-    /// `Display` is the plain sentence the person reads and nothing
-    /// else; libgit2's own words and the sources joy tried stay on the
-    /// error's detail line, which a details view opens deliberately.
+    /// A forge contact that failed, carried typed so a surface names the state
+    /// and offers its one action instead of parsing a sentence. `Display` is
+    /// the plain sentence; libgit2's words and the sources tried stay on the
+    /// detail line.
     #[error("{0}")]
     Contact(Box<crate::vcs::contact::ContactError>),
 
@@ -102,18 +91,11 @@ pub enum JoyError {
     #[error("authentication failed: {0}")]
     AuthFailed(String),
 
-    /// An anonymous project could not name the member who just proved
-    /// their identity (ADR-042). The member map keys them by an opaque
-    /// id, and the address behind it lives only in the encrypted
-    /// `members.yaml`: without that file there is nothing to check the
-    /// attestation against, because an attestation never signs the id,
-    /// and nothing to tell the person they authenticated AS.
-    ///
-    /// Said out loud rather than answered with the id. Falling back to
-    /// the id produces an attestation check that fails with "the entry
-    /// appears to have been tampered with", which points a person at
-    /// their own entry when the truth is a missing file.
-    // The capture guard on the founding address: JOY-0253-8A.
+    /// An anonymous project could not name the member who proved their
+    /// identity: the address behind the opaque id lives only in the encrypted
+    /// `members.yaml`, and an attestation never signs the id. Raised instead of
+    /// answering with the id, which would fail the attestation check
+    /// misleadingly.
     #[error(
         "this project cannot name the member {0}: its encrypted members.yaml \
          could not be opened.\n\
@@ -150,11 +132,10 @@ pub enum JoyError {
 }
 
 impl JoyError {
-    /// The verdict behind this error when it is a failed forge contact:
-    /// the state for the banner, the sentence, the detail line and the
-    /// moment the forge serves again. `None` for every other
-    /// error, and a caller that only wants the state can read
-    /// [`crate::vcs::contact::Failure::Error`] for those.
+    /// The verdict behind this error when it is a failed forge contact: state,
+    /// sentence, detail line and the moment the forge serves again. `None` for
+    /// every other error; a caller that only wants the state can read
+    /// [`crate::vcs::contact::Failure::Error`].
     pub fn contact(&self) -> Option<&crate::vcs::contact::ContactError> {
         match self {
             JoyError::Contact(contact) => Some(contact),
@@ -173,11 +154,10 @@ impl JoyError {
 }
 
 impl From<joy_crypt::Error> for JoyError {
-    /// Map crypt-level errors onto joy-core's domain errors. A missing
-    /// zone key surfaces the domain `ZoneAccessDenied` (with its
-    /// actionable "ask a member to run `joy crypt grant`" message),
-    /// exactly as before the primitives moved to joy-crypt (JI-014D-D8);
-    /// every other crypto failure wraps as `Crypto`.
+    /// Map crypt-level errors onto joy-core's domain errors. A missing zone key
+    /// surfaces the domain `ZoneAccessDenied` (with its actionable "ask a
+    /// member to run `joy crypt grant`" message); every other crypto failure
+    /// wraps as `Crypto`.
     fn from(e: joy_crypt::Error) -> Self {
         match e {
             joy_crypt::Error::ZoneKeyUnavailable { zone } => JoyError::ZoneAccessDenied { zone },
@@ -187,9 +167,8 @@ impl From<joy_crypt::Error> for JoyError {
 }
 
 impl From<joy_token::TokenError> for JoyError {
-    /// Delegation-token validation/decoding failures carry a user-facing
-    /// hint; surface them as `AuthFailed` (JI-0175-B0), the same variant
-    /// the token code used before it moved to the wasm-portable crate.
+    /// Delegation-token validation/decoding failures carry a user-facing hint;
+    /// surface them as `AuthFailed`.
     fn from(e: joy_token::TokenError) -> Self {
         JoyError::AuthFailed(e.0)
     }

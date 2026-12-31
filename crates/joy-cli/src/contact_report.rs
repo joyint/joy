@@ -1,17 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! ONE failure vocabulary for every CLI command that contacts a forge.
-//!
-//! Before this, each command classified its own failure from the text a
-//! git process had printed: `joy chat` had `classify_sync_error` with
-//! four substring rules, `joy release` had none at all. Two commands
-//! therefore gave a person two different names for the same refusal, and
-//! an agent had nothing stable to read.
-//!
-//! Now the engine classifies (`vcs::contact`) and this module
-//! says the verdict. The shape is the CLI's own and does not change with
-//! the command:
+//! ONE failure vocabulary for every CLI command that contacts a forge. The
+//! engine classifies (`vcs::contact`) and this module says the verdict. The
+//! shape is the CLI's own and does not change with the command:
 //!
 //! ```text
 //! <what did not happen>: <the one plain sentence>
@@ -20,21 +12,20 @@
 //!   = detail: <libgit2's own words, the operation, the sources tried>
 //! ```
 //!
-//! `--json` and stdout. A contact that IS the command's answer prints
-//! the envelope the rest of the CLI prints and exits 1
-//! ([`Refusal::fail`]). A contact that is NOT the command's answer (the
-//! chat delivery after a send, which is best effort and never fatal)
-//! may not write to stdout at all in `--json` mode, because stdout
-//! carries exactly one envelope (ADR-036) and a second object there is a
-//! corrupt answer. It goes to stderr as one JSON object instead, with
-//! the same fields ([`Refusal::say_aside`]), so an agent reads the same
-//! words wherever the contact sat.
+//! `--json` and stdout. A contact that IS the command's answer prints the
+//! envelope the rest of the CLI prints and exits 1 ([`Refusal::fail`]). A
+//! contact that is NOT the command's answer (the chat delivery after a send,
+//! which is best effort and never fatal) may not write to stdout at all in
+//! `--json` mode, because stdout carries exactly one envelope and a second
+//! object there is a corrupt answer. It goes to stderr as one JSON object
+//! instead, with the same fields ([`Refusal::say_aside`]), so an agent reads
+//! the same words wherever the contact sat.
 //!
-//! The rule binds the COMMAND and not only this module. A command whose
-//! answer is the envelope says its own progress on stderr in that mode,
-//! because one line in front of the object makes the object unparsable:
-//! `Pushing to origin...{"version":1,...}` is not an answer an agent can
-//! read (`joy release publish` does it through its own `say`).
+//! The rule binds the COMMAND and not only this module. A command whose answer
+//! is the envelope says its own progress on stderr in that mode, because one
+//! line in front of the object makes the object unparsable: `Pushing to
+//! origin...{"version":1,...}` is not an answer an agent can read (`joy release
+//! publish` does it through its own `say`).
 
 use serde::Serialize;
 
@@ -53,7 +44,6 @@ pub struct Refusal {
     pub state: &'static str,
     /// The one plain sentence for that state. Never libgit2's text.
     pub message: String,
-    /// The one next step, when there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     /// libgit2's own words and the operation, for a person who has to
@@ -63,12 +53,10 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    /// The refusal behind a [`JoyError`] from a forge contact.
-    ///
-    /// `host` is the forge joy contacted, which the caller reads off the
-    /// checkout's own remote: the classifier's sentence names it, and a
-    /// sentence that names the wrong host sends the person to sign in
-    /// somewhere joy never talks to.
+    /// The refusal behind a [`JoyError`] from a forge contact. `host` is the
+    /// forge joy contacted, read off the checkout's own remote: the
+    /// classifier's sentence names it, and a wrong host would send the person
+    /// to sign in somewhere joy never talks to.
     pub fn of(host: &str, error: &JoyError) -> Self {
         let failure = error.failure();
         let contact = error.contact();
@@ -87,12 +75,10 @@ impl Refusal {
         }
     }
 
-    /// Say a refusal that is NOT the command's answer: the chat
-    /// delivery after a send, the healing push of a read. The command
-    /// itself succeeded, so nothing here changes the exit code and
-    /// nothing here writes to stdout.
-    ///
-    /// `headline` says what did not happen, `tail` what happens next.
+    /// Says a refusal that is NOT the command's answer (chat delivery after a
+    /// send, the healing push of a read). The command succeeded, so the exit
+    /// code is unchanged and nothing goes to stdout. `headline` says what did
+    /// not happen, `tail` what happens next.
     pub fn say_aside(&self, headline: &str, tail: &str) {
         if output::is_json() {
             // One line, on stderr, so the command's own stdout stays
@@ -114,11 +100,10 @@ impl Refusal {
 }
 
 impl Refusal {
-    /// End the command with this refusal, which is what a command whose
-    /// ANSWER is the contact does (`joy release publish`). In `--json`
-    /// mode the envelope goes to stdout and the process exits 1,
-    /// exactly as `joy forge login` does; otherwise the lines become
-    /// the error the CLI prints.
+    /// Ends the command with this refusal, for a command whose ANSWER is the
+    /// contact (`joy release publish`). In `--json` mode the envelope goes to
+    /// stdout and the process exits 1; otherwise the lines become the CLI's
+    /// error.
     pub fn fail(self) -> anyhow::Error {
         if output::is_json() {
             let _ = output::emit(&self);
@@ -161,9 +146,6 @@ mod tests {
         }))
     }
 
-    /// The state word and the sentence come from the classifier, not
-    /// from the text libgit2 printed: that text only ever reaches the
-    /// detail line.
     #[test]
     fn the_refusal_speaks_the_classifier_s_words() {
         let error = contact_error(
@@ -184,8 +166,6 @@ mod tests {
         );
     }
 
-    /// An error that never went through a contact still gets a state,
-    /// and it is `error` rather than a guess at prose.
     #[test]
     fn a_local_fault_is_error_and_not_offline() {
         let error = JoyError::Git("the index has unresolved conflicts".into());
@@ -195,11 +175,6 @@ mod tests {
         assert!(refusal.detail.is_none());
     }
 
-    /// JOY-02A9-48: what the person reads when the organisation has not
-    /// approved Joy. One plain sentence, and the page an owner acts on
-    /// as the one next step: the state's own next step ("open the
-    /// approval page") is a button label and no use on a terminal,
-    /// while the URL is what a person can follow from here.
     #[test]
     fn the_organisation_wall_names_the_approval_page() {
         let page = "https://github.com/organizations/acme/settings/oauth_application_policy";
@@ -221,8 +196,6 @@ mod tests {
         assert_eq!(refusal.action.as_deref(), Some(page));
     }
 
-    /// A state that names no next step gets no help line rather than a
-    /// wrong one.
     #[test]
     fn a_state_without_a_step_offers_none() {
         let error = contact_error(Failure::RateLimited, "Codeberg is rate limiting us.", None);
@@ -231,8 +204,6 @@ mod tests {
         assert!(refusal.action.is_none());
     }
 
-    /// The JSON shape an agent reads: the five fields, and the two that
-    /// have no answer are absent rather than null.
     #[test]
     fn the_json_shape_carries_the_state() {
         let error = contact_error(Failure::Offline, "No connection to codeberg.org.", None);

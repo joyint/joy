@@ -127,9 +127,8 @@ enum Command {
         /// wins".
         #[arg(long = "for")]
         purpose: Option<String>,
-        /// Attempt a refresh whatever the record's own local expiry
-        /// says (R2, operator rule 2026-09-30): the engine's one retry
-        /// after a 401 for a token that worked before.
+        /// Attempt a refresh whatever the record's own local expiry says: the
+        /// engine's one retry after a 401 for a token that worked before.
         #[arg(long)]
         renew: bool,
     },
@@ -193,11 +192,9 @@ pub fn run(forges: &[&'static dyn Forge], manifest: &Manifest) -> i32 {
     run_from(forges, manifest, std::env::args_os())
 }
 
-/// [`run`] with an explicit argument list, for the tests.
-///
-/// The forges are `'static` because the context carries the one that
-/// answers: every verb reaches its credential through the login order,
-/// whose fourth step needs the forge itself.
+/// [`run`] with an explicit argument list, for the tests. The forges are
+/// `'static` because the context carries the one that answers: the fourth step
+/// of the login order needs the forge itself.
 pub fn run_from<I, T>(forges: &[&'static dyn Forge], manifest: &Manifest, args: I) -> i32
 where
     I: IntoIterator<Item = T>,
@@ -277,7 +274,6 @@ where
     answer(forge, &cli.command, &ctx)
 }
 
-/// The remote a verb was asked about, where it names one.
 fn remote_of(command: &Command) -> Option<String> {
     let remote = match command {
         Command::Claims { remote, .. }
@@ -424,9 +420,9 @@ fn answer(forge: &dyn Forge, command: &Command, ctx: &Ctx) -> i32 {
     0
 }
 
-/// Whether this forge answers for the target, over all three sources of
-/// The forge's own knowledge, the instances an operator
-/// configured, and the project's `forge:` override.
+/// Whether this forge answers for the target, over three sources: the forge's
+/// own knowledge, the instances an operator configured, and the project's
+/// `forge:` override.
 fn claims(forge: &dyn Forge, target: &Target, ctx: &Ctx) -> bool {
     let Some(host) = target.host() else {
         return false;
@@ -462,9 +458,8 @@ fn parse_purpose(raw: Option<&str>) -> Result<Option<Purpose>, i32> {
     }
 }
 
-/// An `identity` answer, known or not, also names the forge's own
-/// command line tool, so joy can tell a person what to sign in with
-/// (JOY-02E0-EC).
+/// An `identity` answer, known or not, also names the forge's own command line
+/// tool, so joy can tell a person what to sign in with.
 fn with_cli(mut answer: Value, forge: &dyn Forge) -> Value {
     if let Some(object) = answer.as_object_mut() {
         object.insert("cli".into(), json!(forge.foreign_cli()));
@@ -480,7 +475,6 @@ fn target(remote: Option<&str>, host: Option<&str>) -> Option<Target> {
     }
 }
 
-/// The one object `version` answers.
 fn version_answer(forges: &[&dyn Forge], manifest: &Manifest) -> Value {
     json!({
         "protocol": PROTOCOL,
@@ -504,7 +498,6 @@ fn split_forge_id(forges: &[&dyn Forge], argv: Vec<OsString>) -> (Option<String>
     (Some(candidate), rest)
 }
 
-/// Which forge answers: the id from the argument list.
 fn pick<'a>(forges: &[&'a dyn Forge], id: Option<&str>) -> Result<&'a dyn Forge, String> {
     match id {
         Some(id) => forges
@@ -646,9 +639,6 @@ mod tests {
         assert_eq!(answer["cli"], github.foreign_cli());
     }
 
-    /// `claims` consults the forge, the configured instances and
-    /// the project override, and a host configured for another forge is
-    /// that forge's business.
     #[test]
     fn claims_consults_the_forge_the_instances_and_the_project_override() {
         let github = Stub("github");

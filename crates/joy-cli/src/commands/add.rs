@@ -108,7 +108,6 @@ pub struct AddArgs {
 }
 
 pub fn run(args: AddArgs) -> Result<()> {
-    // Show help when called without any arguments
     if args.pos_type.is_none()
         && args.pos_title.is_none()
         && args.title.is_none()
@@ -181,7 +180,7 @@ pub fn run(args: AddArgs) -> Result<()> {
 
     // Refuse to silently create a second item with an identical title;
     // downstream tools (and humans) cannot disambiguate by title once
-    // duplicates exist. See JOY-0170-08.
+    // duplicates exist.
     if !args.allow_duplicate {
         let existing = items::load_items(&ctx.root)?;
         let title_lc = title.trim().to_lowercase();
@@ -298,7 +297,6 @@ pub fn run(args: AddArgs) -> Result<()> {
     }
     let status = item.status.clone();
 
-    // Validate parent exists as an item
     if let Some(ref parent_id) = item.parent {
         match items::load_item(&ctx.root, parent_id) {
             Ok(parent) => {
@@ -320,8 +318,8 @@ pub fn run(args: AddArgs) -> Result<()> {
     }
 
     crate::auth_gate::enforce(&mut ctx, &Action::create(&item.item_type), &id)?;
-    // An item born in another status than `new` is a status change like
-    // any other: the same check as `joy status` (CLI-02)
+    // An item born in another status than `new` is a status change like any
+    // other: the same check as `joy status`.
     if status != born {
         crate::commands::status::enforce_transition(&mut ctx, &mut item, &born, &status)?;
     }
@@ -344,7 +342,6 @@ pub fn run(args: AddArgs) -> Result<()> {
     } else {
         crate::chain::say!("Created {} {}", id, title);
     }
-    // the new item goes on to a command behind this one (JOY-02E1-10)
     crate::chain::pass_on(&id);
 
     joy_core::git_ops::auto_git_post_command(

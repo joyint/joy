@@ -1,15 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A forge contact says how long joy itself waited before it went out
-//! (JP-011F-8E).
-//!
-//! Every contact to a host stands in joy's line for that host, and the
-//! span `forge.contact` covers the wait in that line and the forge's own
-//! time together. A week of spans from the platform read "a fetch from
-//! codeberg.org takes 2.6 s" while the forge answered in 0.2 s: the rest
-//! was the line, and nothing on the span said so. The span now carries
-//! `waited_ms`.
+//! A forge contact says how long joy itself waited before it went out. Every
+//! contact to a host stands in joy's line for that host, and the span
+//! `forge.contact` covers that wait plus the forge's own time; `waited_ms`
+//! tells them apart.
 
 use std::sync::{Arc, Mutex};
 

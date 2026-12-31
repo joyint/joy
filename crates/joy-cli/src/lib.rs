@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
+// Nothing of the developer's shell and session reaches the unit tests of this
+// crate.
 #[cfg(test)]
 joy_test_env::isolate!();
 
@@ -38,10 +38,9 @@ use clap::{CommandFactory, Parser, Subcommand};
     version,
     infer_subcommands = true,
     about = "Terminal-native product management",
-    // clap 4.5 has no native subcommand grouping. The custom template
-    // below omits {subcommands} so we can render a grouped list by
-    // hand in `after_help`. Discoverability is preserved: every
-    // subcommand still parses, completes, and replies to
+    // clap 4.5 has no native subcommand grouping. The custom template below
+    // omits {subcommands} so a grouped list is rendered by hand in
+    // `after_help`. Every subcommand still parses, completes, and replies to
     // `joy <cmd> --help`.
     help_template = "\
 {about-with-newline}
@@ -112,9 +111,6 @@ Run 'joy tutorial' for the full guide.
 Run 'joy tutorial --interactive' for a chapter menu.\n"
 )]
 pub(crate) struct Cli {
-    // Rationale for the flag (a runner points a sandboxed agent's joy calls
-    // at its item checkout) belongs here, not in the help line: help stays
-    // one short line per option, and item ids never reach the user.
     /// Run as if joy was started in <PATH>
     #[arg(
         short = 'w',
@@ -324,10 +320,10 @@ struct CloseShortcutArgs {
     no_items: bool,
 }
 
-/// End the run with the error clap itself gives for a wrong call of the
-/// subcommand at `path`: the same words, usage line and exit code. For
-/// what clap cannot see at parse time (an ID a pipe did not bring, a text
-/// option without its value where no editor can open).
+/// Ends the run with clap's own error for a wrong call of the subcommand at
+/// `path` (same words, usage, exit code), for what clap cannot see at parse
+/// time (an ID a pipe did not bring, a text option without value where no
+/// editor can open).
 pub(crate) fn usage_error(path: &[&str], kind: clap::error::ErrorKind, message: &str) -> ! {
     let mut cmd = Cli::command();
     cmd.build();
@@ -340,11 +336,9 @@ pub(crate) fn usage_error(path: &[&str], kind: clap::error::ErrorKind, message: 
     sub.error(kind, message).exit()
 }
 
-/// What joy says AFTER the command's own output: a hint that must be the
-/// last thing on the screen, where it is seen (operator, 2026-10-14:
-/// "this repo was last synced with a newer joy" stood above the list of
-/// a `joy ls` and scrolled away with it). Said by [`say_what_waits`],
-/// which `main` calls once the command and its error, if any, are out.
+/// What joy says AFTER the command's own output: a hint that must be the last
+/// thing on the screen, where it is seen. Said by [`say_what_waits`], which
+/// `main` calls once the command and its error, if any, are out.
 static SAID_AFTER: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn say_after(words: String) {
@@ -365,13 +359,10 @@ pub fn say_what_waits() {
     }
 }
 
-/// Detect a binary-version mismatch against the per-clone marker and,
-/// when auto-sync is enabled, run the repo sync. Best-effort: any error
-/// here is swallowed; never blocks a user-facing command.
-///
-/// Skipped entirely for `joy update` itself, which runs the sync
-/// explicitly with full output, and for `joy completions` which can
-/// be invoked outside a project root.
+/// Detects a binary-version mismatch against the per-clone marker and, if
+/// auto-sync is on, runs the repo sync. Best-effort: errors are swallowed.
+/// Skipped for `joy update` (syncs itself) and `joy completions` (may run
+/// outside a project).
 fn auto_sync_repo() {
     let cwd = match std::env::current_dir() {
         Ok(c) => c,
@@ -384,15 +375,10 @@ fn auto_sync_repo() {
 
     let current = commands::update::CURRENT_VERSION;
 
-    // Downgrade guard: if the repo was last synced by a newer joy
-    // binary, refuse to touch anything and warn once. Running an old
-    // binary against newer joy-managed files risks dropping schema
-    // fields and rolling templates back. See JOY-016B-A1.
-    //
-    // The guard, the lazy activation and the sync decision below all
-    // ask this clone's git config. They ask it together: every joy
-    // invocation comes through here, and each open of the repository
-    // is file accesses a slow filesystem makes a person wait for.
+    // Downgrade guard: if a newer joy synced this repo, touch nothing and warn
+    // once; an old binary would drop schema fields and roll templates back. The
+    // guard, lazy activation and sync decision share one read of the clone's
+    // git config.
     let state = joy_core::init::clone_state(&root);
     let recorded = state
         .as_ref()
@@ -411,7 +397,6 @@ fn auto_sync_repo() {
         let _ = joy_core::init::ensure_lazy_activation_for(&root, state);
     }
 
-    // Honour the auto-sync toggle from .joy/config.yaml.
     let config = joy_core::store::load_config();
     if !config.auto_sync {
         return;
@@ -420,15 +405,12 @@ fn auto_sync_repo() {
     match recorded {
         Some(v) if v == current => {} // already in sync
         recorded => {
-            // Run the full sync (lazy-activation + auth update + ai
-            // update + stamp marker). Each routine prints its own
-            // summary; the trailing one-liner ties them together so the
-            // user / AI can spot the version transition.
+            // Runs the full sync (lazy activation, auth update, ai update,
+            // stamp marker). Each routine prints its summary; the trailing
+            // one-liner shows the version transition.
             let before = joy_core::update::before(&root);
             let _ = commands::update::run_full_sync(&root, false);
-            // What the sync changed is committed without a question:
-            // changes nobody remembers making get thrown away, and then
-            // nobody knows why something stopped working (JOY-02CF-EE).
+            // What the sync changed is committed without a question.
             use joy_core::git_ops::UpdateCommit;
             let changed = joy_core::update::changed_since(&root, &before);
             let commit = joy_core::git_ops::commit_project_update(
@@ -456,10 +438,9 @@ fn auto_sync_repo() {
     }
 }
 
-/// Say a forge refusal joy-core met on a path that is not the command's
-/// answer, in the words of [`contact_report`]: the state, the
-/// plain sentence and the one next step, as one JSON object on stderr in
-/// `--json` mode so that stdout stays the command's one envelope.
+/// Says a forge refusal from joy-core on a path that is not the command's
+/// answer, in [`contact_report`] words; under `--json` as one JSON object on
+/// stderr so stdout stays one envelope.
 fn say_a_contact_aside(
     root: &std::path::Path,
     headline: &str,
@@ -470,26 +451,18 @@ fn say_a_contact_aside(
     contact_report::Refusal::of(&host, error).say_aside(headline, tail);
 }
 
-/// Lend joy-core this terminal for the host key question, and
-/// only where there is a person at it.
-///
-/// joy-core owns the one `certificate_check` closure and every
-/// known_hosts rule behind it; what it has no way to do is ask. A
-/// `Background` or `Delegated` host installs nothing, and a host that
-/// installs nothing refuses an unknown key with the file and the line
-/// to paste, which is what the rule asks of those two anyway.
+/// Lends joy-core this terminal for the host key question, only where a person
+/// is at it. A `Background` or `Delegated` host installs nothing, and an
+/// unknown key is then refused with the file and line to paste.
 fn install_host_key_question(kind: joy_core::host::HostKind) {
     if kind == joy_core::host::HostKind::Interactive {
         joy_core::vcs::certificates::set_trust_prompt(ask_about_a_host_key);
     }
 }
 
-/// What a person is shown before joy trusts a host key it has never
-/// seen, and what joy would write if they say yes.
-///
-/// Everything the person needs to compare with the forge's published
-/// fingerprint is in the two first lines, in the spelling the forges
-/// publish.
+/// What a person is shown before joy trusts an unseen host key and what joy
+/// would write on yes. The first two lines hold what is compared with the
+/// forge's published fingerprint, in the forges' spelling.
 fn host_key_question(request: &joy_core::vcs::certificates::TrustRequest) -> String {
     use std::fmt::Write;
     let mut text = String::new();
@@ -529,10 +502,9 @@ fn ask_about_a_host_key(request: &joy_core::vcs::certificates::TrustRequest) -> 
     decide_about_a_host_key(request, &mut stdin.lock(), &mut std::io::stderr())
 }
 
-/// The question and the answer over one reader and one writer, so that
-/// what a person reads before joy writes to `known_hosts`, and what
-/// each answer does, are cases and not hope. A closed stdin is NO: joy
-/// never trusts a key because nobody was there to refuse it.
+/// The question and answer over one reader and writer, so they can be tested. A
+/// closed stdin is NO: joy never trusts a key because nobody was there to
+/// refuse it.
 fn decide_about_a_host_key(
     request: &joy_core::vcs::certificates::TrustRequest,
     input: &mut impl std::io::BufRead,
@@ -542,18 +514,16 @@ fn decide_about_a_host_key(
     prompt::yes_or_no("Trust this host key?", false, input, out).unwrap_or(false)
 }
 
-/// Whether a panic says that stdout is a pipe whose reader has gone.
-/// Windows reports that as error 232 (the pipe is being closed) or 109
-/// (the pipe has been ended); the number is the same in every language
-/// of the system, the words before it are not.
+/// Whether a panic says stdout is a pipe whose reader has gone. Windows reports
+/// error 232 or 109; the number is language independent, the words are not.
 fn says_closed_pipe(panic_message: &str) -> bool {
     panic_message.starts_with("failed printing to stdout")
         && (panic_message.contains("(os error 232)") || panic_message.contains("(os error 109)"))
 }
 
-/// What the signal does on Unix (JOY-031B-EA): when the reader of the
-/// output has gone, joy ends without a word. Every other panic goes to
-/// the hook that was there before.
+/// What the signal does on Unix: when the reader of the output has gone, joy
+/// ends without a word. Every other panic goes to the hook that was there
+/// before.
 fn end_silently_on_a_closed_pipe() {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -567,10 +537,8 @@ fn end_silently_on_a_closed_pipe() {
 /// The CLI entry (the bin shim calls this; the lib form exists so the
 /// desktop app can link single-tool setup without a process spawn).
 pub fn cli_main() -> anyhow::Result<()> {
-    // Match every other Unix CLI: when a downstream consumer closes
-    // the pipe (e.g. `joy show ... | head`), let the next write exit
-    // the process silently instead of letting Rust's default EPIPE
-    // handling turn it into a stderr panic.
+    // Match other Unix CLIs: when the consumer closes the pipe (`joy show ... |
+    // head`), the next write exits silently instead of a stderr panic.
     sigpipe::reset();
     // Windows has no such signal, there the write itself fails
     if cfg!(windows) {
@@ -582,9 +550,9 @@ pub fn cli_main() -> anyhow::Result<()> {
     let raw: Vec<String> = std::env::args().collect();
     let mut cli = Cli::parse_from(rewrite_trailing_help(raw, &Cli::command()));
 
-    // Every run keeps its records on the device (JOY-0266-CA): the
-    // tracing layer writes OTel-shaped JSON lines to the personal state
-    // directory, at the level JOY_LOG or the personal config asks for.
+    // Every run keeps its records on the device: the tracing layer writes
+    // OTel-shaped JSON lines to the personal state directory, at the level
+    // JOY_LOG or the personal config asks for.
     let _telemetry = joy_telemetry::init("joy-cli", env!("CARGO_PKG_VERSION"));
 
     // --session overrides JOY_SESSION. Setting the env var here keeps all
@@ -600,9 +568,8 @@ pub fn cli_main() -> anyhow::Result<()> {
         std::env::set_var("JOY_USER", user);
     }
     // --passphrase and --passphrase-stdin are read by the auth gate
-    // wherever a command needs proof (auth_gate.rs), on every command.
-    // The auth gate holds them in memory: never in this process's
-    // environment, which every child it starts would inherit.
+    // (auth_gate.rs) wherever proof is needed. It holds them in memory, never
+    // in the process environment, which children would inherit.
     if cli.passphrase.is_some() && cli.passphrase_stdin {
         anyhow::bail!("--passphrase and --passphrase-stdin are mutually exclusive");
     }
@@ -613,10 +580,9 @@ pub fn cli_main() -> anyhow::Result<()> {
         auth_gate::give_passphrase_stdin();
     }
 
-    // Honour -w / --working-dir BEFORE anything that depends on cwd
-    // (auto-sync, load_config, find_project_root). The target must be
-    // an existing Joy project; otherwise we bail loudly so the user
-    // does not run a subcommand against the wrong tree.
+    // Apply -w / --working-dir BEFORE anything that depends on cwd (auto-sync,
+    // load_config, find_project_root). The target must be an existing Joy
+    // project, else bail so no command runs on the wrong tree.
     if let Some(ref path) = cli.working_dir {
         let canon = std::fs::canonicalize(path)
             .map_err(|e| anyhow::anyhow!("--working-dir {}: {e}", path.display()))?;
@@ -635,19 +601,13 @@ pub fn cli_main() -> anyhow::Result<()> {
         output::OutputMode::Display
     });
 
-    // Who is behind this process, decided ONCE, here, before anything
-    // dispatches. Everything downstream reads the answer through
-    // `joy_core::host::process_host()` and never looks at the environment
-    // again. Two facts go into it: whether a person can be asked anything
-    // at all (a terminal on both ends, and not a `--json` run, whose
-    // stdout carries one envelope and nothing else), and whether joy's own
-    // session variable names a live delegation, which wins over the
-    // terminal because an agent that owns a terminal is still an agent.
+    // Who is behind this process, decided ONCE here; everything downstream
+    // reads `joy_core::host::process_host()`. Inputs: whether a person can be
+    // asked (terminal on both ends, not a `--json` run) and whether joy's
+    // session variable names a live delegation, which wins over the terminal.
     //
-    // The subcommands git itself invokes are `Background` whoever started
-    // them: the hook helper and the merge driver run inside a `git commit`
-    // or a `git merge`, where a question has nobody to reach and a prompt
-    // would hang the git process that is waiting for them.
+    // Subcommands git itself invokes (hook helper, merge driver) are
+    // `Background`: no one can answer a prompt there and it would hang git.
     let machine_invoked = matches!(
         &cli.command,
         Some(Commands::PrepareCommitMsg(_)) | Some(Commands::Merge(_))
@@ -660,12 +620,10 @@ pub fn cli_main() -> anyhow::Result<()> {
 
     install_host_key_question(joy_core::host::process_host());
 
-    // ...and this host's way of saying a forge refusal that is not the
-    // command's answer, so joy-core's own contacts speak the one
-    // vocabulary too. The auto-git push is the one that needed
-    // it: with `workflow.auto-git: push` it runs after nearly every joy
-    // write, and it said `Warning: auto-git push failed: <prose>` with
-    // no state word, no next step and no object under `--json`.
+    // Install this host's way of saying a forge refusal that is not the
+    // command's answer, so joy-core's own contacts speak the one vocabulary too
+    // (for example the auto-git push of `workflow.auto-git: push`, which runs
+    // after nearly every joy write).
     joy_core::git_ops::set_contact_aside(say_a_contact_aside);
 
     // Config subcommand handles its own validation, run it before load_config
@@ -674,20 +632,15 @@ pub fn cli_main() -> anyhow::Result<()> {
         return commands::config::run(args);
     }
 
-    // JOY-0162 / JOY-0164-B5: keep the merge-driver registration and the
-    // per-clone version marker in sync with the current binary.
-    // Best-effort, must never fail a user-facing command.
-    //
-    // Skip for `joy update`: that subcommand runs the sync itself
-    // (with full output), and `joy update --check` must not write
-    // anything.
+    // Keeps the merge-driver registration and the per-clone version marker in
+    // sync with the binary. Best-effort, never fails a command. Skipped for
+    // `joy update` (it syncs itself, and `--check` must not write).
     if !matches!(cli.command, Some(Commands::Update(_))) {
         auto_sync_repo();
     }
 
     let mut config = joy_core::store::load_config();
 
-    // Extract --short from subcommands that support it
     let short_override = match &cli.command {
         None => false, // default board uses cli-level args handled below
         Some(Commands::Board(a)) => match &a.command {
@@ -710,9 +663,9 @@ pub fn cli_main() -> anyhow::Result<()> {
         None | Some(Commands::Ls(_)) | Some(Commands::Roadmap(_)) | Some(Commands::Show(_))
     );
 
-    // Install the per-command member resolver (ADR-042) so every output that
-    // names a member resolves the opaque id to a name/e-mail, fail-safe. In open
-    // mode this is a pass-through.
+    // Install the per-command member resolver so every output that names a
+    // member resolves the opaque id to a name/e-mail, fail-safe. In open mode
+    // this is a pass-through.
     member_resolver::install_member_resolver();
 
     let result = match cli.command {
@@ -835,18 +788,14 @@ mod tests {
 
     #[test]
     fn help_alone_is_left_for_clap_to_handle() {
-        // 'joy help' has no preceding subcommand; clap routes this to its
-        // built-in top-level help. Rewrite would change it to --help which
-        // is equivalent, so allowing the rewrite is harmless.
         assert_eq!(rewrite(&["joy", "help"]), &["joy", "--help"]);
     }
 
     #[test]
     fn help_as_value_after_positional_is_not_rewritten() {
-        // `joy add task help` means "create a task titled help" -- the
-        // rewriter must not steal the title. After 'add' clap expects
-        // positionals (type, title) not subcommands, so the walker
-        // stops at 'task' and refuses to rewrite.
+        // `joy add task help` means "create a task titled help": after 'add'
+        // clap expects positionals (type, title), so the walker stops at 'task'
+        // and does not rewrite.
         assert_eq!(
             rewrite(&["joy", "add", "task", "help"]),
             &["joy", "add", "task", "help"]
@@ -862,11 +811,6 @@ mod tests {
         );
     }
 
-    /// The question exists where a person does, and nowhere
-    /// else. A `Background` or `Delegated` joy that installed one would
-    /// hand an unanswerable question to a hook or an agent; joy-core
-    /// then treats "nobody was asked" as its own answer and refuses by
-    /// name, which is what those two hosts are supposed to get.
     #[test]
     fn only_an_interactive_host_lends_joy_core_a_terminal() {
         use joy_core::host::HostKind;
@@ -882,11 +826,6 @@ mod tests {
         clear_trust_prompt();
     }
 
-    /// What a person reads before joy appends a line to known_hosts:
-    /// the host with its port, the fingerprint in the spelling
-    /// the forges publish, the published key when a pin knows one, the
-    /// fact that this host is known under other key types, and the file
-    /// that would change.
     #[test]
     fn only_a_closed_output_pipe_ends_joy_silently() {
         assert!(says_closed_pipe(
@@ -929,8 +868,6 @@ mod tests {
         assert!(!text.contains("AAAAC3Nz"), "{text}");
     }
 
-    /// Yes appends, no does not, and nobody there is a no. The three
-    /// are proved through the same function the engine calls.
     #[test]
     fn each_answer_to_the_host_key_question_does_what_it_says() {
         let request = a_host_key_request();
@@ -963,27 +900,10 @@ mod tests {
         }
     }
 
-    /// Every non-hidden subcommand from the Commands enum must appear
-    /// in the grouped command list rendered by `joy --help`. The
-    /// help_template drops clap's native subcommand block in favour
-    /// of a hand-grouped `after_help` string, so a new subcommand
-    /// added to the enum is invisible to users until it is also
-    /// listed in `after_help`. This test catches that omission.
-    ///
-    /// If this test fails:
-    ///   1. Open crates/joy-cli/src/main.rs.
-    ///   2. Find the `after_help = "\` block on the top-level `Cli`
-    ///      `#[command(...)]` attribute.
-    ///   3. Add a line for the missing subcommand to the group it
-    ///      belongs to (Core Commands / Shortcuts / Discovery &
-    ///      Reporting / Confidentiality / Project & Members /
-    ///      Maintenance), using the same `<name>  <about>` layout as
-    ///      its neighbours. Align the description column with two
-    ///      spaces past the longest name in that group.
-    ///   4. If the new subcommand is genuinely internal (Git driver,
-    ///      default no-arg behaviour, etc.) mark it with
-    ///      `#[command(hide = true)]` instead, and this test will
-    ///      skip it.
+    /// Every non-hidden subcommand must be listed in the `after_help` of the
+    /// top-level `Cli`, since help_template drops clap's subcommand block. If
+    /// this fails, add a `<name>  <about>` line to its group, or mark an
+    /// internal one `#[command(hide = true)]`.
     #[test]
     fn after_help_lists_every_visible_subcommand() {
         let cmd = <Cli as clap::CommandFactory>::command();
@@ -1009,8 +929,6 @@ mod tests {
         );
     }
 
-    // The forms of the boards (JOY-02E7-1A): the shortcuts and `board show`
-    // take the board options, the old forms are gone and have no alias.
     #[test]
     fn board_forms_parse_and_old_forms_are_gone() {
         let parse = |args: &[&str]| Cli::try_parse_from(args);
@@ -1023,8 +941,6 @@ mod tests {
         assert!(parse(&["joy", "ideas"]).is_err());
         assert!(parse(&["joy", "board", "show"]).is_err());
 
-        // The saved boards (JOY-02E8-AC): the subcommands of joy milestone,
-        // and share and unshare.
         assert!(parse(&["joy", "board", "add", "Mine", "--group", "tag"]).is_ok());
         assert!(parse(&["joy", "board", "add", "Mine"]).is_err());
         assert!(parse(&["joy", "board", "add", "Mine", "--group", "colour"]).is_err());
@@ -1043,7 +959,6 @@ mod tests {
         ])
         .is_ok());
         assert!(parse(&["joy", "board", "edit", "ID", "-t", "x"]).is_ok());
-        // boards say title like milestones; the first word is gone, with no alias
         assert!(parse(&["joy", "board", "edit", "ID", "--name", "x"]).is_err());
         assert!(parse(&["joy", "board", "edit", "ID", "--everyone", "--no-everyone"]).is_err());
         let edit = |rest: &[&str]| {
@@ -1072,7 +987,6 @@ mod tests {
         assert!(
             parse(&["joy", "board", "add", "Mine", "--group", "tag", "--tiles", "--list"]).is_err()
         );
-        // The first words are gone, with no alias.
         for old in [
             "--attribute",
             "--values",
@@ -1088,8 +1002,6 @@ mod tests {
         assert!(parse(&["joy", "board", "unshare", "ID", "a@b.c"]).is_ok());
         assert!(parse(&["joy", "board", "share", "ID"]).is_err());
 
-        // -D and -J left `joy`, `joy board` and `joy ls`: decisions and
-        // jobs are `joy board show decisions|jobs`; --group left `joy ls`.
         assert!(parse(&["joy", "-D"]).is_err());
         assert!(parse(&["joy", "-J"]).is_err());
         assert!(parse(&["joy", "--decisions"]).is_err());

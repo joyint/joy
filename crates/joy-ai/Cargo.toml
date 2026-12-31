@@ -7,19 +7,17 @@ description = "AI integration layer for Joy product management"
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 
-# Not a cargo-dist App: only joy-cli is. Why every
-# publishable crate beside it carries this key is written once, in the
-# "Check the release shape" step of .github/workflows/release.yml, which
-# is also what fails when a crate loses it.
+# Not a cargo-dist App: only joy-cli is. Why every publishable crate beside it
+# carries this key is written once, in the "Check the release shape" step of
+# .github/workflows/release.yml, which also fails when a crate loses it.
 [package.metadata.dist]
 dist = false
 
 [dependencies]
 joy-process = { workspace = true }
 joy-core = { version = "0.25.8", path = "../joy-core" }
-# The lane records its session-mode decisions (JOY-0280-A5); the same
-# subscriber joy-core feeds. Unconditional, so the `acp` feature builds
-# wherever the crate does.
+# The lane records its session-mode decisions; the same subscriber joy-core
+# feeds. Unconditional, so the `acp` feature builds wherever the crate does.
 tracing = "0.1"
 joy-chat = { version = "0.25.8", path = "../joy-chat" }
 joy-chat-store = { version = "0.25.8", path = "../joy-chat-store" }
@@ -31,8 +29,8 @@ chrono = { workspace = true }
 minijinja = { workspace = true }
 toml_edit = "0.25.5"
 ts-rs = { version = "12", features = ["serde-compat"], optional = true }
-# The lane-and-session machine (JI-017A-85): the ACP runtime stays out of
-# joy-cli — only the hosts (platform, desktop) turn the feature on.
+# The lane-and-session machine: the ACP runtime stays out of joy-cli; only the
+# hosts (platform, desktop) turn the feature on.
 agent-client-protocol = { version = "1.2", optional = true }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"], optional = true }
 anyhow = { version = "1", optional = true }
@@ -47,10 +45,10 @@ ts = ["dep:ts-rs", "joy-core/ts", "joy-chat/ts"]
 acp = ["dep:agent-client-protocol", "dep:tokio", "dep:anyhow"]
 
 [dev-dependencies]
-# What a test never inherits from the person's shell, said once
-# (JOY-02BB-C7). Path only, so a publish drops it.
+# What a test never inherits from the person's shell, said once. Path only, so a
+# publish drops it.
 joy-test-env = { path = "../joy-test-env" }
-# tests build fixture repos directly; production git lives in joy-core/src/vcs (JOY-0265-D7)
+# tests build fixture repos directly; production git lives in joy-core/src/vcs
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 tempfile = "3"
 insta = { version = "1.41", features = ["yaml"] }

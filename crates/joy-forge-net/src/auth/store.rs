@@ -3,64 +3,51 @@
 
 //! The connector's own credential entry.
 //!
-//! Who may read which entry is decided and narrow: **the connector
-//! binary owns the entry and nobody else touches it**. The app and the
-//! CLI call this same signed binary for `login`, `token`, `token-store`
-//! and `logout`. On macOS that is the only arrangement without a
-//! confirmation dialog, because a generic password is created with an
-//! ACL that trusts the creating application alone.
-//!
-//! Three decisions are load bearing here:
+//! The connector binary owns the entry and nobody else touches it. The app and
+//! the CLI call this same signed binary for `login`, `token`, `token-store` and
+//! `logout`. On macOS that is the only arrangement without a confirmation
+//! dialog, because a generic password is created with an ACL that trusts the
+//! creating application alone.
 //!
 //! - **`Entry::new` only, never `new_with_target`.** The service is the
 //!   connector's own name, the user is `<host>` or `<host>|<login>`.
-//! - **joy does not read a foreign CLI's store at all.** Reading gh's
-//!   or glab's item would need `new_with_target` on Windows and risks
-//!   an allow-or-deny dialog on macOS, so a foreign credential is
-//!   obtained by SPAWNING that CLI (`crate::foreign`), which is also
-//!   the only way its own refresh runs.
+//! - **joy does not read a foreign CLI's store at all.** Reading gh's or glab's
+//!   item would need `new_with_target` on Windows and risks an allow-or-deny
+//!   dialog on macOS, so a foreign credential is obtained by SPAWNING that CLI
+//!   (`crate::foreign`), which is also the only way its own refresh runs.
 //! - **A fallback the crate does not have.** On `NoStorageAccess`, on
-//!   `PlatformFailure` and on any target where the crate would degrade
-//!   to its in process mock, joy writes `forge-tokens.json` itself,
-//!   mode 0600 in a 0700 directory, and says so. gh's own sentence is
-//!   the model: "If a credential store is not found or there is an
-//!   issue using it gh will fallback to writing the token to a plain
-//!   text file".
+//!   `PlatformFailure` and on any target where the crate would degrade to its
+//!   in process mock, joy writes `forge-tokens.json` itself, mode 0600 in a
+//!   0700 directory, and says so.
 //!
-//! The mock case is detected rather than guessed: after a write the
-//! entry is read back through a NEW `Entry`, and a store that cannot
-//! answer with what was just written did not persist it. keyring's mock
-//! keeps the password inside the `Entry` object itself
-//! (`CredentialPersistence::EntryOnly`), so it fails exactly that read.
+//! The mock case is detected: after a write the entry is read back through a
+//! NEW `Entry`, and a store that cannot answer with what was just written did
+//! not persist it. keyring's mock keeps the password inside the `Entry` object
+//! (`CredentialPersistence::EntryOnly`), so it fails that read.
 //!
-//! The store is reached through `joy_core::keychain`, the one door to it
-//! (JOY-02DB-25). A test run closes that door, and then this module sees
-//! the machine its file was written for: a store that cannot answer.
+//! The store is reached through `joy_core::keychain`, the one door to it. A
+//! test run closes that door, and then this module sees a store that cannot
+//! answer.
 //!
-//! Two rules hold for the file, and neither is optional:
+//! Two rules hold for the file:
 //!
-//! - **One writer at a time.** The file is ONE document for every host
-//!   and every login, while the refresh lock is per host and
-//!   login: two `login` runs for two logins on one host take two
-//!   different locks. Every read-modify-write of the file therefore
-//!   takes one more whole file lock, on the same primitive, beside the
-//!   document it protects. Without it the second writer's document
-//!   predates the first writer's commit and one login's entry is
-//!   silently gone.
-//! - **A write is a rename.** The document is written to a staging file
-//!   in the same directory and renamed over the target, so no reader
-//!   ever sees half of it. A truncate-then-write would make a crash mid
-//!   write lose every stored credential at once, because a file that
-//!   does not parse reads as "nothing is stored".
+//! - **One writer at a time.** The file is ONE document for every host and
+//!   login, while the refresh lock is per host and login: two `login` runs for
+//!   two logins on one host take two different locks. Every read-modify-write
+//!   of the file therefore takes one more whole file lock, on the same
+//!   primitive, beside the document. Without it the second writer's document
+//!   predates the first writer's commit and one login's entry is silently gone.
+//! - **A write is a rename.** The document is written to a staging file in the
+//!   same directory and renamed over the target, so no reader sees half of it.
+//!   A file that does not parse reads as "nothing is stored", so a
+//!   truncate-then-write crash would lose every stored credential at once.
 //!
-//! One more rule comes from outside this module. A `Delegated` host is
-//! an agent the person lent their machine to, and G2 says it inherits
-//! everything through the joy CLI: it may READ the credential the
-//! person stored and it may never change it. Its vault is therefore
-//! built read only ([`Vault::read_only`]), which is a refusal in
-//! [`Vault::put`] and [`Vault::remove`] and a "do not renew" in the
-//! refresh. Nothing about that decision is per call: the flag
-//! is set once, where the host kind is known (`Ctx::new`).
+//! A `Delegated` host is an agent the person lent their machine to. It inherits
+//! everything through the joy CLI: it may READ the credential the person stored
+//! and may never change it. Its vault is built read only
+//! ([`Vault::read_only`]), which refuses in [`Vault::put`] and
+//! [`Vault::remove`] and does not renew in the refresh. The flag is set once,
+//! where the host kind is known (`Ctx::new`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -69,29 +56,28 @@ use serde::{Deserialize, Serialize};
 
 use super::Source;
 
-/// The service name of the connector's own entries. It is the binary's
-/// own name, as the rule says, and never a forge's.
+/// The service name of the connector's own entries: the binary's own name,
+/// never a forge's.
 pub const SERVICE: &str = "joy-forge";
 
-/// The service name of the per host login index. `Entry::new` cannot
-/// enumerate, and the "the only login the host holds" and its probe
-/// candidate order both need the list, so the list is an entry of its
-/// own under a service that no `<host>|<login>` user can collide with.
+/// The service name of the per host login index. `Entry::new` cannot enumerate,
+/// and "the only login the host holds" and the probe candidate order both need
+/// the list, so the list is an entry of its own under a service that no
+/// `<host>|<login>` user can collide with.
 pub const INDEX_SERVICE: &str = "joy-forge.logins";
 
 /// The file joy writes when the credential store cannot answer.
 pub const FALLBACK_FILE: &str = "forge-tokens.json";
 
-/// Why a read only vault refused a write. It reaches a person only
-/// through a caller that says so in its own words; the verbs
-/// refuse before they get this far.
+/// Why a read only vault refused a write. The verbs refuse before they get this
+/// far.
 pub const READ_ONLY: &str =
     "this process runs under a delegation session, which may use the credential this machine \
      holds and may never change it";
 
-/// One stored credential. Everything the refresh and the answers of
-/// The rule need is here, so a refresh needs no forge knowledge at all:
-/// `token_endpoint` and `client_id` are the ones the login used.
+/// One stored credential. Everything the refresh and the answers need is here,
+/// so a refresh needs no forge knowledge: `token_endpoint` and `client_id` are
+/// the ones the login used.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     /// The access token. The only secret in the record.
@@ -117,15 +103,11 @@ pub struct Record {
     pub token_endpoint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
-    /// The forge's OWN word for why a refresh was refused: `invalid_grant`,
-    /// `bad_refresh_token`, `unauthorized_client` and the like (R3,
-    /// operator rule 2026-09-30). Never a transport failure and never an
-    /// answer joy could not read (a 5xx page, a dropped connection): both
-    /// of those are a failure on joy's own side or the wire's, and leave
-    /// this untouched. The refresh token beside it is NOT cleared: this
-    /// is a mark that stops a later process from spending it again on a
-    /// refusal the forge already gave, not a reason to forget it. A new
-    /// sign-in replaces the whole record, and the mark goes with it.
+    /// The forge's OWN word for why a refresh was refused (`invalid_grant`,
+    /// `bad_refresh_token`, `unauthorized_client`). Never a transport failure
+    /// or an unreadable answer (a 5xx page, a dropped connection). The refresh
+    /// token is NOT cleared: the mark stops later processes from spending it
+    /// again. A new sign-in replaces the whole record and the mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_reason: Option<String>,
     /// RFC 3339, when [`Record::refused_reason`] was written.
@@ -133,16 +115,10 @@ pub struct Record {
     pub refused_at: Option<String>,
 }
 
-/// The record prints its FINGERPRINT and never its token.
-///
-/// Rule 1 of this module's header is that a secret never reaches a log
-/// line, and `joy_core::forge_plugins::ForgeToken` keeps that rule by
-/// having no `Debug` at all. This type has to stay printable, because a
-/// failing test must be able to say which record it compared, so the
-/// two fields that must not travel are replaced by the twelve hex
-/// digits the rule already compares under the lock: they identify a token
-/// without carrying it. One `tracing::debug!(?record)` is therefore
-/// safe by construction and not by discipline.
+/// The record prints its FINGERPRINT and never its token, so a stray
+/// `tracing::debug!(?record)` is safe. The type stays printable because a
+/// failing test must be able to say which record it compared; the two fields
+/// that must not travel print as the twelve hex digit fingerprint instead.
 impl std::fmt::Debug for Record {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Record")
@@ -184,15 +160,14 @@ impl Record {
         self.refresh_token.is_some() && self.token_endpoint.is_some()
     }
 
-    /// Whether the forge already named a refusal for this refresh token
-    /// (R3, operator rule 2026-09-30): a later process reads this and
-    /// spends the refresh token no further until a new sign-in replaces
-    /// the whole record.
+    /// Whether the forge already named a refusal for this refresh token: a
+    /// later process spends it no further until a new sign-in replaces the
+    /// whole record.
     pub fn is_refused(&self) -> bool {
         self.refused_reason.is_some()
     }
 
-    /// The fingerprint the rule compares under the lock.
+    /// The fingerprint compared under the lock.
     pub fn fingerprint(&self) -> String {
         super::fingerprint(&self.token)
     }
@@ -203,17 +178,14 @@ impl Record {
 /// operation, because a store can be there and still refuse.
 #[derive(Debug, Clone)]
 pub struct Vault {
-    /// The credential store this vault may ask.
     keys: Keys,
     /// The 0600 file, used when the store cannot answer.
     file: PathBuf,
-    /// Whether this vault may only be read. A `Delegated` host gets
-    /// one that may not: it uses what the person stored and changes
-    /// nothing of it.
+    /// Whether this vault may only be read. A `Delegated` host gets a read only
+    /// one: it uses what the person stored and changes nothing of it.
     read_only: bool,
 }
 
-/// The credential store behind a vault.
 #[derive(Clone, Default)]
 enum Keys {
     /// None at all: the 0600 file alone, or nothing.
@@ -224,9 +196,8 @@ enum Keys {
     Os,
 }
 
-/// Rule 1 of this module's parent: the in process store of a test holds
-/// real token text, so it prints how many entries it has and never what
-/// is in them.
+/// The in process store of a test holds real token text, so it prints how many
+/// entries it has and never what is in them.
 impl std::fmt::Debug for Keys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -238,15 +209,15 @@ impl std::fmt::Debug for Keys {
 
 impl Keys {
     /// One entry read, through a NEW handle every time. Never
-    /// `new_with_target`, and never a foreign service: this reads what
-    /// this binary wrote and nothing else.
+    /// `new_with_target`, and never a foreign service: this reads what this
+    /// binary wrote and nothing else.
     fn get(&self, service: &str, user: &str) -> Option<String> {
         match self {
             Keys::None => None,
-            // `NoEntry` is the normal answer for a host nobody signed
-            // in to; `NoStorageAccess` and `PlatformFailure` are a
-            // store that could not answer. Both end here, and the
-            // caller falls through to the 0600 file.
+            // `NoEntry` is the normal answer for a host nobody signed in to;
+            // `NoStorageAccess` and `PlatformFailure` are a store that could
+            // not answer. Both end here, and the caller falls through to the
+            // 0600 file.
             Keys::Os => {
                 let (service, user) = (service.to_string(), user.to_string());
                 bounded(move || joy_core::keychain::get(&service, &user).ok()).flatten()
@@ -277,13 +248,11 @@ impl Keys {
         }
     }
 
-    /// One entry written, then read back through a NEW handle.
-    ///
-    /// The read back is the mock detector: keyring's in process
-    /// mock keeps the password inside the `Entry` object, so a second
-    /// entry for the same service and user finds nothing, and joy must
-    /// write its own file instead of believing a store that stored
-    /// nothing.
+    /// One entry written, then read back through a NEW handle. The read back
+    /// detects keyring's in process mock, which keeps the password inside the
+    /// `Entry` object: a second entry for the same service and user finds
+    /// nothing, and joy must write its own file instead of believing a store
+    /// that stored nothing.
     fn put_checked(&self, service: &str, user: &str, secret: &str) -> bool {
         if !self.set(service, user, secret) {
             return false;
@@ -292,21 +261,12 @@ impl Keys {
     }
 }
 
-/// How long one call into the operating system's store may take before
-/// it counts as a store that could not answer.
-///
-/// The Secret Service unlocks a locked collection by PROMPTING, and the
-/// prompt is drawn by the desktop session, not by the caller. On a
-/// machine whose keyring is locked and which has no desktop session to
-/// draw the prompt (an ssh login, a headless box, a session whose
-/// prompter died) that call never returns: on 2026-09-18 a `login` sat
-/// in the write after GitHub had already granted the token, until the
-/// device code expired and the grant was lost (JOY-02AA-ED). The rule says
-/// a store that cannot answer is the file's turn, and a store that does
-/// not answer in this time is that store. The bound is well under the
-/// 20 seconds joy gives the connector as a whole, so a locked
-/// keyring costs one wait per process and never a "plugin did not
-/// answer" on top.
+/// How long one call into the operating system's store may take before it
+/// counts as one that could not answer. The Secret Service unlocks a locked
+/// collection by prompting through the desktop session; with none (ssh login,
+/// headless box) the call never returns. After this bound the file takes over.
+/// It is well under the 20 s joy gives the connector, so a locked keyring costs
+/// one wait per process.
 pub const KEYRING_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether a call into the store already failed to answer in this
@@ -349,27 +309,20 @@ impl Vault {
         }
     }
 
-    /// The same vault, allowed to read and nothing else.
-    ///
-    /// This is what a `Delegated` host gets. The agent runs on the
-    /// person's own machine and inherits their credentials through the
-    /// joy CLI (G2), so refusing it the store would refuse it
-    /// every ssh and https contact the person can make. What it may
-    /// never do is CHANGE what it inherited: no `token-store`, no
-    /// `logout`, and no refresh, because a refresh at a forge that
-    /// rotates refresh tokens retires the one the person holds and
-    /// signs them out of their own machine. Where a refresh would be
-    /// needed the answer is `known:false` with the sentence that names
-    /// who has to sign in (a delegated host never prompts).
+    /// The same vault, read only: what a `Delegated` host gets. The agent
+    /// inherits the person's credentials through the joy CLI, so it may use the
+    /// store but never CHANGE it: no `token-store`, no `logout`, no refresh (a
+    /// refresh at a forge that rotates refresh tokens retires the person's
+    /// token). Where a refresh is needed the answer is `known:false` naming who
+    /// has to sign in.
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
         self
     }
 
-    /// A vault that only ever uses the file under `dir`. This is the
-    /// fallback path on purpose, and it is what most tests
-    /// drive: a test must never write into the person's own keychain,
-    /// and on a machine with a real Secret Service it would.
+    /// A vault that only uses the file under `dir`: the fallback path. Tests
+    /// drive it, because a test must never write into the person's own
+    /// keychain.
     pub fn file_at(dir: impl AsRef<Path>) -> Self {
         Vault {
             keys: Keys::None,
@@ -399,17 +352,14 @@ impl Vault {
         }
     }
 
-    /// Whether this vault can hold anything at all.
     pub fn is_none(&self) -> bool {
         matches!(self.keys, Keys::None) && self.file.as_os_str().is_empty()
     }
 
-    /// Whether this vault may be read and not written.
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
 
-    /// The file this vault falls back to.
     pub fn file(&self) -> &Path {
         &self.file
     }
@@ -429,9 +379,9 @@ impl Vault {
         Some((record, Source::File))
     }
 
-    /// Every login this vault holds for a host, in insertion order.
-    /// the step 3 ("the only login the host holds, with no probe at
-    /// all") is exactly this list having one entry.
+    /// Every login this vault holds for a host, in insertion order. Step 3
+    /// ("the only login the host holds, with no probe at all") is this list
+    /// having one entry.
     pub fn logins(&self, host: &str) -> Vec<String> {
         if self.is_none() {
             return Vec::new();
@@ -477,11 +427,11 @@ impl Vault {
         Ok(Source::File)
     }
 
-    /// Remove one record from wherever it is. Answers which store held
-    /// it, `Ok(None)` when nothing was there, and an error when the
-    /// entry is still there because joy could not write the file: the verb
-    /// answers `"removed": true`, so a read only or full state
-    /// directory has to be a refusal and never a silent success.
+    /// Remove one record from wherever it is. Answers which store held it,
+    /// `Ok(None)` when nothing was there, and an error when the entry is still
+    /// there because joy could not write the file: the verb answers `"removed":
+    /// true`, so a read only or full state directory has to be a refusal and
+    /// never a silent success.
     pub fn remove(&self, host: &str, login: Option<&str>) -> Result<Option<Source>, String> {
         if self.is_none() {
             return Ok(None);
@@ -496,10 +446,9 @@ impl Vault {
         }
         let guard = match self.hold_file() {
             Ok(guard) => guard,
-            // The credential store already gave the entry up, so the
-            // call did what it said; the file half is reported as it
-            // is, and a vault that has no file at all has nothing to
-            // report.
+            // The credential store already gave the entry up, so the call did
+            // what it said; the file half is only reported, and a vault with no
+            // file has nothing to report.
             Err(message) if removed.is_some() => {
                 eprintln!("joy: {message}");
                 return Ok(removed);
@@ -508,8 +457,6 @@ impl Vault {
         };
         let mut file = match self.read_file_to_modify() {
             Ok(file) => file,
-            // Same rule as above: the credential store already gave the
-            // entry up, so the call did what it said.
             Err(message) if removed.is_some() => {
                 eprintln!("joy: {message}");
                 return Ok(removed);
@@ -560,9 +507,8 @@ impl Vault {
         }
     }
 
-    /// The document as it stands, for a READ. A file that is not there
-    /// and a file that cannot be read answer the same thing, because a
-    /// read has nothing better to say.
+    /// The document for a READ. A file that is not there and a file that cannot
+    /// be read answer the same thing.
     fn read_file(&self) -> FileVault {
         if self.file.as_os_str().is_empty() {
             return FileVault::default();
@@ -573,12 +519,12 @@ impl Vault {
             .unwrap_or_default()
     }
 
-    /// The document as it stands, for a READ-MODIFY-WRITE.
+    /// The document for a READ-MODIFY-WRITE.
     ///
-    /// Here the difference matters: rewriting a document that did not
-    /// parse would replace every credential in it with the one entry
-    /// this call is about. "Not there" is an empty document; "there and
-    /// unreadable" is a refusal.
+    /// Here the difference matters: rewriting a document that did not parse
+    /// would replace every credential in it with the one entry this call is
+    /// about. "Not there" is an empty document; "there and unreadable" is a
+    /// refusal.
     fn read_file_to_modify(&self) -> Result<FileVault, String> {
         if self.file.as_os_str().is_empty() {
             return Err("this connector call keeps no credentials".to_string());
@@ -601,15 +547,10 @@ impl Vault {
         })
     }
 
-    /// Hold the document for a read-modify-write.
-    ///
-    /// The refresh lock is keyed by host and login, and this
-    /// file is one document for all of them, so that lock does not
-    /// serialise two logins of one host against each other. This one
-    /// does, on the same primitive, beside the file it protects.
-    ///
-    /// Lock order in the whole connector is refresh lock first, then
-    /// this one, and never the other way round.
+    /// Hold the document for a read-modify-write. The refresh lock is per host
+    /// and login, so it does not serialise two logins of one host over this one
+    /// file; this lock does. Lock order in the whole connector: refresh lock
+    /// first, then this one, never the reverse.
     fn hold_file(&self) -> Result<joy_core::util::file_lock::FileLock, String> {
         if self.file.as_os_str().is_empty() {
             return Err("this connector call keeps no credentials".to_string());
@@ -643,9 +584,8 @@ impl FileVault {
         let logins = self.hosts.get(host)?;
         match login {
             Some(login) => logins.get(login).cloned(),
-            // No login asked for: the unnamed record first, then the
-            // only named one there is. Two named logins and no pin is
-            // the question the rule answers, not this one.
+            // No login asked for: the unnamed record first, then the only named
+            // one there is. Two named logins and no pin is not decided here.
             None => logins
                 .get("")
                 .cloned()
@@ -714,18 +654,13 @@ fn default_file() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(FALLBACK_FILE))
 }
 
-/// Write a file only this person can read: 0600 in a 0700 directory.
-/// On Windows the directory's inherited ACL is what protects
-/// it, which is the same protection `%APPDATA%` gives every other
-/// credential file on that system.
+/// Write a file only this person can read: 0600 in a 0700 directory (on Windows
+/// the directory's inherited ACL protects it).
 ///
-/// The write is a STAGING FILE AND A RENAME, never a truncate and a
-/// write. A reader of this file maps "does not parse" to "nothing is
-/// stored", so a crash between the truncate and the last byte would
-/// make every credential on the machine disappear and every `token`
-/// call answer `no-login`. A rename inside one directory replaces the
-/// name in one step on every system joy ships to, so no reader ever
-/// sees half a document.
+/// The write is a staging file and a rename, never a truncate and a write: a
+/// reader maps "does not parse" to "nothing is stored", so a crash mid write
+/// would lose every credential. A rename inside one directory is atomic on
+/// every system joy ships to.
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -755,9 +690,9 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
         }
         file.write_all(text.as_bytes())
             .map_err(|e| format!("{}: {e}", staging.display()))?;
-        // The bytes reach the disk before the name does, so a machine
-        // that loses power after the rename finds the new document and
-        // not an empty one.
+        // The bytes reach the disk before the name does, so a machine that
+        // loses power after the rename finds the new document and not an empty
+        // one.
         file.sync_all()
             .map_err(|e| format!("{}: {e}", staging.display()))?;
         Ok(())
@@ -794,11 +729,6 @@ fn private_dir(_dir: &Path) {}
 #[cfg(test)]
 mod tests {
 
-    /// the "a store that cannot answer" includes one that never
-    /// answers: the Secret Service waiting on an unlock prompt nobody
-    /// can see (JOY-02AA-ED). The bound turns that silence into `None`
-    /// within [`KEYRING_BOUND`], and the second call does not wait at
-    /// all, because the silence is remembered for the process.
     #[test]
     fn a_store_that_never_answers_is_a_store_that_could_not_answer() {
         let started = std::time::Instant::now();
@@ -835,8 +765,6 @@ mod tests {
         }
     }
 
-    /// the entry addressing, written down once: the service is the
-    /// connector's own name and the user is `<host>` or `<host>|<login>`.
     #[test]
     fn an_entry_is_addressed_by_host_and_login_and_nothing_else() {
         assert_eq!(user_key("github.com", None), "github.com");
@@ -861,19 +789,15 @@ mod tests {
         let mut logins = vault.logins("github.com");
         logins.sort();
         assert_eq!(logins, vec!["scotty".to_string(), "work".to_string()]);
-        // two logins and no name: The rule decides that, not the vault
         assert!(vault.get("github.com", None).is_none());
         assert_eq!(
             vault.remove("github.com", Some("work")),
             Ok(Some(Source::File))
         );
-        // now there is only one, so an unnamed ask finds it
         assert_eq!(vault.get("github.com", None).unwrap().0.token, "gho_b");
         assert_eq!(vault.remove("github.com", Some("nobody")), Ok(None));
     }
 
-    /// The fallback file is joy's own, and the rule says what it must look
-    /// like on disk: 0600 in a 0700 directory.
     #[test]
     #[cfg(unix)]
     fn the_fallback_file_is_readable_by_its_owner_alone() {
@@ -891,7 +815,6 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600, "the token file must be 0600");
         let dir_mode = std::fs::metadata(&nested).unwrap().permissions().mode();
         assert_eq!(dir_mode & 0o777, 0o700, "its directory must be 0700");
-        // and it really is joy's own file, not the crate's
         assert!(vault.file().ends_with(FALLBACK_FILE));
     }
 
@@ -921,10 +844,6 @@ mod tests {
         assert!(record.can_refresh());
     }
 
-    /// The file is ONE document for every host and every login,
-    /// and the refresh lock is per host and login, so the
-    /// document has a lock of its own. Two writers for two logins of
-    /// one host must both survive.
     #[test]
     fn two_logins_of_one_host_written_at_once_both_survive() {
         let dir = tempfile::tempdir().unwrap();
@@ -952,10 +871,8 @@ mod tests {
         }
     }
 
-    /// The document lock is taken, and not merely documented: a second
-    /// writer waits for whoever holds it. flock belongs to the open
-    /// file description, so a second handle in this process contends
-    /// exactly as a second process does.
+    /// flock belongs to the open file description, so a second handle in this
+    /// process contends exactly as a second process does.
     #[test]
     fn a_writer_waits_for_the_document_lock() {
         let dir = tempfile::tempdir().unwrap();
@@ -992,13 +909,9 @@ mod tests {
         );
     }
 
-    /// the keychain half, executed: the entry addressing, the login
-    /// index that `Entry::new` cannot enumerate, and the removal.
-    ///
-    /// The store here is an in process one with the semantics of an
-    /// operating system's (it persists across `Entry` objects); the
-    /// keyring call itself is the one line this cannot cover, and the
-    /// case below covers what happens when a store does NOT persist.
+    /// The store is an in process one that persists across `Entry` objects like
+    /// an operating system's; the keyring call itself is the one line this
+    /// cannot cover.
     #[test]
     fn the_credential_store_holds_the_entry_the_index_and_nothing_in_the_file() {
         let _store = joy_forge_fake::MemoryKeychain::install();
@@ -1016,9 +929,6 @@ mod tests {
             !vault.file().exists(),
             "a store that answered means no 0600 file at all"
         );
-        // `Entry::new` cannot enumerate, so the logins live in an index
-        // entry of their own, and the step 3 and its probe order
-        // both read it.
         let mut logins = vault.logins("github.com");
         logins.sort();
         assert_eq!(logins, vec!["scotty".to_string(), "work".to_string()]);
@@ -1028,7 +938,6 @@ mod tests {
         );
         assert_eq!(vault.logins("github.com"), vec!["scotty".to_string()]);
         assert!(vault.get("github.com", Some("work")).is_none());
-        // the last login goes, and the index goes with it
         assert_eq!(
             vault.remove("github.com", Some("scotty")),
             Ok(Some(Source::Keychain))
@@ -1037,13 +946,6 @@ mod tests {
         assert_eq!(vault.remove("github.com", Some("scotty")), Ok(None));
     }
 
-    /// The mock detector, against the store it was written for.
-    ///
-    /// keyring's own mock keeps the password inside the `Entry` object
-    /// (`CredentialPersistence::EntryOnly`), so the read back through a
-    /// NEW entry finds nothing. joy must then
-    /// write its own 0600 file instead of believing a store that stored
-    /// nothing, and must say `"stored":"file"` truthfully.
     #[test]
     fn a_store_that_persists_nothing_is_detected_and_the_file_takes_over() {
         keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
@@ -1065,9 +967,8 @@ mod tests {
         );
     }
 
-    /// A machine whose credential store cannot answer (the store a test
-    /// binary meets, `joy_test_env::NoStore`): every read and write is
-    /// the 0600 file's.
+    /// The store a test binary meets is `joy_test_env::NoStore`, which cannot
+    /// answer.
     #[test]
     fn a_store_that_cannot_answer_leaves_every_write_to_the_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -1086,9 +987,6 @@ mod tests {
         );
     }
 
-    /// A document that does not parse is not a document to overwrite: a
-    /// reader maps "does not parse" to "nothing is stored", so writing
-    /// one entry over it would throw every other credential away.
     #[test]
     fn a_document_joy_cannot_read_is_never_overwritten() {
         let dir = tempfile::tempdir().unwrap();
@@ -1098,8 +996,8 @@ mod tests {
         assert!(vault.put("github.com", &record("gho_a", "work")).is_err());
         assert!(vault.remove("github.com", Some("work")).is_err());
         assert_eq!(std::fs::read_to_string(vault.file()).unwrap(), damaged);
-        // An EMPTY file is not damage: it is a file nothing was written
-        // to yet, and the next write fills it.
+        // An EMPTY file is not damage: nothing was written to it yet, and the
+        // next write fills it.
         std::fs::write(vault.file(), "").unwrap();
         assert_eq!(
             vault.put("github.com", &record("gho_a", "work")).unwrap(),
@@ -1107,8 +1005,6 @@ mod tests {
         );
     }
 
-    /// The write is a staging file and a rename, so no reader ever sees
-    /// half a document and no crash can empty the file.
     #[test]
     fn a_write_leaves_no_staging_file_behind_and_replaces_the_document_whole() {
         let dir = tempfile::tempdir().unwrap();
@@ -1116,8 +1012,8 @@ mod tests {
         vault.put("github.com", &record("gho_a", "work")).unwrap();
         let staging = staging_path(vault.file());
         assert!(!staging.exists(), "the staging file is renamed, not left");
-        // Something in the staging file's place is a refusal, not a
-        // half written document: the entry that was there stays.
+        // A directory at the staging path makes the write fail; the entry that
+        // was there stays.
         std::fs::create_dir(&staging).unwrap();
         assert!(vault.put("github.com", &record("gho_b", "scotty")).is_err());
         assert_eq!(
@@ -1127,8 +1023,6 @@ mod tests {
         assert!(vault.get("github.com", Some("scotty")).is_none());
     }
 
-    /// The record carries the granted set beside the token in the same
-    /// entry, which is what the local pre check reads.
     #[test]
     fn a_record_round_trips_through_its_json_with_the_granted_set() {
         let dir = tempfile::tempdir().unwrap();

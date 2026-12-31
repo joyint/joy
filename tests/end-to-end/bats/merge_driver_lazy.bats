@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# JOY-0162: every joy invocation reasserts the YAML merge driver
-# registration so a binary upgrade alone is enough to re-protect
-# existing repos.
+# Every joy invocation reasserts the YAML merge driver registration, so a binary
+# upgrade alone re-protects existing repos.
 
 load setup
 

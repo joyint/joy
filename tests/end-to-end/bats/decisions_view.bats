@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# The decisions: the decisions board grouped by validity instead of
-# status, and the val column of joy ls (JOY-01B5-21, JOY-02E7-1A). -D and
-# --decisions left joy ls; the decisions are joy board show decisions.
+# The decisions board is grouped by validity instead of status, and joy ls has
+# the val column. The decisions are `joy board show decisions`; `joy ls` takes
+# no -D or --decisions.
 
 load setup
 

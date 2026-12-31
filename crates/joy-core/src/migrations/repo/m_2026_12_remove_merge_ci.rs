@@ -1,18 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-12: the CI merge file joy used to write goes (JOY-02FE-67).
-//!
-//! joy wrote one file per forge, each nothing but a block between
-//! `# joy:start -- managed by joy` and `# joy:end`. A file that is
-//! exactly such a block is removed. A file with more in it, or a GitLab
-//! file that `.gitlab-ci.yml` still includes, is left where it is and
-//! named with what to do, because removing it would take something of
-//! the person's with it or break their pipeline.
-//!
-//! One-shot, filesystem-aware, idempotent. Remove this module and its
-//! entries in `repo::apply` / `repo::pending` after the deprecation
-//! window.
+//! Removal of the CI merge file joy wrote: one file per forge, each only a
+//! block between `# joy:start -- managed by joy` and `# joy:end`. A file that
+//! is exactly such a block is removed. A file with more in it, or a GitLab file
+//! `.gitlab-ci.yml` still includes, stays and is named with what to do, because
+//! removing it would take the person's content or break their pipeline.
+//! One-shot, filesystem-aware, idempotent. Remove with its entries in
+//! `repo::apply` / `repo::pending` after the deprecation window.
 
 use std::path::Path;
 
@@ -41,7 +36,6 @@ enum Verdict {
     Keep(&'static str),
 }
 
-/// Whether `text` is nothing but joy's managed block.
 fn only_joys_block(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let framed = matches!(
