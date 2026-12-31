@@ -1968,6 +1968,27 @@ pub fn clone(
     depth: i32,
     progress: &mut dyn FnMut(CloneProgress) -> bool,
 ) -> anyhow::Result<()> {
+    clone_and(url, auth, dest, depth, &[], progress)
+}
+
+/// [`clone`] with more refs in the SAME contact (JOY-031D-B0), the way
+/// [`fetch_branch_and`] takes them along in a fetch: every pair of
+/// `extra` (`src` on the forge, `dst` here) lands beside the branches. A
+/// ref the forge has not got is no fault, its `dst` is simply not there.
+/// The clone's configuration is the one [`clone`] leaves: a later fetch
+/// knows nothing of `extra`. A `depth` cuts these refs too.
+pub fn clone_and(
+    url: &str,
+    auth: &Auth,
+    dest: &Path,
+    depth: i32,
+    extra: &[(&str, &str)],
+    progress: &mut dyn FnMut(CloneProgress) -> bool,
+) -> anyhow::Result<()> {
+    let refspecs: Vec<String> = extra
+        .iter()
+        .map(|(src, dst)| format!("+{src}:{dst}"))
+        .collect();
     // The clone runs on its own thread like every other contact (see
     // [`over_plan`]), and the person's progress callback stays where the
     // person is: every count crosses back to this thread and the
@@ -1985,11 +2006,18 @@ pub fn clone(
             auth_owned.credentialed(),
             lane.as_deref(),
             || {
-                clone_raw(&url_owned, &auth_owned, &dest_owned, depth, &mut |count| {
-                    super::bound::heartbeat();
-                    // A caller that has gone away is a stop.
-                    say.say(count).unwrap_or(false)
-                })
+                clone_raw(
+                    &url_owned,
+                    &auth_owned,
+                    &dest_owned,
+                    depth,
+                    &refspecs,
+                    &mut |count| {
+                        super::bound::heartbeat();
+                        // A caller that has gone away is a stop.
+                        say.say(count).unwrap_or(false)
+                    },
+                )
             },
         )
     });
@@ -2011,6 +2039,7 @@ fn clone_raw(
     auth: &Auth,
     dest: &Path,
     depth: i32,
+    refspecs: &[String],
     progress: &mut dyn FnMut(CloneProgress) -> bool,
 ) -> anyhow::Result<()> {
     guard_transport(Some(url))?;
@@ -2048,6 +2077,18 @@ fn clone_raw(
     let dialled = super::ssh_config::effective_url(url);
     let cloned = git2::build::RepoBuilder::new()
         .fetch_options(fetch)
+        // libgit2 clones what the new remote's refspecs name, and reads
+        // them from the configuration alone.
+        .remote_create(|repo, name, url| {
+            let remote = repo.remote(name, url)?;
+            if refspecs.is_empty() {
+                return Ok(remote);
+            }
+            for refspec in refspecs {
+                repo.remote_add_fetch(name, refspec)?;
+            }
+            repo.find_remote(name)
+        })
         .clone(dialled.as_deref().unwrap_or(url), dest)
         .map_err(|e| contact_failed(url, super::contact::ContactDirection::Fetch, e))?;
     if dialled.is_some() {
@@ -2055,6 +2096,16 @@ fn clone_raw(
         // address joy dialled it at: the alias is the person's, the
         // rewrite belongs to one contact.
         cloned.remote_set_url("origin", url).map_err(err)?;
+    }
+    if !refspecs.is_empty() {
+        // They belong to this one contact, like the dialled address.
+        let mut config = cloned.config().map_err(err)?;
+        for refspec in refspecs {
+            let exactly = format!("^{}$", refspec.replace('+', "\\+").replace('.', "\\."));
+            config
+                .remove_multivar("remote.origin.fetch", &exactly)
+                .map_err(err)?;
+        }
     }
     drop(cloned);
     // the clone machinery runs libgit2's update_tips once; nothing here
@@ -8344,6 +8395,97 @@ mod one_contact_fetch_tests {
             args,
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// A clone takes another ref along (JOY-031D-B0) and is otherwise the
+    /// clone it always was: same refs, same configuration. A forge without
+    /// that ref is no fault, and one that cannot be reached is the fault
+    /// it was.
+    #[test]
+    fn a_clone_takes_the_chats_ref_along_and_changes_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let origin = tmp.path().join("origin.git");
+        sh(
+            &["init", "--bare", "-b", "main", origin.to_str().unwrap()],
+            tmp.path(),
+        );
+        let seed = tmp.path().join("seed");
+        sh(
+            &["clone", origin.to_str().unwrap(), seed.to_str().unwrap()],
+            tmp.path(),
+        );
+        std::fs::write(seed.join("a.txt"), "a").unwrap();
+        sh(&["add", "."], &seed);
+        sh(&["commit", "-m", "one"], &seed);
+        sh(&["push", "origin", "main"], &seed);
+
+        let auth = Auth::token("");
+        let with_chats = |dest: &Path| {
+            clone_and(
+                origin.to_str().unwrap(),
+                &auth,
+                dest,
+                CLONE_DEPTH_FULL,
+                &[(CHATS_REF, CHATS_TRACKING_REF)],
+                &mut |_| true,
+            )
+        };
+        let refs = |dir: &Path| -> Vec<(String, String)> {
+            let repo = git2::Repository::open(dir).unwrap();
+            let refs = repo.references().unwrap();
+            let mut refs: Vec<_> = refs
+                .map(|r| {
+                    let r = r.unwrap();
+                    let tip = r.resolve().unwrap().target().unwrap();
+                    (r.name().unwrap().to_string(), tip.to_string())
+                })
+                .collect();
+            refs.sort();
+            refs
+        };
+        let config = |dir: &Path| std::fs::read_to_string(dir.join(".git/config")).unwrap();
+
+        // no chats ref on the forge: the plain clone, to the last ref
+        let (plain, without) = (tmp.path().join("plain"), tmp.path().join("without"));
+        clone_full(origin.to_str().unwrap(), &auth, &plain).unwrap();
+        with_chats(&without).unwrap();
+        assert_eq!(refs(&without), refs(&plain));
+        assert_eq!(config(&without), config(&plain));
+
+        // the forge has chats, on a commit no branch reaches
+        std::fs::write(seed.join("chat"), "hello").unwrap();
+        sh(&["checkout", "-q", "--orphan", "chats"], &seed);
+        sh(&["add", "."], &seed);
+        sh(&["commit", "-m", "a chat"], &seed);
+        sh(&["push", "origin", &format!("chats:{CHATS_REF}")], &seed);
+        let tip = ref_tip(&origin, CHATS_REF).unwrap();
+        let with = tmp.path().join("with");
+        with_chats(&with).unwrap();
+        let mut expected = refs(&plain);
+        expected.push((CHATS_TRACKING_REF.to_string(), tip.clone()));
+        expected.sort();
+        assert_eq!(refs(&with), expected);
+        assert_eq!(config(&with), config(&plain));
+        assert!(!with.join(".git/FETCH_HEAD").exists());
+        let repo = git2::Repository::open(&with).unwrap();
+        repo.find_commit(git2::Oid::from_str(&tip).unwrap())
+            .expect("the chats' objects came along");
+
+        // no forge there: the same words as the plain clone
+        let nowhere = tmp.path().join("nowhere.git");
+        let failure = |extra: &[(&str, &str)]| {
+            clone_and(
+                nowhere.to_str().unwrap(),
+                &auth,
+                &tmp.path().join("never"),
+                CLONE_DEPTH_FULL,
+                extra,
+                &mut |_| true,
+            )
+            .expect_err("nothing to clone")
+            .to_string()
+        };
+        assert_eq!(failure(&[(CHATS_REF, CHATS_TRACKING_REF)]), failure(&[]));
     }
 
     /// The branch and another ref land in one contact (JP-0169-C8); a

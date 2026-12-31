@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use joy_core::vcs::contact;
-use joy_core::vcs::forge::{fetch_ref, Auth};
+use joy_core::vcs::forge::{clone_and, fetch_ref, Auth, CLONE_DEPTH_FULL};
 use joy_core::vcs::resolver;
 
 const CHATS_REF: &str = "refs/joy/chats";
@@ -334,6 +334,47 @@ fn one_fetch_of_a_private_remote_costs_three_requests() {
         contact::token_worked_before("127.0.0.1"),
         "and a 404 on this host is no longer read as 'never signed in'"
     );
+
+    contact::set_gaps("");
+    resolver::set_state_file(None);
+}
+
+/// A clone that takes the chats ref along costs what a clone without it
+/// costs (JOY-031D-B0): one advertisement and one upload-pack.
+#[test]
+fn a_clone_with_the_chats_ref_costs_no_request_more() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().expect("tempdir");
+    state_file_in(tmp.path());
+    let forge = tmp.path().join("forge.git");
+    let (refs, tip) = forge_repository(&forge);
+    contact::set_gaps("127.0.0.1=0,default=0");
+
+    for (name, extra) in [
+        ("plain", &[][..]),
+        ("with-chats", &[(CHATS_REF, "refs/joy/chats-tracking")][..]),
+    ] {
+        let server = serve_public(forge.clone(), refs.clone(), tip);
+        let checkout = tmp.path().join(name);
+        clone_and(
+            &format!("http://127.0.0.1:{}/forge.git", server.port),
+            &Auth::token(""),
+            &checkout,
+            CLONE_DEPTH_FULL,
+            extra,
+            &mut |_| true,
+        )
+        .expect("the clone lands");
+        let seen = server.seen.lock().unwrap().clone();
+        let verbs: Vec<&str> = seen.iter().map(|r| r.verb.as_str()).collect();
+        assert_eq!(verbs, ["GET", "POST"], "{name}: {seen:#?}");
+        let repo = git2::Repository::open(&checkout).expect("open");
+        assert_eq!(
+            repo.refname_to_id("refs/joy/chats-tracking").ok(),
+            (!extra.is_empty()).then_some(tip),
+            "{name}"
+        );
+    }
 
     contact::set_gaps("");
     resolver::set_state_file(None);
