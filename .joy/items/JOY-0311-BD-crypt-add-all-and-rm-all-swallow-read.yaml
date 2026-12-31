@@ -4,7 +4,7 @@ title: crypt add --all and rm --all swallow read errors
 
 type: bug
 
-status: review
+status: closed
 
 priority: medium
 

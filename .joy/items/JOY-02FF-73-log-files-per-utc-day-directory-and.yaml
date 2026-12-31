@@ -4,7 +4,7 @@ title: Log files per UTC day directory and writer, updated derived from the log
 
 type: decision
 
-status: review
+status: closed
 
 priority: high
 
@@ -18,6 +18,8 @@ tags:
 
 capabilities:
 - conceive
+
+validity: accepted
 
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
