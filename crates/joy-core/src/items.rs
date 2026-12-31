@@ -305,9 +305,9 @@ pub fn jobs_for_item(root: &Path, item_id: &str) -> Result<Vec<Item>, JoyError> 
 /// Return the short form of a full item ID, or None if the ID is not
 /// in the new ACRONYM-XXXX-YY shape (legacy four-hex-digit IDs and
 /// non-item IDs like ACRONYM-MS-NN return None).
-/// "JOY-0042-A3" -> Some("JOY-0042")
-/// "JOY-0042"    -> None
-/// "JOY-MS-01"   -> None
+/// "CB-0042-A3" -> Some("CB-0042")
+/// "CB-0042"    -> None
+/// "CB-MS-01"   -> None
 fn short_form(full_id: &str) -> Option<&str> {
     let last_dash = full_id.rfind('-')?;
     let suffix = &full_id[last_dash + 1..];
@@ -327,9 +327,9 @@ fn short_form(full_id: &str) -> Option<&str> {
 /// Return the short form of a full milestone ID, or None if the ID
 /// is not in the new ACRONYM-MS-NN-YY shape (legacy ACRONYM-MS-NN
 /// IDs return None).
-/// "JOY-MS-01-A1" -> Some("JOY-MS-01")
-/// "JOY-MS-01"    -> None
-/// "JOY-0042-A3"  -> None
+/// "CB-MS-01-A1" -> Some("CB-MS-01")
+/// "CB-MS-01"    -> None
+/// "CB-0042-A3"  -> None
 fn milestone_short_form(full_id: &str) -> Option<&str> {
     let last_dash = full_id.rfind('-')?;
     let suffix = &full_id[last_dash + 1..];
@@ -832,7 +832,7 @@ pub fn title_hash_suffix(title: &str) -> String {
 }
 
 /// Find the file path for an item by its ID.
-/// Accepts both full IDs (JOY-0042-A3) and short-form (JOY-0042).
+/// Accepts both full IDs (CB-0042-A3) and short-form (CB-0042).
 /// Short-form returns an error if ambiguous (multiple matches).
 pub fn find_item_file(root: &Path, id: &str) -> Result<std::path::PathBuf, JoyError> {
     let (dir, names) = item_dir_names(root, id)?;
@@ -880,8 +880,8 @@ fn match_item_name<'n>(
         .filter(|name| name.to_string_lossy().to_uppercase().starts_with(&prefix))
         .collect();
 
-    // A full ID names one file: JOY-0042-A3 matches JOY-0042-A3-title.yaml
-    // and not JOY-0042-A3B-..., and the legacy JOY-0042 matches its own
+    // A full ID names one file: CB-0042-A3 matches CB-0042-A3-title.yaml
+    // and not CB-0042-A3B-..., and the legacy CB-0042 matches its own
     // file even where suffixed items share the counter.
     if let Some(exact) = candidates
         .iter()
@@ -890,8 +890,8 @@ fn match_item_name<'n>(
         return Ok(exact);
     }
 
-    // Short form (counter without suffix): JOY-0042 matches
-    // JOY-0042-A3-some-title.yaml, but only when nothing else carries
+    // Short form (counter without suffix): CB-0042 matches
+    // CB-0042-A3-some-title.yaml, but only when nothing else carries
     // the counter. Two machines that gave out the same number offline
     // are two items, and which one was meant is the person's to say.
     match candidates.as_slice() {
@@ -915,8 +915,8 @@ fn match_item_name<'n>(
 }
 
 /// Extract the full item ID from a filename.
-/// "JOY-0042-A3-fix-login.yaml" -> "JOY-0042-A3"
-/// "JOY-0042-fix-login.yaml" -> "JOY-0042" (legacy)
+/// "CB-0042-A3-fix-login.yaml" -> "CB-0042-A3"
+/// "CB-0042-fix-login.yaml" -> "CB-0042" (legacy)
 fn extract_full_id(filename: &str) -> Option<String> {
     let name = filename
         .strip_suffix(".yaml")
@@ -1493,7 +1493,7 @@ mod tests {
         setup_project(dir.path());
         let id = next_id(dir.path(), "JOY", "Test item").unwrap();
         assert!(id.starts_with("JOY-0001-"), "got: {id}");
-        assert_eq!(id.len(), 11); // JOY-0001-XX
+        assert_eq!(id.len(), 11);
     }
 
     #[test]
@@ -1734,7 +1734,7 @@ mod tests {
         setup_project(dir.path());
         save_item(dir.path(), &task("JOY-0001-AA", "The parent")).unwrap();
         save_item(dir.path(), &task("JOY-0002-BB", "A dependency")).unwrap();
-        // Two items share the short form JOY-0005.
+        // Two items share one short form.
         save_item(dir.path(), &task("JOY-0005-11", "One of two")).unwrap();
         save_item(dir.path(), &task("JOY-0005-22", "Two of two")).unwrap();
         let mut item = task("JOY-0003-CC", "The one that is loaded");
@@ -1770,7 +1770,7 @@ mod tests {
     fn a_legacy_reference_is_not_taken_for_a_short_form() {
         let dir = tempdir().unwrap();
         setup_project(dir.path());
-        // Saved as JOY-0042-be-careful.yaml.
+        // The file name reads like an id with the suffix `BE`.
         save_item(dir.path(), &task("JOY-0042", "Be careful")).unwrap();
         let mut item = task("JOY-0043-CC", "Child of a legacy item");
         item.parent = Some("JOY-0042".into());

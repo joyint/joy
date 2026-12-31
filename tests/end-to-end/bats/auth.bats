@@ -13,7 +13,7 @@ TEST_PASSPHRASE="correct horse battery staple extra words"
     members_grep -q "kdf_nonce:"
 }
 
-@test "joy auth init takes a short passphrase, one character is enough (JI-01A5-93)" {
+@test "joy auth init takes a short passphrase, one character is enough" {
     joy init --name "Auth Test"
     # The strength is shown while a passphrase is typed and never enforced; on
     # the flag nothing is shown and nothing is asked.
@@ -719,7 +719,7 @@ YAML
     [[ "$output" == *"data/customer-x/"* ]]
 }
 
-@test "joy crypt grant wraps the zone key for another member (X25519, JOY-0157-86)" {
+@test "joy crypt grant wraps the zone key for another member (X25519)" {
     joy init --name "Crypt Test" --acronym CT
     joy auth init --passphrase "$TEST_PASSPHRASE"
     OTP=$(joy project member add bob@example.com --passphrase "$TEST_PASSPHRASE" \

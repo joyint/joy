@@ -1061,11 +1061,11 @@ You opt in per item or per file/directory. Unmarked content stays plain.
 **Encrypt an item:**
 
 ```sh
-joy crypt add JOY-0123 --passphrase "..."
-# > Added JOY-0123 to zone 'default'.
+joy crypt add CB-0123 --passphrase "..."
+# > Added CB-0123 to zone 'default'.
 ```
 
-After this call, `.joy/items/JOY-0123-*.yaml` on disk is the
+After this call, `.joy/items/CB-0123-*.yaml` on disk is the
 `JOYCRYPT...` blob. Git stores those bytes verbatim. There is no Git
 filter, no `.gitattributes` rule, no `.git/config` wiring - Joy
 encrypts the file before Git ever sees it.
@@ -1081,7 +1081,7 @@ joy crypt add --all                            # every existing item under the z
 **Read encrypted items:**
 
 ```sh
-joy show JOY-0123                              # decrypts transparently
+joy show CB-0123                              # decrypts transparently
 joy ls                                         # list; asks once without a session
 ```
 
@@ -1144,7 +1144,7 @@ joy crypt zone ls               # per-zone summary
 If two clients must never see each other's data, use named zones:
 
 ```sh
-joy crypt add JOY-0125 --zone customer-x
+joy crypt add CB-0125 --zone customer-x
 joy crypt grant alice@team.com --zone customer-x
 joy crypt zone ls
 ```
@@ -1314,7 +1314,7 @@ Every Joy command accepts a global `--json` flag. Default output stays human-rea
 
 ```sh
 joy ls --json                                # Same as joy --json ls
-joy show JOY-0001 --json                     # Single item as JSON
+joy show CB-0001 --json                     # Single item as JSON
 joy --json ls | jq '.data.items[].id'        # Pipe into jq
 ```
 

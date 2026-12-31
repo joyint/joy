@@ -70,7 +70,7 @@ load setup
     [[ "${lines[${#lines[@]}-1]}" == *"Update joy before continuing"* ]]
 }
 
-@test "auto-sync keeps --json stdout clean (JOY-01FF-36)" {
+@test "auto-sync keeps --json stdout clean" {
     joy init --name "Test"
     git add -A && git commit -m "init [no-item]" --quiet
     joy ls >/dev/null  # initial stamp
@@ -84,7 +84,7 @@ load setup
     [ "$(git config --local joy.last-sync-version)" != "0.0.0-stale" ]
 }
 
-@test "joy update --check does not write any files even with stale marker (JOY-0165-1F)" {
+@test "joy update --check does not write any files even with stale marker" {
     joy init --name "Test"
     git add -A && git commit -m "init [no-item]" --quiet
     # Force a stale marker so the auto-sync hook would otherwise fire.

@@ -6,7 +6,7 @@ name = "joy-test-env"
 version.workspace = true
 edition = "2021"
 license = "MIT"
-description = "What a joy test never inherits from the person's shell and session, said once (JOY-02BB-C7)"
+description = "What a joy test never inherits from the person's shell and session, said once"
 repository = "https://github.com/joyint/joy"
 publish = false
 

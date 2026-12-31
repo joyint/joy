@@ -173,7 +173,90 @@ sync-tutorial:
 check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
 
 [private]
-_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env test
+_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env guard-comments test
+
+# Byte for byte the same in every Joyint justfile, keep the copies identical.
+# Guard comments against item ids, author names and dates, and shipped text against item ids
+guard-comments:
+    #!/usr/bin/env perl
+    use strict; use warnings; use utf8;
+    binmode STDOUT, ':utf8';
+    my $id = qr/\b(?:JI|JAPP|JP|JOY|JISITE|CRYPT|JVSC|JYN|JON|JUDGE)-(?:(?:MS|JOB)-[0-9A-F]{2,4}|[0-9A-F]{4})(?:-[0-9A-F]{2})?\b/;
+    my $month = 'Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?';
+    my $date = qr/\b(?:\d{4}-[01]\d-[0-3]\d(?!\d)|(?:$month)\.?,? (?:\d{1,2},? )?20\d\d\b)/;
+
+    # First names, last names and logins of the authors, without tools and test accounts.
+    my %names;
+    for (`git log --format='%an <%ae>'`) {
+        utf8::decode($_);
+        next if !/\@[\w-]+\.\w/ || /<noreply\@|\@example\.|\b(?:bot|ci|server)\b/i;
+        my ($author, $mail) = /^(.*) <(.*?)\@/ or next;
+        $names{$mail} = 1 if $mail =~ s/^\d+\+//;
+        $names{$author} = 1 if $author !~ /[@.]/;
+        $names{ucfirst $_} = 1 for grep { /^\pL{3,}$/ } map { split /[\s.]|(?<=\p{Ll})(?=\p{Lu})/ } $author =~ s/\@.*//r, $mail;
+    }
+    my $names = join('|', map { quotemeta } sort { length $b <=> length $a } keys %names) || '(?!)';
+    my $name = qr/(?<![\w@.\/-])(?:$names)(?![\w@\/-]|\.\w)/;
+    my $any_case = qr/(?<![\w@.\/-])(?:$names)(?![\w@\/-]|\.\w)/i;
+
+    # Per language: what is stepped over, and what is a comment.
+    my $string = qr/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/s;
+    my $block = qr{/\*.*?\*/}s;
+    my $line = qr{(?<![:\w])//[^\n]*};
+    my $template; $template = qr/`(?:[^`\\\$]++|\\.|\$(?!\{)|\$(\{(?:[^{}`"'\/]++|$string|$block|$line|(??{$template})|(?-1)|["'\/])*\}))*`/s;
+    my $regex = qr{(?<=[(,=:\[!&|?;])\s*+/(?![/*])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/};
+    my $heredoc = qr/<<[-~]?\s*(['"]?)(\w+)\g{-2}[^\n]*\n.*?\n\s*\g{-1}(?=\n)/s;
+    my @rust = (qr/\bb?c?r(#*)".*?"\g{-1}|"(?:[^"\\]|\\.)*"|'(?:[^'\\\n]|\\(?:u\{\w+\}|x..|.))'/s, qr{//[^\n]*|(/\*(?:[^*/]++|\*(?!/)|/(?!\*)|(?-1))*\*/)}s);
+    my @script = (qr/$string|$template|$regex/, qr/$line|$block/);
+    my @hash = (qr/$heredoc|""".*?"""|'''.*?'''|$string/s, qr/(?:^|(?<=\s))#(?!!)[^\n]*/m);
+    my %language = (rs => \@rust, css => [$string, $block], (map { $_ => \@script } qw(ts tsx js mjs cjs proto)),
+        map { $_ => \@hash } qw(sh bash bats justfile yml yaml toml py ps1 env));
+    my $title = qr/\b(?:describe|it|test)\b(?:\.\w+|\([^()]*\))*\s*\(?\s*(?:$string|`[^`]*`)/;
+    my $no_comments = qr{(?:^|/)(?:fixtures|bindings|vendor)/|\.gen\.|^crates/[^/]+/(?:data|templates|docs)/|^website/content/|/joy-merge\.yml$};
+    my $not_shipped = qr{(?:^|/)(?:tests?|testing|fixtures|end[-_]to[-_]end|\.github)/|\.test\.|/tests\.rs$|^(?:infra|migrations)/|(?:^|/)justfile$|\.lock$|^(?!README)[A-Z]+\.md$|/schema/[A-Z]+\.md$|^docs/(?!user/|ai/)};
+
+    my (@hits, %ordinary, %seen);
+    my $hit = sub { my ($at, $kind, $what, $advice) = @_; push @hits, [@_] unless $seen{"$at $what"}++ };
+    for my $file (split /\0/, `git ls-files -zco --exclude-standard -- . ':!.joy'`) {
+        next if -l $file || !-f $file;
+        open my $in, '<:raw', $file or die "guard-comments: $file: $!\n";
+        my $text = do { local $/; <$in> } // '';
+        utf8::decode($text) or next;
+        if ($text =~ $id && $file !~ $not_shipped) {
+            my $shipped = $text =~ s{^#\[cfg\(test\)\]\n(?:mod \w+ \{.*\z|.*?^\}$)}{$& =~ tr/\n//cdr}gemsr;
+            my $number = 0;
+            for (split /\n/, $shipped) {
+                $number++;
+                $hit->("$file:$number", 'item id', $1, 'say it in words; an example id belongs to an invented project') while /($id)/g;
+            }
+        }
+        my ($ending) = map { $_ // () } $file =~ m{(?:^|/)\.(env)[^/]*$|(\w+)$};
+        my $lang = $language{$ending // ''} or next;
+        next if $file =~ $no_comments || $text !~ /$id|$date|$any_case/;
+        my ($skip, $comment) = @$lang;
+        while ($text =~ /(?<title>$title)|$skip|(?<comment>$comment)/g) {
+            my $is_title = defined $+{title};
+            my $found = $+{title} // $+{comment} // next;
+            my $number = 1 + (substr($text, 0, $-[0]) =~ tr/\n//);
+            for (split /\n/, $found) {
+                my $at = "$file:" . $number++;
+                $hit->($at, 'item id', $1, 'say what the code does, git blame leads to the item') while /($id)/g;
+                next if $is_title;
+                my $bare = s/`[^`]*`|"[^"]*"//gr;
+                $hit->($at, 'date', $1, 'take it out, or quote it if it is an example value') while $bare =~ /($date)/g;
+                next if /copyright|SPDX|licen[sc]e/i;
+                $hit->($at, 'name', $1, 'take it out, git blame leads to the author') while /($name)/g;
+                while (/($any_case)/g) { $ordinary{ucfirst $1} = 1 if $1 eq lc $1 }
+            }
+        }
+    }
+    @hits = grep { $_->[1] ne 'name' || !$ordinary{$_->[2]} } @hits;
+    print "$_->[0]: $_->[1] $_->[2]: $_->[3]\n" for @hits;
+    exit 1 if @hits;
+    my @words = grep { delete $names{$_} } sort keys %ordinary;
+    print "guard-comments: no item ids, no dates, none of ", scalar(keys %names), " names of authors\n";
+    print "guard-comments: ordinary words here, not checked as names: @words\n" if @words;
+    print "guard-comments: shallow checkout, checked only the names in its own commits\n" if `git rev-parse --is-shallow-repository` =~ /true/;
 
 # Run a recipe as an invented person, never as the one signed in here
 [private]

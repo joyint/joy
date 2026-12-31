@@ -856,7 +856,7 @@ mod tests {
         );
 
         // The app adds the mentioned AI as a participant
-        // (chat_turns::add_mentioned_ais), then seals. horst is the writer for
+        // (chat_turns::add_mentioned_ais), then seals. One writer does
         // both.
         crate::writer::set_thread_seed(Some(Some(horst)));
         let mut reloaded = load(dir.path(), &chat.id, &horst).unwrap().unwrap();

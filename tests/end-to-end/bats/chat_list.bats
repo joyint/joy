@@ -60,7 +60,7 @@ load setup
     [[ "$output" != *"moin team"* ]]
 }
 
-@test "chat verbs sync refs/joy/chats over a shared origin (JOY-0227-5E)" {
+@test "chat verbs sync refs/joy/chats over a shared origin" {
     # Two clones of one bare origin: A sends, B reads it without any manual ref
     # plumbing, B replies, A sees both.
     ORIGIN="$BATS_TEST_TMPDIR/origin.git"
@@ -119,7 +119,7 @@ load setup
     [[ "$output" == *"reply from B"* ]]
 }
 
-@test "joy chat ls shows LAST@ME/UNREAD and --mine filters to my mentions (JOY-0225/0226)" {
+@test "joy chat ls shows LAST@ME/UNREAD and --mine filters to my mentions" {
     PP="correct horse battery staple extra words"
     run joy init --name "Mention Test"
     [ "$status" -eq 0 ]

@@ -4687,7 +4687,7 @@ pub fn merge_job_branch(
         if let Some(path) = branch_touches_joy(repo_dir, branch)? {
             anyhow::bail!(
                 "branch {branch} touches {path}: job branches must not carry item state; \
-                 .joy changes ride main (JP-006D-28)"
+                 .joy changes belong on main"
             );
         }
         merge_branch(repo_dir, branch, message, author_name, author_email)

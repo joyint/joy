@@ -38,12 +38,14 @@ The repository documents are README.md, VISION.md, ARCHITECTURE.md, and this fil
 - **Describe what exists.** Document the actual code and the real relationships (for example, that AI agents invoke the `joy` CLI); do not document absent or unimplemented features. Ground every concrete claim (crates, commands, models) in the code and the concept docs, not in older docs or crate names.
 - **Items first.** What can live in a Joy item belongs there: designs, decisions and above all ADRs. A further document under `docs/` is the exception: write one only where it really earns its place, and link it from one of the main documents.
 - **Cite Joy items** in text by id and title (for example `JOY-01CC-94 - ADR: Git as sync backend`).
-- **Code cites items.** Comments, test messages and commit messages refer to Joy items by id, not to sections of a document.
+- **Commits cite items.** Commit messages refer to Joy items by id, not to sections of a document.
 - **External documents** are not scattered inline; collect them in a closing `## References` section.
 - **No emoji** in technical docs or commit messages (README and user-facing materials may use them sparingly). The CLI's emoji are a runtime feature, configurable and deactivatable.
 - **No ASCII diagrams or box-drawing.** Use Mermaid. File-tree listings with standard tree characters are fine, since they show real filesystem structure.
 
 ## Coding Conventions
+
+**Comments explain function.** A comment says what the code does where the code does not show it, as briefly as possible. History, reasons for decisions, dates, names and Joy item ids do not belong there; `git blame` leads to the item. `just check` enforces this for ids, names and dates. No Joy item id in text a user sees.
 
 **Fix root causes, not symptoms.** Do not add workarounds, feature flags, or conditional logic for temporary problems. If something is missing, create it; if something is broken, fix it. The codebase should reflect the intended state, not the current gaps.
 

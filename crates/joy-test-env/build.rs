@@ -22,7 +22,7 @@ fn main() {
             let path = dir.join(name);
             std::fs::write(
                 &path,
-                "#!/bin/sh\n# A forge CLI that is installed and signed in nowhere (JOY-02BB-C7).\nexit 1\n",
+                "#!/bin/sh\n# A forge CLI that is installed and signed in nowhere.\nexit 1\n",
             )
             .expect("a forge CLI stand-in");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))

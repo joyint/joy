@@ -2,8 +2,8 @@
 # Joy prepare-commit-msg hook -- pre-fills the commit message with the
 # matching Joy item ID(s) and, under an AI delegation, the commit trailers.
 # Installed via: git config core.hooksPath .joy/hooks
-# See JOY-01B1-FF. The heavy lifting lives in the joy binary; this script is
-# a thin, fail-open shim so a missing/old joy never blocks committing.
+# The heavy lifting lives in the joy binary; this script is a thin,
+# fail-open shim so a missing/old joy never blocks committing.
 
 set -euo pipefail
 

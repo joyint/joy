@@ -802,7 +802,7 @@ mod tests {
             .any(|m| m.text.contains("left this chat")));
         assert!(!visible_to(&team, &geordi));
         assert!(visible_to(&team, &horst));
-        // The file survives: horst has not deleted yet.
+        // The file survives: the other member has not deleted yet.
         assert!(load_chat(dir.path(), &team.id).unwrap().is_some());
 
         delete_for_all(dir.path(), &mut team, &horst, ts(2)).unwrap();
@@ -813,8 +813,8 @@ mod tests {
             .iter()
             .any(|m| m.text.contains("deleted this chat")));
 
-        // geordi already deleted for himself; horst is marked by the
-        // for-all: every human done -> the file is gone
+        // One member deleted for himself, the for-all marks the other:
+        // every human done -> the file is gone
         delete_for_me(dir.path(), &mut team, &horst, ts(3)).unwrap();
         assert!(load_chat(dir.path(), &team.id).unwrap().is_none());
     }

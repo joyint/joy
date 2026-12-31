@@ -152,13 +152,13 @@ fn complete_with_predicate(
         .collect()
 }
 
-/// Extract the ID prefix from a filename like "JOY-0001-some-title.yaml".
+/// Extract the ID prefix from a filename like "CB-0001-some-title.yaml".
 fn extract_id(filename: &OsStr) -> Option<String> {
     let name = filename.to_str()?;
     let stem = name.strip_suffix(".yaml")?;
     // ID is the part before the first dash after the acronym-number pattern
-    // e.g. "JOY-0001-some-title" -> "JOY-0001"
-    // e.g. "JOY-MS-01-some-title" -> "JOY-MS-01"
+    // e.g. "CB-0001-some-title" -> "CB-0001"
+    // e.g. "CB-MS-01-some-title" -> "CB-MS-01"
     let parts: Vec<&str> = stem.splitn(4, '-').collect();
     match parts.len() {
         // ACR-XXXX-... -> ACR-XXXX

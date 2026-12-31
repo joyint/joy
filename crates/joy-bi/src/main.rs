@@ -33,7 +33,7 @@ struct Cli {
 enum Command {
     /// Milestone report: progress, status and type breakdown
     Milestone {
-        /// The milestone ID (e.g. JAPP-MS-01)
+        /// The milestone ID (e.g. CB-MS-01)
         id: String,
     },
     /// Closed items per bucket over a trailing window (h, d, w, m)

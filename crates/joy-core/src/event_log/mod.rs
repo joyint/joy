@@ -173,7 +173,7 @@ pub struct LogEntry {
 }
 
 /// Whether a log target is the item the filter names. Ids have a short form
-/// (JOY-0031 for JOY-0031-XY), so the rule is id-exact: the target is the
+/// (CB-0031 for CB-0031-XY), so the rule is id-exact: the target is the
 /// filter, or continues it with the `-` before the hash suffix.
 fn id_matches(target: &str, filter: &str) -> bool {
     target == filter
