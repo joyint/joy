@@ -1,21 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Lint (JOY-01C8-2D / ADR-042): a field that names a project member in a
-//! persisted model must be typed `MemberRef`, never a raw `String`.
-//!
-//! `MemberRef` binds the display guarantee to the type: an opaque member id
-//! (anonymous mode) never reaches the terminal or `--json`; it resolves to a
-//! name/e-mail or an auth request instead. That guarantee only holds where the
-//! field actually IS a `MemberRef`. A new `closed_by: String` on an on-disk
-//! struct would silently bypass it and could leak (or, on read, mis-handle) a
-//! member identity.
-//!
-//! This is the display-direction counterpart to the lookup-direction guarantee,
-//! which the compiler already enforces (the `Project` member map is private, so
-//! no call site can key it by a raw e-mail). The compiler cannot force a new
-//! struct field to be `MemberRef`, so this test does, for the model files that
-//! are serialized into the `.joy` working tree.
+//! Lint: a field naming a project member in a persisted model must be typed
+//! `MemberRef`, never a raw `String`. `MemberRef` binds the display guarantee
+//! to the type: an opaque member id (anonymous mode) never reaches the terminal
+//! or `--json`. A raw `String` field such as `closed_by` would bypass it and
+//! could leak a member identity. The compiler cannot force a new field to be
+//! `MemberRef`, so this test checks the model files serialized into `.joy`.
 
 use std::path::Path;
 
@@ -79,12 +70,10 @@ fn persisted_member_fields_are_member_refs() {
     );
 }
 
-/// Parse a `pub name: Type,` field declaration. Returns `(name, type)` only for
-/// lines that look like a public struct field. Requiring the `pub` prefix is
-/// what separates a field *declaration* (`pub created_by: Option<MemberRef>,`)
-/// from a struct-literal *initializer* (`created_by: None,`), so builder code,
-/// doc comments, method signatures and match arms are ignored. Model fields are
-/// `pub` by convention (they are serialized data structs).
+/// Parse a `pub name: Type,` field declaration, returning `(name, type)` only
+/// for public struct fields. Requiring `pub` separates a declaration from a
+/// struct-literal initializer (`created_by: None,`), doc comments, signatures
+/// and match arms.
 fn parse_field(line: &str) -> Option<(&str, &str)> {
     let line = line.strip_prefix("pub ")?;
     let colon = line.find(':')?;

@@ -1,9 +1,8 @@
 [package]
 name = "joy-end-to-end"
-# The end-to-end tests of joy written in Rust. Test code only: never
-# published, never a dependency of a shipped crate, never built by a
-# release. `just test-end-to-end` runs it against the release build of
-# this workspace.
+# The end-to-end tests of joy written in Rust. Test code only: never published,
+# never a dependency of a shipped crate. `just test-end-to-end` runs it against
+# the release build of this workspace.
 version.workspace = true
 edition = "2021"
 license = "MIT"
@@ -37,8 +36,7 @@ trycmd = "0.15"
 tracing = "0.1"
 tokio = { workspace = true }
 
-# A terminal for the founding question: the only way to prove what
-# `joy init` does for a person at a terminal is to give it one, and
-# `openpty` is the whole of what that takes. Unix only.
+# A terminal for the founding question: `openpty` gives `joy init` a terminal to
+# run at. Unix only.
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

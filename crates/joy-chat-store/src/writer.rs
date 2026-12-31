@@ -1,23 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Whose identity this process writes chats as.
-//!
-//! A sealed chat can only be read and written by someone who holds a key
-//! slot in it, so every read and every write needs an identity seed. This
-//! module carries that seed for the current process (CLI, desktop) or,
-//! per request, for the current thread (a server handling many callers).
-//!
-//! It replaces the former "custodian" seed, which carried the same value
-//! under a name that suggested a party standing above the chat. There is
-//! no such party any more: a seed here belongs to a member, and it opens
-//! exactly the chats that member is in (JI-0174 family).
-//!
-//! This is a way station. With the split of joy-chat into the chat itself
-//! and its git storage (JAPP-0135-FD), the seed becomes an argument of
-//! the few functions that need it and this module goes away. It is kept
-//! for now so the change lands in one piece instead of rippling through
-//! every call site twice.
+//! Whose identity this process writes chats as. Every read and write of a
+//! sealed chat needs the seed of a member holding a key slot in it. The seed is
+//! carried per process (CLI, desktop) or per thread (a server handling many
+//! callers).
 
 /// The process-wide seed: whoever holds it reads and writes their chats.
 /// None (the default) means nobody is authenticated here, so sealed chats
@@ -33,7 +20,6 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// Set (or clear) the process-wide seed.
 pub fn set_seed(seed: Option<[u8; 32]>) {
     *PROCESS_SEED.write().unwrap_or_else(|e| e.into_inner()) = seed;
 }

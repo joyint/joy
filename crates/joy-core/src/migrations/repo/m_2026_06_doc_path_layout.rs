@@ -1,29 +1,22 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-06 doc-path layout reconcile (JOY-01C7-CB).
+//! Doc-path layout reconcile. The default vision/architecture doc paths changed
+//! over time:
 //!
-//! joy's default vision/architecture doc paths changed over time:
+//! | Era             | vision                    | architecture                    |
+//! | --------------- | ------------------------- | ------------------------------- |
+//! | 2026-03 (1)     | docs/dev/Vision.md        | docs/dev/Architecture.md        |
+//! | 2026-03 (2)     | docs/dev/vision/README.md | docs/dev/architecture/README.md |
+//! | 2026-06         | VISION.md                 | ARCHITECTURE.md                 |
 //!
-//! | Era           | vision                    | architecture                    |
-//! | ------------- | ------------------------- | ------------------------------- |
-//! | 2026-03 (1)   | docs/dev/Vision.md        | docs/dev/Architecture.md        |
-//! | 2026-03 (2)   | docs/dev/vision/README.md | docs/dev/architecture/README.md |
-//! | 2026-06 (now) | VISION.md                 | ARCHITECTURE.md                 |
-//!
-//! joy only persists *non-default* doc paths, so a project that used an
-//! earlier default has no `docs.*` entry in project.yaml. Once the
-//! default flattened to the repo root, `docs.*_or_default()` would
-//! silently repoint such a project at a file that does not exist. This
-//! reconcile pins the doc that actually exists on disk into project.yaml
-//! so the relocation is lossless.
-//!
-//! Unlike the pure on-read project_yaml schema migrations, this is a
-//! filesystem-aware, one-shot reconcile run at sync time (`joy update` /
-//! auto-sync). It edits the raw YAML value so unknown fields round-trip
-//! untouched. Idempotent: once `docs.*` is present it is left alone, and
-//! a project with no legacy doc on disk is left untouched (the new flat
-//! default then applies). Remove this module and its entry in
+//! joy only persists non-default doc paths, so a project on an earlier default
+//! has no `docs.*` in project.yaml and `docs.*_or_default()` would repoint it
+//! at a missing file. This reconcile pins the doc that exists on disk into
+//! project.yaml. A filesystem-aware one-shot reconcile at sync time (`joy
+//! update` / auto-sync) on the raw YAML value, so unknown fields round-trip.
+//! Idempotent: present `docs.*` is left alone, and no legacy doc on disk leaves
+//! the project untouched (the flat default applies). Remove with its entry in
 //! `repo::apply` after the deprecation window.
 
 use std::path::Path;
@@ -63,7 +56,6 @@ fn first_existing(root: &Path, candidates: &[&'static str]) -> Option<&'static s
         .find(|rel| root.join(rel).is_file())
 }
 
-/// Is `docs.<key>` already set in the parsed project.yaml?
 fn docs_key_set(value: &Value, key: &str) -> bool {
     value
         .get("docs")

@@ -7,20 +7,17 @@ use crate::error::JoyError;
 use crate::model::item::{item_filename, Item, ItemType};
 use crate::store;
 
-/// Whether an ID names a job item (`<ACRONYM>-JOB-xxxx[-YY]`). The ID
-/// shape routes deterministically between `.joy/items/` and
-/// `.joy/jobs/`; no lookup ever scans both directories. JOY-01FE-37.
+/// Whether an ID names a job item (`<ACRONYM>-JOB-xxxx[-YY]`). The ID shape
+/// routes deterministically between `.joy/items/` and `.joy/jobs/`; no lookup
+/// ever scans both directories.
 pub fn is_job_id(id: &str) -> bool {
     id.to_uppercase().contains("-JOB-")
 }
 
-/// Apply a `joy edit --scope` spec to a job's CURRENT scope. The ONE
-/// definition shared by the CLI, the desktop shell and the platform (ADR
-/// JAPP-011A-9F: no divergent second implementation, e.g. the TS copy in
-/// the web wiring or the desktop shell's own copy). A plain CSV replaces
-/// the scope; `+ID`/`-ID` entries add/remove; mixing the two forms is
-/// rejected; an addition must resolve to an existing non-job item; the
-/// result is never empty.
+/// Apply a `joy edit --scope` spec to a job's CURRENT scope; the ONE definition
+/// for CLI, desktop shell and platform. A plain CSV replaces the scope;
+/// `+ID`/`-ID` add/remove; mixing the forms is rejected; an addition must
+/// resolve to an existing non-job item; the result is never empty.
 pub fn apply_scope_spec(
     root: &Path,
     current: &[String],
@@ -60,7 +57,7 @@ pub fn apply_scope_spec(
                 }
             } else {
                 // Normalize a short form when it still resolves; a stale ID
-                // that no longer loads is matched verbatim.
+                // that does not load is matched verbatim.
                 let full = load_item(root, sid)
                     .map(|i| i.id)
                     .unwrap_or_else(|_| sid.to_string());
@@ -108,7 +105,6 @@ pub fn resolve_scope_item(root: &Path, sid: &str) -> Result<String, JoyError> {
     Ok(scope_item.id)
 }
 
-/// The storage directory for an item, routed by its type.
 fn dir_for_type(root: &Path, item_type: &ItemType) -> std::path::PathBuf {
     let sub = if *item_type == ItemType::Job {
         store::JOBS_DIR
@@ -118,23 +114,19 @@ fn dir_for_type(root: &Path, item_type: &ItemType) -> std::path::PathBuf {
     store::joy_dir(root).join(sub)
 }
 
-/// Lightweight placeholder for an encrypted item the caller cannot
-/// decrypt. ID is read from the filename, zone from the JOYCRYPT magic
-/// header; nothing is decrypted. Used by `joy ls` to render a `[Crypted
-/// in zone <name>]` row instead of failing the whole listing. See
-/// JOY-0174-D3.
+/// Placeholder for an encrypted item the caller cannot decrypt: ID from the
+/// filename, zone from the JOYCRYPT magic header, nothing decrypted. `joy ls`
+/// renders it as `[Crypted in zone <name>]` instead of failing the listing.
 #[derive(Debug, Clone)]
 pub struct LockedItem {
     pub id: String,
     pub zone: String,
 }
 
-/// Read one item file: YAML (decrypting a JOYCRYPT blob inside
-/// `store::read_yaml`), then the item schema migrations
-/// (`migrations::item_yaml`), then the strict typed model. Every item
-/// read goes through here or through [`item_from_bytes`], so the model
-/// never needs a tolerant field; the migrated form persists when the
-/// item is next saved.
+/// Read one item file: YAML (a JOYCRYPT blob is decrypted inside
+/// `store::read_yaml`), then the item schema migrations, then the strict typed
+/// model. Every item read goes through here or [`item_from_bytes`]; the
+/// migrated form persists when the item is next saved.
 pub fn read_item_file(path: &Path) -> Result<Item, JoyError> {
     item_from_bytes(path, read_item_bytes(path)?)
 }
@@ -149,10 +141,9 @@ fn item_from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Item, JoyError> {
     })
 }
 
-/// The one place an item or job file is read from disk. A read costs
-/// the same handful of file accesses whatever the file holds, and on a
-/// slow filesystem those accesses are the whole cost of a command, so
-/// every pass reads a file once and hands the bytes on (JOY-02B7-B7).
+/// The one place an item or job file is read from disk. Every pass reads a file
+/// once and hands the bytes on, because on a slow filesystem the file accesses
+/// are the whole cost of a command.
 fn read_item_bytes(path: &Path) -> Result<Vec<u8>, JoyError> {
     #[cfg(test)]
     read_count::bump();
@@ -184,11 +175,8 @@ pub(crate) mod read_count {
     }
 }
 
-/// Load all items from `.joy/items/`, separating decryptable ones from
-/// encrypted blobs the caller has no zone-key for. Plaintext items and
-/// items whose zone key is currently active are returned as `Item`;
-/// items in zones without an active key are returned as
-/// [`LockedItem`] placeholders. See JOY-0174-D3.
+/// Load all items from `.joy/items/`: plaintext items and items whose zone key
+/// is active as `Item`, items in zones without an active key as [`LockedItem`].
 pub fn load_items_with_locked(root: &Path) -> Result<(Vec<Item>, Vec<LockedItem>), JoyError> {
     let mut files = scan_dir(root, store::ITEMS_DIR)?;
     files.sort_by(|a, b| a.meta.path.file_name().cmp(&b.meta.path.file_name()));
@@ -219,18 +207,17 @@ pub fn load_items_with_locked(root: &Path) -> Result<(Vec<Item>, Vec<LockedItem>
     Ok((items, locked))
 }
 
-/// Load all items from `.joy/items/`. Inaccessible-encrypted items are
-/// silently skipped (the caller treats them as not present). For
-/// surfacing locked-item placeholders, use
+/// Load all items from `.joy/items/`; items encrypted without an accessible key
+/// are skipped (treated as absent). For locked placeholders use
 /// [`load_items_with_locked`].
 pub fn load_items(root: &Path) -> Result<Vec<Item>, JoyError> {
     let (items, _) = load_items_with_locked(root)?;
     Ok(items)
 }
 
-/// Load all job items from `.joy/jobs/`. Jobs are deliberately absent
-/// from [`load_items`]: default views never touch this directory, the
-/// jobs board and job-targeted lookups do. JOY-01FE-37.
+/// Load all job items from `.joy/jobs/`. Jobs are deliberately absent from
+/// [`load_items`]: default views never touch this directory, the jobs board and
+/// job-targeted lookups do.
 pub fn load_jobs(root: &Path) -> Result<Vec<Item>, JoyError> {
     let mut files = scan_dir(root, store::JOBS_DIR)?;
     files.sort_by(|a, b| a.meta.path.file_name().cmp(&b.meta.path.file_name()));
@@ -248,17 +235,16 @@ pub fn load_jobs(root: &Path) -> Result<Vec<Item>, JoyError> {
     Ok(jobs)
 }
 
-/// The short form an item's log lines of joy before may name it by.
+/// The short form an item's older log lines may name it by.
 fn log_names(id: &str) -> Vec<&str> {
     let mut names = vec![id];
     names.extend(short_form(id));
     names
 }
 
-/// Give an item its `updated` / `updated_by` from the newest event about
-/// it (JOY-02FF-73). A value the item file still holds from joy before
-/// counts when it is newer; an item the log never names was last changed
-/// when it was created.
+/// Give an item its `updated` / `updated_by` from the newest event about it. A
+/// value the item file still holds counts when it is newer; an item the log
+/// never names was last changed when it was created.
 fn apply_last_change(item: &mut Item, last: Option<(&str, &str)>) {
     let from_file = item.updated != chrono::DateTime::<chrono::Utc>::default();
     if let Some((at, by)) = last {
@@ -319,9 +305,9 @@ pub fn jobs_for_item(root: &Path, item_id: &str) -> Result<Vec<Item>, JoyError> 
 /// Return the short form of a full item ID, or None if the ID is not
 /// in the new ACRONYM-XXXX-YY shape (legacy four-hex-digit IDs and
 /// non-item IDs like ACRONYM-MS-NN return None).
-/// "JOY-0042-A3" -> Some("JOY-0042")
-/// "JOY-0042"    -> None
-/// "JOY-MS-01"   -> None
+/// "CB-0042-A3" -> Some("CB-0042")
+/// "CB-0042"    -> None
+/// "CB-MS-01"   -> None
 fn short_form(full_id: &str) -> Option<&str> {
     let last_dash = full_id.rfind('-')?;
     let suffix = &full_id[last_dash + 1..];
@@ -341,9 +327,9 @@ fn short_form(full_id: &str) -> Option<&str> {
 /// Return the short form of a full milestone ID, or None if the ID
 /// is not in the new ACRONYM-MS-NN-YY shape (legacy ACRONYM-MS-NN
 /// IDs return None).
-/// "JOY-MS-01-A1" -> Some("JOY-MS-01")
-/// "JOY-MS-01"    -> None
-/// "JOY-0042-A3"  -> None
+/// "CB-MS-01-A1" -> Some("CB-MS-01")
+/// "CB-MS-01"    -> None
+/// "CB-0042-A3"  -> None
 fn milestone_short_form(full_id: &str) -> Option<&str> {
     let last_dash = full_id.rfind('-')?;
     let suffix = &full_id[last_dash + 1..];
@@ -407,24 +393,21 @@ fn normalize_id_refs(items: &mut [Item]) {
     }
 }
 
-/// Record a mutation on an item: `updated` / `updated_by` for sort
-/// recency, nothing else. The audit history is NOT stored here — the
-/// event log is the one record of who changed what when (decision
-/// JOY-0175-9B), and every display derives the "Updated" trail from it
-/// at lookup time.
+/// Record a mutation: `updated` / `updated_by` for sort recency, nothing else.
+/// The audit history lives only in the event log; every display derives the
+/// "Updated" trail from it.
 pub fn touch_for_attribute_change(item: &mut Item, by: &str) {
     let now = chrono::Utc::now();
     item.updated = now;
     item.updated_by = Some(by.into());
 }
 
-/// `touch_for_attribute_change`, but only when the item actually differs
-/// from `before` (its state prior to the edit). Returns whether it
-/// touched. Re-sending an item's current values is not a change: without
-/// this guard every replayed edit bumps `updated`, swaps `updated_by` to
-/// an actor who changed nothing, and appends a history entry (a looping
-/// client once flooded a job with 600+ such entries). Callers snapshot
-/// the item right after loading it, mutate, then let this decide:
+/// `touch_for_attribute_change`, but only when the item actually differs from
+/// `before` (its state prior to the edit). Returns whether it touched.
+/// Re-sending an item's current values is not a change: without this guard
+/// every replayed edit bumps `updated`, swaps `updated_by` to an actor who
+/// changed nothing, and appends a history entry. Callers snapshot the item
+/// right after loading it, mutate, then let this decide:
 ///
 /// ```ignore
 /// let before = item.clone();
@@ -441,22 +424,18 @@ pub fn touch_if_changed(item: &mut Item, before: &Item, by: &str) -> bool {
     true
 }
 
-/// Bump an item's `updated` / `updated_by` for sort recency without
-/// appending to its attribute history. Use this for comment add / edit
-/// / rm: the item is touched but no attribute changed, so the audit
-/// trail of comment activity lives on the comment itself (its `edits`
-/// list, plus the item's `comments` Vec membership) rather than in the
-/// item's attribute history.
+/// Bump `updated` / `updated_by` for sort recency without an attribute-history
+/// entry. For comment add / edit / rm: no attribute changed, so the audit trail
+/// of comment activity lives on the comment (its `edits`).
 pub fn touch_for_comment_change(item: &mut Item, by: &str) {
     let now = chrono::Utc::now();
     item.updated = now;
     item.updated_by = Some(by.into());
 }
 
-/// Say what a decision's workflow changed besides what was asked: the
-/// validity a status brought with it, or the status a validity brought.
-/// One line each, the CLI's wording (`from -> to`), next to the line of
-/// the change that was asked for.
+/// Say what a decision's workflow changed besides what was asked (the validity
+/// a status brought, or the status a validity brought), one line each in the
+/// CLI's wording (`from -> to`) next to the asked change.
 pub fn log_followed<T: std::fmt::Display>(
     root: &Path,
     kind: crate::event_log::EventType,
@@ -475,16 +454,15 @@ pub fn save_item(root: &Path, item: &Item) -> Result<(), JoyError> {
     let dir = dir_for_type(root, &item.item_type);
     let filename = item_filename(&item.id, &item.title);
     let path = dir.join(&filename);
-    // An item that says `from` or `until` is something a joy before reads
-    // wrong: it drops them at its next write of the item (JOY-02E9-C5).
-    // The project says so first, in the same write, so an older joy meets
-    // the number before it meets the field.
+    // An item with `from` or `until` is read wrong by an older joy, which drops
+    // them at its next write. The project says so first, in the same write, so
+    // an older joy meets the format number before the field.
     if item.from.is_some() || item.until.is_some() {
         store::ensure_member_files_current(root, "A start or an end on an item")?;
         store::raise_format(root, store::FORMAT_ITEM_FROM_UNTIL)?;
     }
-    // The same for a job that names its platform or carries its token
-    // (JI-01A7-0F): a joy before would lose both.
+    // The same for a job that names its platform or carries its token: an older
+    // joy would lose both.
     let on_a_platform = item
         .job
         .as_ref()
@@ -492,8 +470,8 @@ pub fn save_item(root: &Path, item: &Item) -> Result<(), JoyError> {
     if on_a_platform {
         store::raise_format(root, store::FORMAT_JOB_TOKEN)?;
     }
-    // Every item file is written without `updated`, which a joy before
-    // 0.25 cannot read (JOY-02FF-73).
+    // Every item file is written without `updated`, which a joy before 0.25
+    // cannot read.
     if store::item_format_missing(root) {
         store::raise_format(root, store::FORMAT_ITEM_UPDATED)?;
     }
@@ -508,10 +486,9 @@ pub fn save_item(root: &Path, item: &Item) -> Result<(), JoyError> {
     Ok(())
 }
 
-/// Write an item file, encrypting in place when `crypt_zone` is set.
-/// Reads the active session's zone keys (set by joy-cli after
-/// passphrase verification); without an active key for the zone the
-/// write fails with `ZoneAccessDenied`. ADR-040.
+/// Write an item file, encrypting in place when `crypt_zone` is set. Reads the
+/// active session's zone keys (set by joy-cli after passphrase verification);
+/// without an active key for the zone the write fails with `ZoneAccessDenied`.
 fn write_item_file(path: &Path, item: &Item) -> Result<(), JoyError> {
     let value = serde_yaml_ng::to_value(item).map_err(JoyError::Yaml)?;
     let yaml = item_file_text(value)?;
@@ -528,13 +505,12 @@ fn write_item_file(path: &Path, item: &Item) -> Result<(), JoyError> {
     write_atomic(path, &bytes)
 }
 
-/// The text of an item file: the item without `updated` / `updated_by`
-/// (the log holds them, JOY-02FF-73), and a blank line after every field
-/// and every list entry, so two branches that change neighbouring fields
-/// or append to a list and edit its last entry merge without a conflict
-/// on a forge, where no merge driver runs. The blank lines change nothing
-/// a YAML reader sees; where they would (a block scalar that keeps its
-/// trailing newlines) the file is written without them.
+/// The text of an item file: without `updated` / `updated_by` (the log holds
+/// them), and a blank line after every field and list entry, so two branches
+/// changing neighbouring fields or appending to a list merge without conflict
+/// on a forge, where no merge driver runs. The blank lines change nothing a
+/// YAML reader sees; where they would (a block scalar keeping trailing
+/// newlines) the file is written without them.
 pub fn item_file_text(mut value: serde_yaml_ng::Value) -> Result<String, JoyError> {
     if let serde_yaml_ng::Value::Mapping(m) = &mut value {
         m.remove("updated");
@@ -579,13 +555,10 @@ fn spaced_yaml(plain: &str) -> String {
     out
 }
 
-/// Lightweight item metadata available without authentication.
-/// Walks `.joy/items/`, peeks each file: if it is a JOYCRYPT blob,
-/// reads the zone name from the header without decrypting; if it is
-/// plaintext YAML, parses just enough to extract the id and
-/// crypt_zone fields. Used by `joy crypt status` / `joy crypt ls` /
-/// `joy auth` to count and locate Crypt content without prompting
-/// the user for a passphrase.
+/// Item metadata available without authentication: walks `.joy/items/`, peeks
+/// each file for the zone name of a JOYCRYPT blob (no decryption) or the id and
+/// `crypt_zone` of plaintext YAML. Used by `joy crypt status` / `joy crypt ls`
+/// / `joy auth` to count and locate Crypt content without a passphrase.
 #[derive(Debug, Clone)]
 pub struct ItemMeta {
     pub id: String,
@@ -613,7 +586,6 @@ pub fn list_item_metadata(root: &Path) -> Result<Vec<ItemMeta>, JoyError> {
     list_metadata_in(root, store::ITEMS_DIR)
 }
 
-/// Walk `.joy/jobs/` and return one `ItemMeta` per job file.
 pub fn list_job_metadata(root: &Path) -> Result<Vec<ItemMeta>, JoyError> {
     list_metadata_in(root, store::JOBS_DIR)
 }
@@ -690,13 +662,12 @@ fn is_regular_file(entry: &std::fs::DirEntry, path: &Path) -> bool {
 }
 
 fn id_from_filename(name: &str) -> Option<String> {
-    // Item filenames look like `<ID>-<title-slug>.yaml`. The ID is
-    // either ACRONYM-XXXX or ACRONYM-XXXX-YY (per ADR-027). Strip
-    // the `.yaml` suffix and split on the last segment that doesn't
-    // match the ID shape.
+    // Item filenames look like `<ID>-<title-slug>.yaml`. The ID is either
+    // ACRONYM-XXXX or ACRONYM-XXXX-YY. Strip the `.yaml` suffix and split on
+    // the last segment that doesn't match the ID shape.
     let stem = name.strip_suffix(".yaml")?;
     let parts: Vec<&str> = stem.split('-').collect();
-    // Job filenames: ACRONYM-JOB-XXXX[-YY]-slug (JOY-01FE-37).
+    // Job filenames: ACRONYM-JOB-XXXX[-YY]-slug.
     if parts.len() >= 3
         && parts[1] == "JOB"
         && parts[2].chars().all(|c| c.is_ascii_hexdigit())
@@ -780,12 +751,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), JoyError> {
     Ok(())
 }
 
-/// Generate the next item ID by scanning existing files.
-/// Returns "ACRONYM-0001" for the first item, increments the highest found.
-/// All items share one number space regardless of type.
+/// Generate the next item ID by scanning existing files: "ACRONYM-0001" for the
+/// first, else the highest found plus one. All types share one number space.
 ///
-/// Legacy format (existing items): ACRONYM-XXXX (4 hex digits)
-/// New format (ADR-027): ACRONYM-XXXX-YY (4 hex digits + 2 hex title hash)
+/// Legacy format: ACRONYM-XXXX (4 hex digits) New format: ACRONYM-XXXX-YY (4
+/// hex digits + 2 hex title hash)
 pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyError> {
     let prefix = acronym;
 
@@ -821,9 +791,8 @@ pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyErr
     Ok(format!("{prefix}-{next:04X}-{suffix}"))
 }
 
-/// Generate the next job item ID by scanning `.joy/jobs/`. Jobs count
-/// in their own number space: `<ACRONYM>-JOB-0001-YY`, same collision
-/// hash as items (ADR-027). JOY-01FE-37.
+/// Generate the next job item ID by scanning `.joy/jobs/`. Jobs count in their
+/// own number space: `<ACRONYM>-JOB-0001-YY`, same collision hash as items.
 pub fn next_job_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyError> {
     let prefix = format!("{acronym}-JOB");
     let jobs_dir = store::joy_dir(root).join(store::JOBS_DIR);
@@ -853,7 +822,7 @@ pub fn next_job_id(root: &Path, acronym: &str, title: &str) -> Result<String, Jo
     Ok(format!("{prefix}-{next:04X}-{suffix}"))
 }
 
-/// Generate 2 hex digits from the title for collision-safe IDs (ADR-027).
+/// Generate 2 hex digits from the title for collision-safe IDs.
 pub fn title_hash_suffix(title: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -863,7 +832,7 @@ pub fn title_hash_suffix(title: &str) -> String {
 }
 
 /// Find the file path for an item by its ID.
-/// Accepts both full IDs (JOY-0042-A3) and short-form (JOY-0042).
+/// Accepts both full IDs (CB-0042-A3) and short-form (CB-0042).
 /// Short-form returns an error if ambiguous (multiple matches).
 pub fn find_item_file(root: &Path, id: &str) -> Result<std::path::PathBuf, JoyError> {
     let (dir, names) = item_dir_names(root, id)?;
@@ -877,7 +846,7 @@ fn item_dir_names(
     id: &str,
 ) -> Result<(std::path::PathBuf, Vec<std::ffi::OsString>), JoyError> {
     // The -JOB- segment routes to .joy/jobs/; everything else lives in
-    // .joy/items/. Never scans both. JOY-01FE-37.
+    // .joy/items/. Never scans both.
     let sub = if is_job_id(id) {
         store::JOBS_DIR
     } else {
@@ -904,7 +873,6 @@ fn match_item_name<'n>(
     names: &'n [std::ffi::OsString],
     id: &str,
 ) -> Result<&'n std::ffi::OsStr, JoyError> {
-    // Normalize: uppercase the ID for matching
     let id_upper = id.to_uppercase();
     let prefix = format!("{id_upper}-");
     let candidates: Vec<&std::ffi::OsString> = names
@@ -912,8 +880,8 @@ fn match_item_name<'n>(
         .filter(|name| name.to_string_lossy().to_uppercase().starts_with(&prefix))
         .collect();
 
-    // A full ID names one file: JOY-0042-A3 matches JOY-0042-A3-title.yaml
-    // and not JOY-0042-A3B-..., and the legacy JOY-0042 matches its own
+    // A full ID names one file: CB-0042-A3 matches CB-0042-A3-title.yaml
+    // and not CB-0042-A3B-..., and the legacy CB-0042 matches its own
     // file even where suffixed items share the counter.
     if let Some(exact) = candidates
         .iter()
@@ -922,8 +890,8 @@ fn match_item_name<'n>(
         return Ok(exact);
     }
 
-    // Short form (counter without suffix): JOY-0042 matches
-    // JOY-0042-A3-some-title.yaml, but only when nothing else carries
+    // Short form (counter without suffix): CB-0042 matches
+    // CB-0042-A3-some-title.yaml, but only when nothing else carries
     // the counter. Two machines that gave out the same number offline
     // are two items, and which one was meant is the person's to say.
     match candidates.as_slice() {
@@ -947,14 +915,12 @@ fn match_item_name<'n>(
 }
 
 /// Extract the full item ID from a filename.
-/// "JOY-0042-A3-fix-login.yaml" -> "JOY-0042-A3"
-/// "JOY-0042-fix-login.yaml" -> "JOY-0042" (legacy)
+/// "CB-0042-A3-fix-login.yaml" -> "CB-0042-A3"
+/// "CB-0042-fix-login.yaml" -> "CB-0042" (legacy)
 fn extract_full_id(filename: &str) -> Option<String> {
-    // Strip .yaml extension
     let name = filename
         .strip_suffix(".yaml")
         .or_else(|| filename.strip_suffix(".yml"))?;
-    // Find acronym-XXXX pattern
     let parts: Vec<&str> = name.splitn(2, '-').collect();
     if parts.len() < 2 {
         return None;
@@ -962,7 +928,7 @@ fn extract_full_id(filename: &str) -> Option<String> {
     let acronym = parts[0];
     let rest = parts[1];
 
-    // Job format: JOB-XXXX[-YY]-slug (JOY-01FE-37)
+    // Job format: JOB-XXXX[-YY]-slug
     if let Some(job_rest) = rest.strip_prefix("JOB-") {
         let hex4 = job_rest.get(..4)?;
         if u16::from_str_radix(hex4, 16).is_err() {
@@ -979,7 +945,6 @@ fn extract_full_id(filename: &str) -> Option<String> {
         return Some(format!("{acronym}-JOB-{hex4}").to_uppercase());
     }
 
-    // Check if it's new format: XXXX-YY-slug or legacy: XXXX-slug
     if rest.len() >= 7 && rest.as_bytes()[4] == b'-' {
         // Could be XXXX-YY-slug (new) or XXXX-slug with short slug
         let hex4 = &rest[..4];
@@ -993,7 +958,6 @@ fn extract_full_id(filename: &str) -> Option<String> {
         }
     }
 
-    // Legacy format: XXXX-slug
     let hex4 = &rest[..4.min(rest.len())];
     if hex4.len() == 4 && u16::from_str_radix(hex4, 16).is_ok() {
         return Some(format!("{}-{}", acronym, hex4).to_uppercase());
@@ -1002,18 +966,11 @@ fn extract_full_id(filename: &str) -> Option<String> {
     None
 }
 
-/// Load a single item by ID.
-///
-/// Short-form ID references in `parent`, `deps` and `milestone` are
-/// normalized to full form before the caller sees them, as
-/// [`load_items`] does for the whole set. This guarantees that any
-/// subsequent `update_item` call persists the normalized form.
-///
-/// It reads the item's own file and nothing else, unless the item
-/// still carries a short-form reference: then the files that reference
-/// could mean are read to learn their IDs (JOY-02B8-78). Loading the
-/// whole set here made every command on one item cost a pass over all
-/// of them.
+/// Load a single item by ID. Short-form references in `parent`, `deps` and
+/// `milestone` are normalized to full form, as [`load_items`] does, so a later
+/// `update_item` persists the normalized form. Only the item's own file is
+/// read, unless a short-form reference needs the files it could mean to learn
+/// their IDs.
 pub fn load_item(root: &Path, id: &str) -> Result<Item, JoyError> {
     let (dir, names) = item_dir_names(root, id)?;
     let path = dir.join(match_item_name(&names, id)?);
@@ -1027,15 +984,11 @@ pub fn load_item(root: &Path, id: &str) -> Result<Item, JoyError> {
     Ok(item)
 }
 
-/// [`normalize_id_refs`] for one item: rewrite a short-form `parent` or
-/// dependency to the full ID it stands for, and leave it alone when no
-/// item or more than one answers to it.
-///
-/// The IDs come from the files a reference could mean, not from their
-/// names: a legacy `ACRONYM-XXXX` file whose title starts with two hex
-/// characters reads like a suffixed ID by name alone. A file that cannot
-/// be read (a zone without a key) does not answer, as it is absent from
-/// the set [`load_items`] normalizes over.
+/// [`normalize_id_refs`] for one item: a short-form `parent` or dependency
+/// becomes the full ID it stands for; it stays when no item or several answer.
+/// IDs come from the file contents, not the names: a legacy `ACRONYM-XXXX` file
+/// whose title starts with two hex characters reads like a suffixed ID by name.
+/// An unreadable file (zone without a key) does not answer.
 fn resolve_short_id_refs(item: &mut Item, dir: &Path, names: &[std::ffi::OsString]) {
     let resolve = |reference: &str| -> Option<String> {
         // Already a full ID: nothing it could be short for.
@@ -1093,15 +1046,11 @@ pub struct ReferenceTitle {
     pub title: String,
 }
 
-/// The titles of everything `item` points at: its parent, its
-/// dependencies, the item that replaces it, the items of a job's scope and
-/// its milestone, in that order and each once.
-///
-/// One read of an item answers with them, so a mask that shows the item
-/// names its references without asking for the whole project
-/// (JOY-02FC-A6). Each reference costs the read of its own file. One that
-/// cannot be read (deleted, or in a zone without a key) is left out: its
-/// ID is all there is to show.
+/// The titles of everything `item` points at: parent, dependencies, replacing
+/// item, a job's scope items and its milestone, in that order, each once. One
+/// read of the item answers, so a mask names references without loading the
+/// project; each costs one file read. An unreadable one (deleted, or zone
+/// without a key) is left out.
 pub fn reference_titles(root: &Path, item: &Item) -> Vec<ReferenceTitle> {
     let mut ids: Vec<&str> = Vec::new();
     let scope = item.job.iter().flat_map(|job| job.scope.iter());
@@ -1163,13 +1112,10 @@ pub fn remove_references(
     remove_references_in(root, &mut items, deleted_id, updated_by)
 }
 
-/// [`remove_references`] over a set the caller already loaded, so a
-/// command that deletes several items reads the item files once and not
-/// once per deleted item (JOY-02B8-78).
-///
-/// `items` is kept true to the disk: the deleted item leaves it and a
-/// dereferenced item is changed in it, so the next call neither writes
-/// the deleted item back nor undoes an earlier dereference.
+/// [`remove_references`] over a set the caller already loaded, so deleting
+/// several items reads the files once. `items` is kept true to the disk: the
+/// deleted item leaves it and a dereferenced item changes in it, so the next
+/// call neither writes the deleted item back nor undoes an earlier dereference.
 pub fn remove_references_in(
     root: &Path,
     items: &mut Vec<Item>,
@@ -1235,7 +1181,6 @@ pub fn update_item(root: &Path, item: &Item) -> Result<(), JoyError> {
     let old_path = find_item_file(root, &item.id)?;
     // Write new file first to avoid data loss if write fails
     save_item(root, item)?;
-    // Remove old file if the filename changed (title may have changed)
     let new_path = dir_for_type(root, &item.item_type).join(item_filename(&item.id, &item.title));
     if old_path != new_path {
         let _ = std::fs::remove_file(&old_path);
@@ -1295,7 +1240,6 @@ mod tests {
             m.remove("updated");
             m.remove("updated_by");
         }
-        // serde_yaml_ng reads the spaced file exactly as the plain one
         let read: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).unwrap();
         assert_eq!(read, expected);
         let plain = serde_yaml_ng::to_string(&expected).unwrap();
@@ -1303,7 +1247,6 @@ mod tests {
             read,
             serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&plain).unwrap()
         );
-        // and the typed item comes back whole
         let back: Item = serde_yaml_ng::from_str(&text).unwrap();
         assert_eq!(back.description, item.description);
         assert_eq!(back.comments, item.comments);
@@ -1379,9 +1322,9 @@ mod tests {
 
     #[test]
     fn a_stored_history_block_sheds_on_the_items_next_save() {
-        // The migration (item_yaml) drops the retired key on read; the
-        // normal save persists the strict schema, so the FILE loses the
-        // block exactly when the item is saved anyway — no sweep.
+        // The migration (item_yaml) drops the retired key on read; the normal
+        // save persists the strict schema, so the FILE loses the block exactly
+        // when the item is saved anyway, no sweep.
         let dir = tempfile::tempdir().unwrap();
         let items_dir = dir.path().join(".joy").join("items");
         std::fs::create_dir_all(&items_dir).unwrap();
@@ -1471,7 +1414,6 @@ mod tests {
             ]
         );
 
-        // a job points at the items of its scope
         let mut job = task("T-JOB-0001-FF", "The job");
         job.job = Some(crate::model::item::JobSpec {
             scope: vec!["T-0002-BB".into()],
@@ -1503,11 +1445,9 @@ mod tests {
         );
         let before = item.clone();
 
-        // replaying identical values: no history entry, no last-editor swap
         assert!(!touch_if_changed(&mut item, &before, "b@example.com"));
         assert_eq!(item, before);
 
-        // a real change touches: updated_by moves, history grows
         item.title = "Changed".into();
         assert!(touch_if_changed(&mut item, &before, "b@example.com"));
         assert_eq!(item.updated_by.as_deref(), Some("b@example.com"));
@@ -1527,12 +1467,10 @@ mod tests {
         }
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
 
-        // a plain list REPLACES the whole scope
         assert_eq!(
             apply_scope_spec(root, &s(&["JOY-0009"]), "JOY-0001,JOY-0002").unwrap(),
             s(&["JOY-0001", "JOY-0002"])
         );
-        // +/- entries ADJUST the current scope
         assert_eq!(
             apply_scope_spec(root, &s(&["JOY-0001"]), "+JOY-0002").unwrap(),
             s(&["JOY-0001", "JOY-0002"])
@@ -1542,15 +1480,10 @@ mod tests {
             s(&["JOY-0002"])
         );
 
-        // mixing plain IDs with +/- is rejected
         assert!(apply_scope_spec(root, &[], "JOY-0001,+JOY-0002").is_err());
-        // adding a non-existent item is rejected
         assert!(apply_scope_spec(root, &[], "JOY-9999").is_err());
-        // a job id can never be a scope item (a job cannot scope a job)
         assert!(apply_scope_spec(root, &[], "JOY-JOB-0001").is_err());
-        // removing a non-member is rejected
         assert!(apply_scope_spec(root, &s(&["JOY-0001"]), "-JOY-0002").is_err());
-        // the scope may never end up empty
         assert!(apply_scope_spec(root, &s(&["JOY-0001"]), "-JOY-0001").is_err());
     }
 
@@ -1560,7 +1493,7 @@ mod tests {
         setup_project(dir.path());
         let id = next_id(dir.path(), "JOY", "Test item").unwrap();
         assert!(id.starts_with("JOY-0001-"), "got: {id}");
-        assert_eq!(id.len(), 11); // JOY-0001-XX
+        assert_eq!(id.len(), 11);
     }
 
     #[test]
@@ -1622,9 +1555,8 @@ mod tests {
     fn next_id_different_titles_different_suffixes() {
         let suffix_a = title_hash_suffix("Fix login bug");
         let suffix_b = title_hash_suffix("Add roadmap feature");
-        // Not guaranteed different, but astronomically unlikely to be equal
-        // for these specific strings. If this test fails, the hash function
-        // has a collision on these inputs (1:256 chance).
+        // Not guaranteed different; if this test fails, the hash function has a
+        // collision on these inputs (1:256 chance).
         assert_ne!(suffix_a, suffix_b);
     }
 
@@ -1633,7 +1565,6 @@ mod tests {
         let dir = tempdir().unwrap();
         setup_project(dir.path());
 
-        // Save an item with new format ID
         let item = Item::new(
             "JOY-0005-A3".into(),
             "New format".into(),
@@ -1703,10 +1634,9 @@ mod tests {
         assert_eq!(items[1].id, "JOY-0002");
     }
 
-    /// JOY-02B7-B7: a pass over the items reads each file once. The walk
-    /// that finds the crypt zone hands its bytes to the parser, so the
-    /// second read that used to follow it is gone, for the locked-aware
-    /// loader and for the metadata walk alike.
+    /// A pass over the items reads each file once. The walk that finds the
+    /// crypt zone hands its bytes to the parser, for the locked-aware loader
+    /// and for the metadata walk alike.
     #[test]
     fn a_pass_over_the_items_reads_each_file_once() {
         let dir = tempdir().unwrap();
@@ -1731,9 +1661,8 @@ mod tests {
         assert_eq!(reads, 5, "the metadata walk reads each file once too");
     }
 
-    /// The walk skips what is not an item file, as it did when it asked
-    /// `is_file()` of every entry: a directory, and a file whose name
-    /// carries no item id.
+    /// The walk skips what is not an item file: a directory, and a file whose
+    /// name carries no item id.
     #[test]
     fn the_walk_skips_directories_and_foreign_files() {
         let dir = tempdir().unwrap();
@@ -1755,7 +1684,6 @@ mod tests {
         assert_eq!(reads, 1);
     }
 
-    /// No items directory at all is an empty project, not an error.
     #[test]
     fn a_missing_items_directory_is_an_empty_listing() {
         let dir = tempdir().unwrap();
@@ -1775,9 +1703,8 @@ mod tests {
         )
     }
 
-    /// JOY-02B8-78: loading one item reads its file and no other. It
-    /// used to load the whole set to normalize references that, in a
-    /// project of full IDs, need no normalizing at all.
+    /// Loading one item reads its file and no other: in a project of full IDs
+    /// there are no references to normalize.
     #[test]
     fn loading_one_item_reads_one_file() {
         let dir = tempdir().unwrap();
@@ -1793,7 +1720,6 @@ mod tests {
         assert_eq!(loaded.id, "JOY-0003-CC");
         assert_eq!(reads, 1);
 
-        // The short form of its own ID finds it just the same.
         let (loaded, reads) = read_count::during(|| load_item(dir.path(), "JOY-0003").unwrap());
         assert_eq!(loaded.id, "JOY-0003-CC");
         assert_eq!(reads, 1);
@@ -1808,7 +1734,7 @@ mod tests {
         setup_project(dir.path());
         save_item(dir.path(), &task("JOY-0001-AA", "The parent")).unwrap();
         save_item(dir.path(), &task("JOY-0002-BB", "A dependency")).unwrap();
-        // Two items share the short form JOY-0005.
+        // Two items share one short form.
         save_item(dir.path(), &task("JOY-0005-11", "One of two")).unwrap();
         save_item(dir.path(), &task("JOY-0005-22", "Two of two")).unwrap();
         let mut item = task("JOY-0003-CC", "The one that is loaded");
@@ -1837,15 +1763,14 @@ mod tests {
         assert_eq!(one.deps, of_the_set.deps);
     }
 
-    /// A legacy ID is a full ID. Its file name can read like a suffixed
-    /// one when the title starts with two hex characters, which is why
-    /// the IDs are taken from the files and not from their names: the
-    /// reference stays what it is.
+    /// A legacy ID is a full ID. Its file name can read like a suffixed one
+    /// when the title starts with two hex characters, which is why IDs come
+    /// from the files, not the names.
     #[test]
     fn a_legacy_reference_is_not_taken_for_a_short_form() {
         let dir = tempdir().unwrap();
         setup_project(dir.path());
-        // Saved as JOY-0042-be-careful.yaml.
+        // The file name reads like an id with the suffix `BE`.
         save_item(dir.path(), &task("JOY-0042", "Be careful")).unwrap();
         let mut item = task("JOY-0043-CC", "Child of a legacy item");
         item.parent = Some("JOY-0042".into());
@@ -1857,8 +1782,6 @@ mod tests {
         assert_eq!(one.deps, vec!["JOY-0042"]);
     }
 
-    /// A short-form milestone reference is resolved for one item as it
-    /// is for the set.
     #[test]
     fn loading_one_item_resolves_a_short_milestone_reference() {
         let dir = tempdir().unwrap();
@@ -1873,9 +1796,9 @@ mod tests {
         assert_eq!(one.milestone.as_deref(), Some("JOY-MS-01-A1"));
     }
 
-    /// JOY-02B8-78: deleting several items works on one loaded set. The
-    /// set follows the disk, so a second dereference of the same item
-    /// keeps the first, and a deleted item is not written back.
+    /// Deleting several items works on one loaded set. The set follows the
+    /// disk, so a second dereference of the same item keeps the first, and a
+    /// deleted item is not written back.
     #[test]
     fn references_are_removed_from_a_set_that_follows_the_disk() {
         let dir = tempdir().unwrap();
@@ -1906,8 +1829,8 @@ mod tests {
         assert!(left[0].deps.is_empty());
     }
 
-    /// CORE-01: two items that took the same counter offline are two
-    /// items; the short form names neither, and the error lists both.
+    /// Two items that took the same counter offline are two items; the short
+    /// form names neither, and the error lists both.
     #[test]
     fn a_short_id_shared_by_two_items_is_ambiguous() {
         let dir = tempdir().unwrap();
@@ -1934,11 +1857,9 @@ mod tests {
             "{error}"
         );
         assert!(load_item(dir.path(), "joy-0100").is_err());
-        // the full IDs still name one each, in any case
         for full in ["JOY-0100-5C", "joy-0100-a3"] {
             assert!(find_item_file(dir.path(), full).is_ok(), "{full}");
         }
-        // a short ID that only one item carries still resolves
         let mut third = Item::new(
             "JOY-0101-77".into(),
             "third".into(),

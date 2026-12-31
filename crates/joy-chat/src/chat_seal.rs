@@ -1,21 +1,18 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Sealing chat events into content-addressed blobs (ADR JAPP-002A-30).
+//! Sealing chat events into content-addressed blobs.
 //!
-//! Each [`ChatEvent`](crate::chat_events::ChatEvent) is sealed as its own
-//! Crypt blob under its epoch's content key, in the SAME on-disk format
+//! Each [`ChatEvent`](crate::chat_events::ChatEvent) is sealed as its own Crypt
+//! blob under its epoch's content key, in the format
 //! [`joy_crypt::zone::decrypt_blob`] reads, so `joy crypt open` yields raw
-//! event YAML. The blob's AAD zone is `chat:<cid>#<epoch_id>`, binding an
-//! event to its chat and epoch (it cannot be replayed elsewhere). The
-//! nonce is DERIVED from the plaintext, so re-sealing an unchanged event
-//! is byte-identical: the log is content-addressed by
-//! [`rid`] (`sha256(blob)`), a re-save adds no git objects, and a keyless
-//! union dedups automatically.
+//! event YAML. The AAD zone `chat:<cid>#<epoch_id>` binds an event to its chat
+//! and epoch. The nonce is derived from the plaintext, so re-sealing an
+//! unchanged event is byte-identical: the log is addressed by [`rid`]
+//! (`sha256(blob)`), a re-save adds no git objects and a keyless union dedups.
 //!
-//! This module is the crypto seam between [`crate::chat_events`] (the
-//! semantic fold) and [`crate::chat_ref`] (git storage). It holds no git
-//! and no membership logic — just seal / open / address.
+//! The crypto seam between [`crate::chat_events`] and [`crate::chat_ref`]; no
+//! git, no membership logic.
 
 use std::collections::BTreeMap;
 
@@ -28,10 +25,9 @@ use joy_crypt::zone::{decrypt_blob, encrypt_blob_with_nonce, ZoneKey};
 
 /// The subtree that holds the anonymous key slots.
 pub const KEYS_DIR: &str = "keys";
-/// Subtree of sealed attachment blobs (JOY-024C-97), addressed per part
-/// by [`rid`] of the sealed bytes.
+/// Subtree of sealed attachment blobs, addressed per part by [`rid`] of the
+/// sealed bytes.
 pub const ATT_DIR: &str = "att";
-/// The subtree that holds the sealed event log.
 pub const LOG_DIR: &str = "log";
 
 /// The AAD zone binding an event to its chat and epoch.
@@ -74,8 +70,8 @@ pub fn seal_event(
     Ok(seal_plain(cid, epoch_id, ck, yaml.as_bytes()))
 }
 
-/// Seal the bytes of one event as they stand. [`seal_event`] is the way
-/// in; a test hands in what an earlier release wrote.
+/// Seal the bytes of one event as they stand. [`seal_event`] is the way in;
+/// tests use this to seal what an earlier release wrote.
 pub(crate) fn seal_plain(cid: &str, epoch_id: &str, ck: &ContentKey, plain: &[u8]) -> Vec<u8> {
     let zone = event_zone(cid, epoch_id);
     let nonce = det_nonce(&zone, plain);
@@ -88,8 +84,8 @@ pub fn rid(blob: &[u8]) -> String {
     hex::encode(&Sha256::digest(blob)[..16])
 }
 
-/// Hard per-attachment size cap (JOY-024C-97): media lives in a git ref,
-/// so it needs a limit, and crossing it is an honest refusal.
+/// Hard per-attachment size cap: media lives in a git ref, so it needs a limit,
+/// and crossing it is an honest refusal.
 pub const MAX_ATTACHMENT_BYTES: usize = 4 * 1024 * 1024;
 
 /// Seal raw attachment bytes under `epoch_id`'s content key, same crypt
@@ -117,9 +113,9 @@ pub fn seal_attachment(
     ))
 }
 
-/// Open a sealed attachment blob given the reader's epoch keys. `None`
-/// when no held key opens it (foreign epoch, tampered) — a still-sealed
-/// attachment, never an error.
+/// Open a sealed attachment blob given the reader's epoch keys. `None` when no
+/// held key opens it (foreign epoch, tampered): a still-sealed attachment,
+/// never an error.
 pub fn open_attachment(blob: &[u8], keys: &BTreeMap<String, ContentKey>) -> Option<Vec<u8>> {
     let (_, plain) = decrypt_blob(
         |zone| {
@@ -195,9 +191,7 @@ mod tests {
         joy_crypt::identity::Keypair::from_seed(&[seed; 32])
     }
 
-    /// The FULL sealed-storage path minus git: a chat becomes sealed
-    /// events + anonymous key slots, and a participant reconstructs it
-    /// exactly; a non-participant reconstructs nothing.
+    /// The full sealed-storage path minus git.
     #[test]
     fn a_chat_seals_and_a_participant_reconstructs_it_exactly() {
         let cid = "0123456789abcdef0123456789abcdef";
@@ -206,7 +200,6 @@ mod tests {
         let horst = kp(1);
         let stranger = kp(2);
 
-        // build a rich chat
         let base = Chat::new(cid, Vec::new(), ts(0));
         let mut chat = base.clone();
         chat.title = Some("Standup".into());
@@ -217,14 +210,12 @@ mod tests {
         chat.messages
             .push(msg("m2", 2, "horst@example.com", "part two"));
 
-        // seal every event under the epoch CK
         let events = diff(&base, &chat, "wtag");
         let blobs: Vec<Vec<u8>> = events
             .iter()
             .map(|e| seal_event(cid, &epoch, &ck, e).unwrap())
             .collect();
 
-        // NO plaintext leaks in the sealed bytes
         for b in &blobs {
             let hay = String::from_utf8_lossy(b);
             assert!(!hay.contains("Standup"));
@@ -232,10 +223,8 @@ mod tests {
             assert!(!hay.contains("horst@example.com"));
         }
 
-        // the key slot for horst
         let slot = anon_wrap_slot(cid, &epoch, &ck, &horst.public_key()).unwrap();
 
-        // horst resolves the CK from the slot, opens every event, folds
         let keys = resolve_epoch_keys(
             cid,
             &horst.to_x25519_secret_bytes(),
@@ -251,7 +240,6 @@ mod tests {
             .iter()
             .any(|p| p.id() == "horst@example.com"));
 
-        // a stranger resolves no key, opens nothing, folds an empty chat
         let none = resolve_epoch_keys(
             cid,
             &stranger.to_x25519_secret_bytes(),
@@ -264,8 +252,6 @@ mod tests {
         assert!(empty.messages.is_empty());
     }
 
-    /// Re-sealing the same event is byte-identical: content addressing is
-    /// stable, so a re-save adds no objects and union dedups.
     #[test]
     fn sealing_is_deterministic_for_content_addressing() {
         let cid = "cafecafecafecafecafecafecafecafe";

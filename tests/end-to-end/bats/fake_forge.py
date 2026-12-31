@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""A fake GitHub REST API for the bats end-to-end tests.
-
-The forge connectors speak HTTP themselves since JOY-0298-E4,
-so the marked stub at the forge boundary is no longer a `curl`
-or a `gh` on the PATH: it is this, one small server on the loopback
-interface that the connector reaches through `forges.yaml`'s
-`api_base`. No test ever touches the network.
+"""A fake GitHub REST API for the bats end-to-end tests: one small server on
+the loopback interface that the forge connector reaches through
+`forges.yaml`'s `api_base`. No test ever touches the network.
 
 Usage: fake_forge.py <state-dir>
 
-It writes the port it bound to into <state-dir>/port and appends one
-line per request to <state-dir>/calls. Two files carry the state a test
-wants to set or read:
+It writes the port it bound to into <state-dir>/port and appends one line
+per request to <state-dir>/calls. Two files carry the state a test wants to
+set or read:
 
   <state-dir>/email          the verified addresses `GET /user/emails`
                              answers, separated by commas
@@ -72,8 +68,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_one(self, body):
         path = self.path.split("?")[0]
         if path in ("/user/emails", "/user") and not self.headers.get("Authorization"):
-            # the account endpoints need a credential, exactly as a real
-            # forge does, so a test cannot pass by accident
+            # the account endpoints need a credential, exactly as a real forge
+            # does, so a test cannot pass by accident
             return self.reply(401, {"message": "Requires authentication"})
         if path == "/user/emails":
             addresses = read("email", "alice@example.com").strip().split(",")
@@ -117,8 +113,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    # not HTTPServer: it asks the resolver for its own name before it
-    # serves, which takes seconds on macOS
+    # not HTTPServer: it asks the resolver for its own name before it serves,
+    # which takes seconds on macOS
     server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
     write("port", str(server.server_address[1]))
     server.serve_forever()

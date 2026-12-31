@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Secrets out of text (JOY-02FE-EF, ADR rule 5 of JP-00ED-EE): the
-//! one redaction by shape. It lives here, below every host, so joy-core
-//! redacts what it logs itself (a forge plugin's stderr) and the
-//! telemetry layer, the platform and the desktop reach the same one,
-//! the hosts through `joy_telemetry::redact_text`.
+//! Secrets out of text: the one redaction by shape. It lives in joy-core so
+//! joy-core redacts what it logs itself (a forge plugin's stderr), and the
+//! telemetry layer, the platform and the desktop reach the same one, the hosts
+//! through `joy_telemetry::redact_text`.
 
 /// What stands where a secret stood.
 pub const REDACTED: &str = "[redacted]";
@@ -14,16 +13,13 @@ fn token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '=' | '+' | '/' | '.' | '~')
 }
 
-/// Secrets by shape inside free text (ADR rule 5): joy delegation,
-/// session and recovery keys, GitHub and GitLab tokens, HTTP `Basic`,
-/// `Bearer` and `token` credentials, the value of an `Authorization`
-/// header, and the password in a URL's userinfo
-/// (`https://user:secret@host` keeps `user`).
+/// Secrets by shape inside free text: joy delegation, session and recovery
+/// keys, GitHub and GitLab tokens, HTTP `Basic`, `Bearer` and `token`
+/// credentials, the value of an `Authorization` header, and the password in a
+/// URL's userinfo (`https://user:secret@host` keeps `user`).
 ///
-/// The one redaction of joy's Rust components: the telemetry layer runs
-/// every message, attribute and span error through it, and a host that
-/// writes text of its own into a log (the platform, the desktop backend)
-/// calls it before it does.
+/// The telemetry layer runs every message, attribute and span error through it;
+/// a host that writes text of its own into a log must call it first.
 pub fn redact_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -106,7 +102,6 @@ fn secret_at(rest: &str, prev: Option<char>) -> Option<(usize, usize)> {
     url_password(rest)
 }
 
-/// Bytes of `text` from its start that can belong to a token.
 fn token_len(text: &str) -> usize {
     text.find(|c: char| !token_char(c)).unwrap_or(text.len())
 }
@@ -156,7 +151,6 @@ fn url_password(rest: &str) -> Option<(usize, usize)> {
 mod tests {
     use super::*;
 
-    /// Every secret shape joy or a forge hands out, in free text.
     #[test]
     fn every_secret_shape_is_redacted() {
         let body = "AbCdEf0123456789xyzQRS";
@@ -201,8 +195,6 @@ mod tests {
         );
     }
 
-    /// What must stay readable: words that only look like a scheme, a
-    /// user without a password, a prefix inside a longer word.
     #[test]
     fn plain_text_survives_redaction() {
         for text in [

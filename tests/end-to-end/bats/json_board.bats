@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy board (JOY-0125-80, ADR-036 §1).
 
 load setup
 

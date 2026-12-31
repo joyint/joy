@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `found_identity` (JOY-02E0-EC): what this machine offers as an
-//! identity for a project, read through the resolver's own git config
-//! read and connector call.
-//!
-//! ONE test in its own process, for the reason resolve_identity_order.rs
-//! gives: HOME, libgit2's config search paths and the plugin search
-//! directories are process state. Unix only, because the stub connector
-//! is a shell script.
+//! `found_identity`: what this machine offers as an identity for a project,
+//! read through the resolver's git config read and connector call. ONE test in
+//! its own process: HOME, libgit2's config paths and the plugin search
+//! directories are process state. Unix only: the stub connector is a shell
+//! script.
 
 #![cfg(unix)]
 
@@ -20,8 +17,6 @@ use joy_core::forge_plugins;
 use joy_core::identity::{found_identity, FoundForge, FoundIdentity};
 use joy_core::init::{init, InitOptions};
 
-/// A machine with no git identity anywhere (resolve_identity_order.rs's
-/// helper of the same name and purpose).
 fn a_machine_without_a_git_identity() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("HOME", home.path());
@@ -99,10 +94,8 @@ fn what_this_machine_offers_with_and_without_git_and_forge() {
     let plugins = tempfile::tempdir().unwrap();
     forge_plugins::set_plugin_dirs(vec![plugins.path().to_path_buf()]);
 
-    // No git config and no remote: nothing is offered.
     assert_eq!(found_identity(root, &project), FoundIdentity::default());
 
-    // Git only: the address, and no forge without a remote.
     git_config_says_globally(home.path(), "eve@example.com");
     assert_eq!(
         found_identity(root, &project),
@@ -112,8 +105,8 @@ fn what_this_machine_offers_with_and_without_git_and_forge() {
         }
     );
 
-    // A forge account with addresses: git first, then the forge's own,
-    // the duplicate only once; the connector names its tool.
+    // A forge account with addresses: git first, then the forge's own, the
+    // duplicate only once; the connector names its tool.
     git2::Repository::open(root)
         .unwrap()
         .remote("origin", "git@github.example.com:o/r.git")
@@ -130,7 +123,6 @@ fn what_this_machine_offers_with_and_without_git_and_forge() {
         }
     );
 
-    // A forge account that shows no readable address: the login alone.
     std::fs::remove_file(home.path().join(".gitconfig")).unwrap();
     connector(
         plugins.path(),
@@ -144,7 +136,6 @@ fn what_this_machine_offers_with_and_without_git_and_forge() {
         }
     );
 
-    // Nobody signed in there: the forge and its tool, no login.
     connector(plugins.path(), r#"{"known":false,"cli":"gh"}"#);
     assert_eq!(
         found_identity(root, &project),

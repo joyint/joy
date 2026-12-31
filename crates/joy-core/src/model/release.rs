@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub struct Contributor {
     /// The contributing member. Resolves to name/e-mail on display and in
     /// `--json`; persisted and rendered into published notes as the raw id via
-    /// [`id`](crate::member_ref::MemberRef::id) so notes stay anonymous (ADR-042).
+    /// [`id`](crate::member_ref::MemberRef::id) so notes stay anonymous.
     pub id: crate::member_ref::MemberRef,
     pub events: usize,
     pub items: usize,
@@ -22,7 +22,6 @@ pub struct ReleaseItem {
     pub title: String,
 }
 
-/// Items grouped by type within a release.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseItems {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -63,7 +62,6 @@ impl ReleaseItems {
     }
 }
 
-/// A release snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Release {
     pub version: String,
@@ -101,7 +99,6 @@ pub fn parse_version_parts(v: &str) -> (u64, u64, u64, Option<String>) {
     (major, minor, patch, pre)
 }
 
-/// Compute the next semver version from a current version string.
 pub fn bump_version(current: &str, bump: Bump) -> String {
     bump_version_with_pre(current, bump, None)
 }
@@ -115,7 +112,6 @@ pub fn bump_version_with_pre(current: &str, bump: Bump, prerelease: Option<&str>
 
     match target_pre {
         None => {
-            // Target is a stable version.
             if cur_pre.is_some() {
                 // When current is already a prerelease (e.g. 0.30.0-beta or 1.2.3-rc1),
                 // graduating keyword bumps strip the prerelease without skipping a version:
@@ -243,7 +239,7 @@ mod tests {
 
     #[test]
     fn bump_prerelease_bases_graduate_to_stable() {
-        // JOY-02AE-84: keyword bump from prerelease base does not skip or go backwards
+        // A keyword bump from a prerelease base does not skip or go backwards.
         assert_eq!(bump_version("v0.30.0-beta", Bump::Patch), "v0.30.0");
         assert_eq!(bump_version("0.30.0-beta", Bump::Patch), "v0.30.0");
         assert_eq!(bump_version("v0.30.0-beta.1", Bump::Patch), "v0.30.0");

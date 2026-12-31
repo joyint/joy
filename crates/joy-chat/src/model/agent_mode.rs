@@ -1,25 +1,19 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The agent permission mode (ADR JAPP-00F3-E8, revised by JI-0166-D8):
-//! the MECHANICS vocabulary of AI tools and ACP. Since Interaction Levels
-//! 2.0 it is never persisted in joy data; adapters derive it one-way from
-//! the effective interaction level at setup and turn time. This is the
-//! single canonical definition — the desktop app consumes it as the
-//! ts-rs-generated `AgentMode` TS union (enable the `ts` cargo feature),
-//! the platform uses it directly at the ACP boundary.
+//! The agent permission mode: the mechanics vocabulary of AI tools and ACP.
+//! Never persisted in joy data; adapters derive it one-way from the effective
+//! interaction level. The desktop app consumes it as the ts-rs-generated
+//! `AgentMode` TS union (`ts` cargo feature), the platform uses it at the ACP
+//! boundary.
 
 use serde::{Deserialize, Serialize};
 
-/// Permission mode of an AI tool session (ADR JAPP-0032): how far a turn
-/// may act on its own before asking a human.
-///
-/// The variant order is the permission lattice — most restrictive first,
-/// `Plan < AcceptEdits < Autonomous`. Do not reorder variants.
-///
-/// Not to be confused with [`joy_model::InteractionLevel`],
-/// the governed axis this mode is DERIVED from (one-way, see
-/// [`from_level`]); the level's `Autonomous` variant sorts LOWEST.
+/// Permission mode of an AI tool session: how far a turn may act on its own
+/// before asking a human. The variant order is the permission lattice, most
+/// restrictive first (`Plan < AcceptEdits < Autonomous`); do not reorder. Not
+/// [`joy_model::InteractionLevel`], the axis this mode is derived from
+/// (one-way, see [`from_level`]); its `Autonomous` sorts LOWEST.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -54,10 +48,9 @@ impl std::str::FromStr for AgentMode {
     }
 }
 
-/// Derive the neutral agent mode from an effective interaction level
-/// (JI-0166-D8 §4). One-way by design: never parse a mode back into a
-/// level, never persist the result. Resolve the level first with
-/// [`crate::model::interaction::effective_level`].
+/// Derive the neutral agent mode from an effective interaction level. One-way:
+/// never parse a mode back into a level, never persist the result. Resolve the
+/// level first with [`crate::model::interaction::effective_level`].
 pub fn from_level(level: joy_model::InteractionLevel) -> AgentMode {
     use joy_model::InteractionLevel;
     match level {

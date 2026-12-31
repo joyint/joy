@@ -1,19 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! joy-gitlab: the GitLab forge connector (JOY-0255-B3, epic
-//! JOY-0251-AA), a LIBRARY since JOY-0298-E4.
-//!
-//! All GitLab knowledge lives here: host matching (gitlab.com, plus
-//! every host glab is signed in to and every host `forges.yaml` names),
-//! the noreply alias form `<id>-<username>@users.noreply.gitlab.com`,
-//! glab's config, the instance's own REST API.
-//!
-//! GitLab has no release backend in joy yet: `release` answers
-//! `unsupported`, and `joy release publish` keeps its tag-only path.
+//! joy-gitlab: the GitLab forge connector, a library. It holds all GitLab
+//! knowledge: host matching (gitlab.com, hosts glab is signed in to, hosts
+//! `forges.yaml` names), the noreply alias
+//! `<id>-<username>@users.noreply.gitlab.com`, glab's config, the REST API. No
+//! release backend: `release` answers `unsupported`, `joy release publish`
+//! keeps its tag-only path.
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
 #[cfg(test)]
 joy_test_env::isolate!();
 
@@ -27,10 +21,8 @@ use joy_forge_net::forge::{
 };
 use serde_json::{json, Value};
 
-/// The GitLab forge, as the dispatcher sees it.
 pub struct GitLab;
 
-/// The one instance the binaries hand to the dispatcher.
 pub const FORGE: GitLab = GitLab;
 
 impl Forge for GitLab {
@@ -103,8 +95,7 @@ impl Forge for GitLab {
         gitlab::revoke_token(host, record, ctx)
     }
 
-    /// GitLab requires this name beside a token in basic
-    /// authentication, which is the same word the engine already uses.
+    /// GitLab requires this name beside a token in basic authentication.
     fn https_username(&self) -> &'static str {
         "oauth2"
     }

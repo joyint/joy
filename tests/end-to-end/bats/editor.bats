@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
-# The editor joy opens: started without a shell on Windows, where
-# Microsoft's terminal editor is the one taken when none is named
-# (JOY-0315-CE), and never leaving a plaintext behind.
+# The editor joy opens: started without a shell on Windows, where Microsoft's
+# terminal editor is the one taken when none is named, and never leaving a
+# plaintext behind.
 
 load setup
 
-# PowerShell's machine: joy, the case's own programs and Windows itself, no
-# Git Bash. The programs are .cmd files, since nothing here can run a script.
+# PowerShell's machine: joy, the case's own programs and Windows itself, no Git
+# Bash. The programs are .cmd files, since nothing here can run a script.
 without_git_bash() {
     on_windows || skip "only Windows has no shell of its own"
     BIN_DIR="$TEST_DIR/bin"

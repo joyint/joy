@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JOY-019C-E2: joy release bump --adopt + vertical version-mismatch error.
 
 load setup
 

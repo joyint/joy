@@ -2,13 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 //! Repo-layout migrations applied at sync time (`joy update` / auto-sync).
-//!
-//! Unlike `project_yaml` schema migrations -- pure on-read transforms of
-//! the parsed YAML value -- these are filesystem-aware, one-shot
-//! reconciles: they may inspect files on disk and rewrite project.yaml.
-//! Each lives in a date-prefixed `m_<yyyy_mm>_<slug>.rs` module and is
-//! removable in one step after its deprecation window: delete the module
-//! file and its entry in [`apply`] / [`pending`].
+//! Unlike pure on-read `project_yaml` migrations they are filesystem-aware
+//! one-shot reconciles that may inspect files and rewrite project.yaml. Each is
+//! a date-prefixed `m_<yyyy_mm>_<slug>.rs`; removal is deleting the module and
+//! its entry in [`apply`] / [`pending`].
 
 mod m_2026_06_doc_path_layout;
 mod m_2026_07_mode_to_interaction;

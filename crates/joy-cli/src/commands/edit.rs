@@ -173,8 +173,8 @@ pub fn run(args: EditArgs) -> Result<()> {
     }
 
     if args.from.is_some() || args.until.is_some() {
-        // Saying a date lifts the project's format: a project of an older
-        // joy is offered its update first.
+        // A date needs the current project format: a project of an older joy is
+        // offered its update first.
         crate::migrations::needed_for(&ctx.root, "A start or an end on an item")?;
     }
     if let Some(ref when) = args.from {
@@ -252,7 +252,7 @@ pub fn run(args: EditArgs) -> Result<()> {
                 anyhow::bail!("replaced_by {} is not a valid item ID.", replaced);
             }
             item.replaced_by = Some(replaced.clone());
-            // A successor implies this item is no longer the current one.
+            // A successor makes this item not the current one.
             status_followed = item
                 .set_validity(Some(Validity::Replaced))
                 .or(status_followed);
@@ -287,8 +287,8 @@ pub fn run(args: EditArgs) -> Result<()> {
         );
     }
 
-    // The level of a job, changed by a person: also after its approval,
-    // which is how a job that proposed goes on to do the work.
+    // A person may change a job's level also after its approval, which is how a
+    // job that proposed goes on to do the work.
     if let Some(ref level) = args.level {
         let level = level
             .trim()
@@ -355,7 +355,7 @@ pub fn run(args: EditArgs) -> Result<()> {
         if assignee == "none" {
             item.assignees.clear();
         } else {
-            // Simple single-assignee via edit: replaces all assignees
+            // Replaces all assignees with the single one given.
             item.assignees = vec![joy_core::model::item::Assignee {
                 member: assignee.clone().into(),
                 capabilities: Vec::new(),
@@ -372,19 +372,18 @@ pub fn run(args: EditArgs) -> Result<()> {
         return Ok(());
     }
 
-    // Guard check: AssignItem if assignee changed, UpdateItem otherwise
     let action = if args.assignee.is_some() {
         Action::AssignItem
     } else {
         Action::UpdateItem
     };
     crate::auth_gate::enforce(&mut ctx, &action, &item.id)?;
-    // Making an item a job is creating one (JOY-0300-09)
+    // Making an item a job is creating one.
     if before.item_type != item.item_type {
         crate::auth_gate::enforce(&mut ctx, &Action::create(&item.item_type), &item.id)?;
     }
-    // A status the validity pulled along is a status change like any
-    // other: the same check as `joy status` (CLI-02)
+    // A status the validity pulled along is a status change like any other: the
+    // same check as `joy status`.
     if let Some((from, to)) = &status_followed {
         crate::commands::status::enforce_transition(&mut ctx, &mut item, from, to)?;
     }
@@ -438,7 +437,7 @@ pub fn run(args: EditArgs) -> Result<()> {
         &log_user,
     );
 
-    // the item goes on to a command behind this one (JOY-02E1-10)
+    // the item goes on to a command behind this one
     crate::chain::pass_on(&item.id);
     Ok(())
 }
@@ -487,9 +486,8 @@ fn parse_decimal_cents(s: &str) -> Result<u64> {
     Ok(whole * 100 + frac_cents)
 }
 
-/// A day or a moment, in the words the reader knows, or `none` to take
-/// it away. A day stays a day; only a given time makes a moment
-/// (JOY-02E9-C5).
+/// A day or a moment, or `none` to take it away. A day stays a day; only a
+/// given time makes a moment.
 fn parse_when(s: &str, flag: &str) -> Result<Option<joy_core::when::When>> {
     if s == "none" {
         return Ok(None);

@@ -12,10 +12,9 @@ const GITHUB_ED25519_FINGERPRINT: &str = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMS
 /// for the host below.
 const OTHER_ED25519: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB";
 const OTHER_ED25519_FINGERPRINT: &str = "SHA256:mIlxA9k46MmM6qdJOdMnAQpzGxF4WIVVL+fj+wZbw0g";
-/// A host no pin names, for every case that is about an UNKNOWN
-/// host rather than about a pinned one. github.com is pinned now, so a
-/// test that wants "this machine has never seen it and nothing else
-/// speaks for it" has to name a host the pins say nothing about.
+/// A host no pin names, for the cases about an UNKNOWN host rather than a
+/// pinned one: github.com is pinned, so a test that needs a host nothing speaks
+/// for must use another.
 const UNPINNED: &str = "forge.example.com";
 
 /// The trust question is process-wide, like the passphrase question, so
@@ -97,8 +96,6 @@ fn a_known_host_is_accepted_and_nothing_is_written() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
 }
 
-/// A `Background` host refuses with the named
-/// state and prints the line to paste.
 #[test]
 fn a_background_host_refuses_an_unknown_host_and_prints_the_line_to_paste() {
     let dir = tempfile::tempdir().unwrap();
@@ -129,14 +126,10 @@ fn a_background_host_refuses_an_unknown_host_and_prints_the_line_to_paste() {
                 "{kind}: {part} missing in {sentence}"
             );
         }
-        // never asked, never written
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
     }
 }
 
-/// The same refusal as the contact boundary reads it: the state is the
-/// named one, and the sentence a person sees is joy's, not
-/// libgit2's "invalid or unknown remote ssh hostkey".
 #[test]
 fn the_refusal_reaches_the_person_as_needs_host_trust_with_joys_own_sentence() {
     use crate::vcs::contact::{ContactDirection, ContactEvidence, Failure};
@@ -173,14 +166,11 @@ fn the_refusal_reaches_the_person_as_needs_host_trust_with_joys_own_sentence() {
         "the fingerprint is in the sentence: {}",
         verdict.sentence
     );
-    // libgit2's own words stay on the detail line
     assert!(verdict
         .detail
         .contains("invalid or unknown remote ssh hostkey"));
 }
 
-/// A changed key is refused in all three host
-/// kinds, with both fingerprints and the file and the line number.
 #[test]
 fn a_changed_key_is_refused_in_every_host_kind() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -225,8 +215,6 @@ fn a_changed_key_is_refused_in_every_host_kind() {
     clear_trust_prompt();
 }
 
-/// A fresh machine is offered the fingerprint,
-/// accepting writes ONE hashed line, and the next run is silent.
 #[test]
 fn an_interactive_host_is_offered_the_fingerprint_and_the_yes_is_written_once() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -280,7 +268,6 @@ fn an_interactive_host_is_offered_the_fingerprint_and_the_yes_is_written_once() 
     let written = std::fs::read_to_string(&file).unwrap();
     assert_eq!(written.lines().count(), 1);
     assert!(written.starts_with("|1|"), "{written}");
-    // and the next run is silent: no question, no second line
     assert!(matches!(
         site().host_key(
             "github.com",
@@ -303,7 +290,6 @@ fn strict_host_key_checking_decides_whether_the_person_is_asked() {
         *counted.lock().unwrap() += 1;
         true
     });
-    // `yes`: refuse without asking, and say why
     let dir = tempfile::tempdir().unwrap();
     let strict_file = dir.path().join("strict").join("known_hosts");
     let mut strict = Trust::at(
@@ -320,7 +306,6 @@ fn strict_host_key_checking_decides_whether_the_person_is_asked() {
     assert!(sentence.contains("StrictHostKeyChecking yes"), "{sentence}");
     assert!(!strict_file.exists());
     assert_eq!(*questions.lock().unwrap(), 0);
-    // `accept-new`: add it without asking
     let new_file = dir.path().join("new").join("known_hosts");
     let mut accept = Trust::at(
         HostKind::Interactive,
@@ -341,10 +326,9 @@ fn strict_host_key_checking_decides_whether_the_person_is_asked() {
         std::fs::read_to_string(&new_file).unwrap(),
         format!("github.com ssh-ed25519 {GITHUB_ED25519}\n")
     );
-    // `accept-new` still writes nothing where nobody is watching. The
-    // host is an unpinned one, because a pinned key is the one thing a
-    // `Background` host accepts without a file, and that is the case
-    // next door.
+    // `accept-new` still writes nothing where nobody is watching; the host is
+    // unpinned, because a `Background` host accepts a pinned key without a
+    // file.
     let background_file = dir.path().join("background").join("known_hosts");
     let mut background = Trust::at(
         HostKind::Background,
@@ -385,7 +369,6 @@ fn a_no_that_the_person_gave_is_a_refusal_and_not_a_write() {
     ));
     assert_eq!(code, git2::ErrorCode::Certificate);
     assert!(sentence.contains("not trusted"), "{sentence}");
-    // a no is not a dead end either: the line stays in reach
     assert!(
         sentence.contains(&format!("github.com ssh-ed25519 {GITHUB_ED25519}")),
         "{sentence}"
@@ -395,12 +378,6 @@ fn a_no_that_the_person_gave_is_a_refusal_and_not_a_write() {
     clear_trust_prompt();
 }
 
-/// The path a person really hits today: nothing in this tree installs a
-/// question yet, because joy-cli's call sites come later and their
-/// acceptance is that no ssh contact fails without a way to accept. So
-/// an `Interactive` host refuses here, and the rule holds on that
-/// path too: the sentence says why nobody was asked and names the one
-/// next step, the file and the line to paste.
 #[test]
 fn an_interactive_host_with_no_question_installed_still_names_the_next_step() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -535,11 +512,6 @@ fn a_certificate_host_key_is_refused_by_name() {
     );
 }
 
-/// The pin is consulted ONLY where no known_hosts file holds a
-/// line for the host. A `Background` host accepts the pinned key and
-/// writes nothing, an `Interactive` host is still asked and the
-/// question names the page, and a file that knows the host decides on
-/// its own, pin or no pin.
 #[test]
 fn a_pin_answers_only_where_no_file_knows_the_host() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -551,7 +523,6 @@ fn a_pin_answers_only_where_no_file_knows_the_host() {
     });
     let dir = tempfile::tempdir().unwrap();
     let empty = wrote(dir.path(), "");
-    // `Background` accepts the pinned key and writes nothing
     let mut background = Trust::at(
         HostKind::Background,
         "github.com",
@@ -567,7 +538,6 @@ fn a_pin_answers_only_where_no_file_knows_the_host() {
         Ok(Status::CertificateOk)
     ));
     assert_eq!(std::fs::read_to_string(&empty).unwrap(), "");
-    // `Interactive` is still asked, and the question carries the page
     let mut interactive = Trust::at(
         HostKind::Interactive,
         "github.com",
@@ -592,7 +562,6 @@ fn a_pin_answers_only_where_no_file_knows_the_host() {
         published.contains("https://docs.github.com/"),
         "{published}"
     );
-    // a file that knows the host beats the pin, in both directions
     let known = wrote(
         dir.path(),
         &format!("github.com ssh-ed25519 {OTHER_ED25519}\n"),
@@ -612,10 +581,6 @@ fn a_pin_answers_only_where_no_file_knows_the_host() {
     clear_trust_prompt();
 }
 
-/// The other half of the pin, and the cost the operator took on
-/// with the pins: a key that is not the pinned one is refused in every
-/// host kind, and the sentence says which joy pinned what, so a real
-/// rotation is told apart from an interception by reading it.
 #[test]
 fn a_pinned_host_that_presents_another_key_names_the_joy_version_and_the_page() {
     let dir = tempfile::tempdir().unwrap();
@@ -652,12 +617,6 @@ fn a_pinned_host_that_presents_another_key_names_the_joy_version_and_the_page() 
     }
 }
 
-/// The acceptance of the pins themselves, through the lookup every
-/// contact uses and not through a fixture: a `Background` host on a
-/// fresh machine, with an empty known_hosts and no way to ask anybody,
-/// accepts the github.com key GitHub publishes and refuses a different
-/// one. This is the case the pins turned from
-/// partly into yes.
 #[test]
 fn a_background_host_on_a_fresh_machine_accepts_the_pinned_github_key() {
     // the key under test is the one joy pins, read the way a contact
@@ -692,9 +651,7 @@ fn a_background_host_on_a_fresh_machine_accepts_the_pinned_github_key() {
         ),
         "the pinned key is accepted with no file and no person"
     );
-    // nothing was recorded on this machine
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "");
-    // and any other key on the same host is refused, with the page
     let (code, sentence) = refusal(site().host_key(
         "github.com",
         Some(SshHostKeyType::Ed255219),
@@ -704,12 +661,9 @@ fn a_background_host_on_a_fresh_machine_accepts_the_pinned_github_key() {
     assert!(sentence.contains(OTHER_ED25519_FINGERPRINT), "{sentence}");
     assert!(sentence.contains(GITHUB_ED25519_FINGERPRINT), "{sentence}");
     assert!(sentence.contains(&pin.published_at), "{sentence}");
-    // and it says that a newer joy helps when the forge rotated its key
     assert!(sentence.contains("update joy"), "{sentence}");
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "");
 }
-
-// ---- the https branch -------------------------------------------------
 
 /// One DER element: tag, length (short or long form), contents.
 fn element(tag: u8, contents: &[u8]) -> Vec<u8> {
@@ -771,10 +725,7 @@ fn the_x509_branch_decides_nothing_and_names_the_issuer() {
     let note = x509_note().expect("the branch stashed what it read");
     assert_eq!(note.issuer.as_deref(), Some("Acme Corporate Root CA"));
     assert_eq!(note.subject.as_deref(), Some("github.com"));
-    // it never refuses and never writes a sentence: the verdict is
-    // libgit2's
     assert_eq!(take_refusal(), None);
-    // and a certificate joy cannot read is still libgit2's business
     let mut broken = Trust::new(HostKind::Background, None);
     assert!(matches!(
         broken.x509(b"not a certificate"),
@@ -783,11 +734,6 @@ fn the_x509_branch_decides_nothing_and_names_the_issuer() {
     assert_eq!(x509_note(), Some(X509Note::default()));
 }
 
-/// What this branch carries: the state and the
-/// sentence. The branch decides nothing, so the state comes
-/// from the classifier reading the error the operation returned, and
-/// the issuer this branch stashed is what the detail line puts in
-/// front of libgit2's own text.
 #[test]
 fn the_issuer_this_branch_stashed_reaches_the_tls_untrusted_detail_line() {
     forget_refusal();
@@ -875,10 +821,8 @@ fn the_issuer_this_branch_stashed_reaches_the_tls_untrusted_detail_line() {
     forget_refusal();
 }
 
-/// An https contact goes through the SAME closure.
-/// It needs the network and a real forge, which is why it is ignored by
-/// default; `cargo test -p joy-core --features forge-net -- --ignored`
-/// runs it.
+/// Needs the network and a real forge, so it is ignored by default; `cargo test
+/// -p joy-core --features forge-net -- --ignored` runs it.
 #[cfg(feature = "forge-net")]
 #[test]
 #[ignore = "contacts github.com over https"]
@@ -897,15 +841,11 @@ fn an_https_contact_goes_through_the_same_closure() {
         note.issuer.is_some(),
         "the issuer is named for the detail line"
     );
-    // the branch accepted nothing and refused nothing
     assert_eq!(take_refusal(), None);
 }
 
-/// An empty
-/// known_hosts offers the fingerprint GitHub publishes, accepting
-/// writes ONE hashed line, and the next contact is silent. It needs the
-/// network, so it is ignored by default;
-/// `cargo test -p joy-core --features forge-net -- --ignored` runs it.
+/// Needs the network, so it is ignored by default; `cargo test -p joy-core
+/// --features forge-net -- --ignored` runs it.
 #[cfg(feature = "forge-net")]
 #[test]
 #[ignore = "contacts github.com over ssh"]
@@ -970,7 +910,6 @@ fn a_fresh_machine_is_offered_the_fingerprint_github_publishes() {
     let written = std::fs::read_to_string(&file).unwrap();
     assert_eq!(written.lines().count(), 1, "one line: {written}");
     assert!(written.starts_with("|1|"), "hashed: {written}");
-    // the next run is silent
     contact();
     assert_eq!(asked.lock().unwrap().len(), 1, "asked twice");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), written);

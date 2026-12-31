@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# joy auth status surfaces delegated AI sessions (JOY-00F2-A6).
 
 load setup
 

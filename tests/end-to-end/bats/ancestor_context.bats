@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
-# Verify that joy ls --tree and joy roadmap pull ancestors of primary
-# items into the visible set as context, so the parent-child hierarchy
-# stays connected when ancestors are filtered out (closed/deferred) or
-# live in a different milestone bucket.
+# `joy ls --tree` and `joy roadmap` pull ancestors of primary items in as
+# context, so the hierarchy stays connected when ancestors are filtered out
+# (closed/deferred) or in another milestone bucket.
 
 load setup
 
@@ -14,13 +13,12 @@ load setup
     CHILD=$(joy ls 2>/dev/null | grep "Child B" | awk '{print $1}')
     joy close "$PARENT"
 
-    # Without --all the closed parent is not a primary item, yet must
-    # still appear in the tree above its active child.
+    # Without --all the closed parent is not a primary item, yet must still
+    # appear in the tree above its active child.
     run joy ls --tree
     [ "$status" -eq 0 ]
     [[ "$output" == *"Parent A"* ]]
     [[ "$output" == *"Child B"* ]]
-    # Child must be rendered indented under Parent (tree connector before child).
     echo "$output" | grep -E "(└──|├──).*Child B" >/dev/null
 }
 
@@ -35,11 +33,9 @@ load setup
 
     run joy ls --tree
     [ "$status" -eq 0 ]
-    # All three names visible despite Mid being closed.
     [[ "$output" == *"Grand"* ]]
     [[ "$output" == *"Mid"* ]]
     [[ "$output" == *"Leaf"* ]]
-    # Leaf must be deeper than Mid (more indentation).
     GRAND_DEPTH=$(echo "$output" | grep "Grand" | head -1 | sed 's/[^ ].*//' | wc -c)
     LEAF_DEPTH=$(echo "$output" | grep "Leaf" | head -1 | sed 's/[^ ].*//' | wc -c)
     [ "$LEAF_DEPTH" -gt "$GRAND_DEPTH" ]
@@ -61,8 +57,6 @@ load setup
     run joy roadmap
     [ "$status" -eq 0 ]
 
-    # In the MS-02 section, the child must appear under its parent,
-    # not as a top-level root.
     MS02_SECTION=$(echo "$output" | awk "/${MS02} Second/,/^\$|^---/")
     echo "$MS02_SECTION" | grep "Parent in MS-01" >/dev/null
     echo "$MS02_SECTION" | grep -E "(└──|├──).*Child in MS-02" >/dev/null
@@ -84,7 +78,7 @@ load setup
     run joy roadmap
     [ "$status" -eq 0 ]
 
-    # MS-02 has only one primary item (the child).
-    # The parent appears as context but must not be counted in the [n/m] header.
+    # MS-02 has only one primary item (the child). The parent appears as context
+    # but must not be counted in the [n/m] header.
     echo "$output" | grep -E "${MS02} Second \[0/1\]" >/dev/null
 }

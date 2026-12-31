@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The lane owns the clock of a turn (JOY-02ED-B4): from the moment it
-//! takes a turn it measures the agent's silence across every step. A
-//! setup step the agent leaves unanswered ends the lane and its agent,
-//! and every turn waiting on it learns why instead of waiting for ever;
-//! a prompt that stays silent is cancelled and keeps what streamed.
+//! The lane owns the clock of a turn and measures the agent's silence across
+//! every step from the moment it takes the turn. A setup step left unanswered
+//! ends the lane and its agent, and every waiting turn learns why; a silent
+//! prompt is cancelled and keeps what streamed.
 //!
-//! The agent here is the shell script of the lane tests, told to leave
-//! one method unanswered. The idle span is one second.
+//! The agent is the lane tests' shell script, told to leave one method
+//! unanswered. The idle span is one second.
 
 #![cfg(all(unix, feature = "acp"))]
 
@@ -153,7 +152,6 @@ fn a_silent_prompt_is_cancelled_and_keeps_what_streamed() {
     });
 }
 
-/// A live view whose delivery never finishes.
 struct StuckSink;
 
 impl joy_ai::turn_engine::TurnSink for StuckSink {
@@ -165,11 +163,10 @@ impl joy_ai::turn_engine::TurnSink for StuckSink {
     }
 }
 
-/// A live view that does not take the turn's activity counts as
-/// silence (JOY-02ED-B4): the turn keeps what the agent said, and its
-/// record ends as timed out, which the person sees ("No answer:
-/// timeout" without a reply, the stop reason beside one). The agent
-/// itself answers normally here.
+/// A live view that does not take the turn's activity counts as silence: the
+/// turn keeps what the agent said and its record ends as timed out ("No answer:
+/// timeout" without a reply, the stop reason beside one). The agent itself
+/// answers normally.
 #[test]
 fn a_stuck_live_view_ends_the_turn_as_timed_out() {
     let dir = tempfile::tempdir().unwrap();

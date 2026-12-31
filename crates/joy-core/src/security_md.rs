@@ -3,17 +3,16 @@
 
 //! Render and update the project's SECURITY.md.
 //!
-//! Joy ships a SECURITY.md template that documents the public-by-design
-//! auth schema fields (`verify_key`, `kdf_nonce`, `enrollment_verifier`,
-//! `delegation_verifier`) so SOC analysts and secret scanners have a
-//! canonical explanation when keyword-based detectors flag those names.
-//! Per ADR-035 the template is rendered to the project root, not to
-//! `.joy/`, so GitHub and similar forges show it in their Security
+//! The template documents the public-by-design auth schema fields
+//! (`verify_key`, `kdf_nonce`, `enrollment_verifier`, `delegation_verifier`) so
+//! SOC analysts and secret scanners have a canonical explanation when
+//! keyword-based detectors flag those names. It is rendered to the project
+//! root, not to `.joy/`, so GitHub and similar forges show it in their Security
 //! policy tab.
 //!
-//! The Joy block is delimited by `<!-- joy:security begin -->` and
-//! `<!-- joy:security end -->`. Content outside the markers is
-//! preserved across rendering.
+//! The Joy block is delimited by `<!-- joy:security begin -->` and `<!--
+//! joy:security end -->`. Content outside the markers is preserved across
+//! rendering.
 
 use std::path::Path;
 
@@ -23,11 +22,7 @@ const SECURITY_TEMPLATE: &str = include_str!("../templates/SECURITY.md");
 const BLOCK_START: &str = "<!-- joy:security begin -->";
 const BLOCK_END: &str = "<!-- joy:security end -->";
 
-/// Return the body that the Joy block should contain.
-///
-/// Currently the template is fully static; rendering may take parameters
-/// in the future (project name, member emails) without changing this
-/// signature - callers should not assume the template is static.
+/// The body the Joy block contains. Callers must not assume it is static.
 pub fn rendered_body() -> &'static str {
     SECURITY_TEMPLATE
 }
@@ -96,7 +91,6 @@ fn merge_block(existing: &str, block: &str) -> String {
         }
         out
     } else {
-        // No existing Joy block: append after a blank line.
         let trimmed = existing.trim_end();
         if trimmed.is_empty() {
             block.to_string()
@@ -126,9 +120,8 @@ mod tests {
 
     #[test]
     fn template_has_no_internal_references() {
-        // The rendered body ships into every downstream project, where
-        // joy-internal ADR numbers and links into joy's private dev docs
-        // are unreachable and meaningless. Guard against reintroducing them.
+        // The body ships into downstream projects, where joy-internal ADR
+        // numbers and links into joy's private dev docs are unreachable.
         let body = rendered_body();
         assert!(
             !body.contains("ADR-"),
@@ -140,10 +133,8 @@ mod tests {
         );
     }
 
-    /// A passphrase is not held to a minimum, and what a person sees
-    /// while typing one is an estimate: a project's SECURITY.md has to
-    /// say so, or the sync writes the sentence out of the file again
-    /// (JOY-02D2-42).
+    /// The template says a passphrase is not held to a minimum and that what a
+    /// person sees while typing one is an estimate.
     #[test]
     fn the_template_says_how_a_passphrase_is_judged() {
         let body: String = rendered_body()
@@ -186,7 +177,6 @@ mod tests {
     fn render_updates_existing_block_in_place() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("SECURITY.md");
-        // Existing file with a stale Joy block surrounded by user content.
         let stale =
             format!("# Title\n\n{BLOCK_START}\nold content\n{BLOCK_END}\n\nFooter content.\n",);
         fs::write(&path, &stale).unwrap();

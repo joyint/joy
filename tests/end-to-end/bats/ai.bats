@@ -1,12 +1,9 @@
 #!/usr/bin/env bats
 load setup
 
-# --- joy ai init ---
-
 @test "joy ai init registers AI members in project.yaml" {
     setup_human_auth
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null || true
-    # At least one AI member should be registered if a tool was detected
     configured=0
     for dir in .claude .qwen .vibe .github/agents; do
         [ -d "$dir" ] && configured=1 && break
@@ -19,31 +16,27 @@ load setup
 @test "joy ai init is idempotent" {
     setup_human_auth
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null || true
-    # Run again - should not fail
     run joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null
     [ "$status" -eq 0 ]
 }
 
-# --- joy update ---
-
 @test "joy update syncs gitignore entries" {
     joy init --name "Test Project"
     joy ai init </dev/null 2>/dev/null || true
-    # Remove the joy-managed gitignore block. Use awk for BSD/GNU
+    # awk for BSD/GNU portability; matches the real markers (### joy:start/end).
     # portability and match the real markers (### joy:start/end).
     awk '/^### joy:start/{skip=1} !skip{print} /^### joy:end/{skip=0}' \
         .gitignore > .gitignore.tmp && mv .gitignore.tmp .gitignore
     ! grep -q "project.defaults.yaml" .gitignore
-    # Update should restore it
     joy update </dev/null 2>/dev/null || true
     grep -q "project.defaults.yaml" .gitignore
 }
 
 @test "joy update keeps tool gitignore entries on a member-only checkout" {
-    # Fresh-clone shape (JOY-0264-89): the AI member is committed in
-    # project.yaml, but the machine-local marker files joy ai init writes
-    # are git-ignored and absent here. joy update must still carry the
-    # full block instead of stripping the committed tool entries.
+    # Fresh-clone shape: the AI member is committed in project.yaml, but the
+    # git-ignored machine-local marker files of `joy ai init` are absent. joy
+    # update must still carry the full block, not strip the committed tool
+    # entries.
     setup_human_auth
     joy project member add claude --passphrase "$TEST_PASSPHRASE"
     [ ! -d .claude ]
@@ -53,11 +46,9 @@ load setup
     [ "$status" -eq 0 ]
 }
 
-# --- every other command ---
-
 @test "an ordinary command leaves the tool gitignore entries alone" {
-    # JOY-0319-BF: what runs before every command stripped them, and the
-    # tests only ever looked after joy update, which writes its own.
+    # What runs before every command must not strip the tool gitignore entries;
+    # joy update writes its own, so checking only after it proves nothing.
     setup_human_auth
     joy project member add claude --passphrase "$TEST_PASSPHRASE"
     joy ls
@@ -71,12 +62,9 @@ load setup
     [ -z "$(git status --porcelain)" ]
 }
 
-# --- joy update --check ---
-
 @test "joy update --check detects tampered SKILL.md" {
     joy init --name "Test Project"
     joy ai init </dev/null 2>/dev/null || true
-    # Tamper a generated file if any tool was configured
     for f in .claude/skills/joy/SKILL.md .qwen/skills/joy/SKILL.md .vibe/skills/joy/SKILL.md; do
         if [ -f "$f" ]; then
             echo "tampered" >> "$f"
@@ -91,13 +79,9 @@ load setup
 @test "joy update --check exits 0 when up to date" {
     joy init --name "Test Project"
     joy ai init </dev/null 2>/dev/null || true
-    # Immediately after setup, everything should be up to date
     run joy update --check
-    # status 0 if tools configured and up to date, or no tools at all
     [ "$status" -eq 0 ]
 }
-
-# --- joy update ---
 
 @test "joy update fixes tampered files" {
     joy init --name "Test Project"
@@ -108,15 +92,12 @@ load setup
             run joy update
             [ "$status" -eq 0 ]
             [[ "$output" == *"updated"* ]]
-            # After update, check should pass
             run joy update --check
             [ "$status" -eq 0 ]
             break
         fi
     done
 }
-
-# --- generated file quality ---
 
 @test "generated SKILL.md starts with YAML frontmatter" {
     joy init --name "Test Project"
@@ -157,8 +138,6 @@ load setup
     [ "$found" -eq 0 ]
 }
 
-# --- instructions reference new commands ---
-
 @test "instructions reference auto-sync, not the removed joy ai update --check" {
     joy init --name "Test Project"
     joy ai init </dev/null 2>/dev/null || true
@@ -170,8 +149,6 @@ load setup
         fi
     done
 }
-
-# --- line count enforcement (ADR-026) ---
 
 @test "generated instruction files under 200 lines" {
     joy init --name "Test Project"
@@ -195,13 +172,11 @@ load setup
     done
 }
 
-# --- multi-tool member registration (JOY-00D0-CC) ---
-
 @test "joy ai init registers all configured AI members in one run" {
     setup_human_auth
 
     # joy ai init detects tools by shelling out to `which`. Fake claude and
-    # copilot shims so detect_claude / detect_copilot both succeed in the test env.
+    # copilot shims so detect_claude / detect_copilot both succeed.
     BIN_DIR="$TEST_DIR/fake-bin"
     mkdir -p "$BIN_DIR"
     for cmd in claude copilot; do
@@ -225,7 +200,6 @@ load setup
 @test "joy ai init registers member for already-configured tool missing from project.yaml" {
     setup_human_auth
 
-    # Fake binaries so detection succeeds.
     BIN_DIR="$TEST_DIR/fake-bin"
     mkdir -p "$BIN_DIR"
     for cmd in claude copilot; do
@@ -234,23 +208,20 @@ load setup
     done
     PATH="$BIN_DIR:$PATH"
 
-    # Pre-create Claude's instruction file as if a previous joy update ran
-    # (or the file was copied from another project) -- so is_tool_configured
-    # returns true for claude even though no claude member exists in
-    # project.yaml.
+    # Pre-create Claude's instruction file as if copied from another project, so
+    # is_tool_configured returns true for claude even though no claude member
+    # exists in project.yaml.
     mkdir -p .claude
     echo "# placeholder" > .claude/CLAUDE.md
     ! members_grep -q "claude"
 
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null || true
 
-    # Both members should be registered: claude (because the tool is
-    # configured even if it pre-existed) and copilot (newly configured).
+    # Both members are registered: claude (the tool is configured even if it
+    # pre-existed) and copilot (newly configured).
     members_grep -q "claude"
     members_grep -q "copilot"
 }
-
-# --- configurable doc paths ---
 
 @test "joy project get docs.architecture returns default when unset" {
     joy init --name "Test Project"
@@ -303,7 +274,6 @@ load setup
     [ "$output" = "docs/arch.md" ]
     run joy project get docs.vision
     [ "$output" = "docs/vision.md" ]
-    # CONTRIBUTING.md is the default -- not stored as override
     ! members_grep -q "contributing: CONTRIBUTING.md"
 }
 
@@ -324,20 +294,18 @@ load setup
 @test "joy ai init does not write docs block when only defaults are accepted" {
     joy init --name "Test Project"
     # </dev/null: empty input accepts default paths and (Y)es to template
-    # creation. None of the chosen paths differ from defaults, so no docs
-    # block should be written.
+    # creation. None of the chosen paths differ from defaults, so no docs block
+    # is written.
     joy ai init </dev/null 2>/dev/null || true
     ! members_grep -q "^docs:"
 }
 
-# --- JOY_SESSION in tool settings ---
-
 @test "joy ai init does not write JOY_SESSION placeholder (ADR-033)" {
     setup_human_auth
     joy ai init </dev/null 2>/dev/null || true
-    # Under ADR-033 the JOY_SESSION env var carries the ephemeral private
-    # key; a static placeholder written at init time would be useless. The
-    # live value is written by `joy auth --token` once a session exists.
+    # The JOY_SESSION env var carries the ephemeral private key; a static
+    # placeholder written at init time would be useless. The live value is
+    # written by `joy auth --token` once a session exists.
     if [ -f ".claude/settings.json" ]; then
         ! grep -q "JOY_SESSION" .claude/settings.json
     fi
@@ -353,8 +321,8 @@ load setup
 }
 
 @test "joy auth --token does not persist JOY_SESSION to tool settings" {
-    # ADR-034 relaxes ADR-033 §3 but keeps §2 intact: JOY_SESSION carries the
-    # ephemeral private key and must not be written to any tool config file.
+    # JOY_SESSION carries the ephemeral private key and must not be written to
+    # any tool config file.
     setup_human_auth
     joy ai init </dev/null 2>/dev/null || true
     MEMBER=$(first_ai_member)
@@ -379,9 +347,9 @@ load setup
     [ -n "$MEMBER" ] || skip "no AI member registered"
     TOKEN=$(joy auth token add "$MEMBER" --passphrase "$TEST_PASSPHRASE" \
         | tr -d '"')
-    # `joy auth --token` prints `export JOY_SESSION=<joy_s_...>` on stdout.
-    # The AI tool is responsible for capturing that value and propagating it
-    # into every subshell it spawns for joy commands (ADR-034).
+    # `joy auth --token` prints `export JOY_SESSION=<joy_s_...>` on stdout. The
+    # AI tool must capture that value and propagate it into every subshell it
+    # spawns for joy commands.
     SID=$(joy auth --token "$TOKEN" 2>/dev/null | sed -n 's/^export JOY_SESSION=//p')
     [ -n "$SID" ]
     # Run joy in a clean subshell with ONLY JOY_SESSION inherited.

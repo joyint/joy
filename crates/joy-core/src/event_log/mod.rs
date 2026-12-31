@@ -81,12 +81,10 @@ impl fmt::Display for EventType {
 }
 
 impl EventType {
-    /// True if this event's `details` field would carry user-authored
-    /// item content (titles, descriptions, comment text). Such payloads
-    /// are stripped at log-write time so the log holds only structural
-    /// metadata. Identifiers (member emails, item / milestone IDs,
-    /// state names) and system-generated strings (guard reasons, auth
-    /// session notices) are not user content. See JOY-0175-9B.
+    /// True if this event's `details` would carry user-authored content
+    /// (titles, descriptions, comment text); such payloads are stripped at
+    /// log-write time. Identifiers (member emails, item / milestone IDs, state
+    /// names) and system strings are not user content.
     pub fn carries_user_content(&self) -> bool {
         matches!(
             self,
@@ -163,23 +161,20 @@ pub fn append_event(root: &Path, event: &Event) -> Result<(), JoyError> {
     Ok(())
 }
 
-/// A parsed log entry for display.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LogEntry {
     pub timestamp: String,
     pub event_type: String,
     pub target: String,
     pub details: Option<String>,
-    /// The acting member. Resolves to name/e-mail on display and in `--json`
-    /// (ADR-042); the raw at-rest value is the e-mail (open) or opaque id (anon).
+    /// The acting member. Resolves to name/e-mail on display and in `--json`;
+    /// the raw at-rest value is the e-mail (open) or opaque id (anon).
     pub user: crate::member_ref::MemberRef,
 }
 
-/// Whether a log target is the item the filter names. Ids have a short
-/// form (JOY-0031 for JOY-0031-XY) that every command accepts, so the
-/// rule is id-exact, never substring: the target IS the filter, or
-/// continues it with the `-` before the hash suffix. The number is
-/// unique per repo, so nothing foreign can match.
+/// Whether a log target is the item the filter names. Ids have a short form
+/// (CB-0031 for CB-0031-XY), so the rule is id-exact: the target is the
+/// filter, or continues it with the `-` before the hash suffix.
 fn id_matches(target: &str, filter: &str) -> bool {
     target == filter
         || (target.len() > filter.len()
@@ -226,7 +221,6 @@ pub fn read_events(
     Ok(entries)
 }
 
-/// Unescape details read from log files.
 fn unescape_details(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -248,14 +242,13 @@ fn unescape_details(s: &str) -> String {
     result
 }
 
-/// Validate that a string looks like an ISO 8601 timestamp (starts with YYYY-).
 fn is_valid_timestamp(s: &str) -> bool {
     s.len() >= 20 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && s.as_bytes()[10] == b'T'
 }
 
-/// Parse one line of an old `.log` file into a LogEntry: the reader of
-/// the files joy wrote before the day directories (JOY-02FF-73). New
-/// events are never written in this format.
+/// Parse one line of an old `.log` file into a LogEntry: the reader of the
+/// files written before the day directories. New events are never written in
+/// this format.
 fn parse_log_line(line: &str) -> Option<LogEntry> {
     let line = line.trim();
     if line.is_empty() {
@@ -267,8 +260,8 @@ fn parse_log_line(line: &str) -> Option<LogEntry> {
         return None;
     }
 
-    // Format: TIMESTAMP TARGET EVENT_TYPE ["DETAILS"] [USER]
-    // Extract user from trailing [user]
+    // Format: TIMESTAMP TARGET EVENT_TYPE ["DETAILS"] [USER]; the user is the
+    // trailing [user].
     let user_start = line.rfind('[')?;
     let user_end = line.rfind(']')?;
     if user_end <= user_start {
@@ -277,7 +270,6 @@ fn parse_log_line(line: &str) -> Option<LogEntry> {
     let user = line[user_start + 1..user_end].to_string();
     let rest = line[..user_start].trim();
 
-    // Extract optional details from "..."
     let (rest, details) = if let Some(dq_start) = rest.rfind('"') {
         let before_last = &rest[..dq_start];
         if let Some(dq_open) = before_last.rfind('"') {
@@ -291,13 +283,11 @@ fn parse_log_line(line: &str) -> Option<LogEntry> {
         (rest, None)
     };
 
-    // Split remaining: TIMESTAMP TARGET EVENT_TYPE
     let parts: Vec<&str> = rest.splitn(3, ' ').collect();
     if parts.len() < 3 {
         return None;
     }
 
-    // Validate timestamp format
     if !is_valid_timestamp(parts[0]) {
         return None;
     }
@@ -311,16 +301,13 @@ fn parse_log_line(line: &str) -> Option<LogEntry> {
     })
 }
 
-/// Read all events (oldest first, no limit). Used for release computation.
-/// The event types that count as an ATTRIBUTE change of an item: what
-/// `joy show`'s footer and the apps' history tab render as "Updated"
-/// lines. Creation has its own line, deletion ends the item, and
-/// comment events keep their audit on the comment itself.
+/// The event types that count as an ATTRIBUTE change of an item: what `joy
+/// show`'s footer and the apps' history tab render as "Updated" lines.
+/// Creation, deletion and comments have their own lines.
 pub const ITEM_ATTRIBUTE_EVENTS: &[&str] = &[
     "item.updated",
     "item.status_changed",
-    // a job's steps, the platform's included (operator 2026-10-17: the
-    // trail of a job ended at its creation)
+    // a job's steps, the platform's included
     "job.status_changed",
     "item.assigned",
     "item.unassigned",
@@ -330,10 +317,9 @@ pub const ITEM_ATTRIBUTE_EVENTS: &[&str] = &[
     "milestone.unlinked",
 ];
 
-/// The attribute-change history of one item, oldest first, DERIVED from
-/// the event log. The log is the one audit record — (timestamp, id,
-/// action, actor), append-only, value-free (decision JOY-0175-9B) — and
-/// every display joins it at lookup time; nothing is stored on the item.
+/// The attribute-change history of one item, oldest first, derived from the
+/// event log (the one audit record: timestamp, id, action, actor; append-only,
+/// value-free). Nothing is stored on the item.
 pub fn item_attribute_history(root: &Path, item_id: &str) -> Result<Vec<LogEntry>, JoyError> {
     let mut entries: Vec<LogEntry> = read_events(root, None, Some(item_id), usize::MAX)?
         .into_iter()
@@ -374,12 +360,10 @@ pub fn read_all_events(root: &Path) -> Result<Vec<LogEntry>, JoyError> {
     Ok(entries)
 }
 
-/// When each member last did something in the project: the timestamp of
-/// its newest event, under the member's key as the log holds it (the
-/// e-mail, the opaque id of an anonymous project, an AI member's name).
-/// An action an AI member took for a person counts for the AI member
-/// that acted, not for the person who delegated: the person was not
-/// there. A member the log never names is absent.
+/// When each member last did something: the timestamp of its newest event,
+/// under the member's key as the log holds it. An AI member's action counts for
+/// the AI member, not for the person who delegated. A member the log never
+/// names is absent.
 pub fn last_activity(root: &Path) -> Result<std::collections::BTreeMap<String, String>, JoyError> {
     let mut last = std::collections::BTreeMap::<String, String>::new();
     for entry in read_all_events(root)? {
@@ -405,9 +389,9 @@ pub fn last_activity(root: &Path) -> Result<std::collections::BTreeMap<String, S
     Ok(last)
 }
 
-/// The newest event per log target, in one pass over the whole log:
-/// target -> (time, actor). What `updated` and `updated_by` of every item
-/// are derived from (JOY-02FF-73).
+/// The newest event per log target, in one pass over the whole log: target ->
+/// (time, actor). What `updated` and `updated_by` of every item are derived
+/// from.
 pub fn last_change_by_target(
     root: &Path,
 ) -> Result<std::collections::HashMap<String, (String, String)>, JoyError> {
@@ -441,7 +425,6 @@ pub fn last_change_of(root: &Path, id: &str) -> Result<Option<(String, String)>,
     Ok(None)
 }
 
-/// Find the timestamp of the last release.created event, if any.
 pub fn last_release_timestamp(root: &Path) -> Result<Option<String>, JoyError> {
     let events = read_all_events(root)?;
     let last = events
@@ -451,16 +434,10 @@ pub fn last_release_timestamp(root: &Path) -> Result<Option<String>, JoyError> {
     Ok(last.map(|e| e.timestamp.clone()))
 }
 
-/// Find the event log cutoff timestamp for a release being recorded.
-///
-/// For normal releases or when the previous release was a different base version,
-/// the cutoff is the timestamp of the last release.
-///
-/// If `version` is a stable release (no prerelease suffix, e.g. "v0.5.0") and
-/// preceding releases were prereleases of the same base version (e.g. "v0.5.0-alpha",
-/// "v0.5.0-rc1"), the cutoff is walked back to before the first prerelease of
-/// that series (e.g. "v0.4.0", or None if none existed).
-/// This rolls up all closed items from the prereleases into the final release record.
+/// The event log cutoff for a release being recorded: normally the last
+/// release's timestamp. For a stable `version` following prereleases of the
+/// same base version, it walks back to before the first of them (None if none
+/// existed), so the final release rolls up their closed items.
 pub fn release_cutoff_timestamp(root: &Path, version: &str) -> Result<Option<String>, JoyError> {
     let events = read_all_events(root)?;
     let release_events: Vec<_> = events
@@ -568,27 +545,15 @@ pub fn actors_for_items(root: &Path, item_ids: &[String]) -> Result<Vec<ActorSta
     Ok(result)
 }
 
-/// Read `git config user.email`.
-///
-/// No joy command uses this any more: the CLI's actors come from
-/// [`crate::identity::resolve_identity`], and the
-/// convenience twin `log_event`, which read this for the log's actor,
-/// is gone with it. It stays public for the desktop, whose four
-/// remaining callers move onto the acting member, and it is
-/// named after what it does rather than after an identity, so nobody
-/// reaches for it by accident.
+/// Read `git config user.email`. Not the acting identity: the CLI's actors come
+/// from [`crate::identity::resolve_identity`].
 pub fn get_git_email() -> Result<String, JoyError> {
     crate::vcs::default_vcs().user_email()
 }
 
-/// Append an event as a pre-resolved identity string: the caller passes
-/// the `Identity::log_user()` value, which may include `delegated-by:`
-/// for AI members.
-///
-/// This is the only way joy writes the log. The convenience twin that
-/// took the actor from `git config user.email` is gone: the
-/// log's actor is the resolved identity and nothing else, and it had no
-/// callers left.
+/// Append an event with a pre-resolved identity string (`Identity::log_user()`,
+/// which may include `delegated-by:` for AI members). The only way joy writes
+/// the log.
 pub fn log_event_as(
     root: &Path,
     event_type: EventType,
@@ -657,7 +622,6 @@ mod tests {
 
         let last = last_activity(dir.path()).unwrap();
         let newest = read_events(dir.path(), None, None, 1).unwrap();
-        // the newest event is Anna's second one
         assert_eq!(last.get("anna@example.com"), Some(&newest[0].timestamp));
         assert!(last.contains_key("claude"), "the AI member acted");
         assert!(
@@ -788,9 +752,8 @@ mod tests {
         let dir = tempdir().unwrap();
         setup_project(dir.path());
 
-        // Use a structural event type so the writer does not strip
-        // details; the round-trip targets the escape/unescape path,
-        // not the strip rule (covered separately).
+        // Use a structural event type so the writer does not strip details; the
+        // round-trip targets the escape/unescape path, not the strip rule.
         let multiline = "First line\nSecond line\nThird with \\backslash";
         let event = Event {
             event_type: EventType::GuardDenied,
@@ -827,13 +790,11 @@ mod tests {
         let dir = tempdir().unwrap();
         setup_project(dir.path());
 
-        // 1. No releases yet
         assert_eq!(
             release_cutoff_timestamp(dir.path(), "v0.1.0").unwrap(),
             None
         );
 
-        // Append release.created events
         let t1 = "2026-09-01T10:00:00.000Z";
         let t2 = "2026-09-10T10:00:00.000Z";
         let t3 = "2026-09-15T10:00:00.000Z";
@@ -848,13 +809,11 @@ mod tests {
         )
         .unwrap();
 
-        // 2. Normal next release: v0.4.1 cutoff is v0.4.0
         assert_eq!(
             release_cutoff_timestamp(dir.path(), "v0.4.1").unwrap(),
             Some(t1.to_string())
         );
 
-        // Add prereleases
         let mut content = fs::read_to_string(&log_file).unwrap();
         content.push_str(&format!(
             "{t2} v0.5.0-alpha release.created [horst@joydev.com]\n"
@@ -867,13 +826,11 @@ mod tests {
         ));
         fs::write(&log_file, content).unwrap();
 
-        // 3. For another prerelease (e.g. v0.5.0-rc2), cutoff is the immediate last release (t4)
         assert_eq!(
             release_cutoff_timestamp(dir.path(), "v0.5.0-rc2").unwrap(),
             Some(t4.to_string())
         );
 
-        // 4. For stable v0.5.0, cutoff rolls back past rc1, beta, alpha to v0.4.0 (t1)
         assert_eq!(
             release_cutoff_timestamp(dir.path(), "v0.5.0").unwrap(),
             Some(t1.to_string())

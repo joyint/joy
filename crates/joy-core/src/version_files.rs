@@ -1,20 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The `release.version-files` list in project.yaml, read and written
-//! as RAW YAML.
-//!
-//! Why raw YAML and not the typed `Project` model: an entry is either a
-//! bare path string or a mapping with a `path` field plus arbitrary
-//! extra fields. Round-tripping through a typed struct would drop
-//! whatever fields the struct does not know, so every mutation here
-//! re-parses project.yaml as `serde_yaml_ng::Value`, edits only the
-//! `release.version-files` node, and writes the document back --
-//! mapping-form entries are preserved verbatim.
-//!
-//! Lives in joy-core (extracted from joy-cli's project command) so the
-//! desktop app and the platform server, which link joy-core as a
-//! library, share one implementation of this contract with the CLI.
+//! The `release.version-files` list in project.yaml, read and written as RAW
+//! YAML. An entry is a bare path string or a mapping with `path` plus extra
+//! fields; a typed struct would drop the unknown fields, so every mutation
+//! edits only that node of a `serde_yaml_ng::Value` and writes the document
+//! back, keeping mapping-form entries verbatim.
 
 use anyhow::{bail, Result};
 
@@ -117,10 +108,9 @@ pub fn version_files_set(root: &std::path::Path, paths: &[String]) -> Result<()>
     write_version_files_raw(root, entries)
 }
 
-/// Write the supplied entries back to release.version-files,
-/// creating the `release:` block if needed and removing
-/// `version-files` (or the entire `release:` block if it becomes
-/// empty) when entries is empty.
+/// Write the entries back to release.version-files, creating the `release:`
+/// block if needed and removing `version-files` (or the whole `release:` block
+/// if it becomes empty) when `entries` is empty.
 pub fn write_version_files_raw(
     root: &std::path::Path,
     entries: Vec<serde_yaml_ng::Value>,
@@ -136,7 +126,6 @@ pub fn write_version_files_raw(
     let version_key = Value::String("version-files".into());
 
     if entries.is_empty() {
-        // Remove version-files; drop the release block too if it becomes empty.
         if let Some(release) = top.get_mut(&release_key) {
             if let Some(release_map) = release.as_mapping_mut() {
                 release_map.remove(&version_key);

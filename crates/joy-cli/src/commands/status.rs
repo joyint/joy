@@ -94,11 +94,9 @@ impl StatusArgs {
 }
 
 /// THE check of a status transition, asked by every command that moves an
-/// item's status, however it gets there (`joy status`, `joy add
-/// --status`, `joy edit --validity` and `--replaced-by`): the guard's
-/// status action and its gates, and for a job its own lifecycle rule. A
-/// job's level is the one the step gives it (CLI-02 of the review of
-/// 2026-12-02).
+/// item's status (`joy status`, `joy add --status`, `joy edit --validity` /
+/// `--replaced-by`): the guard's status action and gates, and for a job its
+/// lifecycle rule. A job's level is the one the step gives it.
 pub fn enforce_transition(
     ctx: &mut joy_core::context::Context,
     item: &mut joy_core::model::item::Item,
@@ -121,11 +119,10 @@ pub fn enforce_transition(
     };
     crate::auth_gate::enforce(ctx, &action, &item.id)?;
 
-    // A job is approved (new -> open) and started (open -> in-progress)
-    // only as its assignee can take it for this person: with the jobs
-    // capability, at the level the job asks for and at most the one the
-    // assignee may run at for them (JI-019D-46, joy-core's rule). The
-    // level is the job's own from the approval on.
+    // A job is approved (new -> open) and started (open -> in-progress) only if
+    // its assignee can take it for this person: jobs capability, at the level
+    // the job asks for and at most what the assignee may run at for them. The
+    // level is the job's own from approval on.
     if matches!(item.item_type, ItemType::Job) {
         let project = store::load_project(&ctx.root)?;
         item.interaction_level =
@@ -137,8 +134,8 @@ pub fn enforce_transition(
 
 pub fn run(args: StatusArgs) -> Result<()> {
     let id = args.id.clone();
-    // the item goes on to a command behind this one (JOY-02E1-10),
-    // unless the person called the change off
+    // the item goes on to a command behind this one, unless the person called
+    // the change off
     if change(args)? {
         crate::chain::pass_on(&id);
     }
@@ -169,7 +166,6 @@ fn change(args: StatusArgs) -> Result<bool> {
 
     enforce_transition(&mut ctx, &mut item, &old_status, &new_status)?;
 
-    // Warn when reopening a released item
     if matches!(old_status, Status::Closed | Status::Deferred)
         && !matches!(new_status, Status::Closed | Status::Deferred)
     {
@@ -194,7 +190,6 @@ fn change(args: StatusArgs) -> Result<bool> {
         }
     }
 
-    // Warn when closing an item that has open children
     if matches!(new_status, Status::Closed) {
         let all_items = items::load_items(&ctx.root)?;
         let open_children: Vec<_> = all_items
@@ -218,7 +213,6 @@ fn change(args: StatusArgs) -> Result<bool> {
         }
     }
 
-    // Warn when starting an item with open dependencies
     if matches!(new_status, Status::InProgress) {
         let all_items = items::load_items(&ctx.root)?;
         let open_deps: Vec<_> = all_items
@@ -242,7 +236,6 @@ fn change(args: StatusArgs) -> Result<bool> {
         }
     }
 
-    // Auto-assign on start if no assignees
     if matches!(new_status, Status::InProgress) && item.assignees.is_empty() {
         let config = store::load_config();
         if config.workflow.auto_assign {
@@ -258,7 +251,6 @@ fn change(args: StatusArgs) -> Result<bool> {
                 );
             }
 
-            // Warn if member lacks item capabilities
             if let Ok(project) = store::load_project(&ctx.root) {
                 if let Some(member) = project.member_by_key(ctx.identity.member.id()) {
                     if !matches!(
@@ -361,9 +353,8 @@ fn change(args: StatusArgs) -> Result<bool> {
         );
     }
 
-    // Closing a job offers to close its scope items too: the job being
-    // done usually means the work items it covered are done. Each close
-    // runs through the normal status change so guards apply per item.
+    // Closing a job offers to close its scope items too. Each close runs
+    // through the normal status change so guards apply per item.
     if matches!(new_status, Status::Closed)
         && matches!(item.item_type, ItemType::Job)
         && !args.no_items

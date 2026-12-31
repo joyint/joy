@@ -1,36 +1,25 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Bringing a project from before the member files over (JI-019D-46),
-//! a migration under ADR JOY-0244-9E: delete this module and its lines
-//! in `migrations` (waiting, update_with, prepare_update, finish_update) once no
-//! project from before is left. Nothing else names it.
+//! Brings a project from before the member files over. Delete this module and
+//! its lines in `migrations` (waiting, update_with, prepare_update,
+//! finish_update) when no such project is left; nothing else names it.
 //!
-//! Such a project keeps its whole member map in project.yaml, writes an
-//! AI member by its legacy form ([`joy_model::migrations::ai_member_name`]), and has a
-//! manager's attestation over every entry. Brought over, it has one file per member, AI members known by
-//! their name, an origin for every person and a signed maximum for every
-//! AI member.
+//! Such a project keeps its whole member map in project.yaml, writes AI members
+//! in the legacy form ([`joy_model::migrations::ai_member_name`]) and has a
+//! manager's attestation over every entry. Brought over: one file per member,
+//! AI members known by name, an origin for every person, a signed maximum for
+//! every AI member.
 //!
-//! The one thing that cannot be done without a person is the signature
-//! under what an AI member may do. So this does not run with the other
-//! reconciles when a project is opened, and it needs a person's key.
-//!
-//! It runs when a person says yes to the update, and at no other moment
-//! (JOY-02CC-C1). A project brought over cannot be read by a joy from before
-//! the member files, so it must never happen as a side effect of a
-//! sign-in or of a command that only reads. Until then the project is
-//! read and written as it was, by the same code as before, and nothing
-//! about it is weaker or stronger. A server holds nobody's key and never
-//! runs it.
-//!
-//! It writes project.yaml and the member files, and nothing else. What
-//! names an AI member by its legacy form in an item, a job, a milestone,
-//! a release or a log stays as it is and is read with the name.
-//!
-//! Whoever is first signs the maxima with their own key, whatever they
-//! may do in the project: what they sign is what a manager had attested,
-//! taken over as it stands, and their name is on it.
+//! The signature under what an AI member may do needs a person, so this needs a
+//! person's key and does not run with the other reconciles on open. It runs
+//! only when a person says yes to the update, never as a side effect of a
+//! sign-in or a read, because a joy from before the member files cannot read
+//! the result; a server holds nobody's key and never runs it. It writes
+//! project.yaml and the member files only; legacy AI names elsewhere (items,
+//! jobs, milestones, releases, logs) stay and are read as names. The first
+//! person signs the maxima with their own key, whatever they may do: it is what
+//! a manager had attested, taken over as it stands, with their name on it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -78,11 +67,10 @@ fn convert(
     mut member: Member,
 ) -> Member {
     let ai = is_ai_member(key);
-    // A person of an anonymous project is already known everywhere by an
-    // id; it stays, and becomes the file's name. Everybody else gets one
-    // that two people bringing the same project over arrive at alike:
-    // for an AI member over its legacy form, which is what such a project
-    // has on disk.
+    // A person of an anonymous project keeps their id, which becomes the file's
+    // name. Everybody else gets an id two people bringing the same project over
+    // arrive at alike; for an AI member it is the legacy form, which such a
+    // project has on disk.
     member.file_id = Some(if anonymous && !ai {
         key.to_string()
     } else if ai {
@@ -95,9 +83,9 @@ fn convert(
         member.interaction_level = Some(level_before(&member));
     } else {
         member.interaction_level = None;
-        // Who invited them is what the attestation of that time says.
-        // Its signature covers what it covered then and stays readable
-        // in the commit before this one.
+        // Who invited them is what the attestation says. Its signature covers
+        // what it covered when made and stays readable in the commit before the
+        // migration.
         member.origin = attestation.map(|att| Origin {
             attester: att.attester,
             signed_at: att.signed_at,
@@ -106,7 +94,7 @@ fn convert(
             commit: head.map(str::to_string),
         });
     }
-    // No setting hangs on a single capability any more.
+    // No setting hangs on a single capability.
     if let MemberCapabilities::Specific(map) = &mut member.capabilities {
         for config in map.values_mut() {
             *config = Default::default();
@@ -138,10 +126,10 @@ impl Prepared {
     }
 }
 
-/// The first half of bringing a project over, for a host whose person
-/// holds their key somewhere else (a browser): the converted project
-/// and what is to be signed. `None`: there is nothing to do, or
-/// `signer_key` is not a person of this project with a key.
+/// First half of bringing a project over, for a host whose person holds their
+/// key elsewhere (a browser): the converted project and what is to be signed.
+/// `None`: nothing to do, or `signer_key` is not a person of this project with
+/// a key.
 pub fn prepare(root: &Path, signer_key: &str) -> Result<Option<Prepared>, JoyError> {
     let mut project = store::load_project(root)?;
     if !is_pending(&project) || is_ai_member(signer_key) {
@@ -221,17 +209,16 @@ pub fn finish(
         *project.member_by_key_mut(key).expect("converted") = member;
     }
 
-    // project.yaml and the member files, and nothing else (JOY-02CC-C1).
-    // Items, jobs, milestones, releases and logs that name an AI member
-    // by its legacy form stay byte for byte as they are: the name is cut
-    // where they are read ([`ai_member_name`]), and a log is a record.
+    // project.yaml and the member files only. Items, jobs, milestones, releases
+    // and logs naming an AI member in the legacy form stay byte for byte: the
+    // name is cut where they are read ([`ai_member_name`]), and a log is a
+    // record.
     store::save_project(root, &project)
 }
 
-/// Bring the project at `root` over, signed by the person `signer_key`
-/// with `keypair`. `Ok(false)`: there was nothing to do, or the one who
-/// asked is not a person of this project with that key (an AI session
-/// never brings a project over).
+/// Bring the project over, signed by person `signer_key` with `keypair`.
+/// `Ok(false)`: nothing to do, or the asker is not a person of this project
+/// with that key (an AI session never does).
 pub fn migrate(root: &Path, signer_key: &str, keypair: &IdentityKeypair) -> Result<bool, JoyError> {
     let Some(prepared) = prepare(root, signer_key)? else {
         return Ok(false);

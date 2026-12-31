@@ -1,15 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! joy follows git's own switch for the system config (JOY-028D-46).
-//!
-//! libgit2 always reads the system-wide gitconfig; git skips it when
-//! `GIT_CONFIG_NOSYSTEM` is true. A script that isolates HOME and sets the
-//! variable must find the same identity in joy as in git: none. The nightly
-//! runner has an identity in its /etc/gitconfig, and joy init found it.
-//!
-//! Its own process: it changes the process environment, the working
-//! directory and libgit2's search path, all process state.
+//! joy follows git's switch for the system config: libgit2 always reads the
+//! system-wide gitconfig, git skips it when `GIT_CONFIG_NOSYSTEM` is true. A
+//! script that isolates HOME and sets the variable must find no identity in joy
+//! either. Own process: it changes the environment, the working directory and
+//! libgit2's search path.
 
 use std::fs;
 
@@ -31,12 +27,11 @@ fn the_system_identity_is_read_unless_git_config_nosystem_says_otherwise() {
     std::env::remove_var("GIT_CONFIG_NOSYSTEM");
     std::env::set_current_dir(outside.path()).unwrap();
 
-    // the first look settles joy's view of the variable (unset)...
     forge::user_email();
-    // ...then every other config level is the empty home and the system
-    // config the temporary one. The levels are set on libgit2 itself, not
-    // through the environment: on Windows the global config is also looked
-    // up under USERPROFILE, where the CI runner keeps its own identity.
+    // Every other config level is the empty home and the system config the
+    // temporary one, set on libgit2 itself and not through the environment: on
+    // Windows the global config is also looked up under USERPROFILE, where the
+    // CI runner keeps an identity.
     unsafe {
         for level in [
             git2::ConfigLevel::Global,
@@ -50,7 +45,6 @@ fn the_system_identity_is_read_unless_git_config_nosystem_says_otherwise() {
     }
     assert_eq!(forge::user_email().as_deref(), Some("system@example.test"));
 
-    // git's switch: the system config is not read
     std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
     assert_eq!(forge::user_email(), None);
 

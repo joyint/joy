@@ -1,14 +1,10 @@
 # Maintainer: Joydev GmbH (https://joydev.com)
+# Template: `just publish-aur <version>` fills the @...@ fields from the
+# published release, test-builds it and pushes it with its .SRCINFO.
 #
-# Template, not a finished PKGBUILD: `just publish-aur <version>` fills the
-# @...@ fields from the published release, test-builds it and pushes the
-# result with its .SRCINFO.
-#
-# Repacks the release archive joy-cli-<target>.tar.xz: joy and the forge
-# connector joy-forge beside it. The -bin suffix is the AUR
-# rule for prebuilt binaries. The AUR package `joy`, a programming language,
-# installs a /usr/bin/joy of its own: the two conflict, and this package
-# does not claim to provide `joy`.
+# Repacks joy-cli-<target>.tar.xz (joy and joy-forge). The -bin suffix is the
+# AUR rule for prebuilt binaries. The AUR package `joy` (a programming language)
+# installs its own /usr/bin/joy, so this package does not provide `joy`.
 
 pkgname=joyint-joy-bin
 pkgver=@PKGVER@

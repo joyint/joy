@@ -1,6 +1,4 @@
 #!/usr/bin/env bats
-# Saved boards in .joy/config/boards: add, ls, show, edit, rm, share,
-# unshare, --pin and who may do what (JOY-02E8-AC).
 
 load setup
 
@@ -303,7 +301,6 @@ load setup
     run joy board show "$ID" --json
     echo "$output" | jq -e '.data.id != null and .data.group == "status" and (.data.groups | map(.value) == ["new","open"]) and (.data.groups | map(.name) == ["NEW","OPEN"]) and .data.groups[0].open == 1' >/dev/null
     [ "$before" = "$(cat .joy/config/boards/*.yaml)" ]
-    # --groups always takes a value
     run joy board edit "$ID" --groups
     [ "$status" -ne 0 ]
 }
@@ -361,7 +358,6 @@ load setup
     ! grep -q "@" .joy/config/boards/*.yaml
     grep -q "m-" .joy/config/boards/*.yaml
     ID=$(board_id "People")
-    # Drawn with the keys the items carry: the item is found.
     run joy board show "$ID" --json
     echo "$output" | jq -e --arg me "$FOUNDER_EMAIL" '.data.groups[0].value == $me and .data.groups[0].count == 1' >/dev/null
     # An address given on input is translated, a stranger is refused.
@@ -413,7 +409,6 @@ load setup
     run joy board edit TST-BD-01-AA --title x
     [ "$status" -ne 0 ]
     [[ "$output" == *"needs an update"* ]]
-    # Reading the fixed boards keeps working.
     run joy board show kanban
     [ "$status" -eq 0 ]
     run joy board ls

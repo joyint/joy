@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Who can read a sealed chat from the command line, and after what.
-//!
-//! These drive the real binary against a real project, because that is
-//! where the answer actually lives: the seed a session holds decides what
-//! opens, and every hop in between (project.yaml, the state dir, the
+//! Who can read a sealed chat from the command line, and after what. These
+//! drive the real binary against a real project: the seed a session holds
+//! decides what opens, and every hop in between (project.yaml, state dir,
 //! delegation token) is part of the answer.
 
 use std::path::Path;
@@ -57,11 +55,8 @@ fn project(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 
 #[test]
 fn a_passphrase_change_keeps_the_chats_readable() {
-    // The wrapped-seed model (ADR-039) keeps the identity seed across a
-    // passphrase change, so the chat slots stay valid and nothing has to
-    // be re-wrapped. That is worth a test rather than a memory: the
-    // opposite would silently cost a person their whole history, and the
-    // command's own help text still claims it re-derives the keypair.
+    // A passphrase change keeps the identity seed (wrapped-seed model), so the
+    // chat slots stay valid and nothing has to be re-wrapped.
     let dir = tempfile::tempdir().unwrap();
     let (root, home) = project(dir.path());
     joy(
@@ -131,11 +126,9 @@ fn joy_try(root: &Path, home: &Path, args: &[&str]) -> String {
 
 #[test]
 fn an_ai_reads_the_chat_with_its_own_session() {
-    // An AI never has a passphrase: it acts with a token, and the
-    // session that token redeems carries its key. Before this, `joy chat
-    // show --session ...` answered "no chat with id ..." in a room
-    // the AI is a member of, and only the platform could read, through a
-    // path of its own (JOY-023E-68).
+    // An AI never has a passphrase: it acts with a token, and the session that
+    // token redeems carries its key, so `joy chat show --session ...` opens a
+    // chat the AI is a member of.
     let dir = tempfile::tempdir().unwrap();
     let (root, home) = project(dir.path());
 
@@ -195,9 +188,8 @@ fn an_ai_reads_the_chat_with_its_own_session() {
         "an AI member must read the chat with its session: {shown}"
     );
 
-    // A person's standing session brings the chat key by itself
-    // (JOY-0269-BC: the session suffices); so end every session first,
-    // and then no key means no content, for anyone.
+    // A person's standing session brings the chat key by itself; so end every
+    // session first, and then no key means no content, for anyone.
     std::fs::remove_dir_all(home.join(".state")).ok();
     let empty = joy_try(&root, &home, &["chat", "show", "Lounge"]);
     assert!(
@@ -221,12 +213,9 @@ fn is_a_one_time_password(word: &str) -> bool {
 
 #[test]
 fn a_new_member_reads_the_team_chat_right_after_redeeming() {
-    // Someone adds me to a project, I redeem the one-time password, set
-    // my passphrase and open the team chat: what was written before I
-    // came is there, and nobody else has to do anything first
-    // (JOY-02F0-B6). A key slot used to reach a new member only with the
-    // next save of a member who was already in the chat, so until
-    // somebody else wrote, the newcomer saw nothing.
+    // Someone adds me to a project, I redeem the one-time password, set my
+    // passphrase and open the team chat: what was written before I came is
+    // there, and nobody else has to do anything first.
     const NEWCOMER: &str = "newcomer@joyint.test";
     const NEWCOMER_PASS: &str = "another sentence nobody guesses";
     let dir = tempfile::tempdir().unwrap();

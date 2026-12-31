@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Encrypted `members.yaml` (ADR-042 anonymous mode).
-//!
-//! Maps each opaque member id (`m-<short>`) to its human-readable resolution
-//! data: e-mail and optional display name. On disk the file exists only as a
-//! `JOYCRYPT` blob, encrypted under a dedicated Crypt zone whose key is wrapped
-//! per member against their `verify_key` (the same machinery as any Crypt zone,
-//! ADR-038 / ADR-039). Plaintext member e-mail therefore never hits disk.
-//!
-//! `name` is optional and not populated yet (the first cut sources nothing into
-//! it); display degrades to the e-mail when it is absent. Adding a name source
-//! later is purely additive: populate the field, no format change.
+//! Encrypted `members.yaml` (anonymous mode): maps each opaque id (`m-<short>`)
+//! to e-mail and optional display name. On disk only as a `JOYCRYPT` blob under
+//! a dedicated Crypt zone, key wrapped per member against their `verify_key`,
+//! so plaintext e-mail never hits disk. `name` is optional and nothing
+//! populates it; display falls back to the e-mail.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,7 +39,6 @@ pub struct MemberInfo {
 }
 
 impl MembersFile {
-    /// The e-mail for an opaque id, if present.
     pub fn email_for(&self, id: &str) -> Option<&str> {
         self.members.get(id).map(|m| m.email.as_str())
     }
@@ -60,17 +53,14 @@ impl MembersFile {
     }
 }
 
-/// Path to the (encrypted) `members.yaml` under `.joy/`.
 pub fn members_path(root: &Path) -> PathBuf {
     store::joy_dir(root).join(MEMBERS_FILE)
 }
 
-/// Whether an (encrypted) `members.yaml` exists on disk.
 pub fn exists(root: &Path) -> bool {
     members_path(root).exists()
 }
 
-/// Decrypt and parse `members.yaml` using the members-zone key.
 pub fn read(root: &Path, zone_key: &ZoneKey) -> Result<MembersFile, JoyError> {
     let blob = std::fs::read(members_path(root))
         .map_err(|e| JoyError::Other(format!("read members.yaml: {e}")))?;
@@ -90,7 +80,6 @@ pub fn read(root: &Path, zone_key: &ZoneKey) -> Result<MembersFile, JoyError> {
     Ok(mf)
 }
 
-/// Serialize, encrypt, and write `members.yaml` with the members-zone key.
 pub fn write(root: &Path, zone_key: &ZoneKey, mf: &MembersFile) -> Result<(), JoyError> {
     let yaml = serde_yaml_ng::to_string(mf)?;
     let blob = encrypt_blob(MEMBERS_ZONE, zone_key, yaml.as_bytes());

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# Chaining (JOY-02E1-10): a command that makes or changes one item hands
-# its ID to the command behind it, `joy add task "X" | joy start`. Only
-# the ID goes through the pipe; what joy says stays on the screen.
+# Chaining: a command that makes or changes one item hands its ID to the command
+# behind it, `joy add task "X" | joy start`. Only the ID goes through the pipe;
+# what joy says stays on the screen.
 
 load setup
 

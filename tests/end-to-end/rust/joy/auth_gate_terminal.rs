@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The auth gate on a terminal (operator decision 2026-09-27,
-//! JOY-02B2-65): a person with no session who runs a command that
-//! needs proof is ASKED for the passphrase, and the answer makes the
-//! session, so the next command asks nothing. The other three states
-//! (session, passphrase on the call, nothing and no terminal) are
-//! driven in `auth_gate.rs`; this one needs a pty, which `openpty`
-//! provides on unix only. The harness is `founder_terminal.rs`'s.
+//! The auth gate on a terminal: with no session, a command that needs proof
+//! ASKS for the passphrase and the answer makes the session. The other states
+//! are in `auth_gate.rs`; this one needs a pty (`openpty`, unix only). The
+//! harness is `founder_terminal.rs`'s.
 
 #![cfg(unix)]
 
@@ -92,10 +89,10 @@ fn joy_on_a_terminal(root: &Path, home: &Path, args: &[&str], answers: &str) -> 
     let [stdin, stdout, stderr] = terminal.stdio();
     let mut command = base_command(root, home, args);
     command.stdin(stdin).stdout(stdout).stderr(stderr);
-    // The passphrase prompt reads `/dev/tty`, not stdin, so the pty has
-    // to be the child's CONTROLLING terminal: a new session, and the
-    // terminal on its stdin claimed as that session's own.
-    // SAFETY: both calls are async-signal-safe and only touch the child.
+    // The passphrase prompt reads `/dev/tty`, not stdin, so the pty has to be
+    // the child's CONTROLLING terminal: a new session with the stdin terminal
+    // as its own. SAFETY: both calls are async-signal-safe and only touch the
+    // child.
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(|| {
@@ -211,8 +208,7 @@ fn a_guarded_write_on_a_terminal_asks_once_and_signs_in() {
     );
     assert!(seen.contains("LG-0001"), "the item was created: {seen}");
 
-    // The session is on disk, bound to that terminal (human sessions
-    // are, so a command run without one below would not see it): the
+    // The session is on disk, bound to that terminal (human sessions are): the
     // file names the member, the project and the terminal device.
     let sessions = home.join(".state").join("joy").join("sessions");
     let files: Vec<_> = std::fs::read_dir(&sessions)
@@ -225,9 +221,8 @@ fn a_guarded_write_on_a_terminal_asks_once_and_signs_in() {
     assert!(files[0].contains("\"tty\": \"/dev/"), "{}", files[0]);
 }
 
-/// `joy auth` on a machine that names nobody, on a terminal: the person
-/// is asked for the address and then for the passphrase. Before, the
-/// answer was "run `joy auth`", the command that had just refused.
+/// `joy auth` on a machine that names nobody, on a terminal: the person is
+/// asked for the address and then for the passphrase.
 #[test]
 fn joy_auth_asks_who_you_are_when_nothing_names_you() {
     let (_dir, root, home) = machine();
@@ -261,8 +256,8 @@ fn joy_auth_asks_who_you_are_when_nothing_names_you() {
     // Another machine: no session, and no git config ever named anybody.
     let _ = std::fs::remove_dir_all(home.join(".state"));
 
-    // where nobody can be asked, the one way left is named, and it is
-    // not the command that refused
+    // Where nobody can be asked, the one way left is named, not the command
+    // that refused.
     let (ok, seen) = joy(&root, &home, &["auth"]);
     assert!(!ok, "{seen}");
     assert!(
@@ -277,10 +272,8 @@ fn joy_auth_asks_who_you_are_when_nothing_names_you() {
     assert!(seen.contains("Authenticated"), "{seen}");
 }
 
-/// `joy chat ls` in a project that holds no chat, signed out, on a
-/// terminal: it says so and asks for nothing. Before, the passphrase was
-/// asked at the door, ahead of knowing whether there was anything to
-/// open.
+/// `joy chat ls` in a project that holds no chat, signed out, on a terminal: it
+/// says so and asks for nothing, not even the passphrase.
 #[test]
 fn a_chat_listing_with_nothing_to_open_asks_nothing() {
     let (_dir, root, home) = machine();

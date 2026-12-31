@@ -3,8 +3,8 @@
 
 load setup
 
-# Helper: extract the `Member:` line of the active-session block, ignoring
-# the delegated-sessions listing further down the output.
+# Helper: extract the `Member:` line of the active-session block, ignoring the
+# delegated-sessions listing further down the output.
 active_member_line() {
     echo "$1" | grep -E "^\s*Member:" | head -n 1
 }

@@ -7,7 +7,6 @@ use minijinja::Environment;
 use crate::error::JoyError;
 use crate::model::item::{Item, ItemType};
 
-// Embedded item templates
 const BASE_TEMPLATE: &str = include_str!("../data/items/_base.yaml");
 const EPIC_TEMPLATE: &str = include_str!("../data/items/epic.yaml");
 const STORY_TEMPLATE: &str = include_str!("../data/items/story.yaml");

@@ -1,42 +1,34 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Session-scoped Crypt context for read commands.
-//!
-//! Joy commands that read items (`joy show`, `joy ls`, `joy edit`,
-//! ...) call [`ensure_zone_keys`] before touching `joy-core` read
-//! paths. The function is a no-op when the project has no Crypt
-//! activity or the acting member has no wraps; otherwise it prompts
-//! for the passphrase, derives the seed, unwraps every zone the user
-//! has access to, and installs the resulting zone keys into
-//! [`joy_core::crypt`]'s thread-local context. Per ADR-040 the keys
-//! live only for the lifetime of the joy process.
+//! Session-scoped Crypt context for read commands. They call
+//! [`ensure_zone_keys`] before joy-core read paths: a no-op without Crypt
+//! activity or wraps; otherwise it prompts for the passphrase, derives the
+//! seed, unwraps every accessible zone and installs the keys in
+//! [`joy_core::crypt`]'s thread-local context. Keys live only for the process.
 
 use anyhow::Result;
 use joy_core::context::Context;
 
-/// Load the project [`Context`] and install zone keys before returning,
-/// so any subsequent read or write of items in a Crypt zone succeeds
-/// without each command having to remember to call
-/// [`ensure_zone_keys`]. Plaintext-only projects skip the prompt via
-/// the [`ensure_zone_keys`] pre-check (JOY-0173-B3).
+/// Loads the project [`Context`] and installs zone keys, so reads and writes of
+/// Crypt items succeed without each command calling [`ensure_zone_keys`].
+/// Plaintext-only projects skip the prompt.
 pub fn load_context() -> Result<Context> {
     let ctx = Context::load()?;
     ensure_zone_keys()?;
     Ok(ctx)
 }
 
-/// Populate `joy_core::crypt`'s thread-local zone-key context for
-/// the active member. Idempotent: returns immediately when keys are
-/// already installed or when there are no wraps to unwrap.
+/// Populates `joy_core::crypt`'s thread-local zone-key context for the active
+/// member. Idempotent: returns when keys are installed or no wraps exist.
 ///
-/// Two unwrap paths coexist (ADR-041):
-/// - Human members: unwrap `members.<email>.crypt_wraps[zone]` using the
-///   passphrase-derived seed.
-/// - AI Tool sessions with `--crypt` scope: unwrap `crypt.zones[zone]
-///   .delegations[ai-member][operator]` using the delegation private key
-///   embedded in `JOY_SESSION` (no passphrase prompt for the AI; the
-///   operator already typed it at token issuance).
+/// Two unwrap paths:
+/// - Human: `members.<email>.crypt_wraps[zone]` with the passphrase-derived
+///   seed.
+/// - AI Tool session with `--crypt` scope:
+///   `crypt.zones[zone].delegations[ai-member][operator]` with the delegation
+///   private key in `JOY_SESSION`; no AI prompt, the operator typed the
+///   passphrase at token issuance.
 pub fn ensure_zone_keys() -> Result<()> {
     if joy_core::crypt::has_active_zone_keys() {
         return Ok(());
@@ -47,11 +39,9 @@ pub fn ensure_zone_keys() -> Result<()> {
         return Ok(());
     };
     let project = joy_core::store::load_project(&root)?;
-    // Who acts here is resolve_identity's own answer: the delegation
-    // session first, then git config, then the forge account (operator
-    // decision 2026-09-19, JOY-02AE-1A). The AI branch below is reached
-    // because JOY_SESSION named an AI member, not because a git config
-    // happened to spell one.
+    // Who acts is resolve_identity's answer: delegation session, then git
+    // config, then forge account. The AI branch is taken because JOY_SESSION
+    // named an AI member, not because git config spelled one.
     let Ok(member_key) = joy_core::identity::acting_member_key(&root) else {
         return Ok(());
     };
@@ -59,10 +49,10 @@ pub fn ensure_zone_keys() -> Result<()> {
         return Ok(());
     };
 
-    // AI Tool path (ADR-041 §5): the delegation private key embedded in
-    // JOY_SESSION unwraps zone keys via per-(operator, AI) wraps under
-    // crypt.zones.<zone>.delegations.<ai>.<operator>. No passphrase
-    // prompt - the operator already authenticated at token issuance.
+    // AI Tool path: the delegation private key in JOY_SESSION unwraps zone keys
+    // via the per-(operator, AI) wraps under
+    // crypt.zones.<zone>.delegations.<ai>.<operator>. No passphrase prompt; the
+    // operator authenticated at token issuance.
     if joy_core::model::project::is_ai_member(&member_key) {
         let env_value = match std::env::var("JOY_SESSION") {
             Ok(v) => v,
@@ -99,10 +89,9 @@ pub fn ensure_zone_keys() -> Result<()> {
         return Ok(());
     }
 
-    // Pre-check: if no item in the project is actually encrypted (and
-    // no plaintext item carries a crypt_zone marker pointing at one of
-    // our wrapped zones), unwrapping serves no purpose. Skip the
-    // prompt entirely. See JOY-0173-B3.
+    // Pre-check: if no item in the project is actually encrypted (and no
+    // plaintext item carries a crypt_zone marker pointing at one of our wrapped
+    // zones), unwrapping serves no purpose. Skip the prompt entirely.
     let metas = joy_core::items::list_item_metadata(&root).unwrap_or_default();
     let any_relevant_encrypted = metas.iter().any(|m| {
         m.zone()
@@ -114,8 +103,8 @@ pub fn ensure_zone_keys() -> Result<()> {
     }
 
     // The auth gate: this terminal's session brings the seed without a
-    // question, else the passphrase (flag, stdin, or asked), which then
-    // makes the session (operator, 2026-09-27).
+    // question, else the passphrase (flag, stdin, or asked), which then makes
+    // the session.
     let unlocked = crate::auth_gate::unlock(&root, &project, &member_key)?;
     let mut keys = std::collections::BTreeMap::new();
     for (zone, wrap_hex) in &member.crypt_wraps {

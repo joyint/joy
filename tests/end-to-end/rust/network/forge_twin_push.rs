@@ -1,23 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The https twin, pushed over for real.
+//! The https twin, pushed over for real. The budget suite's counting server
+//! answers only `git-upload-pack`; this one adds the `git-receive-pack` half:
+//! it advertises `report-status`, reads the command list and packfile, indexes
+//! the pack into the bare repository with libgit2's writer, moves the refs and
+//! answers `ok` or `ng` per ref. No network or forge needed.
 //!
-//! The counting server of the budget suite only ever answered `git-upload-pack`; the
-//! rules this file proves are all on the push side, so it grows a
-//! `git-receive-pack` half: it advertises `report-status`, reads the
-//! command list and the packfile, indexes the pack into the bare
-//! repository with libgit2's own writer, moves the refs and answers
-//! `ok` or `ng` per ref. It needs no network and no forge.
-//!
-//! Its own process, because everything it arranges is process
-//! state: HOME and `SSH_AUTH_SOCK` (so the ssh probe finds
-//! nothing, which is the normal state of a Windows desktop), the
-//! connector search path, joy's own state file and the throttle's gap
-//! table.
-//!
-//! Unix only: the connector stub is a shell script, exactly as the
-//! runner's own tests are. Nothing it proves is a unix rule.
+//! Own process, since it arranges process state (HOME, `SSH_AUTH_SOCK` so the
+//! ssh probe finds nothing as on a Windows desktop, connector search path,
+//! joy's state file, the throttle's gap table). Unix only: the connector stub
+//! is a shell script.
 
 #![cfg(unix)]
 
@@ -42,16 +35,9 @@ fn lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-// ---------------------------------------------------------------------
-// A git smart-HTTP server that can be pushed to
-// ---------------------------------------------------------------------
-
-/// What one ref of a push was answered with.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answer {
-    /// The forge took it.
     Ok,
-    /// The forge refused it, in its own words.
     Rejected(&'static str),
 }
 
@@ -62,12 +48,10 @@ struct Server {
     /// A status the forge answers every authenticated request with,
     /// instead of serving it. 0 is "serve it".
     refuse: Arc<AtomicUsize>,
-    /// The passwords this forge answers 401 to, whatever else arrives
-    /// with them: R2's stale token, still presented by a leg that has
-    /// not heard about the renewal yet, and (for the case where a
-    /// renewal does not cure it) the renewed one too. Empty is "every
-    /// presented password authenticates", which is every case this
-    /// server served before this field existed.
+    /// The passwords this forge answers 401 to, whatever else arrives with
+    /// them: a stale token still presented by a leg that has not heard of the
+    /// renewal, and (where a renewal does not cure it) the renewed one. Empty
+    /// means every presented password authenticates.
     revoke: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
@@ -76,14 +60,11 @@ impl Server {
         format!("http://127.0.0.1:{}/{path}", self.port)
     }
 
-    /// Answer 401 to exactly this token from now on, whatever else
-    /// arrives with it: R2's 401-renew-retry needs a forge that refuses
-    /// the SPECIFIC stale token and nothing else, never "the machine
-    /// sends no credential at all". Revoking a second token leaves the
-    /// first revoked too, so a case can prove a renewal that does NOT
-    /// cure the 401 either. (Named "token", not "password": the values
-    /// are fixture strings of a fake forge, and CodeQL reads a parameter
-    /// called password as a hard-coded credential.)
+    /// Answer 401 to exactly this token from now on: the 401-renew-retry needs
+    /// a forge that refuses the SPECIFIC stale token and nothing else. A second
+    /// revoked token keeps the first revoked, so a case can prove a renewal
+    /// that does NOT cure the 401. Named "token" because CodeQL reads a
+    /// parameter called password as a hard-coded credential.
     fn revoke_token(&self, token: &str) {
         self.revoke
             .lock()
@@ -97,10 +78,9 @@ fn pkt(line: &str) -> Vec<u8> {
     format!("{:04x}{line}", line.len() + 4).into_bytes()
 }
 
-/// The advertisement of one service. On the push side the capability
-/// list carries `report-status`, which is what makes the per-ref
-/// answers below reach `push_update_reference` at all
-/// (remote.c:3034-3038).
+/// The advertisement of one service. On the push side the capability list
+/// carries `report-status`, which makes the per-ref answers reach
+/// `push_update_reference` (remote.c:3034-3038).
 fn advertisement(service: &str, refs: &[(String, git2::Oid)]) -> Vec<u8> {
     let caps = if service == "git-receive-pack" {
         "report-status delete-refs agent=joy-test"
@@ -218,12 +198,9 @@ fn receive(forge: &Path, commands: &[(git2::Oid, git2::Oid, String)], pack: &[u8
     true
 }
 
-/// Whether the RAW `Authorization:` line's basic auth password is the
-/// one this server was told to revoke (R2's stale token): decoded
-/// exactly as libgit2 sent it, never through the lower-cased copy that
-/// header NAME matching uses, because base64 is case sensitive and a
-/// lower-cased credential decodes to garbage or, worse, to a different
-/// password by accident.
+/// Whether the RAW `Authorization:` line's basic auth password is the revoked
+/// one: decoded as libgit2 sent it, never from the lower-cased copy used for
+/// header NAME matching, because base64 is case sensitive.
 fn presents_the_revoked_password(
     raw_header: &str,
     revoked: &Mutex<std::collections::HashSet<String>>,
@@ -293,8 +270,8 @@ fn serve(forge: PathBuf, answer: Answer) -> Server {
                         return;
                     }
                     // Basic auth's base64 is case sensitive: the raw line
-                    // survives for it, and the lower-cased copy is only
-                    // for matching header NAMES, exactly as before.
+                    // survives for it, and the lower-cased copy is only for
+                    // matching header NAMES.
                     let raw = raw.trim_end().to_string();
                     let header = raw.to_ascii_lowercase();
                     if header.is_empty() {
@@ -313,13 +290,10 @@ fn serve(forge: PathBuf, answer: Answer) -> Server {
                     if let Some(value) = header.strip_prefix("expect:") {
                         expects_continue = value.trim().contains("100-continue");
                     }
-                    if header.starts_with("content-type:") && header.contains("receive-pack") {
-                        // nothing to record; the path already says it
-                    }
+                    if header.starts_with("content-type:") && header.contains("receive-pack") {}
                 }
                 count.fetch_add(1, Ordering::SeqCst);
                 if !authenticated {
-                    // the 401 every private repository answers first
                     respond(
                         &mut stream,
                         401,
@@ -344,10 +318,9 @@ fn serve(forge: PathBuf, answer: Answer) -> Server {
                     }
                 }
                 if path.contains("/info/refs") {
-                    // The service the client asked for: a fetch and a
-                    // push read the same file under two names, and a
-                    // client that is handed the other one's service
-                    // line stops there.
+                    // The service the client asked for: a fetch and a push read
+                    // the same file under two names, and a client handed the
+                    // other one's service line stops.
                     let service = if path.contains("service=git-receive-pack") {
                         "git-receive-pack"
                     } else {
@@ -422,13 +395,8 @@ fn refs_of(forge: &Path) -> Vec<(String, git2::Oid)> {
     .collect()
 }
 
-// ---------------------------------------------------------------------
-// The machine the test runs on
-// ---------------------------------------------------------------------
-
-/// A home with no agent and no key file, joy's own state file inside
-/// it, and a connector that claims the test host. This is exactly the
-/// machine trigger (a).
+/// A home with no agent and no key file, joy's own state file inside it, and a
+/// connector that claims the test host.
 struct Machine {
     _home: tempfile::TempDir,
     root: PathBuf,
@@ -461,9 +429,9 @@ fn machine(twin: &str, token: &str) -> Machine {
     machine_with(Some((twin, token)))
 }
 
-/// The same machine with no connector installed anywhere: no claim, no
-/// token, and therefore no twin. Together with the empty home above
-/// this is a desktop that is signed in to nothing at all.
+/// The same machine with no connector installed anywhere: no claim, no token,
+/// and therefore no twin. Together with the empty home this is a desktop that
+/// is signed in to nothing at all.
 fn machine_without_a_connector() -> Machine {
     machine_with(None)
 }
@@ -565,10 +533,9 @@ impl Drop for Machine {
         resolver::set_state_file(None);
         resolver::invalidate_all_facts();
         contact::set_gaps("");
-        // Everything a case taught this process, taken back: libtest
-        // guarantees no order, and a case that ran after one which left
-        // 127.0.0.1 taught as a GitHub host with a fixed oracle would
-        // read another case's forge.
+        // Everything a case taught this process, taken back: libtest guarantees
+        // no order, so a case that ran after one which left 127.0.0.1 taught as
+        // a GitHub host with a fixed oracle would read another case's forge.
         contact::clear_host_families();
         contact::clear_oracle();
         std::env::remove_var("JOY_STUB_ARGV");
@@ -576,10 +543,10 @@ impl Drop for Machine {
         std::env::remove_var("JOY_STUB_RENEWED_TOKEN_JSON");
         std::env::remove_var("JOY_STUB_ALWAYS_BUSY");
         std::env::remove_var("JOY_STUB_BUSY_ONCE_MARKER");
-        // What a credential achieved on this host is process state and
-        // a row in the state file, exactly like the throttle's gaps and
-        // the transport memory: a case that taught it puts it back, or
-        // the next case in this binary inherits a token that worked.
+        // What a credential achieved on this host is process state and a state
+        // file row, like the throttle's gaps and the transport memory: a case
+        // that taught it puts it back, or the next case inherits a token that
+        // worked.
         contact::forget_token_worked("127.0.0.1");
         match self.path.take() {
             Some(path) => std::env::set_var("PATH", path),
@@ -589,14 +556,11 @@ impl Drop for Machine {
     }
 }
 
-/// Put one readable, unencrypted ssh key into this machine's home, so
-/// the probe trigger (a) finds a candidate and the plan keeps
-/// an ssh leg behind the twin.
-///
-/// The blob is the smallest thing `examine` reads as an openssh-key-v1
-/// file that is not encrypted: the magic, then the cipher name `none`.
-/// Nothing ever hands it to libssh2 in these cases; what is under test
-/// is the SHAPE of the plan, which is decided before any socket.
+/// Put one readable, unencrypted ssh key into this machine's home, so the plan
+/// keeps an ssh leg behind the twin. The blob is the smallest thing `examine`
+/// reads as an unencrypted openssh-key-v1 file (the magic, cipher `none`);
+/// nothing hands it to libssh2, since the plan's SHAPE is decided before any
+/// socket.
 fn with_a_readable_key(home: &Path) {
     let dir = home.join(".ssh");
     std::fs::create_dir_all(&dir).expect("ssh dir");
@@ -625,9 +589,9 @@ fn forge_repository(dir: &Path) -> git2::Oid {
 fn checkout_ahead(dir: &Path, forge_dir: &Path, remote: &str, base: git2::Oid) -> git2::Oid {
     let repo = git2::Repository::init(dir).expect("init");
     repo.remote("origin", remote).expect("remote");
-    // The base commit, fetched the short way: this test is about the
-    // push, and a local clone of the bare repository is the same
-    // history without a contact.
+    // The base commit, fetched the short way: this test is about the push, and
+    // a local clone of the bare repository is the same history without a
+    // contact.
     {
         let odb = repo.odb().expect("odb");
         let mut pack = odb.packwriter().expect("packwriter");
@@ -662,15 +626,9 @@ fn git_config_bytes(checkout: &Path) -> Vec<u8> {
     std::fs::read(checkout.join(".git").join("config")).expect("the checkout's own config")
 }
 
-// ---------------------------------------------------------------------
-// The cases
-// ---------------------------------------------------------------------
-
-/// The rule trigger (a) and the rule, end to end: a machine with no agent and
-/// no readable key pushes an ssh remote over the https twin, the twin
-/// address never touches `.git/config`, and the ahead and behind
-/// counter reads 0 afterwards because the engine wrote the tracking ref
-/// itself.
+/// A machine with no agent and no readable key pushes an ssh remote over the
+/// https twin: the twin address never touches `.git/config`, and ahead/behind
+/// reads 0 afterwards because the engine wrote the tracking ref itself.
 #[test]
 fn a_push_over_the_twin_updates_the_tracking_ref_and_leaves_git_config_alone() {
     let _serial = lock();
@@ -706,14 +664,12 @@ fn a_push_over_the_twin_updates_the_tracking_ref_and_leaves_git_config_alone() {
         1,
         "one receive-pack, and it went to the twin"
     );
-    // and the forge really holds it
     let bare = git2::Repository::open_bare(&forge_dir).expect("bare");
     assert_eq!(
         bare.refname_to_id("refs/heads/main").expect("main"),
         tip,
         "the objects arrived, not only the report"
     );
-    // "says which credential it used"
     let sentence = resolver::used("127.0.0.1").expect("the transport memory names it");
     assert!(
         sentence.contains("over https with the access token"),
@@ -728,10 +684,10 @@ fn a_push_over_the_twin_updates_the_tracking_ref_and_leaves_git_config_alone() {
     drop(machine);
 }
 
-/// "joy collects every `Some(reason)`, fails the operation, and
-/// puts the server's sentence into the detail line." Without
-/// `push_update_reference` this push returns `Ok(())`, because
-/// `git_push_finish` fails only when the pack could not be unpacked.
+/// joy collects every `Some(reason)`, fails the operation, and puts the
+/// server's sentence into the detail line. Without `push_update_reference` this
+/// push would return `Ok(())`, since `git_push_finish` fails only when the pack
+/// could not be unpacked.
 #[test]
 fn a_ref_the_forge_rejected_fails_the_push_with_the_forge_s_own_sentence() {
     let _serial = lock();
@@ -770,11 +726,10 @@ fn a_ref_the_forge_rejected_fails_the_push_with_the_forge_s_own_sentence() {
     drop(machine);
 }
 
-/// The rule trigger (b): a host the transport memory remembers as
-/// `ssh-failed` starts at the twin, and the configured ssh remote is
-/// still the one in `.git/config` afterwards. The failure is injected
-/// as the row an ssh authentication failure writes, which is what the
-/// engine's own unit tests pin to `class == Ssh` with `code == Auth`.
+/// A host the transport memory remembers as `ssh-failed` starts at the twin,
+/// and the configured ssh remote stays in `.git/config`. The failure is
+/// injected as the row an ssh authentication failure writes (`class == Ssh`,
+/// `code == Auth`).
 #[test]
 fn a_remembered_ssh_failure_sends_the_next_push_to_the_twin() {
     let _serial = lock();
@@ -802,10 +757,9 @@ fn a_remembered_ssh_failure_sends_the_next_push_to_the_twin() {
     drop(machine);
 }
 
-/// "A host whose memory says `ssh-worked` never goes to
-/// the twin, whatever tokens exist." The connector here holds a token
-/// and names the twin, and the twin is never dialled: the counting
-/// server answers nothing at all.
+/// A host whose memory says `ssh-worked` never goes to the twin, whatever
+/// tokens exist. The connector holds a token and names the twin, and the twin
+/// is never dialled: the counting server answers nothing at all.
 #[test]
 fn a_host_that_ssh_worked_for_is_never_taken_to_the_twin() {
     let _serial = lock();
@@ -825,9 +779,9 @@ fn a_host_that_ssh_worked_for_is_never_taken_to_the_twin() {
         .expect("remote");
     drop(repo);
 
-    // The contact itself cannot succeed: `.invalid` resolves nowhere
-    // (RFC 2606) and a lean build carries no ssh transport either. What
-    // is under test is where it was ATTEMPTED.
+    // The contact itself cannot succeed: `.invalid` resolves nowhere (RFC 2606)
+    // and a lean build carries no ssh transport either. What is tested is where
+    // it was ATTEMPTED.
     let _ = forge::ls_remote_refs(
         &checkout,
         &Auth::local(HostKind::Background),
@@ -845,16 +799,11 @@ fn a_host_that_ssh_worked_for_is_never_taken_to_the_twin() {
     drop(machine);
 }
 
-/// And the engine's own rule that one contact's refusal is
-/// never read as the next one's.
-///
-/// `clone` fails outside any plan, so nothing there takes the cell the
-/// resolver reads: a person whose wrong key was refused on a clone had
-/// the NEXT operation on that thread read its own timeout or DNS fault
-/// as an ssh authentication failure, spend a second contact on the twin
-/// and write a 24 hour `ssh-failed` row for a host whose ssh credential
-/// was never refused. The leg preamble takes the cell, so the row here
-/// is never written.
+/// One contact's refusal is never read as the next one's. `clone` fails outside
+/// any plan, so it does not take the cell the resolver reads: a refused wrong
+/// key on a clone would make the NEXT operation on that thread read its own
+/// timeout or DNS fault as an ssh auth failure and write a 24 hour `ssh-failed`
+/// row.
 #[test]
 fn a_refusal_from_an_earlier_operation_writes_no_row_for_this_one() {
     let _serial = lock();
@@ -878,8 +827,8 @@ fn a_refusal_from_an_earlier_operation_writes_no_row_for_this_one() {
         ),
     );
 
-    // This operation's own failure is a name that resolves nowhere, and
-    // that is not a refusal of anybody's credential.
+    // This operation's own failure is a name that resolves nowhere, which is
+    // not a refusal of anybody's credential.
     let failed = forge::fetch_ref(
         &checkout,
         &Auth::local(HostKind::Background),
@@ -899,8 +848,6 @@ fn a_refusal_from_an_earlier_operation_writes_no_row_for_this_one() {
     drop(machine);
 }
 
-/// The oracle, as far as this test needs one: it says what the
-/// case installs it to say.
 struct FixedOracle(contact::OracleAnswer);
 
 impl contact::RateLimitOracle for FixedOracle {
@@ -909,15 +856,11 @@ impl contact::RateLimitOracle for FixedOracle {
     }
 }
 
-/// Two acceptance sentences, read through a contact
-/// that really went over the twin: "a 403 on a private organisation
-/// repository produces `needs_org_approval`" and "a 404 over https is
-/// never reported as offline", each in the named states.
-///
-/// Both need a token that has worked on this host before, which is the
-/// fact that tells a 404 that means "no such repository" from a 404
-/// that means "your organisation has not approved Joy". The
-/// push at the top is what establishes it.
+/// A 403 on a private organisation repository gives `needs_org_approval`, and a
+/// 404 over https is never reported as offline, each through a contact that
+/// went over the twin. Both need a token that has worked on this host before
+/// (the push at the top), which tells a 404 for "no such repository" from "your
+/// organisation has not approved Joy".
 #[test]
 fn the_named_states_read_through_a_contact_over_the_twin() {
     let _serial = lock();
@@ -932,9 +875,7 @@ fn the_named_states_read_through_a_contact_over_the_twin() {
     forge::push(&checkout, &Auth::local(HostKind::Background))
         .expect("the token works on this host");
 
-    // A 404 over https. It is NOT offline: the forge answered, and a
-    // banner that says otherwise sends the person checking their
-    // network for a fault in their own checkout.
+    // A 404 over https is NOT offline: the forge answered.
     server.refuse.store(404, Ordering::SeqCst);
     let missing = forge::fetch_ref(
         &checkout,
@@ -950,9 +891,8 @@ fn the_named_states_read_through_a_contact_over_the_twin() {
     );
     assert_eq!(contact::failure_of(&missing), contact::Failure::Error);
 
-    // A 403 on a private organisation repository, with the oracle of
-    // The rule answering for a GitHub host - and the approval page it
-    // named, which is what the acceptance sentence asks for.
+    // A 403 on a private organisation repository, with the oracle answering for
+    // a GitHub host and the approval page it names.
     contact::set_host_family("127.0.0.1", contact::HostFamily::GitHub);
     contact::set_oracle(Arc::new(FixedOracle(
         contact::OracleAnswer::NeedsOrgApproval {
@@ -989,15 +929,11 @@ fn the_named_states_read_through_a_contact_over_the_twin() {
 /// reads it off the forge's answer; these cases hand it in.
 const APPROVAL_PAGE: &str = "https://github.com/orgs/acme/policies/applications";
 
-/// A review finding, and the acceptance sentence with it: on a
-/// TWO leg plan the twin's verdict is what the person is told.
-///
-/// The plan here is the one the rule makes on a machine that still
-/// has an ssh credential: the memory says `ssh-failed`, so the twin goes
-/// first and the configured ssh remote stays behind it. When the twin
-/// answers 403 and the oracle says the organisation has not approved
-/// Joy, that is the answer - not the ssh leg's own refusal, which is
-/// what a run that follows every twin failure would report instead.
+/// On a TWO leg plan the twin's verdict is what the person is told. With the
+/// memory at `ssh-failed` the twin goes first and the configured ssh remote
+/// stays behind it; when the twin answers 403 and the oracle says the
+/// organisation has not approved Joy, that is the answer, not the ssh leg's
+/// refusal.
 #[test]
 fn a_twin_that_answered_403_is_not_followed_by_the_ssh_leg() {
     let _serial = lock();
@@ -1007,8 +943,8 @@ fn a_twin_that_answered_403_is_not_followed_by_the_ssh_leg() {
     let server = serve(forge_dir.clone(), Answer::Ok);
     let machine = machine(&server.url("forge.git"), "a-token");
     with_a_readable_key(&machine.root);
-    // The row of rule 3b, and a machine that HAS something to offer over
-    // ssh: that is what makes the plan two legs long.
+    // The `ssh-failed` row, and a machine that HAS something to offer over ssh,
+    // which makes the plan two legs long.
     resolver::remember(
         "joy-test.invalid",
         HostMemory::new(TransportState::SshFailed),
@@ -1021,9 +957,9 @@ fn a_twin_that_answered_403_is_not_followed_by_the_ssh_leg() {
         "ssh://git@joy-test.invalid/forge.git",
         base,
     );
-    // The push establishes what the rule needs to tell a 403 that means
-    // "your organisation has not approved Joy" from one that means
-    // anything else: a token that worked on this host before.
+    // The push establishes what is needed to tell a 403 that means "your
+    // organisation has not approved Joy" from one that means anything else: a
+    // token that worked on this host before.
     forge::push(&checkout, &Auth::local(HostKind::Background)).expect("the twin carried the push");
     assert_eq!(server.pushes.load(Ordering::SeqCst), 1);
 
@@ -1050,15 +986,12 @@ fn a_twin_that_answered_403_is_not_followed_by_the_ssh_leg() {
     drop(machine);
 }
 
-/// "The forge token is asked from the plugin per host, not per
-/// contact ... A 1 Hz chat poll must not spawn a plugin or a .NET GCM
-/// process per contact." And the rule: the login the project pinned in its
-/// own app state travels on every connector call as `--login`.
-///
-/// The pin lives in the per project app state file joy-core computes,
-/// never in `project.yaml`: that file is the project's shared,
-/// committed file and joy syncs it to the forge, so a pin there
-/// publishes one person's work account to the whole team.
+/// The forge token is asked from the plugin per host, not per contact: a 1 Hz
+/// chat poll must not spawn a plugin or a .NET GCM process per contact. The
+/// login the project pinned travels on every connector call as `--login`. The
+/// pin lives in the per project app state file, never in `project.yaml`, which
+/// is committed and synced to the forge and would publish one person's work
+/// account.
 #[test]
 fn the_connector_is_asked_once_per_host_and_carries_the_project_s_pinned_login() {
     let _serial = lock();
@@ -1085,12 +1018,12 @@ fn the_connector_is_asked_once_per_host_and_carries_the_project_s_pinned_login()
     );
 
     forge::push(&checkout, &Auth::local(HostKind::Background)).expect("push");
-    // A second operation on the same host IN THE SAME DIRECTION: the
-    // connector answered once and its answer is what this one reads.
+    // A second operation on the same host IN THE SAME DIRECTION: the connector
+    // answered once and its answer is what this one reads.
     forge::push(&checkout, &Auth::local(HostKind::Background)).expect("push again");
-    // And one in the other direction, which is a different question:
-    // `--for read` may be answered by a login that may not push, so the
-    // write scoped answer is not replayed for it.
+    // One in the other direction is a different question: `--for read` may be
+    // answered by a login that may not push, so the write scoped answer is not
+    // replayed for it.
     let advertised = forge::ls_remote_refs(
         &checkout,
         &Auth::local(HostKind::Background),
@@ -1139,10 +1072,9 @@ fn the_connector_is_asked_once_per_host_and_carries_the_project_s_pinned_login()
     drop(machine);
 }
 
-/// "`probe_write_access_raw` runs on THE TRANSPORT THAT CARRIES
-/// THE CREDENTIAL for this operation, not always on the configured
-/// remote. If the operation would push over the twin, the probe uses
-/// the twin."
+/// `probe_write_access_raw` runs on THE TRANSPORT THAT CARRIES THE CREDENTIAL
+/// for this operation, not always on the configured remote: if the operation
+/// would push over the twin, the probe uses the twin.
 #[test]
 fn the_probe_runs_on_the_transport_that_carries_the_credential() {
     let _serial = lock();
@@ -1164,11 +1096,9 @@ fn the_probe_runs_on_the_transport_that_carries_the_credential() {
     drop(machine);
 }
 
-/// The other half: "If neither transport has a credential, the
-/// probe is not run at all and the state is `needs_sign_in`, never
-/// `no_push_rights`." This closes the contradiction where the Windows
-/// case could not produce the state the banner needs: WinCNG reads no
-/// openssh-key-v1 file, so that machine has no ssh credential either.
+/// If neither transport has a credential, the probe is not run at all and the
+/// state is `needs_sign_in`, never `no_push_rights`. WinCNG reads no
+/// openssh-key-v1 file, so a Windows machine has no ssh credential either.
 #[test]
 fn a_machine_with_no_credential_at_all_is_needs_sign_in_and_never_no_push_rights() {
     let _serial = lock();
@@ -1196,11 +1126,10 @@ fn a_machine_with_no_credential_at_all_is_needs_sign_in_and_never_no_push_rights
     drop(machine);
 }
 
-/// "`refs/joy/chats` has no libgit2 tracking ref on either remote
-/// and needs none. joy keeps its own, `refs/joy/chats-remote` ... after
-/// a successful push of the chat ref the engine sets it to the pushed
-/// oid as well, so the union merge reconciles against what the forge
-/// holds."
+/// `refs/joy/chats` has no libgit2 tracking ref on either remote and needs
+/// none. joy keeps its own, `refs/joy/chats-remote`, and after a successful
+/// chat push sets it to the pushed oid, so the union merge reconciles against
+/// what the forge holds.
 #[test]
 fn a_chat_push_sets_the_chat_tracking_ref_to_what_the_forge_now_holds() {
     let _serial = lock();
@@ -1239,14 +1168,11 @@ fn a_chat_push_sets_the_chat_tracking_ref_to_what_the_forge_now_holds() {
     drop(machine);
 }
 
-/// A CONFIGURED https remote takes the forge token and
-/// then a credential from joy's own helper runner, all inside one
-/// contact. There is no twin to build and no second contact to make.
-///
-/// It is also the other half of the tracking ref rule: over a NAMED
-/// remote `git_remote_upload` rebuilds the active refspecs from the
-/// remote's configured ones (remote.c:2995-2997), so libgit2 writes
-/// `refs/remotes/origin/main` itself and the engine writes nothing.
+/// A CONFIGURED https remote takes the forge token and then a credential from
+/// joy's helper runner, all inside one contact: no twin, no second contact.
+/// Over a NAMED remote `git_remote_upload` rebuilds the active refspecs from
+/// the configured ones (remote.c:2995-2997), so libgit2 writes the tracking ref
+/// and the engine writes nothing.
 #[test]
 fn a_configured_https_remote_uses_the_connector_s_token_in_one_contact() {
     let _serial = lock();
@@ -1276,14 +1202,11 @@ fn a_configured_https_remote_uses_the_connector_s_token_in_one_contact() {
     drop(machine);
 }
 
-/// R2 (operator rule 2026-09-30): a 401 for a token that worked before -
-/// the connector's answer is `"source":"keychain"`, which the rule already
-/// counts as authenticated on the FIRST contact of a process - asks the
-/// connector for one renewal through `--renew` and runs the SAME leg
-/// again with whatever it answers, instead of failing `needs_sign_in`
-/// outright. The forge here refuses one specific password and nothing
-/// else, exactly as a forge that revoked one access token does; the
-/// renewed token is a different password the same forge takes.
+/// A 401 for a token that worked before (connector answer
+/// `"source":"keychain"`, authenticated on the FIRST contact of a process) asks
+/// the connector for one renewal through `--renew` and runs the SAME leg again,
+/// instead of failing `needs_sign_in`. The forge refuses one specific password
+/// only; the renewed token is another it takes.
 #[test]
 fn a_401_for_a_token_that_worked_before_renews_once_and_retries_the_same_leg() {
     let _serial = lock();
@@ -1323,10 +1246,9 @@ fn a_401_for_a_token_that_worked_before_renews_once_and_retries_the_same_leg() {
     drop(machine);
 }
 
-/// R2: a 401 the renewal does NOT cure (the forge names a refusal, or
-/// stays stuck) is the honest end. The engine tried the one retry R2
-/// promises, and no more: `needs_sign_in` stands, and the person is not
-/// told to sign in twice for one contact.
+/// A 401 the renewal does NOT cure (the forge names a refusal, or stays stuck)
+/// ends in `needs_sign_in`: the engine makes the one retry and no more, and the
+/// person is not told to sign in twice for one contact.
 #[test]
 fn a_401_the_renewal_does_not_cure_still_ends_in_needs_sign_in() {
     let _serial = lock();
@@ -1334,8 +1256,8 @@ fn a_401_the_renewal_does_not_cure_still_ends_in_needs_sign_in() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    // Both the original AND the renewed password are refused: a refresh
-    // that granted a token the forge still will not take.
+    // Both the original AND the renewed password are refused: a refresh that
+    // granted a token the forge still will not take.
     server.revoke_token("stale-token");
     let machine = machine(&server.url("forge.git"), "stale-token");
     std::env::set_var(
@@ -1362,11 +1284,10 @@ fn a_401_the_renewal_does_not_cure_still_ends_in_needs_sign_in() {
     drop(machine);
 }
 
-/// R3 (operator rule 2026-09-30): a transport failure DURING the
-/// renewal itself - the connector's own `reason: "offline"` answer to
-/// `--renew` - must never read as `needs_sign_in`. It is joy's own
-/// failure or the wire's, never the forge's refusal, and the honest
-/// story the person reads is that the forge could not be reached.
+/// A transport failure DURING the renewal (the connector's `reason: "offline"`
+/// answer to `--renew`) never reads as `needs_sign_in`: it is joy's or the
+/// wire's failure, not the forge's refusal, so the person reads that the forge
+/// could not be reached.
 #[test]
 fn a_transport_failure_during_the_renewal_reads_as_offline_not_needs_sign_in() {
     let _serial = lock();
@@ -1376,10 +1297,8 @@ fn a_transport_failure_during_the_renewal_reads_as_offline_not_needs_sign_in() {
     let server = serve(forge_dir.clone(), Answer::Ok);
     server.revoke_token("stale-token");
     let machine = machine(&server.url("forge.git"), "stale-token");
-    // The connector's own answer for R3's case: `--renew` was asked and
-    // the refresh itself could not be completed (see
-    // joy-forge-net's `renew_that_cannot_be_attempted_answers_offline_and_marks_nothing`
-    // for the door's own half of this story).
+    // The connector's own answer for this case: `--renew` was asked and the
+    // refresh itself could not be completed.
     std::env::set_var(
         "JOY_STUB_RENEWED_TOKEN_JSON",
         r#"{"known":false,"reason":"offline"}"#,
@@ -1403,16 +1322,11 @@ fn a_transport_failure_during_the_renewal_reads_as_offline_not_needs_sign_in() {
     drop(machine);
 }
 
-// ---------------------------------------------------------------------
-// The resolver's busy branch (gap 3, operator rule 2026-09-30)
-// ---------------------------------------------------------------------
-
-/// the `busy` is not "nobody is signed in": the door already waited
-/// its own lock bound once for the other holder. The resolver asks ONE
-/// more time (the connector's own wait is the bound, and it returns the
-/// moment the lock frees), and a holder that finished by then is read
-/// correctly, not as an absent token. The stub answers busy exactly once
-/// and leaves a marker, so a token in the answer proves the second ask.
+/// `busy` is not "nobody is signed in": the door already waited its lock bound
+/// once. The resolver asks ONE more time (the connector's own wait is the
+/// bound), so a holder that finished meanwhile is read correctly. The stub
+/// answers busy once and leaves a marker, so a token in the answer proves the
+/// second ask.
 #[test]
 fn a_busy_answer_that_clears_on_the_one_extra_ask_is_read_correctly() {
     let _serial = lock();
@@ -1441,12 +1355,10 @@ fn a_busy_answer_that_clears_on_the_one_extra_ask_is_read_correctly() {
     drop(machine);
 }
 
-/// Still `busy` after the one extra ask: this call learnt nothing, and
-/// NOTHING is what it caches. A `no-login` style absence cached here is
-/// what sent the next contact out with no credential at all and read a
-/// stuck lock as "nobody is signed in" (gap 3). The very next ask must
-/// therefore reach the connector again at once, never wait out a TTL for
-/// an absence this call never proved.
+/// Still `busy` after the one extra ask: the call learnt nothing and caches
+/// NOTHING. A cached `no-login` style absence would send the next contact out
+/// with no credential and read a stuck lock as "nobody is signed in"; the next
+/// ask must reach the connector again at once.
 #[test]
 fn a_busy_answer_that_never_clears_is_never_cached_as_an_absence() {
     let _serial = lock();
@@ -1488,10 +1400,6 @@ fn a_busy_answer_that_never_clears_is_never_cached_as_an_absence() {
     drop(machine);
 }
 
-// ---------------------------------------------------------------------
-// "This token authenticated" outlives the process (JOY-02A9-48)
-// ---------------------------------------------------------------------
-
 /// The token answer of a connector that reads a FOREIGN CLI's
 /// credential: joy never validated it, so it proves nothing on its own
 /// and the state file has to carry the fact.
@@ -1514,21 +1422,15 @@ fn another_process_signed_in(home: &Path, host: &str) {
     .expect("the state another process left");
 }
 
-/// JOY-02A9-48, finding 1: a one shot CLI command makes exactly ONE
-/// contact, so "a credentialed contact to this host has already
-/// succeeded" can never be true in it as long as the fact lives in a
-/// process local map. The rows that need it then never fire.
-/// The fact lives in joy's own state file now, beside the transport
-/// memory, so the row fires on the FIRST contact of a process.
-/// The connector here answers a credential it read out of `gh`, which
-/// joy never validated: the state file is the only thing that can
-/// answer, which is what makes this test about the state file.
+/// A one shot CLI command makes exactly ONE contact, so "a credentialed contact
+/// to this host has already succeeded" can never hold if the fact lives in a
+/// process local map. It lives in joy's state file, so the row fires on the
+/// FIRST contact of a process. The connector answers a credential read from
+/// `gh`, which joy never validated: only the state file can answer.
 ///
-/// The row it feeds is the PUSH row: a push refused where the read
-/// worked is "you can read this and not write it". A fetch 404 is NOT
-/// one of them (the review of JOY-02A9-48): this remote is
-/// `ssh://git@127.0.0.1/forge.git`, not an organisation repository at
-/// all, and calling it an organisation wall would send a person to a
+/// The row is the PUSH row: a push refused where the read worked is "you can
+/// read this and not write it". A fetch 404 is not: this remote is not an
+/// organisation repository, and an organisation wall would send a person to a
 /// settings page that does not exist.
 #[test]
 fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
@@ -1554,7 +1456,6 @@ fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
     )
     .expect_err("the forge answered 404");
 
-    // The fetch reads as what it is, on every machine, signed in or not.
     assert_eq!(
         contact::failure_of(&missing),
         contact::Failure::Error,
@@ -1571,8 +1472,6 @@ fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
         "the 401 and its replay: the token really went over the wire"
     );
 
-    // The same fact, on the row it belongs to: a push the forge refuses
-    // where the read worked is "you can read this and not write it".
     assert!(contact::token_worked_before("127.0.0.1"));
     let refused = contact::classify(&contact::ContactEvidence {
         error: git2::Error::new(
@@ -1592,9 +1491,8 @@ fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
     drop(machine);
 }
 
-/// The other half, and the reason the row is written only where a
-/// credential really authenticated: a machine that has never got in
-/// anywhere reads a 404 as a 404. joy invents no wall.
+/// A machine that has never got in anywhere reads a 404 as a 404: the row is
+/// written only where a credential really authenticated. joy invents no wall.
 #[test]
 fn a_404_stays_a_missing_repository_where_no_token_ever_authenticated() {
     let _serial = lock();
@@ -1632,11 +1530,10 @@ fn a_404_stays_a_missing_repository_where_no_token_ever_authenticated() {
     drop(machine);
 }
 
-/// The connector's own answer says when it validated the
-/// token. An entry of its own vault was checked with `identity` before
-/// it went in, so the first contact of a fresh process already knows
-/// that a token for this host is good, and the state file carries it on
-/// to the next process.
+/// The connector's answer says when it validated the token. An entry of its own
+/// vault was checked with `identity` before it went in, so the first contact of
+/// a fresh process knows a token for this host is good, and the state file
+/// carries it to the next process.
 #[test]
 fn a_token_the_connector_validated_counts_at_once_and_is_written_down() {
     let _serial = lock();
@@ -1677,15 +1574,11 @@ fn a_token_the_connector_validated_counts_at_once_and_is_written_down() {
     drop(machine);
 }
 
-/// JOY-02A9-48, finding 2, engine half: where the CONNECTOR found an
-/// organisation wall, the forge's own refusal of that repository is
-/// that wall, and the approval page travels with it.
-///
-/// Both numbers are proved, because both are what GitHub really
-/// answers: 404 for a private repository a token may not see, and the
-/// 401 the unauthenticated twin gets when there is no credential to
-/// present at all. Neither may read as "sign in", because the person IS
-/// signed in and no sign in of theirs can help.
+/// Where the CONNECTOR found an organisation wall, the forge's refusal of that
+/// repository is that wall, and the approval page travels with it. Both numbers
+/// GitHub answers are proved: 404 for a private repository a token may not see,
+/// and the 401 the unauthenticated twin gets with no credential. Neither reads
+/// as "sign in".
 #[test]
 fn a_wall_the_connector_named_is_the_verdict_for_this_repository() {
     let _serial = lock();
@@ -1729,8 +1622,8 @@ fn a_wall_the_connector_named_is_the_verdict_for_this_repository() {
         "Your organisation must approve Joy for this repository."
     );
 
-    // The same wall behind the 401 a private repository answers when
-    // there is no credential to present.
+    // The same wall behind the 401 a private repository answers when there is
+    // no credential to present.
     resolver::invalidate_all_facts();
     server.refuse.store(0, Ordering::SeqCst);
     let challenged = forge::fetch_ref(

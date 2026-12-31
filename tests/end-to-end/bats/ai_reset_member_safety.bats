@@ -1,9 +1,7 @@
 #!/usr/bin/env bats
-# JOY-01CD-D5: joy ai reset must not remove an in-use AI member from
-# project.yaml, and must never mutate project.yaml without confirmation.
-# A member is only removed when it is orphaned (no operator delegates it),
-# and the removal is gated by [y/N] / --force. Non-interactive runs refuse
-# instead of silently changing shared, versioned state.
+# joy ai reset must not remove an in-use AI member from project.yaml, nor change
+# project.yaml without confirmation. A member is removed only when orphaned (no
+# operator delegates it), gated by [y/N] / --force; non-interactive runs refuse.
 
 load setup
 
@@ -21,13 +19,12 @@ load setup
 @test "joy ai reset --force removes an orphaned member and leaves no dangling delegation" {
     setup_human_auth
     joy project member add claude --passphrase "$TEST_PASSPHRASE"
-    # Issue a delegation so the caller (test@example.com) is the sole delegator.
+    # Issue a delegation so the caller is the sole delegator.
     joy auth token add claude --passphrase "$TEST_PASSPHRASE" >/dev/null
     members_grep -q "ai_delegations"
 
     run joy ai reset --tool claude --force </dev/null
     [ "$status" -eq 0 ]
-    # Member gone, and the caller's now-empty delegation map is not left behind.
     ! members_grep -q "claude"
     ! members_grep -q "ai_delegations"
 }

@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The launcher check against real child processes: a launcher that
-//! answers is a launcher that works, and one that does not answer within
-//! the check's time limit is stopped and counts as not working, rather
-//! than holding whoever asked (the desktop's roster load waited for
-//! `gh copilot -- --version` without any limit).
-//!
-//! Unix only: the launchers are shell scripts.
+//! The launcher check against real child processes: a launcher that answers
+//! works; one that does not answer within the time limit is stopped and counts
+//! as not working. Unix only: the launchers are shell scripts.
 
 #![cfg(unix)]
 

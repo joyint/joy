@@ -4,8 +4,8 @@
 use super::*;
 
 /// github.com's ed25519 host key, as GitHub publishes it at
-/// <https://api.github.com/meta>. Its fingerprint is the one on
-/// GitHub's own fingerprint page.
+/// <https://api.github.com/meta>. Its fingerprint is the one on GitHub's own
+/// fingerprint page.
 const GITHUB_ED25519: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
 const GITHUB_ED25519_FINGERPRINT: &str = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU";
 
@@ -35,9 +35,8 @@ fn the_fingerprint_is_the_string_the_forge_publishes() {
 }
 
 /// Lines `ssh-keyscan -H` really wrote, one for port 22 and one for the
-/// bracketed form of port 443. They are the proof that joy's
-/// `HMAC-SHA1(salt, name)` is OpenSSH's, including what OpenSSH hashes
-/// for a port other than 22.
+/// bracketed form of port 443. They show that joy's `HMAC-SHA1(salt, name)` is
+/// OpenSSH's, including what OpenSSH hashes for a port other than 22.
 #[test]
 fn a_hashed_entry_written_by_openssh_matches() {
     let dir = tempfile::tempdir().unwrap();
@@ -225,8 +224,6 @@ fn a_revoked_line_about_another_key_says_nothing_about_this_one() {
         "known_hosts",
         &format!("@revoked github.com ssh-ed25519 {OTHER_ED25519}\n"),
     );
-    // not a mismatch either: the file holds no line that CLAIMS to be
-    // this host's key
     assert_eq!(
         look_up(
             &[path],
@@ -268,7 +265,6 @@ fn every_file_is_read_in_the_order_ssh_reads_them() {
         "known_hosts2",
         &format!("github.com ssh-ed25519 {GITHUB_ED25519}\n"),
     );
-    // a missing file is not an error, it is a file with nothing in it
     assert_eq!(
         look_up(
             &[missing, second.clone()],
@@ -284,8 +280,8 @@ fn every_file_is_read_in_the_order_ssh_reads_them() {
     );
 }
 
-/// The rules are libssh2's, so every case here is one libssh2 really
-/// refuses, and refusing the line means refusing the whole file.
+/// The rules are libssh2's, so every case here is one libssh2 really refuses,
+/// and refusing the line means refusing the whole file.
 #[test]
 fn an_unparsable_line_is_reported_by_its_line_number() {
     let good = format!("github.com ssh-ed25519 {GITHUB_ED25519}");
@@ -357,18 +353,14 @@ fn the_line_joy_writes_is_the_line_joy_reads_back() {
             ),
             "{host} is known after the append"
         );
-        // and libssh2 could read the file joy wrote
         assert_eq!(
             validate_text(&std::fs::read_to_string(&path).unwrap()),
             None
         );
     }
-    // appended, never rewritten
     assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3);
 }
 
-/// VCS2-02: a file an editor left without its last newline keeps its
-/// last line whole, and the new line stands on its own.
 #[test]
 fn a_file_without_a_final_newline_keeps_its_last_line() {
     let dir = tempfile::tempdir().unwrap();
@@ -390,7 +382,6 @@ fn a_file_without_a_final_newline_keeps_its_last_line() {
             "{host} is known"
         );
     }
-    // a file that does end in a newline gets no extra blank line
     append(
         &path,
         &line_for("codeberg.org", 22, "ssh-ed25519", &other, false, None),
@@ -434,17 +425,13 @@ fn a_certificate_host_key_is_named_by_its_own_blob() {
         key_type_in_blob(&super::decode_base64(GITHUB_ED25519).unwrap()).as_deref(),
         Some("ssh-ed25519")
     );
-    // a blob that names nothing readable is not a type
     assert_eq!(key_type_in_blob(&[0, 0, 0, 200, 1, 2]), None);
     assert_eq!(key_type_in_blob(&[]), None);
 }
 
-/// The data half of the pins: every blob they record really is the
-/// key whose fingerprint the forge publishes, so a pin can never turn
-/// into "joy refuses the forge's own key". The fingerprints are the
-/// ones the forges' own pages carry; `just check-host-key-pins` takes
-/// the keys off the forges again and checks the same equality against
-/// the live pages, and the nightly CI job runs it.
+/// Every blob the pins record is the key whose fingerprint the forge publishes.
+/// `just check-host-key-pins` checks the same equality against the live pages,
+/// run by the nightly CI job.
 #[test]
 fn pins_match_the_published_fingerprints() {
     let hosts = pins::all();
@@ -470,8 +457,6 @@ fn pins_match_the_published_fingerprints() {
             "{}: the URL the blobs came from is recorded",
             pin.host
         );
-        // A pin carries the day it was taken, because that is the first
-        // thing to look at when a pinned host starts refusing.
         assert!(
             chrono::NaiveDate::parse_from_str(&pin.taken, "%Y-%m-%d").is_ok(),
             "{}: the day the blobs were taken is recorded, and {:?} is not one",
@@ -501,7 +486,6 @@ fn pins_match_the_published_fingerprints() {
             );
         }
     }
-    // github.com's ed25519 fingerprint, as GitHub publishes it
     let github = pins::consulted_for("github.com").expect("github.com is pinned");
     assert_eq!(
         github
@@ -511,7 +495,6 @@ fn pins_match_the_published_fingerprints() {
             .map(|k| k.fingerprint.as_str()),
         Some(GITHUB_ED25519_FINGERPRINT)
     );
-    // the alternate ssh endpoints carry the same keys as their host
     for (main, alternate) in [
         ("github.com", "ssh.github.com"),
         ("gitlab.com", "altssh.gitlab.com"),
@@ -532,27 +515,21 @@ fn pins_match_the_published_fingerprints() {
     }
 }
 
-/// The operator approved the pins, so joy carries the three public
-/// forges and a contact may consult them.
 #[test]
 fn joy_carries_the_pins_of_the_three_public_forges() {
     let github = pins::consulted_for("github.com").expect("github.com is pinned");
     assert_eq!(github.forge, "GitHub");
     assert!(github.keys.iter().any(|key| key.key_type == "ssh-ed25519"));
-    // and a host nobody pinned is still a host with no pin
     assert!(pins::consulted_for("forge.example.com").is_none());
-    // and pin data joy cannot read leaves joy without pins, never
-    // without a contact
     assert!(pins::hosts_in("{ not json", "broken pin data").is_empty());
 }
 
-/// The file libgit2 reads by itself, which is the file the
-/// pre-validation is about: `known_hosts` beside the person's ssh
-/// config, and nothing the config renamed.
+/// The file libgit2 reads by itself, which is the file the pre-validation is
+/// about: `known_hosts` beside the person's ssh config, and nothing the config
+/// renamed.
 #[test]
 fn the_pre_validated_file_is_the_one_libgit2_reads() {
     let Some(path) = user_file() else {
-        // no home directory on this machine: nothing to validate
         return;
     };
     assert!(
@@ -565,13 +542,9 @@ fn the_pre_validated_file_is_the_one_libgit2_reads() {
             .as_deref()
             .and_then(Path::parent)
     );
-    // reading it twice is one read: the file is validated once per
-    // process, before the first ssh contact
     assert_eq!(user_file_refusal(), user_file_refusal());
 }
 
-/// What a person reads when libssh2 would refuse their file: the file,
-/// the line number, and why every ssh contact fails until it is fixed.
 #[test]
 fn the_broken_file_sentence_names_the_file_and_the_line() {
     let path = PathBuf::from("/home/troi/.ssh/known_hosts");
@@ -587,14 +560,11 @@ fn the_broken_file_sentence_names_the_file_and_the_line() {
     assert!(sentence.contains("every ssh contact fails"), "{sentence}");
 }
 
-/// The pre-validation walks BYTES. A host field of at most two
-/// characters sends libssh2 into its hashed branch, which reads the
-/// salt out of the key field, so joy reads from the line's fourth byte
-/// on; slicing a `&str` there panics when a character straddles the
-/// index, and that panic would happen inside the `OnceLock` the
-/// transport guard reads before every ssh contact: the contact dies and
-/// the cell stays empty for the next one. The line below is the
-/// smallest real shape of it.
+/// The pre-validation walks bytes: a host field of at most two characters sends
+/// libssh2 into its hashed branch, which reads the salt from the key field, so
+/// joy reads from the line's fourth byte; slicing a `&str` there panics when a
+/// character straddles the index, inside the `OnceLock` the guard reads before
+/// every ssh contact. The line below is the smallest real shape of it.
 #[test]
 fn a_line_whose_key_field_is_not_ascii_is_reported_and_never_panics() {
     // libssh2 finds no separator in this one, stores nothing and reads
@@ -611,7 +581,6 @@ fn a_line_whose_key_field_is_not_ascii_is_reported_and_never_panics() {
             reason: "the hashed host field is malformed"
         })
     );
-    // among good lines it is still line 2 and nothing else
     let good = format!("github.com ssh-ed25519 {GITHUB_ED25519}");
     assert_eq!(
         validate_text(&format!("{good}\n{malformed}{good}\n")).map(|f| f.line),
@@ -621,22 +590,18 @@ fn a_line_whose_key_field_is_not_ascii_is_reported_and_never_panics() {
         validate_text(&format!("{good}\n{no_separator}{good}\n")),
         None
     );
-    // and a multi-byte comment on an ordinary line is no fault at all
     assert_eq!(
         validate_text(&format!("{good} schl\u{fc}ssel von zara\n")),
         None
     );
-    // bytes that are not UTF-8 at all reach the same rules
     let mut raw = format!("{good} ").into_bytes();
     raw.extend_from_slice(&[0xff, 0xfe, b'\n']);
     assert_eq!(validate_bytes(&raw), None);
 }
 
-/// A known_hosts file is bytes, not a Rust string: a comment field
-/// copied out of a key file can carry anything. libssh2 and OpenSSH
-/// read such a file, so joy reads it too. Dropping it would make joy
-/// call a host unknown that the file names, which a `Background` host
-/// then refuses.
+/// A known_hosts file is bytes, not a Rust string: a comment field copied out
+/// of a key file can carry anything. libssh2 and OpenSSH read such a file, so
+/// joy reads it too.
 #[test]
 fn a_file_with_a_byte_that_is_not_utf8_is_still_read() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy config (read paths) (JOY-012B-B5, ADR-036 §1).
 
 load setup
 

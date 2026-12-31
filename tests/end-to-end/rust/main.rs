@@ -3,23 +3,21 @@
 
 //! The end-to-end tests of joy written in Rust (`just test-end-to-end`).
 //!
-//! - `joy`: the shipped binaries, `joy` and `joy-forge`, built in the
-//!   release profile with their default features, started from outside
-//!   the way a person starts them. A fake forge on the loopback
-//!   interface, a pseudo terminal or a fixture project is harness: test
-//!   code the product talks to, never a part of it.
-//! - `network`: joy's forge contact (libgit2's transport, the connector's
-//!   HTTP client, the proxy, the OAuth doors) against servers these tests
-//!   start on the loopback interface.
+//! - `joy`: the shipped binaries `joy` and `joy-forge`, built in the release
+//!   profile with default features and started from outside as a person starts
+//!   them. A fake forge on loopback, a pseudo terminal or a fixture project is
+//!   harness, never part of the product.
+//! - `network`: joy's forge contact (libgit2's transport, the connector's HTTP
+//!   client, the proxy, the OAuth doors) against servers these tests start on
+//!   loopback.
 //! - `live`: cases that contact a real third-party service.
 //!
-//! `just test-end-to-end` runs them with cargo-nextest, which gives every
-//! case a process of its own. The binaries are found in the release target directory
-//! ([`product::bin`]); a missing one fails the case and names the
-//! recipe that builds it.
+//! `just test-end-to-end` runs them with cargo-nextest, which gives every case
+//! its own process. The binaries are found in the release target directory
+//! ([`product::bin`]); a missing one fails the case and names the recipe that
+//! builds it.
 
-// Nothing of the developer's shell and session reaches this binary
-// (JOY-02BB-C7).
+// Nothing of the developer's shell and session reaches this binary.
 joy_test_env::isolate!();
 
 mod product;

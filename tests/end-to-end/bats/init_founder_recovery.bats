@@ -1,36 +1,31 @@
 #!/usr/bin/env bats
-# JOY-01CA-AF: a Joy project must have a founding member (the root of the
-# attestation chain). `joy project member add` attests new members with the
-# CALLER's key, so a member-less project cannot bootstrap one. `joy init` must
-# therefore (1) fail fast when no founding identity is available rather than
-# create an unrecoverable member-less project, and (2) self-heal an existing
-# member-less project (e.g. one an older Joy created before a git identity was
-# set) on the next `joy init`.
+# A Joy project must have a founding member (the root of the attestation chain).
+# `joy project member add` attests with the CALLER's key, so a member-less
+# project cannot bootstrap one. `joy init` must therefore (1) fail fast when no
+# founding identity is available, and (2) self-heal an existing member-less
+# project on the next `joy init`.
 
 load setup
 
 @test "joy init refuses by name when nobody can be asked, and leaves nothing behind" {
     # setup() configured a git identity; remove it to model a fresh repo whose
-    # author never ran `git config`. HOME is isolated to TEST_DIR, so there is no
-    # global identity to fall back on either. bats gives joy no terminal, so
-    # this is the background host: it refuses instead of asking.
+    # author never ran `git config`. HOME is isolated, so there is no global
+    # identity either. bats gives joy no terminal: this is the background host,
+    # which refuses instead of asking.
     git config --unset user.email
     git config --unset user.name || true
 
     run joy init --name "Late Identity"
     [ "$status" -ne 0 ]
-    # The named refusal sentence, with the way out in it.
     [[ "$output" == *"this project does not know who you are; run joy init --user <address>"* ]]
-    # Fail-fast must not leave a half-initialized project on disk.
     [ ! -d .joy ]
 }
 
 @test "joy init under a live delegation session refuses by name" {
-    # A REAL session, not a leftover value: setup_ai_session mints one the
-    # way an agent gets it. bats gives joy no terminal, so the terminal
-    # beating part of the rule is proven in the pty cases of joy-cli's
-    # founder_terminal.rs; what this case adds is that the whole chain
-    # (a live session, a fresh checkout, no git identity) refuses by name.
+    # A REAL session: setup_ai_session mints one the way an agent gets it. bats
+    # gives joy no terminal, so the terminal-beats-session part of the rule is
+    # proven in joy-cli's founder_terminal.rs; this case shows the whole chain
+    # (live session, fresh checkout, no git identity) refuses by name.
     setup_human_auth
     setup_ai_session testai
 
@@ -52,7 +47,6 @@ load setup
     [ "$status" -ne 0 ]
     [ ! -d .joy ]
 
-    # Set an identity and retry: a clean fresh init with the founder registered.
     git config user.email "test@example.com"
     git config user.name "Test User"
     run joy init --name "Late Identity"
@@ -70,7 +64,6 @@ load setup
 }
 
 @test "joy init self-heals a member-less project on re-init" {
-    # A normal init records the founder (test@example.com from setup).
     joy init --name "Healme" >/dev/null
 
     # Model a legacy member-less project by dropping the members mapping
@@ -80,7 +73,6 @@ load setup
     rm -rf .joy/members
     ! members_grep -q "test@example.com"
 
-    # Re-running init registers the founder from the available git identity.
     run joy init
     [ "$status" -eq 0 ]
     [[ "$output" == *"founding member"* ]]
@@ -104,9 +96,9 @@ load setup
 }
 
 @test "joy init needs no git binary" {
-    # A PATH that contains joy but not git. joy init reaches git through
-    # git2 (JOY-0288-72), so a host without the binary, like the platform,
-    # can create a project: founder, staged store and per-clone config.
+    # A PATH that contains joy but not git. joy init reaches git through git2,
+    # so a host without the binary, like the platform, can create a project:
+    # founder, staged store and per-clone config.
     run env PATH="$(dirname "$JOY_BIN")" joy init --name "No Git" --acronym NG
     [ "$status" -eq 0 ]
     members_grep -q "@example.com"

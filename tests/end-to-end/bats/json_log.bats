@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy log (JOY-0128-6A, ADR-036 §1).
 
 load setup
 

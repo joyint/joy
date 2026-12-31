@@ -1,20 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Hidden git merge driver entry point. Invoked by Git through the
-//! `.gitattributes` block written by `joy init` / `joy onboard`. End
-//! users do not run this directly; the subcommand is hidden from help.
+//! Hidden git merge driver, invoked through the `.gitattributes` block written
+//! by `joy init` / `joy onboard`.
 //!
-//! For plaintext YAML files the driver delegates to
-//! [`joy_core::merge::merge_yaml_doc`], which always resolves to a
-//! valid document.
-//!
-//! For Joy-encrypted blobs (JOYCRYPT magic) we never attempt a
-//! field-level merge: the content is opaque ciphertext. Instead we
-//! pick the side whose revision has the later commit timestamp (Git's
-//! `%X` / `%Y` revision name placeholders, resolved via
-//! `git log -1 --format=%ct`). When that information is unavailable we
-//! default to the incoming side (`theirs`).
+//! Plaintext YAML goes to [`joy_core::merge::merge_yaml_doc`], which always
+//! resolves to a valid document. JOYCRYPT blobs are opaque and never merged by
+//! field: the side whose revision has the later commit timestamp (`%X` / `%Y`
+//! via `git log -1 --format=%ct`) wins, else the incoming side (`theirs`).
 
 use std::path::PathBuf;
 
@@ -90,8 +83,7 @@ fn run_driver(args: DriverArgs) -> Result<()> {
     let theirs = String::from_utf8(theirs_bytes)
         .with_context(|| format!("other {} is not valid UTF-8", args.other.display()))?;
 
-    // A writer file of the log (JOY-02FF-73): the longer side, or both
-    // sides' lines united.
+    // A writer file of the log: the longer side, or both sides' lines united.
     if joy_core::event_log::files::is_writer_path(&args.path) {
         let merged = joy_core::event_log::files::merge_writer_file(&ours, &theirs);
         std::fs::write(&args.current, merged)
@@ -118,7 +110,6 @@ fn run_driver(args: DriverArgs) -> Result<()> {
     Ok(())
 }
 
-/// The `id` of an item file, from either side.
 fn item_id(ours: &str, theirs: &str) -> Option<String> {
     [ours, theirs].iter().find_map(|text| {
         let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).ok()?;
@@ -126,9 +117,8 @@ fn item_id(ours: &str, theirs: &str) -> Option<String> {
     })
 }
 
-/// Which side changed the item last: the newest event about it in the
-/// log each side's revision holds. An item file no longer says when it
-/// changed (JOY-02FF-73).
+/// Which side changed the item last: the newest event about it in the log each
+/// side's revision holds. An item file carries no change time.
 fn newer_by_log(args: &DriverArgs, id: &str) -> Option<merge::Side> {
     let newest = |rev: &str| {
         joy_core::event_log::files::newest_event_at_rev(std::path::Path::new("."), rev, id)

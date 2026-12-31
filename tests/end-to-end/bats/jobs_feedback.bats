@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
-# Feedback axis on jobs (JOY-020C-A3): job.feedback is the dialog axis,
-# orthogonal to status like validity on decisions. Set and cleared via
-# `joy edit <JOB> --feedback awaited|received|none`, shown in the FBK
-# column of `ls -J` and as a Feedback line in `joy show`.
+# job.feedback is the dialog axis, orthogonal to status like validity on
+# decisions. Set and cleared via `joy edit <JOB> --feedback
+# awaited|received|none`, shown in the FBK column of `ls -J` and as a Feedback
+# line in `joy show`.
 
 load setup
 

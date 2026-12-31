@@ -1,13 +1,9 @@
 #!/usr/bin/env bats
-# End-to-end tests for auto-git feature (JOY-005D).
 
 load setup
 
-# -- auto-git: add (default) -------------------------------------------------
-
 @test "auto-git add: joy init stages project files" {
     joy init --name "Auto Git Test"
-    # project.yaml and config.defaults.yaml should be staged
     staged=$(git diff --cached --name-only)
     [[ "$staged" == *".joy/project.yaml"* ]]
     [[ "$staged" == *".joy/config.defaults.yaml"* ]]
@@ -71,8 +67,6 @@ load setup
     [[ "$staged" == *".joy/milestones/"* ]]
 }
 
-# -- auto-git: off ------------------------------------------------------------
-
 @test "auto-git off: nothing is staged after joy add" {
     joy init --name "Auto Git Test"
     git add -A && git commit -m "init [no-item]" --quiet
@@ -82,14 +76,11 @@ load setup
     [ -z "$staged" ]
 }
 
-# -- auto-git: commit ---------------------------------------------------------
-
 @test "auto-git commit: joy add creates a commit" {
     joy init --name "Auto Git Test"
     git add -A && git commit -m "init [no-item]" --quiet
     joy config set workflow.auto-git commit
     joy add task "Auto committed" --effort 3
-    # The latest commit should be from joy
     last_msg=$(git log -1 --format=%s)
     [[ "$last_msg" == joy:* ]]
     [[ "$last_msg" == *"Auto committed"* ]]
@@ -131,14 +122,11 @@ load setup
     joy init --name "Auto Git Test"
     git add -A && git commit -m "init [no-item]" --quiet
     joy config set workflow.auto-git commit
-    # joy ls is read-only, should not create a commit
     before=$(git rev-parse HEAD)
     joy ls 2>/dev/null
     after=$(git rev-parse HEAD)
     [ "$before" = "$after" ]
 }
-
-# -- auto-git: edit title renames file -----------------------------------------
 
 @test "auto-git add: title rename stages both old and new file" {
     joy init --name "Auto Git Test"
@@ -147,6 +135,5 @@ load setup
     ITEM_ID=$(joy ls 2>/dev/null | grep "Old title" | awk '{print $1}')
     joy edit "$ITEM_ID" --title "New title"
     staged=$(git diff --cached --name-only)
-    # New file should be staged
     [[ "$staged" == *"new-title"* ]]
 }

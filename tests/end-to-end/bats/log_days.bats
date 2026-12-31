@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
-# The event log per UTC day directory and writer, flushed into one file
-# per day (JOY-02FF-73), through real git merges against the built joy:
-# daily work on branches and in two checkouts, flushes on one or two
-# lines, the old .log files converted the same everywhere, items, and
-# the two conflict cases the design accepts, with what resolves them.
+# The event log per UTC day directory and writer, flushed into one file per day,
+# through real git merges against the built joy: work on branches and in two
+# checkouts, flushes on one or two lines, old .log files converted the same
+# everywhere, and the two conflict cases the design accepts, with what resolves
+# them.
 
 load setup
 
@@ -11,8 +11,8 @@ today() { date -u +%F; }
 
 commit_all() { git add -A && git commit -m "$1 [no-item]" --quiet; }
 
-# A clone in $1 of this checkout, with the same identity, joy's merge
-# driver registered by its first command.
+# A clone in $1 of this checkout, with the same identity, joy's merge driver
+# registered by its first command.
 clone_to() {
     # inside the test directory, kept out of this checkout's commits
     echo "/$(basename "$1")/" >> "$TEST_DIR/.git/info/exclude"
@@ -93,7 +93,6 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     [ "$status" -eq 0 ]
     run joy log "$ID"
     [[ "$output" == *"item.created"* ]]
-    # a flush with nothing closed changes nothing
     run joy log flush
     [ "$status" -eq 0 ]
     [[ "$output" == *"Nothing to flush"* ]]
@@ -167,8 +166,8 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     [ "$here" = "$there" ]
     cmp "$here" "$TEST_DIR/second/$there"
     grep -q 'w: "00000000-00000000", n: 2' "$here"
-    # git sees a removed file and an added one, not a rename: the lines
-    # do not look alike
+    # git sees a removed file and an added one, not a rename: the lines do not
+    # look alike
     run git show --find-renames --name-status --format= HEAD
     [[ "$output" != *"R"[0-9]* ]]
 
@@ -199,9 +198,8 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
 }
 
 @test "accepted: an older joy appends to an old day file another line flushed" {
-    # git reports modify/delete; no merge driver runs for that. Keeping
-    # the file and flushing again gives a further flush file, and every
-    # event shows once.
+    # git reports modify/delete; no merge driver runs for that. Keeping the file
+    # and flushing again gives a further flush file, and every event shows once.
     joy init --name "Test" >/dev/null
     echo '2026-01-10T09:00:00.000Z JOY-0001 item.created [a@example.com]' > .joy/logs/2026-01-10.log
     commit_all "old log"
@@ -231,8 +229,8 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
 
 @test "accepted: a squash merge and more work on the same branch that day" {
     # The squash commit adds the branch's writer file on main; the branch
-    # appends to it the same day. Without the driver git stops on
-    # add/add; joy's driver takes the longer side.
+    # appends to it the same day. Without the driver git stops on add/add; joy's
+    # driver takes the longer side.
     joy init --name "Test" >/dev/null
     commit_all init
     BRANCH=$(git symbolic-ref --short HEAD)
@@ -261,10 +259,10 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
 }
 
 @test "accepted: merged, more work the same day, the target flushed in between" {
-    # The branch's writer file of a day was merged, the branch appended
-    # to it that day, and main flushed the day before the second merge:
-    # git reports modify/delete and no merge driver runs. Keeping the
-    # file and flushing again resolves it; every event shows once.
+    # The branch's writer file of a day was merged, the branch appended to it
+    # that day, and main flushed the day before the second merge: git reports
+    # modify/delete and no merge driver runs. Keep the file and flush again;
+    # every event shows once.
     joy init --name "Test" >/dev/null
     commit_all init
     BRANCH=$(git symbolic-ref --short HEAD)
@@ -355,7 +353,6 @@ flush_files() { ls .joy/logs/"$1"-*.yaml 2>/dev/null | wc -l | tr -d ' '; }
     grep -q '^priority: low' "$FILE"
     ! grep -q '^updated' "$FILE"
 
-    # and the same from the other side
     git reset -q --hard branch-a
     run git merge --no-edit -q "$B_TIP"
     [ "$status" -eq 0 ]

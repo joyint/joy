@@ -7,7 +7,6 @@ use crate::error::JoyError;
 use crate::model::milestone::{milestone_filename, Milestone};
 use crate::store;
 
-/// Load all milestones from the .joy/milestones/ directory.
 pub fn load_milestones(root: &Path) -> Result<Vec<Milestone>, JoyError> {
     let ms_dir = store::joy_dir(root).join(store::MILESTONES_DIR);
     if !ms_dir.is_dir() {
@@ -85,9 +84,9 @@ pub fn update_milestone(root: &Path, ms: &Milestone) -> Result<(), JoyError> {
     Ok(())
 }
 
-/// Generate the next milestone ID by scanning existing files.
-/// Legacy format: ACRONYM-MS-XX (2 hex digits)
-/// New format (ADR-027): ACRONYM-MS-XX-YY (2 hex digits + 2 hex title hash)
+/// Generate the next milestone ID by scanning existing files. Legacy format:
+/// ACRONYM-MS-XX (2 hex digits) New format: ACRONYM-MS-XX-YY (2 hex digits + 2
+/// hex title hash)
 pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyError> {
     let prefix = format!("{acronym}-MS-");
     let ms_dir = store::joy_dir(root).join(store::MILESTONES_DIR);
@@ -122,7 +121,6 @@ pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyErr
     Ok(format!("{prefix}{next:02X}-{suffix}"))
 }
 
-/// Find the file path for a milestone by its ID.
 pub fn find_milestone_file(root: &Path, id: &str) -> Result<std::path::PathBuf, JoyError> {
     let ms_dir = store::joy_dir(root).join(store::MILESTONES_DIR);
     let prefix = format!("{}-", id);
@@ -142,13 +140,11 @@ pub fn find_milestone_file(root: &Path, id: &str) -> Result<std::path::PathBuf, 
     Err(JoyError::MilestoneNotFound(id.to_string()))
 }
 
-/// Load a single milestone by ID.
 pub fn load_milestone(root: &Path, id: &str) -> Result<Milestone, JoyError> {
     let path = find_milestone_file(root, id)?;
     store::read_yaml(&path)
 }
 
-/// Delete a milestone file.
 pub fn delete_milestone(root: &Path, id: &str) -> Result<(), JoyError> {
     let path = find_milestone_file(root, id)?;
     let rel = path

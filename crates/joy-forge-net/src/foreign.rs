@@ -1,20 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The forge CLIs joy reads a fact from: where their configuration
-//! lives, and how a token is obtained from them.
+//! The forge CLIs joy reads a fact from: where their configuration lives, and
+//! how a token is obtained from them.
 //!
-//! Two rules hold here:
-//!
-//! - **The configuration discovery is per operating system.** Until now
-//!   joy looked in `~/.config/<cli>` and nowhere else, so a Windows
-//!   install of gh, a glab with `GLAB_CONFIG_DIR` set and every macOS
-//!   install that follows XDG were invisible.
-//! - **A foreign credential is obtained by spawning the CLI**, never by
-//!   reading its store. That is the rule, and it is also the only
-//!   way the CLI's own refresh runs. In this wave the one source is
-//!   `gh auth token`; the rule names `glab auth credential-helper` and
-//!   `tea login helper get` for the `token` verb.
+//! - **Configuration discovery is per operating system:** a Windows install of
+//!   gh, a glab with `GLAB_CONFIG_DIR` set and macOS installs that follow XDG
+//!   are all found.
+//! - **A foreign credential is obtained by spawning the CLI**, never by reading
+//!   its store; that is also the only way the CLI's own refresh runs. The
+//!   sources are `gh auth token`, `glab auth credential-helper` and `tea login
+//!   helper get`.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -121,9 +117,8 @@ pub fn first_readable(files: &[PathBuf]) -> Option<(PathBuf, String)> {
     })
 }
 
-/// How long a foreign CLI has to answer. The rule gives `token` 30 s, "gh
-/// alone allows 60 s per keyring read", and this call sits inside a
-/// verb whose own deadline is already running.
+/// How long a foreign CLI has to answer: gh alone allows 60 s per keyring read,
+/// and this call sits inside a verb whose own deadline is already running.
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The token gh holds for a host, by spawning gh.
@@ -139,20 +134,18 @@ pub fn gh_token(host: &str, login: Option<&str>) -> Option<String> {
     run_for_stdout(command)
 }
 
-/// The token glab holds for a host. `glab auth token` does not exist;
-/// the credential helper does, and it is the command the rule names. It is
-/// a hidden cobra command and may change without notice, which is why
-/// the failure here is simply "no token".
+/// The token glab holds for a host. `glab auth token` does not exist; the
+/// credential helper does. It is a hidden cobra command and may change without
+/// notice, so a failure here is simply "no token".
 pub fn glab_token(host: &str) -> Option<String> {
     let mut command = joy_process::command("glab");
     command.args(["auth", "credential-helper", "get"]);
     credential_helper_token(command, host)
 }
 
-/// The token tea holds for a host. `tea logins list` prints no token;
-/// `tea login helper get` does, and it refreshes an OAuth token on the
-/// way, which is the second reason joy spawns the CLI instead
-/// of reading its store.
+/// The token tea holds for a host. `tea logins list` prints no token; `tea
+/// login helper get` does, and it refreshes an OAuth token on the way, which is
+/// why joy spawns the CLI instead of reading its store.
 pub fn tea_token(host: &str) -> Option<String> {
     let mut command = joy_process::command("tea");
     command.args(["login", "helper", "get"]);
@@ -238,9 +231,6 @@ fn wait_bounded(mut child: std::process::Child) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// The discovery order is the one the rule names, and the explicit
-    /// variable always wins so a test and a workstation image can point
-    /// at their own file.
     #[test]
     fn a_credential_helper_answer_yields_its_password_line_and_nothing_else() {
         assert_eq!(
@@ -256,8 +246,6 @@ mod tests {
         let gh = gh_config_dirs();
         let glab = glab_config_dirs();
         let tea = tea_config_files();
-        // nothing is empty on a machine with a HOME, and every entry is
-        // distinct
         assert!(!gh.is_empty() && !glab.is_empty() && !tea.is_empty());
         for list in [&gh, &glab] {
             let mut sorted = list.clone();
@@ -265,7 +253,6 @@ mod tests {
             sorted.dedup();
             assert_eq!(sorted.len(), list.len());
         }
-        // the legacy tea file is last, after the XDG ones
         if let Some(home) = env_dir("HOME") {
             let legacy = home.join(".tea/tea.yml");
             if let Some(index) = tea.iter().position(|p| *p == legacy) {

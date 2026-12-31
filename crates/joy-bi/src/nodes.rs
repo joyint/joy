@@ -1,15 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The plugin result contract (Plugin-Konzept §2, JOY-01E8): the canonical
-//! Rust shape of the node tree a plugin prints on stdout. The app mirrors
-//! this in @joyint/plugin-schema; keep the `kind` tags and field names in
-//! lockstep with that package.
+//! The plugin result contract: the canonical Rust shape of the node tree a
+//! plugin prints on stdout. The app mirrors this in @joyint/plugin-schema; keep
+//! the `kind` tags and field names in lockstep with that package.
 
 use serde::Serialize;
 
-/// Scalar leaf carried by data nodes. Bool/Null are part of the wire
-/// contract even while no reference report emits them yet.
+/// Scalar leaf carried by data nodes. Bool/Null are part of the wire contract
+/// even though no reference report emits them.
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 #[allow(dead_code)]
@@ -41,8 +40,8 @@ impl From<f64> for Scalar {
     }
 }
 
-/// Any node in the contract, tagged by `kind`. List/Text are contract
-/// kinds the reference reports do not emit yet.
+/// Any node in the contract, tagged by `kind`. List/Text are contract kinds the
+/// reference reports do not emit.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[allow(dead_code)]

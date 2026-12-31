@@ -1,19 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The two arguments a clone grew for the desktop:
-//! how much history it downloads, and who watches it arrive.
-//!
-//! In process, against a git smart-HTTP server of this test binary's own
-//! (the rule: no default test contacts a real forge). The LOCAL
-//! transport is no use for either half: it refuses any depth at all
+//! The two arguments a clone grew for the desktop: how much history it
+//! downloads, and who watches it arrive. Runs in process against a git
+//! smart-HTTP server of its own, because the LOCAL transport refuses any depth
 //! ("shallow fetch is not supported by the local transport", libgit2
-//! transports/local.c:310) and a clone from a path takes libgit2's local
-//! shortcut, which copies the object database and counts nothing. So the
-//! server here speaks the protocol: it advertises `shallow`, answers a
-//! `deepen 1` request with the cut point and a pack of the tip alone,
-//! and the clone that reads it writes the `shallow` file the app records
-//! (A4) and the banner of A5 reads.
+//! transports/local.c:310) and a path clone takes libgit2's local shortcut,
+//! which counts nothing. The server advertises `shallow` and answers `deepen 1`
+//! with the cut point and a pack of the tip alone.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -69,11 +63,10 @@ fn advertisement(refs: &[(String, git2::Oid)]) -> Vec<u8> {
     body
 }
 
-/// The shallow-info section a `deepen` request is answered with FIRST,
-/// on its own: over HTTP the client sends its wants and its `deepen`
-/// line, reads the cut points, and only then asks a second time with
-/// `done`. Answering the pack straight away is what a client reads as a
-/// broken connection.
+/// The shallow-info section a `deepen` request is answered with FIRST, on its
+/// own: over HTTP the client sends its wants and `deepen`, reads the cut
+/// points, and only then asks again with `done`. Answering the pack straight
+/// away reads as a broken connection.
 fn shallow_info(tip: git2::Oid) -> Vec<u8> {
     // No trailing newline: libgit2 measures the line and refuses
     // anything longer than "shallow " plus the hex oid (smart_pkt.c:469).
@@ -82,12 +75,8 @@ fn shallow_info(tip: git2::Oid) -> Vec<u8> {
     body
 }
 
-/// The pack the request asked for: the TIP ALONE for a `deepen 1`
-/// request, and the WHOLE HISTORY for a request that sent no depth.
-///
-/// The difference is the point of both tests: a depth 1 clone must come
-/// out with one commit and a `shallow` file, and a depth 0 clone of the
-/// same repository must come out with every commit and none.
+/// The pack the request asked for: the TIP ALONE for `deepen 1`, the WHOLE
+/// HISTORY when no depth was sent.
 fn packfile(forge: &std::path::Path, tip: git2::Oid, deepened: bool) -> Vec<u8> {
     let repo = git2::Repository::open_bare(forge).expect("bare forge");
     let mut builder = repo.packbuilder().expect("packbuilder");
@@ -207,11 +196,10 @@ fn a_forge() -> Forge {
     }
 }
 
-/// How many commits the checkout can reach from the tip it cloned. Under
-/// a depth 1 clone this is 1, because the revwalk applies the shallow
-/// grafts; under a full clone it is the whole history. The tip is pushed
-/// by oid, because this test's server advertises no `HEAD` symref and the
-/// clone therefore writes no local branch to walk from.
+/// How many commits the checkout can reach from the tip it cloned: 1 under a
+/// depth 1 clone (the revwalk applies the shallow grafts), the whole history
+/// under a full clone. The tip is pushed by oid because the server advertises
+/// no `HEAD` symref, so the clone writes no local branch.
 fn history_length(checkout: &std::path::Path, tip: git2::Oid) -> usize {
     let repo = git2::Repository::open(checkout).expect("open");
     let mut walk = repo.revwalk().expect("revwalk");
@@ -219,7 +207,6 @@ fn history_length(checkout: &std::path::Path, tip: git2::Oid) -> usize {
     walk.count()
 }
 
-/// The lean shape: one snapshot, and the repository says so.
 #[test]
 fn a_depth_one_clone_lands_shallow_and_counts_its_objects() {
     let forge = a_forge();
@@ -284,9 +271,6 @@ fn depth_full_clones_the_whole_history() {
     );
 }
 
-/// The cancel: a callback that says stop stops the DOWNLOAD,
-/// which is the difference between a person waiting ten seconds and a
-/// person waiting for a 2 GB pack nobody wants any more.
 #[test]
 fn a_callback_that_says_stop_stops_the_download() {
     let forge = a_forge();

@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The chat model (git-native, JOY-01F1). A chat is `.joy/chats/<id>.yaml`:
-//! its participants (member refs), the ACP session ids of participating AI
-//! members (so an AI's thread survives restarts), per-delegator
-//! interaction-level overrides (ADR JAPP-00F3-E8, revised by JI-0166-D8),
-//! and the messages. The repo is the source of truth; any real-time
-//! delivery layer (platform pub/sub) is an optimization, never the data
-//! home.
+//! The chat model: participants (member refs), ACP session ids of participating
+//! AI members, per-delegator interaction-level overrides, and the messages. The
+//! repo is the source of truth; real-time delivery (platform pub/sub) is only
+//! an optimization.
 
 use std::collections::BTreeMap;
 
@@ -17,11 +14,9 @@ use serde::{Deserialize, Serialize};
 use joy_model::InteractionLevel;
 use joy_model::MemberRef;
 
-/// What kind of chat this is (JOY-01F4). `Team` is a member-created
-/// chat of the whole project; `Direct` a 1:1. `General` is only read:
-/// joy created it once as the fixed team-wide chat and creates it no more
-/// (JOY-02F0-CE); every rule treats it as a team chat until the dated
-/// migration JOY-02F1-A6 rewrites it and this variant goes.
+/// What kind of chat this is. `Team` is a member-created chat of the whole
+/// project; `Direct` a 1:1. `General` is only read: every rule treats it as a
+/// team chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChatKind {
@@ -31,23 +26,15 @@ pub enum ChatKind {
     Direct,
 }
 
-/// Message kinds: `Text` is a member message; `Notice` is a system line
-/// ("@xy left", "@xy was added"), rendered centered and muted; `Error`
-/// persists a failed command's answer (the yellow box) so a call never
-/// stands answerless after a reload (operator rule, 2026-07-05); `Tool`
-/// is a tool's own persisted answer (JAPP-010D-B0): the frozen result
-/// snapshot of a command, never attributed to a person on render.
-/// `Turn` is a RUNNING AI turn (JP-0134-48, Horst 2026-09-10): written
-/// by the client that runs the turn the moment it starts, under the id
-/// the reply will carry, so every participant and every reload sees the
-/// answer's place taken; `turn_ms` is its heartbeat (the wall time the
-/// running client last reported, JAPP-0268-E8: `at` stays the moment the
-/// turn was requested, so the chat does not move in the rail while the
-/// turn runs). The reply, the reply-less record or the notice replaces
-/// it by the same id with `at` = its landing time (the settled copy wins
-/// in the fold); a marker nobody replaces is a turn nobody waited for,
-/// and the room says so. It never addresses anyone and never enters a
-/// prompt.
+/// Message kinds: `Text` is a member message; `Notice` a system line ("@xy
+/// left"), rendered centered and muted; `Error` a persisted failed command
+/// answer; `Tool` a tool's frozen result snapshot, never attributed to a person
+/// on render. `Turn` is a RUNNING AI turn: written by the running client when
+/// it starts, under the id the reply will carry; `turn_ms` is its heartbeat,
+/// `at` stays the request time so the chat does not move meanwhile. The reply,
+/// the reply-less record or the notice replaces it by the same id with `at` =
+/// its landing time; a marker nobody replaces is a turn nobody waited for. It
+/// never addresses anyone and never enters a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MessageKind {
@@ -59,11 +46,10 @@ pub enum MessageKind {
     Turn,
 }
 
-/// One typed content part of a message (JOY-024C-97). The message's
-/// `text` field stays the markdown backbone; parts carry what a turn
-/// produced beyond that text. Binary payloads never sit in the message
-/// itself: `attachment` names a sealed blob stored next to the message
-/// in the chats ref, addressed per part.
+/// One typed content part of a message. `text` stays the markdown backbone;
+/// parts carry what a turn produced beyond it. Binary payloads never sit in the
+/// message: `attachment` names a sealed blob stored next to it in the chats
+/// ref.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "part", rename_all = "kebab-case")]
 pub enum MessagePart {
@@ -121,14 +107,10 @@ impl MessagePart {
     }
 }
 
-/// One message in a chat. The author is a member ref and resolves for
-/// display via the no-raw-ID rule.
-///
-/// `id` is the channel's exact identity (ADR JAPP-00C9): the CLIENT mints
-/// it (UUIDv7) the moment the message is written, it persists in the
-/// file, and every delivery path dedupes on it — no timestamp
-/// heuristics. Messages from before the channel load without one and get
-/// a deterministic synthetic id (same on every client).
+/// One message in a chat. The author is a member ref, resolved for display via
+/// the no-raw-ID rule. `id` is minted by the CLIENT (UUIDv7) when written,
+/// persists in the file, and every delivery path dedupes on it. Messages
+/// without one get a deterministic synthetic id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -138,8 +120,8 @@ pub struct ChatMessage {
     pub text: String,
     #[serde(default, skip_serializing_if = "is_default_kind")]
     pub kind: MessageKind,
-    /// AI replies: the human whose delegation this turn ran under —
-    /// PERSISTED so the attribution survives reloads (operator rule).
+    /// AI replies: the human whose delegation this turn ran under, PERSISTED so
+    /// the attribution survives reloads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegated_by: Option<String>,
     /// AI replies: wall time of the turn in milliseconds.
@@ -148,39 +130,33 @@ pub struct ChatMessage {
     /// AI replies: number of tool steps the turn took.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_steps: Option<u32>,
-    /// Tool messages (JAPP-010D-B0): which tool answered, e.g. "/joy".
+    /// Tool messages: which tool answered, e.g. "/joy".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
-    /// Tool messages: the frozen result snapshot, an opaque versioned
-    /// JSON string minted by the sending client at completion time. The
-    /// view NEVER reconstructs a result from the live store (a later
-    /// reconstruction shows different content and breaks the discussion
-    /// that referred to it).
+    /// Tool messages: the frozen result snapshot, an opaque versioned JSON
+    /// string minted by the sending client at completion. The view never
+    /// reconstructs a result from the live store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload: Option<String>,
-    /// AI replies: the turn's activity details (thinking, tool steps,
-    /// answered permissions) as an opaque versioned JSON string — the
-    /// collapsed block must survive a reload like the text (operator
-    /// decision 2026-07-16).
+    /// AI replies: the turn's activity details (thinking, tool steps, answered
+    /// permissions) as an opaque versioned JSON string, so the collapsed block
+    /// survives a reload like the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
-    /// Typed content beyond the text backbone (JOY-024C-97). Absent on
-    /// every message from before parts existed; the default keeps those
-    /// loading unchanged (read-side tolerance, ADR JOY-0244-9E).
+    /// Typed content beyond the text backbone. Absent on messages without
+    /// parts; the default keeps those loading unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<MessagePart>,
-    /// AI turns: which attempt at this turn the message is (JAPP-0145-DB,
-    /// retry). The first attempt is 0 and stays unwritten; a retry writes
-    /// its outcome under the SAME id with the next attempt, and the fold
-    /// prefers the higher attempt over the richer copy, so a short second
-    /// answer replaces a long first failure on every device.
+    /// AI turns: which attempt at this turn the message is. The first attempt
+    /// is 0 and stays unwritten; a retry writes its outcome under the SAME id
+    /// with the next attempt, and the fold prefers the higher attempt over the
+    /// richer copy.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub attempt: u32,
-    /// Notices of an AI turn that did not run: why, as one kebab-case
-    /// word the client turns into its short head (the text is the
-    /// details). The words are joy-ai's `turn_engine::reason`. A string,
-    /// not an enum: a reader that does not know a word keeps the message
-    /// and shows the text, as it does for every message without one.
+    /// Notices of an AI turn that did not run: why, as one kebab-case word
+    /// (joy-ai's `turn_engine::reason`) the client turns into its short head;
+    /// the text is the details. A string, not an enum: a reader that does not
+    /// know a word keeps the message and shows the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -213,10 +189,8 @@ fn is_default_chat_kind(kind: &ChatKind) -> bool {
     *kind == ChatKind::Team
 }
 
-/// A persistent chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
-    /// Short, stable id (also the file stem).
     pub id: String,
     #[serde(default, skip_serializing_if = "is_default_chat_kind")]
     pub kind: ChatKind,
@@ -245,17 +219,14 @@ pub struct Chat {
         deserialize_with = "joy_model::migrations::ai_member_name::de_map"
     )]
     pub ai_sessions: BTreeMap<String, String>,
-    /// Per-delegator interaction-level overrides (ADR JAPP-00F3-E8 as
-    /// revised by JI-0166-D8 §5): outer key = AI participant member id,
-    /// inner key = delegating member id (at-rest form), value = the level
-    /// that delegator's turns run under in THIS chat. Nested maps rather
-    /// than a composite key so the YAML merge unions entries per
-    /// delegator. Plain `String` keys on purpose: `MemberRef`'s Serialize
-    /// is presentation-aware (see [`ai_sessions`](Self::ai_sessions)).
-    /// Resolve a turn's actual level with
-    /// [`crate::model::interaction::effective_level`]; the ACP agent mode
-    /// is derived from it one-way and never stored. The compat
-    /// deserializer reads pre-2.0 values that still name agent modes.
+    /// Per-delegator interaction-level overrides: AI participant member id ->
+    /// delegating member id (at-rest form) -> the level that delegator's turns
+    /// run under in this chat. Nested maps so the YAML merge unions per
+    /// delegator; plain `String` keys because `MemberRef`'s Serialize is
+    /// presentation-aware (see [`ai_sessions`](Self::ai_sessions)). Resolve
+    /// with [`crate::model::interaction::effective_level`]; the ACP agent mode
+    /// is derived one-way and never stored. The compat deserializer reads
+    /// values that still name agent modes.
     #[serde(
         default,
         rename = "interaction-levels",
@@ -263,12 +234,10 @@ pub struct Chat {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub interaction_levels: BTreeMap<String, BTreeMap<String, InteractionLevel>>,
-    /// Per-member read watermark (ADR JAPP-002A-30, sealed read markers):
-    /// member id -> the instant up to which they have read. Held IN the
-    /// chat (a sealed `Read` event per advance), never a server-side DB, so
-    /// a desktop clone carries its own markers. A member's EFFECTIVE
-    /// watermark also advances to their own last authored message (you have
-    /// read what you wrote); use [`Chat::effective_watermark`].
+    /// Per-member read watermark: member id -> instant up to which they have
+    /// read. Held in the chat (a sealed `Read` event per advance), not in a
+    /// server DB. A member's effective watermark also advances to their own
+    /// last authored message; use [`Chat::effective_watermark`].
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
@@ -277,10 +246,10 @@ pub struct Chat {
     pub read_markers: BTreeMap<String, DateTime<Utc>>,
     #[serde(default)]
     pub messages: Vec<ChatMessage>,
-    /// The ADR-027 id people address the chat by (`MPS-CHAT-0001-AB`,
-    /// JOY-026B-E7): counter per project, suffix from the opaque id. The
-    /// opaque `id` stays the storage key. None only on a chat written
-    /// before the numbering; the store backfills it on the next load.
+    /// The id people address the chat by (`MPS-CHAT-0001-AB`): counter per
+    /// project, suffix from the opaque id. The opaque `id` stays the storage
+    /// key. None on a chat without a number yet; the store backfills it on the
+    /// next load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joy_id: Option<String>,
 }
@@ -320,11 +289,9 @@ impl Chat {
         explicit.into_iter().chain(authored).max()
     }
 
-    /// The participant member ids (humans AND AI) who have read `msg`:
-    /// their effective watermark is at or past the message instant. A
-    /// turn's outcome lands with `at` = its landing time (JAPP-0268-E8),
-    /// so `at` alone is the clock here: nobody is "past" a reply that
-    /// landed after they last read the chat.
+    /// The participant ids (humans and AI) who have read `msg`: effective
+    /// watermark at or past the message instant. A turn's outcome lands with
+    /// `at` = its landing time, so `at` alone is the clock.
     pub fn read_by(&self, msg: &ChatMessage) -> Vec<String> {
         self.participants
             .iter()
@@ -418,9 +385,9 @@ mod tests {
         assert!(!rewritten.contains("accept-edits"));
     }
 
-    /// A notice's reason rides the message as one word and survives the
-    /// round trip; a message from before it reads without one and writes
-    /// no empty field back.
+    /// A notice's reason rides the message as one word and survives the round
+    /// trip; a message without one reads without one and writes no empty field
+    /// back.
     #[test]
     fn a_notice_reason_round_trips_and_old_messages_read_without_it() {
         let json = r#"{"id":"t1","at":"2026-12-01T00:00:00Z","author":"vibe",
@@ -476,16 +443,13 @@ mod tests {
         // authorship (a authored t1, the AI authored the last at t3).
         chat.read_markers.insert("b@e".into(), chat.messages[1].at);
 
-        // effective watermark = max(explicit, own last authored)
         assert_eq!(chat.effective_watermark("a@e"), Some(chat.messages[0].at));
         assert_eq!(chat.effective_watermark("b@e"), Some(chat.messages[1].at));
         assert_eq!(chat.effective_watermark("v"), Some(chat.messages[2].at));
 
-        // only the AI (author of the last, t3) has read the latest message
         let last = chat.messages.last().unwrap().clone();
         assert_eq!(chat.read_by(&last), vec!["v".to_string()]);
 
-        // unread = messages strictly after the effective watermark
         assert_eq!(chat.unread_count("a@e"), 2); // m2, m3
         assert_eq!(chat.unread_count("b@e"), 1); // m3
         assert_eq!(chat.unread_count("v"), 0);

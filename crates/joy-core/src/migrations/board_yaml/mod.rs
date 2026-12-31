@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Schema migrations for saved board YAML, mirroring [`super::item_yaml`]:
-//! pure on-read transforms applied between YAML parse and the strict
-//! typed model. The migrated form persists when the board is next SAVED
-//! (`boards::save_board` serializes the current schema), never as a mass
-//! rewrite. Removing a migration once its window closes is one step:
-//! delete the module file and its line in [`apply`].
+//! Schema migrations for saved board YAML, like [`super::item_yaml`]: pure
+//! on-read transforms between YAML parse and the typed model. The migrated form
+//! persists when the board is next SAVED, never as a mass rewrite. Removing a
+//! migration is deleting its module file and its line in [`apply`].
 
 mod m_2026_12_board_title;
 

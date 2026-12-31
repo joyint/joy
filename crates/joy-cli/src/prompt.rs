@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
-//
-// Minimal interactive prompt helpers for terminal-only flows like the
-// `joy` welcome wizard. Not a general-purpose TUI - just enough to ask
-// for a yes/no answer or a line of text with a default.
+// Minimal interactive prompt helpers for terminal-only flows like the `joy`
+// welcome wizard. Not a general-purpose TUI: only a yes/no answer or a line of
+// text with a default.
 
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -31,16 +30,9 @@ pub fn ask_yn(question: &str, default: bool) -> io::Result<bool> {
     }
 }
 
-/// The yes/no loop, over any reader and any writer.
-///
-/// It exists in this shape for the questions that interrupt a command
-/// whose stdout is an answer: the host key question asks in
-/// the middle of a fetch, so it asks on STDERR, and the fetch keeps
-/// stdout. And it exists in this shape so that a question a person
-/// answers can be proved without a terminal: the wording, the yes, the
-/// no, the empty line and the closed stdin are all cases.
-///
-/// Returns the default on an empty line and on a closed stdin.
+/// The yes/no loop over any reader and writer. A question that interrupts a
+/// command whose stdout is the answer (the host key question during a fetch)
+/// asks on STDERR. Returns the default on an empty line and on a closed stdin.
 pub fn yes_or_no(
     question: &str,
     default: bool,
@@ -99,9 +91,6 @@ mod tests {
         (answer, String::from_utf8(out).unwrap())
     }
 
-    /// Every answer a person can give, including the two that are not
-    /// answers: an empty line and a closed stdin both take the default,
-    /// which for the host key question is NO.
     #[test]
     fn a_yes_no_question_takes_every_answer_a_person_gives() {
         assert!(answered("y\n", false).0);
@@ -114,8 +103,6 @@ mod tests {
         assert!(answered("", true).0);
     }
 
-    /// Anything else is asked again, and the hint says which way the
-    /// default falls.
     #[test]
     fn an_answer_that_is_neither_is_asked_again() {
         let (answer, seen) = answered("maybe\ny\n", false);

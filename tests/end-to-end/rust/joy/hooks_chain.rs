@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! joy owns `core.hooksPath` and chains.
+//! joy owns `core.hooksPath` and chains. It REPLACES the hook location, so
+//! joy's check would run for nobody unless joy runs what was there before. This
+//! proves it on a repository with husky: joy's commit-msg check runs FIRST,
+//! husky's hook after it.
 //!
-//! `core.hooksPath` REPLACES the hook location entirely, so the two
-//! choices are "joy's check runs for nobody" and "joy runs what was
-//! there before". This proves the second one on a repository that has
-//! husky: joy's own commit-msg check runs FIRST, and husky's hook runs
-//! after it.
-//!
-//! The hooks are bash, so the run needs a shell. A machine without one
-//! has no hooks at all (git would not run them either) and gets the in
-//! process validator instead, which
-//! `crates/joy-core/tests/components/commit_msg_rule.rs` covers.
+//! The hooks are bash, so the run needs a shell; a machine without one has no
+//! hooks (git would not run them either) and gets the in process validator,
+//! covered by `crates/joy-core/tests/components/commit_msg_rule.rs`.
 
 use std::path::Path;
 use std::process::Output;
@@ -110,7 +106,6 @@ fn a_repository_with_husky_keeps_its_hooks_and_joys_check_runs_first() {
     );
     assert!(init.status.success(), "{}", text(&init));
 
-    // joy took the path, recorded the one it replaced, and said so once.
     let config = git2::Repository::open(&root).unwrap().config().unwrap();
     assert_eq!(
         config.get_string("core.hooksPath").unwrap(),
@@ -126,8 +121,6 @@ fn a_repository_with_husky_keeps_its_hooks_and_joys_check_runs_first() {
         text(&init)
     );
 
-    // A message joy's rule accepts: joy's check passes and husky's hook
-    // runs after it.
     let accepted = commit_msg_hook(shell, &root, "chore: wire the hooks [no-item]\n");
     assert!(accepted.status.success(), "{:?}", text(&accepted));
     let log = std::fs::read_to_string(root.join("husky.log")).unwrap();
@@ -136,10 +129,9 @@ fn a_repository_with_husky_keeps_its_hooks_and_joys_check_runs_first() {
         "husky's own hook ran: {log:?}"
     );
 
-    // A message joy's rule refuses: joy's check runs FIRST, so the
-    // commit is refused and husky is never reached. If the order were
-    // the other way round, husky would have logged a message git is
-    // about to throw away.
+    // A message joy's rule refuses: joy's check runs FIRST, so the commit is
+    // refused and husky is never reached. In the other order husky would log a
+    // message git throws away.
     let before = std::fs::read_to_string(root.join("husky.log")).unwrap();
     let refused = commit_msg_hook(shell, &root, "wire the hooks\n");
     assert!(!refused.status.success(), "{}", text(&refused));
@@ -182,7 +174,6 @@ fn a_repository_without_a_hook_path_chains_to_gits_own() {
         text(&init)
     );
 
-    // git's own hooks directory is where the chain goes.
     let own = root.join(".git/hooks/commit-msg");
     std::fs::create_dir_all(own.parent().unwrap()).unwrap();
     std::fs::write(&own, "#!/usr/bin/env bash\necho ran >> own.log\nexit 0\n").unwrap();

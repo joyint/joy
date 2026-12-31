@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy edit (JOY-0130-B8, ADR-036 §1).
 
 load setup
 

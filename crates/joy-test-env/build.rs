@@ -1,15 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Writes the forge CLIs a test finds instead of the person's own
-//! (JOY-02BB-C7): `gh`, `glab` and `tea`, each one a program that is
-//! installed and knows nobody. They are written once, at build time,
-//! into this crate's OUT_DIR, so a test run creates nothing and two test
-//! processes never write the same file.
+//! Writes the forge CLI stand-ins (`gh`, `glab`, `tea`) a test finds instead of
+//! the person's own, each installed and knowing nobody. Written once at build
+//! time into OUT_DIR, so tests create nothing and never write the same file.
 //!
-//! Unix only. Windows starts a program by its `.exe`, and a script named
-//! `gh` is not one; there the directory stays empty and a test still
-//! finds the person's CLI, which the crate documentation says.
+//! Unix only: on Windows the directory stays empty and a test still finds the
+//! person's CLI.
 
 use std::path::PathBuf;
 
@@ -25,7 +22,7 @@ fn main() {
             let path = dir.join(name);
             std::fs::write(
                 &path,
-                "#!/bin/sh\n# A forge CLI that is installed and signed in nowhere (JOY-02BB-C7).\nexit 1\n",
+                "#!/bin/sh\n# A forge CLI that is installed and signed in nowhere.\nexit 1\n",
             )
             .expect("a forge CLI stand-in");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))

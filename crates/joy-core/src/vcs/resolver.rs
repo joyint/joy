@@ -1,29 +1,21 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The credential resolver, assembled.
+//! The credential resolver. For one operation it answers, in order:
 //!
-//! [`super::forge::Auth::Local`] keeps its name and its place; this
-//! module is the body it grew. For one operation it answers three
-//! questions, in this order:
+//! 1. Which transport carries the credential? A configured ssh remote's
+//!    candidates come first; the https twin follows from "no working local ssh
+//!    credential", never from "a token exists". A host whose memory says
+//!    `ssh-worked` never goes to the twin.
+//! 2. What is the twin's address? The connector's `web-url` first, the engine's
+//!    table for github.com, gitlab.com and codeberg.org as fallback; four
+//!    conditions refuse the twin.
+//! 3. Which credential rides on it? A forge token asked from the connector per
+//!    host and cached with a TTL, so a 1 Hz chat poll spawns no connector per
+//!    contact.
 //!
-//! 1. Which transport carries the credential? The candidates of
-//!    a configured ssh remote come FIRST, and the https twin is a
-//!    consequence of "no working local ssh credential", never of "a
-//!    token exists". A host whose memory says `ssh-worked` never goes
-//!    to the twin, whatever tokens exist.
-//! 2. What is the twin's address? The connector's `web-url` is
-//!    the source of truth, the engine's table for github.com,
-//!    gitlab.com and codeberg.org is the fallback, and four conditions
-//!    refuse the twin outright.
-//! 3. Which credential rides on it? A forge token asked
-//!    from the connector per HOST and cached with a TTL, so a 1 Hz chat
-//!    poll spawns no connector per contact.
-//!
-//! What it never does: write into the person's `.git/config`. The
-//! transport that authenticated, together with the credential source,
-//! goes into joy's own state file (`<app_state_dir>/forge-state.json`,
-//! mode 0600), and nowhere else.
+//! It never writes into `.git/config`. The transport that authenticated and the
+//! credential source go into `<app_state_dir>/forge-state.json` (mode 0600).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,12 +28,8 @@ use super::contact::{ContactDirection, Transport};
 use super::forge::ForgeKind;
 use crate::host::HostKind;
 
-// ---------------------------------------------------------------------
-// The transport memory
-// ---------------------------------------------------------------------
-
-/// What joy learnt about a host's ssh transport. Three words, each with
-/// its own consequence for the next operation.
+/// What joy learnt about a host's ssh transport. Each state has its own
+/// consequence for the next operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransportState {
@@ -58,8 +46,7 @@ pub enum TransportState {
 }
 
 impl TransportState {
-    /// The word the state file carries, which is also the word the rule
-    /// uses.
+    /// The word the state file carries.
     pub fn as_str(self) -> &'static str {
         match self {
             TransportState::SshWorked => "ssh-worked",
@@ -68,7 +55,6 @@ impl TransportState {
         }
     }
 
-    /// Whether this state sends the next contact to the twin.
     fn wants_twin(self) -> bool {
         matches!(
             self,
@@ -77,17 +63,15 @@ impl TransportState {
     }
 }
 
-/// The ssh facts an entry was written under. `no-ssh-credential` is
-/// dropped as soon as one of them changes ("as soon as
-/// `SSH_AUTH_SOCK` appears, an agent identity appears, or a candidate
-/// key file's mtime changes").
+/// The ssh facts an entry was written under. `no-ssh-credential` is dropped
+/// when one of them changes: `SSH_AUTH_SOCK` appears, an agent identity
+/// appears, or a candidate key file's mtime changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SshSignals {
     /// The socket `SSH_AUTH_SOCK` named, or the one the host's
     /// `IdentityAgent` names. `None` is "no agent was pointed at".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_socket: Option<String>,
-    /// How many identities that agent held.
     #[serde(default)]
     pub agent_identities: u32,
     /// The modification time of every key file joy would consider for
@@ -97,12 +81,11 @@ pub struct SshSignals {
     pub keys: BTreeMap<String, u64>,
 }
 
-/// One host's row in the state file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostMemory {
     pub state: TransportState,
-    /// When the row was written, in seconds since the epoch. The TTL of
-    /// The rule is read from here.
+    /// When the row was written, in seconds since the epoch; the TTL counts
+    /// from here.
     #[serde(default)]
     pub at: u64,
     /// The transport that authenticated: `ssh` or `https`.
@@ -112,8 +95,7 @@ pub struct HostMemory {
     /// `token`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
-    /// The user name the token was sent under, remembered per host
-    /// beside the transport (last paragraph).
+    /// The user name the token was sent under, remembered per host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<String>,
     #[serde(default)]
@@ -121,7 +103,6 @@ pub struct HostMemory {
 }
 
 impl HostMemory {
-    /// A row for `state`, stamped now.
     pub fn new(state: TransportState) -> HostMemory {
         HostMemory {
             state,
@@ -133,7 +114,6 @@ impl HostMemory {
         }
     }
 
-    /// Say which transport and which credential carried the contact.
     pub fn with_credential(mut self, transport: Transport, credential: &str) -> HostMemory {
         self.transport = Some(match transport {
             Transport::Ssh => "ssh".to_string(),
@@ -144,8 +124,6 @@ impl HostMemory {
         self
     }
 
-    /// Say what the ssh probe saw, so the entry can be invalidated when
-    /// the machine changes under it.
     pub fn with_signals(mut self, signals: SshSignals) -> HostMemory {
         self.signals = signals;
         self
@@ -156,9 +134,8 @@ impl HostMemory {
         now.saturating_sub(self.at) < MEMORY_TTL.as_secs()
     }
 
-    /// The sentence a surface may show for "which credential did joy
-    /// use here" (the twin contact "says which
-    /// credential it used"). It names no secret, only its source.
+    /// The sentence a surface may show for which credential joy used here. It
+    /// names no secret, only its source.
     pub fn sentence(&self, host: &str) -> String {
         let credential = match self.credential.as_deref() {
             Some("token") => "the access token from your forge sign in",
@@ -176,7 +153,6 @@ impl HostMemory {
     }
 }
 
-/// How long a transport memory row stands.
 pub const MEMORY_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The name of joy's own state file inside `app_state_dir()`.
@@ -188,10 +164,9 @@ struct StateFile {
     version: u32,
     #[serde(default)]
     hosts: BTreeMap<String, HostMemory>,
-    /// What a credential has already achieved on a host, beside
-    /// the transport memory and with a life of its own: the transport
-    /// rows are dropped when an agent appears or a key file changes,
-    /// and none of that says anything about a token.
+    /// What a credential has already achieved on a host, kept apart from the
+    /// transport memory: the transport rows are dropped when an agent appears
+    /// or a key file changes, which says nothing about a token.
     #[serde(default)]
     tokens: BTreeMap<String, TokenMemory>,
 }
@@ -218,14 +193,10 @@ impl TokenProof {
     }
 }
 
-/// One host's answer to "has a credential ever authenticated here".
-///
-/// It is the difference between a 404 that means "no such repository"
-/// and a 404 that means "your organisation has not approved Joy",
-/// and it has to survive the process: a one shot CLI command
-/// makes exactly ONE contact, so a fact that only a second contact of
-/// the same process can establish is never established at all
-/// (JOY-02A9-48).
+/// One host's answer to "has a credential ever authenticated here". It
+/// separates a 404 "no such repository" from a 404 "your organisation has not
+/// approved Joy", and must survive the process: a one shot CLI command makes
+/// ONE contact.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenMemory {
     /// When it was written, in seconds since the epoch.
@@ -238,19 +209,9 @@ pub struct TokenMemory {
 
 static STATE_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Put the transport memory somewhere else than `app_state_dir()`.
-///
-/// The file is process state, exactly like the throttle's gap table
-/// ([`super::contact::set_gaps`]) and the connector search path
-/// ([`crate::forge_plugins::set_plugin_dirs`]), and it is set the same
-/// way: by a host that knows better, and by the tests, which must never
-/// write into the person's own state directory.
-///
-/// `None` puts it back where the rule says it lives, exactly as
-/// `set_gaps("")` and `set_plugin_dirs(vec![])` restore their own
-/// defaults. It does NOT switch the memory off: a host that asked for
-/// the default and got no memory at all would lose the whole of the
-/// transport memory without a word.
+/// Put the transport memory somewhere else than `app_state_dir()`; for hosts
+/// that know better and for tests, which must not write into the person's state
+/// directory. `None` restores the default; it does not switch the memory off.
 pub fn set_state_file(path: Option<PathBuf>) {
     *STATE_PATH.lock().unwrap_or_else(|e| e.into_inner()) = path;
 }
@@ -312,11 +273,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, bytes)
 }
 
-/// The lock beside the state file: two joy processes on one machine
-/// read, change and write the same rows, and the loser of that race
-/// would drop the winner's row. The primitive is
-/// [`crate::util::file_lock`]; a lock that cannot be had costs the
-/// row, never the operation.
+/// The lock beside the state file: two joy processes on one machine read,
+/// change and write the same rows, and the loser would drop the winner's row. A
+/// lock that cannot be had costs the row, never the operation
+/// ([`crate::util::file_lock`]).
 fn with_state<T>(work: impl FnOnce(&Path, &mut StateFile) -> T) -> Option<T> {
     let path = state_file()?;
     let lock_path = path.with_extension("json.lock");
@@ -338,7 +298,6 @@ pub fn recall(host: &str) -> Option<HostMemory> {
         .cloned()
 }
 
-/// Write this host's row.
 pub fn remember(host: &str, memory: HostMemory) {
     if host.is_empty() {
         return;
@@ -362,13 +321,9 @@ pub fn forget(host: &str) {
     });
 }
 
-/// Remember that a credential authenticated on this host (the
-/// 403 and 404 rows).
-///
-/// Best effort, exactly like every other row here: a state directory
-/// that cannot be written costs the memory and never the operation.
-/// Nothing about the credential itself is written, only that one
-/// worked: no token, no login, no scope.
+/// Remember that a credential authenticated on this host (the 403 and 404
+/// rows). Best effort: an unwritable state directory costs the row, never the
+/// operation. Only the fact is written: no token, login or scope.
 pub fn note_token_worked(host: &str, proof: TokenProof) {
     if host.is_empty() {
         return;
@@ -401,8 +356,7 @@ pub fn token_worked(host: &str) -> bool {
         .is_some_and(|memory| now.saturating_sub(memory.at) < MEMORY_TTL.as_secs())
 }
 
-/// Take that fact back: a logout, and the tests, which must leave no
-/// row behind for the next case.
+/// Take that fact back: on logout and in tests.
 pub fn forget_token(host: &str) {
     let host = host.to_ascii_lowercase();
     with_state(|path, state| {
@@ -427,10 +381,6 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-// ---------------------------------------------------------------------
-// The ssh probe
-// ---------------------------------------------------------------------
-
 /// What this machine can offer a host over ssh, established BEFORE the
 /// contact. `candidates` is the length of the chain: zero is
 /// "no usable ssh credential", which is trigger (a).
@@ -449,7 +399,6 @@ impl SshProbe {
         SshProbe::default()
     }
 
-    /// Whether the chain has anything at all to offer.
     pub fn usable(&self) -> bool {
         self.candidates > 0
     }
@@ -506,10 +455,6 @@ fn mtime_of(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-// ---------------------------------------------------------------------
-// The twin
-// ---------------------------------------------------------------------
-
 /// Why a remote has no https twin. Each one falls back to the
 /// configured remote and says so ("Refusal conditions").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -523,22 +468,17 @@ pub enum TwinRefusal {
     /// The host has no dot, so it is a local alias and not a forge
     /// address.
     NotAHostName,
-    /// A connector claims the host but did not name its web base, and
-    /// the engine's table does not know the host either. Only the
-    /// connector knows where a self hosted instance answers, which may
-    /// be a nested sub path or a different host entirely.
+    /// No connector claims the host and it is not in the engine's table.
+    /// [`TwinRefusal::NoWebBase`] follows below.
     NoWebBase,
-    /// An `insteadOf` or a `pushInsteadOf` rule matches the twin.
-    /// `git_remote_create_anonymous` applies those rules
-    /// (remote.c:237-256) and git2 0.21 binds neither
-    /// `git_remote_create_with_opts` nor
-    /// `GIT_REMOTE_CREATE_SKIP_INSTEADOF`, so joy predicts the rule
-    /// rather than meeting it.
+    /// An `insteadOf` or `pushInsteadOf` rule matches the twin.
+    /// `git_remote_create_anonymous` applies those rules (remote.c:237-256) and
+    /// git2 0.21 does not bind `git_remote_create_with_opts` or
+    /// `GIT_REMOTE_CREATE_SKIP_INSTEADOF`, so joy predicts the rule.
     InsteadOf { rewritten: String },
 }
 
 impl TwinRefusal {
-    /// The sentence the person reads for this refusal.
     pub fn sentence(&self, host: &str) -> String {
         match self {
             TwinRefusal::UnknownHost => format!(
@@ -560,10 +500,8 @@ impl TwinRefusal {
     }
 }
 
-/// The engine's own table, for the three hosts and for nothing
-/// else. `ssh.github.com` is github.com and `altssh.gitlab.com` is
-/// gitlab.com, because the two public forges answer ssh under those
-/// sub-domains.
+/// The engine's own table: github.com, gitlab.com, codeberg.org.
+/// `ssh.github.com` is github.com and `altssh.gitlab.com` is gitlab.com.
 fn table_host(host: &str) -> Option<&'static str> {
     match host.trim().to_ascii_lowercase().as_str() {
         "github.com" | "ssh.github.com" => Some("github.com"),
@@ -573,19 +511,12 @@ fn table_host(host: &str) -> Option<&'static str> {
     }
 }
 
-/// The https twin of a remote from the engine's table alone, with the
-/// refusals that do not need a connector.
-///
-/// The parse mirrors `git_net_url_parse_standard_or_scp`: the scp form
-/// yields a path without a leading slash and the `ssh://` form with
-/// one, and the bracketed port form `[git@host:2222]:owner/repo.git` is
-/// not part of the host (joy's own parser, JOY-02A2-27).
-///
-/// On "the host does not resolve": no name lookup is made here. A twin
-/// only exists for a host the table names by hand or a connector
-/// claimed by answering `web-url` for it, so a name that resolves
-/// nowhere cannot reach this point, and a DNS round trip per contact
-/// would buy nothing.
+/// The https twin from the engine's table alone, with the refusals that need no
+/// connector. The parse mirrors `git_net_url_parse_standard_or_scp`: the scp
+/// form yields a path without a leading slash, `ssh://` one with it, and
+/// `[git@host:2222]:owner/repo.git` keeps the port out of the host. No name
+/// lookup: a twin exists only for a host the table names or a connector
+/// claimed.
 pub fn twin_from_table(url: &str) -> Result<String, TwinRefusal> {
     let parsed = super::remote_url::RemoteUrl::parse(url).ok_or(TwinRefusal::NotAHostName)?;
     let host = parsed.host.as_str();
@@ -607,25 +538,18 @@ fn twin_path(path: &str) -> Result<String, TwinRefusal> {
     Ok(path.to_string())
 }
 
-/// The URL an `insteadOf` (fetch) or `pushInsteadOf` (push) rule
-/// rewrites `url` to, or `None` when no rule matches.
-///
-/// This is libgit2's own longest prefix rule, reimplemented
-/// (remote.c:3079-3140): the entry whose VALUE is the longest prefix of
-/// the URL wins, and the replacement is the middle of the entry's name,
-/// `url.<replacement>.insteadof`. On the push side git tries
-/// `pushInsteadOf` first and falls back to `insteadOf`, which is what
-/// `git_remote_create_with_opts` does when it fills `url` and `pushurl`
-/// from the two globs.
+/// The URL an `insteadOf` (fetch) or `pushInsteadOf` (push) rule rewrites `url`
+/// to, `None` when none matches. libgit2's longest prefix rule
+/// (remote.c:3079-3140): the entry whose VALUE is the longest prefix of the URL
+/// wins; the replacement is the middle of `url.<replacement>.insteadof`. On
+/// push, `pushInsteadOf` is tried first, then `insteadOf`.
 pub fn insteadof_rewrite(
     config: &git2::Config,
     url: &str,
     direction: ContactDirection,
 ) -> Option<String> {
-    // libgit2's own two patterns, ESCAPED dots and all: the glob is a
-    // regex and an unescaped `url.*.insteadof` also matches
-    // `url.<x>.pushinsteadof`, which would read a push rule on a fetch
-    // (remote.c:3096-3102).
+    // libgit2's two patterns with ESCAPED dots: an unescaped `url.*.insteadof`
+    // also matches `url.<x>.pushinsteadof` (remote.c:3096-3102).
     let globs: &[&str] = match direction {
         ContactDirection::Push => &[r"url\..*\.pushinsteadof", r"url\..*\.insteadof"],
         ContactDirection::Fetch => &[r"url\..*\.insteadof"],
@@ -671,10 +595,6 @@ fn longest_prefix(config: &git2::Config, glob: &str, url: &str) -> Option<String
     best.map(|(_, rewritten)| rewritten)
 }
 
-// ---------------------------------------------------------------------
-// What a connector says about a host
-// ---------------------------------------------------------------------
-
 /// The token a connector handed out for one host. It carries no
 /// `Debug`, so no `{:?}` anywhere in joy can print it by accident, and
 /// no field of it is ever logged.
@@ -691,11 +611,9 @@ pub struct HostToken {
     pub source: Option<String>,
 }
 
-/// Everything a connector answered about one remote, cached per remote
-/// ("asked from the plugin per host, not per contact").
+/// Everything a connector answered about one remote, cached per remote.
 #[derive(Clone, Default)]
 pub struct HostFacts {
-    /// The forge kind the connector claims for the host, if one does.
     pub claimed: Option<ForgeKind>,
     /// Whether a connector claimed the host at all. A claimed host may
     /// have a twin even when it is in no table.
@@ -724,13 +642,9 @@ static FACTS: Mutex<Option<BTreeMap<String, CachedFacts>>> = Mutex::new(None);
 /// (`min(expires_at - 60 s, 5 minutes)`).
 const FACTS_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// How long the ABSENCE of a token is reused. The rule gives a TTL to a
-/// token, not to its lack: a person who has just run `joy forge login`
-/// in another process must not be told "nobody is signed in to
-/// github.com" for the next five minutes by a desktop that cached the
-/// refusal. The window exists only so that one operation's two legs and
-/// the next tick of a poll do not each spawn a connector; five seconds
-/// is five ticks of the fastest poll the rule allows, which is one second.
+/// How long the ABSENCE of a token is reused. It is short so that a sign in
+/// made in another process is seen within seconds. The window only keeps one
+/// operation's two legs and the next poll tick from each spawning a connector.
 const NO_TOKEN_TTL: Duration = Duration::from_secs(5);
 
 /// The grace the rule takes off a stated expiry.
@@ -747,24 +661,12 @@ pub fn invalidate_facts(host: &str) {
         .retain(|key, _| !key.starts_with(&format!("{host}\u{1}")));
 }
 
-// ---------------------------------------------------------------------
-// The organisation wall a connector named
-// ---------------------------------------------------------------------
-
-/// What the connector answered when it found an organisation wall in
-/// front of a repository: the token is good, the login is the right
-/// one, and the organisation has not approved Joy.
-///
-/// It is kept per host AND repository, because it is a fact about ONE
-/// repository: another repository of the same host, owned by another
-/// organisation, is not walled by it.
+/// The grace the rule takes off a stated expiry; see [`token_ttl`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgWall {
     /// `owner/repo`, lowercased and without the `.git` tail.
     pub repo: String,
-    /// The organisation's own settings page, which is the action of
-    /// A person told that their organisation must approve Joy
-    /// and not told where cannot act on the sentence.
+    /// The organisation's own settings page, where a person can approve Joy.
     pub url: Option<String>,
 }
 
@@ -777,9 +679,9 @@ fn repo_key(url: &str) -> String {
         .map(|parsed| parsed.path)
         .unwrap_or_default();
     let path = path.trim_matches('/');
-    // ONE `.git` tail, not every one of them: `trim_end_matches` strips
-    // repeatedly, so a repository genuinely called `thing.git` keyed as
-    // `thing` and collided with its neighbour (JOY-02A9-48).
+    // ONE `.git` tail, not every one: `trim_end_matches` strips repeatedly, so
+    // a repository called `thing.git` would be keyed as `thing` and collide
+    // with its neighbour.
     path.strip_suffix(".git")
         .unwrap_or(path)
         .to_ascii_lowercase()
@@ -791,7 +693,6 @@ fn wall_key(host: &str, repo: &str) -> String {
     format!("{}\u{1}{repo}", host.to_ascii_lowercase())
 }
 
-/// Remember the wall the connector named for this remote.
 pub fn note_org_wall(host: &str, remote: &str, url: Option<String>) {
     if host.is_empty() {
         return;
@@ -804,7 +705,6 @@ pub fn note_org_wall(host: &str, remote: &str, url: Option<String>) {
         .insert(wall_key(host, &repo), OrgWall { repo, url });
 }
 
-/// The wall a connector named for THIS remote, if it named one.
 pub fn org_wall(host: &str, remote: &str) -> Option<OrgWall> {
     let repo = repo_key(remote);
     WALLS
@@ -837,7 +737,7 @@ pub fn forget_org_wall(host: &str) {
         .retain(|key, _| !key.starts_with(&prefix));
 }
 
-/// Drop every cached connector answer (the tests, and a logout).
+/// Drop every cached connector answer (tests and logout).
 pub fn invalidate_all_facts() {
     FACTS
         .lock()
@@ -851,15 +751,10 @@ pub fn invalidate_all_facts() {
         .clear();
 }
 
-/// The key one connector answer is remembered under.
-///
-/// The ACCESS is part of it, because the call really carries `--for
-/// read|write` and on a host with several logins the direction is what
-/// tells a login that may only read the repository from one that may
-/// push to it. Without it a fetch that ran first would
-/// lend its read scoped token to the push behind it, the forge would
-/// answer 403 on receive-pack, and the rule would read that as
-/// `no_push_rights` for a person who may push.
+/// The key one connector answer is remembered under. The ACCESS is part of it:
+/// on a host with several logins the direction tells a read only login from one
+/// that may push, and otherwise a fetch would lend its read scoped token to the
+/// push behind it.
 fn facts_key(host: &str, remote: &str, access: crate::forge_plugins::Access) -> String {
     format!(
         "{}\u{1}{remote}\u{1}{}",
@@ -917,10 +812,9 @@ fn parse_expiry(text: &str) -> Option<SystemTime> {
     Some(UNIX_EPOCH + Duration::from_secs(seconds as u64))
 }
 
-/// The login this project pinned for this host ("Where the pin
-/// lives"): the per project app state file joy-core computes, under
-/// `forgeLogin`. Never `project.yaml`, which is committed and synced to
-/// the forge.
+/// The login this project pinned for this host: the per project app state file
+/// joy-core computes, under `forgeLogin`. Never `project.yaml`, which is
+/// committed and synced to the forge.
 pub fn pinned_login(root: &Path, host: &str) -> Option<String> {
     let path = crate::auth::session::app_state_project_file(root).ok()?;
     let text = std::fs::read_to_string(path).ok()?;
@@ -933,10 +827,9 @@ pub fn pinned_login(root: &Path, host: &str) -> Option<String> {
         .filter(|login| !login.is_empty())
 }
 
-/// Ask the connectors what they know about this remote, at most once
-/// per host per TTL. Everything here is best effort: a machine
-/// with no connector answers [`HostFacts::none`] and the resolver falls
-/// back to the engine's table and to the machine's own credentials.
+/// Ask the connectors about this remote, at most once per host per TTL. Best
+/// effort: a machine with no connector answers [`HostFacts::none`] and the
+/// resolver falls back to the engine's table and the machine's own credentials.
 pub fn host_facts(
     remote: &str,
     root: Option<&Path>,
@@ -954,43 +847,32 @@ pub fn host_facts(
             cache_facts(&key, &facts, ttl.max(Duration::from_secs(1)));
             facts
         }
-        // the `busy`, still busy after the one extra ask
-        // [`ask_connector`] already gave it, or the connector could not
-        // be asked at all: this call learnt nothing, so nothing is what
-        // it answers, and NOTHING is cached (gap 3, operator rule
-        // 2026-09-30). Caching this as an absence is what sent the next
-        // contact out with no credential at all and read a stuck lock as
-        // "nobody is signed in".
+        // `busy` still after the one extra ask by [`ask_connector`], or the
+        // connector could not be asked: nothing is learnt, so nothing is
+        // cached. Caching an absence would send the next contact out with no
+        // credential and read a stuck lock as "nobody is signed in".
         Asked::Busy | Asked::Unreachable => HostFacts::none(),
     }
 }
 
-/// What R2's one re-ask (operator rule 2026-09-30) learned, for
-/// [`renew_token`]'s caller to act on.
+/// What the one re-ask learned, for [`renew_token`]'s caller to act on.
 pub enum Renewal {
     /// A usable token: the SAME leg is worth retrying with it.
     Token(HostToken),
-    /// The renewal could not really be attempted: joy's own failure or
-    /// the wire's - a transport failure, the lock still busy after
-    /// the one extra ask, or the connector could not be asked at all.
-    /// R3: this must never be read as the person's turn to sign in; the
-    /// caller's honest answer is that the forge could not be reached.
+    /// The renewal could not be attempted: transport failure, lock still busy
+    /// after the one extra ask, or connector not askable. Never the person's
+    /// turn to sign in; the forge could not be reached.
     Unreachable,
-    /// A clean, definite answer that is not a token: the forge named a
-    /// refusal (R3's mark), nobody is signed in any more, or the
-    /// connector's own wall stands. The original failure stands
-    /// unchanged; this call is not the one that speaks for it.
+    /// A clean, definite answer that is not a token: the forge named a refusal,
+    /// nobody is signed in any more, or the connector's own wall stands. The
+    /// original failure stands unchanged.
     NotAvailable,
 }
 
-/// R2's one re-ask: the SAME leg a 401 just fell out of, for a token
-/// that worked before. It never reads the cache - a 401 already
-/// invalidated it - and asks the connector with `--renew`, which
-/// tells `fresh()` to attempt a refresh whatever the record's own local
-/// expiry says. A usable answer is cached exactly as an ordinary
-/// [`host_facts`] answer would be, so the retry this call belongs to and
-/// the very next operation on this host both read it without a second
-/// connector call.
+/// The one re-ask for the leg a 401 fell out of, for a token that worked
+/// before. It never reads the cache (the 401 invalidated it) and asks with
+/// `--renew`, which makes `fresh()` refresh whatever the local expiry says. A
+/// usable answer is cached like a [`host_facts`] answer.
 pub fn renew_token(
     remote: &str,
     root: Option<&Path>,
@@ -1015,8 +897,6 @@ pub fn renew_token(
     }
 }
 
-/// The [`crate::forge_plugins::Access`] one contact direction asks a
-/// connector for.
 fn access_of(direction: ContactDirection) -> crate::forge_plugins::Access {
     match direction {
         ContactDirection::Push => crate::forge_plugins::Access::Write,
@@ -1024,28 +904,22 @@ fn access_of(direction: ContactDirection) -> crate::forge_plugins::Access {
     }
 }
 
-/// What [`ask_connector`] learned.
 enum Asked {
     /// A usable answer, cacheable exactly as it stands.
     Answered(HostFacts, Duration),
-    /// the `busy`, still busy after the one extra ask this function
-    /// gives it. Never cached as an absence (gap 3).
+    /// `busy` still after the one extra ask this function gives it. Never
+    /// cached as an absence.
     Busy,
-    /// `renew` asked for a REAL attempt and it could not be made: the
-    /// connector could not be spawned or answered, or the plugin's own
-    /// `token` verb said `reason: "offline"` (R2/R3's own answer for a
-    /// transport failure during the refresh itself). Only ever produced
-    /// under `renew`: an ordinary [`host_facts`] call never asked for
-    /// this distinction and keeps its long standing behaviour of caching
-    /// a plugin error as a plain absence.
+    /// `renew` asked for a real attempt that could not be made: the connector
+    /// could not be spawned or answered, or its `token` verb said `reason:
+    /// "offline"`. Only under `renew`; an ordinary [`host_facts`] call caches a
+    /// plugin error as an absence.
     Unreachable,
 }
 
-/// One call into the connector, shared by [`host_facts`] and
-/// [`renew_token`], `renew` choosing which `token` verb they ask for
-/// (the `--renew`, R2). Everything here is best effort exactly as
-/// before this function existed: a machine with no connector answers
-/// [`HostFacts::none`].
+/// One call into the connector, shared by [`host_facts`] and [`renew_token`];
+/// `renew` chooses which `token` verb is asked. Best effort: a machine with no
+/// connector answers [`HostFacts::none`].
 fn ask_connector(
     remote: &str,
     host: &str,
@@ -1083,25 +957,19 @@ fn ask_connector(
     };
     let mut answer = ask();
     if matches!(&answer, Ok(a) if a.reason.as_deref() == Some("busy")) {
-        // the `busy`: the connector waited its own lock bound for the
-        // OTHER holder and gave up. Asking once more gives that holder
-        // one more bound, and the connector returns the moment the lock
-        // frees, so this costs exactly as long as the other refresh still
-        // takes and not a second longer (gap 3, operator rule 2026-09-30;
-        // a blind sleep here would have cost the whole bound every time).
+        // `busy`: the connector waited its lock bound for the OTHER holder and
+        // gave up. Asking once more gives that holder another bound, and the
+        // connector returns the moment the lock frees; a blind sleep would cost
+        // the whole bound.
         answer = ask();
         if matches!(&answer, Ok(a) if a.reason.as_deref() == Some("busy")) {
             return Asked::Busy;
         }
     }
-    // R2/R3, and only under `renew`: the connector could not be spoken
-    // to at all, or its own `token` verb answered `offline` (the token
-    // endpoint itself was unreachable while joy tried to renew, in
-    // `fresh()`). Neither is the forge's refusal, so neither may be
-    // read, downstream, as `needs_sign_in`; an ordinary (non renewing)
-    // call never asked for the distinction and falls through to the
-    // ANSWERED path below exactly as it always has, `token: None`
-    // included.
+    // Only under `renew`: the connector could not be reached, or its `token`
+    // verb answered `offline`. Neither is the forge's refusal, so neither may
+    // read as `needs_sign_in`. A non renewing call falls through to the
+    // ANSWERED path with `token: None`.
     if renew {
         if let Err(ref e) = answer {
             tracing::debug!(forge = %host, error = %e, "the forge connector could not be asked for a renewal");
@@ -1116,18 +984,15 @@ fn ask_connector(
     let token = match answer {
         Ok(answer) if answer.known => {
             ttl = token_ttl(answer.expires_at.as_deref());
-            // The connector validated this token where it says so:
-            // a token out of its own vault was checked with
-            // `identity` before it went in, and a login the probe of
-            // The rule chose was chosen by asking the forge with it. That
-            // is "this token authenticated", and the 403 and 404 rows
-            // need it on the FIRST contact of a process
-            // (JOY-02A9-48).
+            // The connector validated this token where it says so: a token from
+            // its own vault was checked with `identity` before it went in, a
+            // login chosen by the probe was chosen by asking the forge. The 403
+            // and 404 rows need this on the first contact of a process.
             if validated_by_connector(answer.source.as_deref(), answer.chose_by.as_deref()) {
                 note_token_worked(host, TokenProof::Connector);
             }
-            // A token for this remote is the opposite of a wall around
-            // it, whatever was remembered a moment ago.
+            // A token for this remote is the opposite of a wall around it,
+            // whatever was remembered before.
             note_no_org_wall(host, remote);
             answer
                 .token
@@ -1140,20 +1005,16 @@ fn ask_connector(
                 })
         }
         Ok(answer) => {
-            // "Not this login" and "this organisation has not approved
-            // Joy" are two different answers, and only the connector
-            // can tell them apart. The wall it named travels to
-            // the classifier, which would otherwise read the forge's
-            // 404 as "github.com does not have this repository".
+            // "Not this login" and "this organisation has not approved Joy"
+            // differ and only the connector can tell. The wall travels to the
+            // classifier, which would read the forge's 404 as "no such
+            // repository".
             if answer.reason.as_deref() == Some("needs_org_approval") {
                 note_org_wall(host, remote, answer.action.clone());
                 note_token_worked(host, TokenProof::Connector);
-                // A wall is not "nobody is signed in": it ends when an
-                // owner of the organisation acts, which is minutes away
-                // at best, so this answer keeps the full TTL instead of
-                // the five second window below. Re-asking every five
-                // seconds would spend the connector's REST budget on a
-                // question whose answer cannot change that fast.
+                // A wall ends when an organisation owner acts, so it keeps the
+                // full TTL instead of the five second window below; re-asking
+                // every five seconds would spend the connector's REST budget.
                 walled = true;
             } else {
                 note_no_org_wall(host, remote);
@@ -1167,9 +1028,8 @@ fn ask_connector(
             None
         }
     };
-    // A token that is not there is not a token: it is remembered for
-    // the short window above and re-asked, so a sign in that happened
-    // in another process is seen within seconds.
+    // An absent token is remembered for the short window above and re-asked, so
+    // a sign in from another process is seen within seconds.
     if token.is_none() && !walled {
         ttl = NO_TOKEN_TTL;
     }
@@ -1182,36 +1042,21 @@ fn ask_connector(
     Asked::Answered(facts, ttl)
 }
 
-/// Whether a `token` answer implies a token the CONNECTOR validated.
-///
-/// Two sources are joy's own vault, and nothing enters it that
-/// `identity` did not accept first (the `token-store`, and the
-/// `login` that finishes with an account call). `probe` is the step of
-/// The rule that asks the forge for `owner/repo` with the token in hand,
-/// so a login it chose answered the forge a moment ago.
-///
-/// A credential from `gh`, `glab`, `tea` or an environment variable is
-/// none of that: joy never validated it, and a token nobody checked
-/// must not decide what a 404 means.
+/// Whether a `token` answer implies a token the CONNECTOR validated: `keychain`
+/// and `file` are joy's vault (`identity` accepted it first), `probe` asks the
+/// forge for `owner/repo` with the token. `gh`, `glab`, `tea` and environment
+/// credentials were never validated and must not decide what a 404 means.
 fn validated_by_connector(source: Option<&str>, chose_by: Option<&str>) -> bool {
     matches!(source, Some("keychain") | Some("file")) || chose_by == Some("probe")
 }
 
-/// The forge kind whose shape the twin should present.
+/// The forge kind whose shape the twin presents. The connector's `username`
+/// wins where it names one of the two allowed shapes; otherwise the connector
+/// id decides. A token as user name with an empty password is never an answer.
 ///
-/// The connector's own `username` wins where it names one of the two
-/// shapes the rule allows, because only the connector knows an instance
-/// that presents the other one; otherwise the kind the connector id
-/// names decides. The third shape, a token as the user name with an
-/// empty password, is never one of the answers.
-///
-/// A name never DECIDES the kind on its own, because two families share
-/// each of the two names: `x-access-token` is GitHub and GitHub
-/// Enterprise Server, and `oauth2` is GitLab, Gitea, Forgejo and
-/// Codeberg. Where the connector's own id already names a family
-/// of that shape, the id keeps it: the kind travels on into
-/// `Auth::ClaimedToken` and into the remembered `shape`, and a Gitea
-/// recorded as GitLab is inherited by the next reader of the row.
+/// A name never decides alone: `x-access-token` is GitHub and GitHub Enterprise
+/// Server, `oauth2` is GitLab, Gitea, Forgejo and Codeberg. Where the connector
+/// id already names a family of that shape, the id keeps it.
 fn token_kind(plugin_id: &str, username: Option<&str>) -> Option<ForgeKind> {
     let claimed = ForgeKind::from_plugin_id(plugin_id);
     let of_shape = |shape: &str| claimed.filter(|kind| kind.token_user() == shape);
@@ -1222,20 +1067,14 @@ fn token_kind(plugin_id: &str, username: Option<&str>) -> Option<ForgeKind> {
     }
 }
 
-// ---------------------------------------------------------------------
-// The plan
-// ---------------------------------------------------------------------
-
 /// Which of the two addresses a leg dials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
-    /// The remote as the person configured it.
     Configured,
     /// The https twin, never written into `.git/config`.
     Twin,
 }
 
-/// What a leg presents.
 #[derive(Clone)]
 pub enum LegCredential {
     /// The machine's own chain: the ssh candidates, or the
@@ -1255,7 +1094,6 @@ impl LegCredential {
         }
     }
 
-    /// Whether this leg carries a credential of its own.
     pub fn is_token(&self) -> bool {
         matches!(self, LegCredential::Token(_))
     }
@@ -1276,7 +1114,6 @@ impl std::fmt::Debug for LegCredential {
     }
 }
 
-/// One contact the resolver is willing to make.
 #[derive(Debug, Clone)]
 pub struct Leg {
     pub way: Way,
@@ -1285,23 +1122,17 @@ pub struct Leg {
     pub credential: LegCredential,
 }
 
-/// The candidate order for one operation, with the sentences
-/// that say why it looks the way it does.
+/// The candidate order for one operation, with the sentences that say why it
+/// looks the way it does.
 ///
-/// At most two legs, which is the "at most two contacts per
-/// operation": a third attempt happens only after a person acted.
+/// At most two legs per operation: a third attempt happens only after a person
+/// acted.
 #[derive(Debug, Clone)]
 pub struct Plan {
-    /// The host the memory and the ownership join key on: the host of
-    /// the CONFIGURED remote, whatever the twin dials. It is the person's
-    /// own address for this forge, so `ssh.github.com` stays
-    /// `ssh.github.com` in their row and in the join.
-    ///
-    /// The THROTTLE is not keyed on it and must not be: the budget is
-    /// requests per second per host per machine, and the machine that
-    /// counts them is the one a socket is opened to. Each leg is
-    /// therefore charged to the host it really dials, which is
-    /// github.com for the twin of an `ssh.github.com` remote.
+    /// The host the memory and ownership join key on: the CONFIGURED remote's
+    /// host, whatever the twin dials. The throttle is keyed per host actually
+    /// dialled (requests per second per host per machine), so each leg is
+    /// charged to the host it dials.
     pub host: String,
     pub legs: Vec<Leg>,
     pub notes: Vec<String>,
@@ -1312,8 +1143,8 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// The one leg of a caller that has its own credential (the
-    /// platform's token), which is the engine as it was.
+    /// The one leg of a caller that has its own credential (the platform's
+    /// token).
     pub fn single(url: &str, credential: LegCredential) -> Plan {
         Plan {
             host: super::contact::host_of(url),
@@ -1328,25 +1159,19 @@ impl Plan {
         }
     }
 
-    /// Whether the plan ever leaves the configured remote.
     pub fn uses_twin(&self) -> bool {
         self.legs.iter().any(|leg| leg.way == Way::Twin)
     }
 
-    /// The one sentence that says why the plan looks the way it does.
     pub fn why(&self) -> String {
         self.notes.join("; ")
     }
 }
 
-/// The candidate order for one operation, from facts that are already
-/// gathered. Pure: every machine fact, every connector answer and the
-/// git config are arguments, so the rule can be read and tested
-/// without a forge, an agent or a connector.
-///
-/// `kind` is the host kind, and it decides exactly one thing
-/// here: whether the twin may be dialled with no credential at all
-/// ("No anonymous polling").
+/// The candidate order for one operation, from facts already gathered. Pure:
+/// machine facts, connector answers and git config are arguments. `kind`
+/// decides one thing: whether the twin may be dialled with no credential at
+/// all.
 pub fn plan_with(
     configured: &str,
     facts: &HostFacts,
@@ -1365,9 +1190,9 @@ pub fn plan_with(
     };
     let mut notes = Vec::new();
     if transport != Transport::Ssh {
-        // The forge token first, then a credential from
-        // joy's own helper runner, all inside ONE contact. The token
-        // rides the configured remote; there is no twin to build.
+        // The forge token first, then a credential from joy's own helper
+        // runner, all inside ONE contact. The token rides the configured
+        // remote; there is no twin to build.
         let credential = match (&facts.token, transport) {
             (Some(token), Transport::Https) => LegCredential::Token(token.clone()),
             _ => LegCredential::Machine,
@@ -1418,8 +1243,8 @@ pub fn plan_with(
                 state.as_str()
             ));
         }
-        // Nothing to offer over ssh at all: the second contact would
-        // present the same empty chain, so there is no second leg.
+        // Nothing to offer over ssh at all: the second contact would present
+        // the same empty chain, so there is no second leg.
         let legs = if no_credential {
             vec![twin]
         } else {
@@ -1458,11 +1283,9 @@ fn twin_leg(
         Some(url) => url,
         None => match twin_from_table(source) {
             Ok(url) => url,
-            // A host the table does not know is refused by two
-            // different sentences, because the two are two different
-            // situations for the person: nobody claims this host at
-            // all, or a connector claims it and did not say where its
-            // web base is.
+            // A host the table does not know is refused by two different
+            // sentences: nobody claims this host at all, or a connector claims
+            // it and did not say where its web base is.
             Err(TwinRefusal::UnknownHost) if facts.claimed_by_plugin => {
                 notes.push(TwinRefusal::NoWebBase.sentence(host));
                 return None;
@@ -1477,14 +1300,11 @@ fn twin_leg(
         notes.push(TwinRefusal::InsteadOf { rewritten }.sentence(host));
         return None;
     }
-    // "Nobody is signed in" is NOT one of the four refusals, and
-    // The rule allows exactly one contact without a credential: "A person
-    // initiated one off operation (a clone, an explicit 'check now') may
-    // contact an https remote with no credential. A poll or a worker
-    // tick may not." A public repository whose remote is ssh, on a
-    // machine with no readable key and nobody signed in, is reachable
-    // over the twin and over nothing else; refusing it here reported an
-    // ssh fault for a repository anyone may read.
+    // "Nobody is signed in" is NOT a refusal. A one off operation a person
+    // initiated (a clone, an explicit "check now") may contact an https remote
+    // with no credential; a poll or worker tick may not. A public repository
+    // with an ssh remote, no readable key and nobody signed in is reachable
+    // over the twin only.
     let credential = match facts.token.clone() {
         Some(token) => LegCredential::Token(token),
         None if kind == HostKind::Interactive => {
@@ -1516,11 +1336,10 @@ pub fn is_ssh_auth_failure(error: &git2::Error) -> bool {
 }
 
 thread_local! {
-    /// Whether the contact running on this thread failed with trigger
-    /// (b). It is read off the RAW libgit2 error at the one
-    /// place that still holds one, because the classifier folds an ssh
-    /// authentication failure and an https 401 into the same state and
-    /// only one of the two may send an operation to the twin.
+    /// Whether the contact on this thread failed with an ssh authentication
+    /// class failure, read off the RAW libgit2 error because the classifier
+    /// folds it together with an https 401, and only the former may send an
+    /// operation to the twin.
     static SSH_AUTH_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1539,18 +1358,14 @@ pub fn took_ssh_auth_failure() -> bool {
     SSH_AUTH_FAILED.with(|failed| failed.replace(false))
 }
 
-/// Run `work` against a state file of its own, one case at a time.
-///
-/// The file is process state; every test module in the crate that
-/// writes it takes this one lock, so a case never reads another's rows.
+/// Run `work` against a state file of its own, one case at a time: every test
+/// module that writes the file takes this lock.
 #[cfg(test)]
 pub(crate) fn with_state_file<T>(work: impl FnOnce(&Path) -> T) -> T {
     static SERIAL: Mutex<()> = Mutex::new(());
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    // Put back whatever was there, which for a plain `cargo test` is
-    // the default: `set_state_file(None)` now MEANS the default, so a
-    // case that ended must not leave the next one writing rows into the
-    // person's own state directory.
+    // Restore the previous path, so a finished case does not leave the next one
+    // writing rows into the person's own state directory.
     let before = STATE_PATH.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join(STATE_FILE);

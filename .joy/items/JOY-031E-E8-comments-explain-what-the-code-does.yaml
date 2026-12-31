@@ -1,0 +1,29 @@
+id: JOY-031E-E8
+
+title: Comments explain what the code does, nothing else
+
+type: rework
+
+status: in-progress
+
+priority: medium
+
+assignees:
+- member: claude
+
+capabilities:
+- implement
+
+- review
+
+effort: 4
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2026-12-31T12:11:36.963633063Z
+
+description: |-
+  Comments are reduced to explaining function. History, decisions, dates, names and item ids go; blame leads to the item.
+
+  Acceptance: no comment names an item, a date or a person; the code without comments is the same as before.
+

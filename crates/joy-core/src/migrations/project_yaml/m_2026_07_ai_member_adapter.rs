@@ -1,27 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Fill the missing ACP adapter pin on AI members (JI-0164).
-//!
-//! `adapter` was added to the project.yaml member so a host can route a
-//! turn without a per-member agent file. Members registered before it —
-//! `joy ai init` never wrote the field — carry none, which left every
-//! surface that reads the pin with nothing: the app rendered an empty
-//! adapter badge next to the member name, and a host had to guess.
-//!
-//! The member named after a tool determines the adapter unambiguously,
-//! so the value is derivable and no one has to retype
-//! it. Members that already carry a pin are left exactly as they are.
-//!
-//! The tool -> adapter table is inlined ON PURPOSE. A migration is a
-//! historical record: it must reproduce the mapping as it stood when the
-//! data was written, so a later rename of the adapter ids (its own
-//! migration) cannot retroactively change what this one produces.
+//! Fill the missing ACP adapter pin on AI members: the member named after a
+//! tool determines the adapter, so it is derived; existing pins stay. The tool
+//! -> adapter table is inlined ON PURPOSE: a migration must reproduce the
+//! mapping as it stood, so a later rename of the adapter ids (its own
+//! migration) cannot change this one's output.
 
 use serde_yaml_ng::Value;
 
-/// The adapter a tool id ran on when the pin was introduced (2026-07).
-/// Frozen by design; see the module note.
+/// The adapter a tool id ran on when the pin was introduced. Frozen by design;
+/// see the module note.
 fn adapter_for_tool(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" => Some("claude-code"),
@@ -49,7 +38,7 @@ pub fn migrate(mut value: Value) -> (Value, bool) {
             continue;
         };
         // Only a canonical AI member has a derivable adapter, and only an
-        // ABSENT (or blank) pin is filled — never overwrite a recorded one.
+        // ABSENT (or blank) pin is filled: never overwrite a recorded one.
         let missing = match member.get("adapter") {
             None => true,
             Some(Value::Null) => true,
@@ -102,7 +91,6 @@ members:
             members.get("vibe").unwrap().get("adapter").unwrap(),
             &Value::String("mistral-vibe".into())
         );
-        // a human member is untouched
         assert!(members
             .get("horst@example.com")
             .unwrap()
@@ -131,7 +119,6 @@ members:
             members.get("qwen").unwrap().get("adapter").unwrap(),
             &Value::String("qwen-code".into())
         );
-        // running it again changes nothing
         let (_again, changed_again) = migrate(out);
         assert!(!changed_again, "idempotent");
     }

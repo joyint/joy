@@ -1,17 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `joy update` -- update joy itself and bring the current repo's
-//! joy-managed state in line with it.
+//! `joy update`: update joy itself and bring the repo's joy-managed state in
+//! line.
 //!
-//! Two ways and no third for the binary (JOY-030A-F0): a joy the release's
-//! installer put in place updates itself through `axoupdater`, which runs
-//! the installer of the latest release; every other joy belongs to what
-//! installed it, is never touched, and gets that upgrade command named.
-//!
-//! Per-artefact logic lives in [`crate::update_registry`]. This module
-//! is a thin orchestrator: iterate the registry and format rows
-//! joy-style.
+//! A joy put in place by the release installer updates itself through
+//! `axoupdater`; every other joy belongs to what installed it, is never
+//! touched, and gets its upgrade command named. Per-artefact logic is in
+//! [`crate::update_registry`]; this module iterates it and formats rows.
 
 use std::path::Path;
 
@@ -96,9 +92,9 @@ pub fn run(args: UpdateArgs) -> Result<()> {
     print_connector_row();
 
     if let Some(root) = project_root {
-        // Downgrade guard: when the marker is ahead of this binary, a
-        // newer joy synced this repo, and an older one must not roll its
-        // state back. Refuse and name the upgrade. See JOY-016B-A1.
+        // Downgrade guard: when the marker is ahead of this binary, a newer joy
+        // synced this repo, and an older one must not roll its state back.
+        // Refuse and name the upgrade.
         if let Some(marker) = update_registry::marker_ahead_of(&root, CURRENT_VERSION) {
             println!();
             println!(
@@ -112,8 +108,8 @@ pub fn run(args: UpdateArgs) -> Result<()> {
         }
         let before = joy_core::update::before(&root);
         let mut changed = run_full_sync(&root, true);
-        // A project whose data is from an older joy is updated when a
-        // person asked for the update and says yes to it (JOY-02CC-C1).
+        // A project whose data is from an older joy is updated when a person
+        // asked for the update and says yes to it.
         let data_row = |mark: &str, words: String| {
             println!("{}", color::section("Project data"));
             println!("  {mark}{:<24} {words}", "project data");
@@ -183,7 +179,6 @@ pub(crate) fn commit_line(commit: &joy_core::git_ops::UpdateCommit) -> Option<St
     }
 }
 
-/// A commit id the way git abbreviates it.
 pub(crate) fn short_id(id: &str) -> &str {
     id.get(..7).unwrap_or(id)
 }
@@ -200,8 +195,8 @@ pub(crate) fn left_line(changed: &joy_core::update::Changed) -> Option<String> {
     ))
 }
 
-/// Commit what this update changed in the checkout as one commit
-/// (JOY-02CF-EE). A person at a terminal is asked first.
+/// Commit what this update changed in the checkout as one commit. A person at a
+/// terminal is asked first.
 fn commit_what_changed(root: &Path, before: &joy_core::update::Before, force: bool) {
     use std::io::{IsTerminal, Write};
     let changed = joy_core::update::changed_since(root, before);
@@ -227,18 +222,10 @@ fn commit_what_changed(root: &Path, before: &joy_core::update::Before, force: bo
     }
 }
 
-/// Iterate the update registry, refreshing every item. Prints joy-style
-/// rows ONLY for items that actually changed (terse by design); section
-/// headers are printed lazily when the first changed row appears.
-/// Returns the total number of refreshed artefacts.
-/// Run every registry refresh and return the number of artefacts changed.
-///
-/// `verbose` controls only the stdout summary. The explicit `joy update`
-/// command passes `true` to print the per-section table. The incidental
-/// auto-sync (see `auto_sync_repo`) passes `false`: the summary must not reach
-/// stdout, or it corrupts the payload of a `--json` command that happens to
-/// trigger the one-time sync (JOY-01FF-36). The "synced this repo" banner on
-/// stderr already signals the sync to interactive users.
+/// Runs every registry refresh and returns the number of artefacts changed;
+/// prints rows only for changed items. `verbose` controls only the stdout
+/// summary: false for the auto-sync, since a summary on stdout would corrupt a
+/// `--json` payload.
 pub(crate) fn run_full_sync(root: &Path, verbose: bool) -> u32 {
     let items = update_registry::all();
     let mut changed = 0u32;
@@ -351,8 +338,6 @@ fn run_check() -> Result<()> {
     Ok(())
 }
 
-// -- JSON output ---------------------------------------------------------
-
 #[derive(serde::Serialize)]
 struct CheckPayload {
     binary: BinaryJson,
@@ -381,10 +366,9 @@ struct UpdatePayload {
     repo_root: Option<String>,
     sections: Vec<UpdateSection>,
     refreshed_count: u32,
-    /// When the repo was last synced by a newer joy binary, the
-    /// running OLD process refuses to roll state back. The marker
-    /// version is surfaced here so callers can ask the user to upgrade
-    /// joy and re-run `joy update`.
+    /// Set when a newer joy synced this repo and this OLD process refuses to
+    /// roll state back; carries the marker version so callers can ask the user
+    /// to upgrade and re-run `joy update`.
     #[serde(skip_serializing_if = "Option::is_none")]
     downgrade_blocked: Option<String>,
     /// The commit that carries what the sync changed.
@@ -561,8 +545,8 @@ fn run_update_json(no_binary: bool) -> Result<()> {
                     });
                 }
             }
-            // Nobody can be asked through an envelope: what the sync
-            // changed is committed (JOY-02CF-EE).
+            // Nobody can be asked through an envelope: what the sync changed is
+            // committed.
             use joy_core::git_ops::UpdateCommit;
             let changed = joy_core::update::changed_since(&root, &before);
             match joy_core::git_ops::commit_project_update(&root, &changed, &acting(&root)) {
@@ -598,7 +582,6 @@ enum Binary {
     Available,
     /// Replaced by this version.
     Updated(String),
-    /// The update or the check did not work out, and why.
     Failed(String),
 }
 
@@ -741,10 +724,9 @@ fn print_binary_row(binary: &Binary) {
 /// Where the latest release and its .deb and .rpm packages are.
 const LATEST_RELEASE: &str = "https://github.com/joyint/joy/releases/latest";
 
-/// The system package a binary in /usr/bin belongs to, read from what the
-/// package left on disk and nothing else: dpkg keeps a file list per
-/// installed package, the .rpm puts its licence under the package's own
-/// name, the AUR package under its own. `exists` is the file system.
+/// The system package a binary in /usr/bin belongs to, read from the disk: dpkg
+/// keeps a file list per installed package, the .rpm and the AUR package put
+/// their licence under the package's name. `exists` is the file system.
 fn system_package(
     path: &str,
     exists: impl Fn(&std::path::Path) -> bool,
@@ -797,11 +779,10 @@ fn manager_by_path(path: &str) -> Option<(&'static str, String)> {
     }
 }
 
-/// The forge connector ships beside `joy` and is not this binary: a
-/// machine can have a current `joy` and no `joy-forge`, and "up to date"
-/// alone would then be a wrong answer to someone whose release or sign in
-/// just failed with `plugin_missing`. This says so, with the
-/// command that brings both back. Answers whether the row was printed.
+/// The forge connector ships beside `joy` and may be missing while `joy` is
+/// current, which "up to date" would hide (release or sign in fails with
+/// `plugin_missing`). Says so with the command that restores both; returns
+/// whether the row was printed.
 fn print_connector_row() -> bool {
     let missing = joy_core::forge_plugins::FORGE_PLUGINS.iter().all(|spec| {
         joy_core::forge_plugins::resolve_plugin(spec)
@@ -911,7 +892,6 @@ mod tests {
                 "yay -Syu joyint-joy-bin".to_string()
             ))
         );
-        // a /usr/bin/joy no package of ours names, and a binary elsewhere
         assert_eq!(system_package("/usr/bin/joy", |_| false), None);
         assert_eq!(system_package("/usr/local/bin/joy", |_| true), None);
     }
@@ -928,7 +908,6 @@ mod tests {
         ] {
             assert_eq!(manager_by_path(path), brew, "{path}");
         }
-        // what is not Homebrew's stays nobody's
         assert_eq!(manager_by_path("/usr/local/bin/joy"), None);
         assert_eq!(manager_by_path("/home/someone/.local/bin/joy"), None);
         assert_eq!(
@@ -949,7 +928,6 @@ mod tests {
         assert_eq!(manager_by_path(r"c:\tools\joy.exe"), None);
     }
 
-    /// A check that failed is a failure and never "up to date".
     #[test]
     fn a_check_that_failed_is_not_up_to_date() {
         assert_eq!(checked(Ok(false)), Binary::Current);
@@ -961,7 +939,6 @@ mod tests {
     #[test]
     fn a_missing_connector_is_named_with_the_command_that_restores_it() {
         assert_eq!(connector_row(false, elsewhere()), None);
-        // the manager that owns this joy is the one to ask
         assert_eq!(
             connector_row(true, "cargo install joy-cli".to_string()),
             Some((
@@ -971,8 +948,6 @@ mod tests {
         );
     }
 
-    /// A joy no package manager knows is sent to the release page and
-    /// the package managers, never to an installer script.
     #[test]
     fn a_joy_from_nowhere_known_is_sent_to_the_release_page() {
         let upgrade = elsewhere();

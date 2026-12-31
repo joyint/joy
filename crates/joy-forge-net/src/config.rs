@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `forges.yaml`: the instances a connector knows without a forge CLI.
+//! `forges.yaml`: the instances a connector knows without a forge CLI, so a
+//! person can sign in through joy to a self hosted host nobody has signed in to
+//! yet. An operator ships the file with the workstation image.
 //!
-//! Until now a connector claimed a self hosted host only when gh, glab
-//! or tea was already signed in to it, which makes the sign in door
-//! circular for an enterprise: the person cannot sign in through joy
-//! because joy does not claim the host, and joy does not claim the host
-//! because nobody signed in. An operator ships this file with the
-//! workstation image and the circle is cut.
-//!
-//! The file is a list. Both shapes are read, because both are what a
-//! person writes:
+//! The file is a list. Both shapes are read:
 //!
 //! ```yaml
 //! - host: git.acme.test
@@ -29,7 +23,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// One instance an operator configured.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Default)]
 pub struct Instance {
     /// The host name as it appears in a remote URL, lowercased on read.
@@ -101,7 +94,6 @@ impl Instances {
         })
     }
 
-    /// No instances at all.
     pub fn empty() -> Self {
         Instances {
             entries: Vec::new(),
@@ -115,7 +107,6 @@ impl Instances {
         self.entries.iter().find(|entry| entry.host == host)
     }
 
-    /// Every configured host of one forge kind.
     pub fn hosts_of_kind(&self, kind: &str) -> Vec<&str> {
         self.entries
             .iter()
@@ -124,7 +115,6 @@ impl Instances {
             .collect()
     }
 
-    /// Whether this host is configured for this forge kind.
     pub fn claims(&self, kind: &str, host: &str) -> bool {
         self.for_host(host).is_some_and(|entry| entry.kind == kind)
     }
@@ -202,10 +192,8 @@ pub(crate) fn dedup(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     seen
 }
 
-/// The `forge:` override of the project the call runs in ("the
-/// existing project level `forge:` override keeps working and wins for
-/// that project"). Read as a line, because the connector needs one key
-/// out of a file joy owns and must not grow a project loader for it.
+/// The `forge:` override of the project the call runs in; it wins for that
+/// project. Read as a single line, without a project loader.
 pub fn project_forge(root: &Path) -> Option<String> {
     let text = std::fs::read_to_string(root.join(".joy/project.yaml")).ok()?;
     for line in text.lines() {

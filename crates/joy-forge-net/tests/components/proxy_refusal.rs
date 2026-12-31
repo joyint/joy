@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The SOCKS refusal, at the client (applied to the connector by
-//! "the plugin refuses a SOCKS proxy with the same sentence").
-//!
-//! Its own process, because it sets an environment variable and a
-//! process has only one environment. The request is never attempted:
-//! libgit2 would parse a SOCKS URL as an HTTP proxy and speak HTTP
-//! CONNECT to it, so the engine refuses by name rather than failing
-//! obscurely, and the connector says the same sentence.
+//! The SOCKS refusal at the client. Own process, because it sets an environment
+//! variable. The request is never attempted: libgit2 would parse a SOCKS URL as
+//! an HTTP proxy and speak HTTP CONNECT to it, so the engine refuses by name
+//! and the connector says the same sentence.
 
 use joy_forge_net::gitconfig::GitConfig;
 use joy_forge_net::http::{Http, HttpError};

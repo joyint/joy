@@ -3,18 +3,12 @@
 
 //! Rendering engine for AI tool integration files.
 //!
-//! Loads structured data (workflow, agents) and MiniJinja templates,
-//! then renders complete, self-contained output files for each AI tool.
-//! This replaces the previous approach of syncing intermediate files
-//! to `.joy/ai/` and `.joy/capabilities/` (see ADR-024).
+//! Loads structured data (workflow, agents) and MiniJinja templates, then
+//! renders complete, self-contained output files for each AI tool.
 
 use minijinja::{context, Environment};
 
 use joy_core::error::JoyError;
-
-// ---------------------------------------------------------------------------
-// Embedded data (YAML, parsed at runtime)
-// ---------------------------------------------------------------------------
 
 const WORKFLOW_DATA: &str = include_str!("../data/process/workflow.yaml");
 
@@ -36,10 +30,6 @@ const ALL_AGENT_SOURCES: &[&str] = &[
     AGENT_DOCUMENTER,
 ];
 
-// ---------------------------------------------------------------------------
-// Embedded templates (MiniJinja, rendered at runtime)
-// ---------------------------------------------------------------------------
-
 const INSTRUCTIONS_TMPL: &str = include_str!("../templates/ai/instructions.md");
 const SETUP_TMPL: &str = include_str!("../templates/ai/instructions/setup.md");
 const SKILL_TMPL: &str = include_str!("../templates/ai/skills/joy/SKILL.md");
@@ -53,18 +43,12 @@ const COPILOT_AGENT_TMPL: &str =
     include_str!("../templates/ai/tools/github-copilot/agent.agent.md");
 const AGY_AGENT_TMPL: &str = include_str!("../templates/ai/tools/antigravity/agent.md");
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/// Load the workflow definition from embedded YAML.
 pub fn load_workflow() -> Result<serde_json::Value, JoyError> {
     let value: serde_json::Value =
         serde_yaml_ng::from_str(WORKFLOW_DATA).map_err(|e| JoyError::Template(e.to_string()))?;
     Ok(value)
 }
 
-/// Load all agent definitions from embedded YAML.
 pub fn load_agents() -> Result<Vec<serde_json::Value>, JoyError> {
     let mut agents = Vec::with_capacity(ALL_AGENT_SOURCES.len());
     for source in ALL_AGENT_SOURCES {
@@ -89,7 +73,6 @@ pub fn render_joy_block(has_skill: bool) -> Result<String, JoyError> {
     Ok(rendered.trim().to_string())
 }
 
-/// Render the full instructions.md with workflow context.
 pub fn render_instructions(workflow: &serde_json::Value) -> Result<String, JoyError> {
     let mut env = Environment::new();
     env.add_template("instructions", INSTRUCTIONS_TMPL)
@@ -103,7 +86,6 @@ pub fn render_instructions(workflow: &serde_json::Value) -> Result<String, JoyEr
     Ok(rendered)
 }
 
-/// Render the SKILL.md with workflow context.
 pub fn render_skill(workflow: &serde_json::Value) -> Result<String, JoyError> {
     let mut env = Environment::new();
     env.add_template("skill", SKILL_TMPL)
@@ -117,7 +99,6 @@ pub fn render_skill(workflow: &serde_json::Value) -> Result<String, JoyError> {
     Ok(rendered)
 }
 
-/// Get the setup instructions content (no templating needed).
 pub fn setup_instructions() -> &'static str {
     SETUP_TMPL
 }
@@ -125,12 +106,11 @@ pub fn setup_instructions() -> &'static str {
 /// Preamble the APP (not the terminal) prepends to every agent turn: the
 /// messenger convention (reach participants only by @mention, never a
 /// direct/subagent call) and the in-app posture (use Joy only on demand).
-/// Static and tool-agnostic; the terminal never sees it.
+/// Static, tool-agnostic.
 pub fn app_session_preamble() -> &'static str {
     APP_SESSION_TMPL
 }
 
-/// Agent template name for each supported tool.
 fn agent_template_for_tool(tool: &str) -> Option<(&'static str, &'static str)> {
     match tool {
         "claude" => Some(("claude-agent", CLAUDE_AGENT_TMPL)),
@@ -142,7 +122,6 @@ fn agent_template_for_tool(tool: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Render an agent file for a specific tool.
 pub fn render_agent(
     agent: &serde_json::Value,
     workflow: &serde_json::Value,
@@ -166,9 +145,8 @@ pub fn render_agent(
     Ok(rendered)
 }
 
-/// Check if an agent is applicable to a given tool. The template data
-/// names tools by their one id (JOY-0231-74), the same word the adapter
-/// registry uses.
+/// Check if an agent is applicable to a given tool. The template data names
+/// tools by their one id, the same word the adapter registry uses.
 pub fn agent_applicable_to_tool(agent: &serde_json::Value, tool: &str) -> bool {
     agent["applicable_tools"]
         .as_array()
@@ -176,12 +154,10 @@ pub fn agent_applicable_to_tool(agent: &serde_json::Value, tool: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Get the agent name from an agent definition.
 pub fn agent_name(agent: &serde_json::Value) -> Option<&str> {
     agent["name"].as_str()
 }
 
-/// Agent file extension for each tool.
 pub fn agent_filename(agent: &serde_json::Value, tool: &str) -> Option<String> {
     let name = agent_name(agent)?;
     match tool {
@@ -305,10 +281,6 @@ mod tests {
             .unwrap();
         assert!(!agent_applicable_to_tool(conceiver, "qwen"));
     }
-
-    // -----------------------------------------------------------------------
-    // Every generated file, for every tool
-    // -----------------------------------------------------------------------
 
     const ALL_TOOLS: &[&str] = &["claude", "qwen", "vibe", "copilot", "agy"];
     const WORK_AGENTS: &[&str] = &[
@@ -661,10 +633,6 @@ mod tests {
             "joy-block must not contain version comments"
         );
     }
-
-    // -----------------------------------------------------------------------
-    // Line count enforcement (ADR-026: max 200 lines per generated file)
-    // -----------------------------------------------------------------------
 
     const MAX_LINES: usize = 200;
 

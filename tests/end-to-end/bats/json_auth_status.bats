@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy auth status (JOY-012C-47, ADR-036 §1).
 
 load setup
 

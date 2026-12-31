@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MIT
 """A GitHub that holds one release of joy, for installer.sh.
 
-usage: release_server.py <directory of the assets> <port file> <version file>
+usage: release_server.py <directory of the assets> <port file> <version
+file>
 
-Every file in the directory is an asset of the latest release; its version
-is read from the version file on each request, so a test can publish the
-next one. Serves what the installer script and `joy update` ask GitHub for.
+Every file in the directory is an asset of the latest release, with the
+version read from the version file on each request. Serves what the
+installer script and `joy update` ask GitHub for.
 """
 import json
 import pathlib

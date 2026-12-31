@@ -1,16 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The GitHub connector against an in process fake API (JOY-0298-E4).
-//!
-//! No real network is touched: the fake listens on 127.0.0.1 and the
-//! connector is pointed at it through `forges.yaml`'s `api_base`, which
-//! is the same road an operator's GitHub Enterprise Server takes.
-//!
-//! What every case here proves is one acceptance criterion: the
-//! API path has no curl and no gh in it, a GHES host asks its OWN
-//! `/api/v3`, the token travels in a header, and the release verb runs
-//! over REST end to end.
+//! The GitHub connector against an in process fake API on 127.0.0.1, reached
+//! through `forges.yaml`'s `api_base`, the road an operator's GitHub Enterprise
+//! Server takes. Every case proves the API path has no curl and no gh, a GHES
+//! host asks its OWN `/api/v3`, the token travels in a header, and the release
+//! verb runs over REST.
 
 use joy_forge_fake::{FakeForge, Reply};
 use joy_forge_net::auth::store::{Record, Vault};
@@ -30,8 +25,7 @@ fn ctx(fake: &FakeForge, host: &str, token: bool) -> Ctx {
     .expect("the instance file parses");
     let ctx = Ctx::bare(std::env::temp_dir()).with_instances(instances);
     if token {
-        // Once for the whole test binary: the cases run in threads, and
-        // one writer is one writer however many of them ask.
+        // Once for the whole test binary: the cases run in threads.
         static SET: std::sync::Once = std::sync::Once::new();
         SET.call_once(|| std::env::set_var(TOKEN_VAR, TOKEN));
         return ctx.with_token_env(TOKEN_VAR);
@@ -88,13 +82,10 @@ fn a_ghes_host_never_asks_api_github_com() {
 }
 
 #[test]
-fn store_reads_the_project_yaml_and_normalises_the_size_to_bytes() {
+fn store_reads_the_project_yaml_in_one_request() {
     let fake = FakeForge::start(|call| {
         if call.path.contains("/contents/.joy/project.yaml") {
             return Reply::text(200, "name: Demo\n");
-        }
-        if call.path == "/repos/acme/demo" {
-            return Reply::json(200, r#"{"size": 12, "default_branch": "main"}"#);
         }
         Reply::not_found()
     });
@@ -102,7 +93,24 @@ fn store_reads_the_project_yaml_and_normalises_the_size_to_bytes() {
     let answer = joy_github::github::store_answer(&remote(host), &ctx(&fake, host, true));
     assert_eq!(answer["state"], "store");
     assert_eq!(answer["project_yaml"], "name: Demo\n");
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
+}
+
+#[test]
+fn a_storeless_repository_is_asked_for_and_its_size_is_bytes() {
+    let fake = FakeForge::start(|call| {
+        if call.path == "/repos/acme/demo" {
+            return Reply::json(200, r#"{"size": 12, "default_branch": "main"}"#);
+        }
+        Reply::not_found()
+    });
+    let host = "ghe.acme.test";
+    let answer = joy_github::github::store_answer(&remote(host), &ctx(&fake, host, true));
+    assert_eq!(answer["state"], "missing");
+    assert_eq!(answer["default_branch"], "main");
     assert_eq!(answer["size_bytes"], 12 * 1024);
+    assert_eq!(fake.calls().len(), 2);
 }
 
 #[test]
@@ -217,7 +225,6 @@ fn repositories_page_by_page_lose_no_row() {
     let second = ask(Some(cursor));
     assert_eq!(names(&second), ["acme/three", "acme/four"]);
 
-    // and the end of the list says so: no cursor, nothing cut off
     let third = ask(second["next"].as_str().map(str::to_string));
     assert!(names(&third).is_empty());
     assert_eq!(third["truncated"], false);
@@ -240,7 +247,6 @@ fn a_page_that_would_overflow_the_limit_is_left_for_the_cursor() {
             .and_then(|rest| rest.split('&').next())
             .and_then(|number| number.parse().ok())
             .unwrap_or(1);
-        // page 1 holds one matching row among three, page 2 three
         let rows: Vec<&str> = match page {
             1 => vec!["acme/demo", "other/a", "other/b"],
             2 => vec!["acme/demo-two", "acme/demo-three", "acme/demo-four"],
@@ -266,7 +272,6 @@ fn a_page_that_would_overflow_the_limit_is_left_for_the_cursor() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["full_name"], "acme/demo");
     assert_eq!(answer["truncated"], true);
-    // the cursor names the page that was not read, not the one after it
     assert_eq!(answer["next"], "2");
 }
 
@@ -348,8 +353,6 @@ fn create_repository_answers_scope_missing_before_it_spends_a_request() {
     );
 }
 
-/// A release is published over REST,
-/// with no gh and no curl anywhere in the path.
 #[test]
 fn release_creates_the_release_over_rest() {
     let fake = FakeForge::start(|call| match (call.method.as_str(), call.path.as_str()) {
@@ -389,8 +392,8 @@ fn release_creates_the_release_over_rest() {
     );
 }
 
-/// JOY-0248-AE, now over REST: a release a tag-triggered workflow made
-/// already keeps its URL and gets the notes prepended exactly once.
+/// A release a tag-triggered workflow made already keeps its URL and gets the
+/// notes prepended exactly once.
 #[test]
 fn release_prepends_the_notes_to_a_release_the_workflow_already_made() {
     use std::sync::{Arc, Mutex};
@@ -436,7 +439,6 @@ fn release_prepends_the_notes_to_a_release_the_workflow_already_made() {
         "the changelog sits above the installer section: {after}"
     );
 
-    // a second publish leaves the notes alone
     let before = after;
     joy_github::github::release_answer(&remote(host), &request, &ctx).expect("idempotent");
     assert_eq!(*body.lock().unwrap(), before);
@@ -520,12 +522,9 @@ fn a_stored_public_only_set_refuses_a_private_repository_without_a_request() {
     );
 }
 
-/// The rule and JOY-02A9-48: the GitHub connector tells the ORGANISATION's
-/// wall from "this login is not the one", and it does it on the forge's
-/// own evidence.
-///
-/// The cheap reading first: GitHub names the restriction in the body of
-/// its 403, so the probe answers the wall without spending a second
+/// The GitHub connector tells the ORGANISATION's wall from "this login is not
+/// the one", on the forge's evidence. The cheap reading first: GitHub names the
+/// restriction in the body of its 403, so the probe answers without a second
 /// request.
 #[test]
 fn a_403_naming_the_restriction_is_read_as_the_organisations_wall() {
@@ -547,10 +546,9 @@ fn a_403_naming_the_restriction_is_read_as_the_organisations_wall() {
     assert_eq!(fake.calls().len(), 1, "and nothing else is asked");
 }
 
-/// The paid reading, asked only where no login reached the repository:
-/// the OWNER's own organisation record is refused with the restriction
-/// named. That is the forge saying the wall exists, and it is the only
-/// thing that may name one.
+/// The paid reading, asked only where no login reached the repository: the
+/// OWNER's own organisation record is refused with the restriction named. That
+/// is the forge saying the wall exists, and the only thing that may name one.
 #[test]
 fn the_wall_is_the_owner_record_refused_with_the_restriction() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -563,12 +561,10 @@ fn the_wall_is_the_owner_record_refused_with_the_restriction() {
     let host = "ghe.acme.test";
     let ctx = ctx(&fake, host, true);
 
-    // The repository answers 404 and says nothing about a wall.
     let reach = joy_github::github::reaches_repo(host, "acme/demo", TOKEN, &ctx)
         .expect("the forge answered");
     assert!(!reach.wall && !reach.read);
 
-    // The second question does.
     assert!(joy_github::github::organisation_wall(
         host,
         "acme/demo",
@@ -586,12 +582,11 @@ fn the_wall_is_the_owner_record_refused_with_the_restriction() {
     ));
 }
 
-/// And the reading joy will NOT make (JOY-02A9-48): a person who
-/// belongs to `acme` and asks for a repository of `acme` that does not
-/// exist, was renamed, or is private beyond this token's scope, gets a
-/// 404 and no wall. Membership says nothing about a restriction, and
-/// sending that person to an owner with nothing to approve is the one
-/// thing this question exists to prevent.
+/// The reading joy will NOT make: a member of `acme` asking for a repository of
+/// `acme` that does not exist, was renamed, or is private beyond the token's
+/// scope gets a 404 and no wall. Membership says nothing about a restriction,
+/// and sending that person to an owner with nothing to approve is what this
+/// question prevents.
 #[test]
 fn belonging_to_the_owner_organisation_is_not_a_wall() {
     let fake = FakeForge::start(|call| match call.path.as_str() {

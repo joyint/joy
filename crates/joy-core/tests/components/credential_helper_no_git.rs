@@ -1,19 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! On a machine with
-//! `credential.helper=manager` and NO git on PATH, joy obtains a
-//! credential, and nothing in the run is a git process (forge
-//! connection NG).
-//!
-//! git2's own runner cannot do this. It builds the string
-//! `git credential-<name>` for every short helper name and hands it to
-//! `sh -c` (cred.rs:310-316, :395), so on a machine with no git binary
-//! it fails, and on Windows it fails again for `sh`. joy resolves the
-//! helper to a binary called `git-credential-<name>` and spawns that
-//! binary by its own name.
-//!
-//! Its own process: it moves PATH, which is process state.
+//! On a machine with `credential.helper=manager` and NO git on PATH, joy
+//! obtains a credential and no git process runs. git2's runner builds `git
+//! credential-<name>` for every short helper name and hands it to `sh -c`
+//! (cred.rs:310-316, :395), which fails without git (and without `sh` on
+//! Windows). joy resolves the helper to a binary `git-credential-<name>` and
+//! spawns it directly. Own process: it moves PATH.
 
 #![cfg(unix)]
 

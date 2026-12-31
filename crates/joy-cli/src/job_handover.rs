@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The token a person gives a job when they hand it to its AI assignee
-//! (JI-01A7-0F): what `joy status`, its shortcuts and `joy edit
-//! --feedback received` do with the job before they write it. The rules
-//! are joy-core's ([`joy_core::auth::job_token`]); here is the person's
-//! key, which this host can ask for.
+//! The token a person gives a job when handing it to its AI assignee: what `joy
+//! status`, its shortcuts and `joy edit --feedback received` do before writing
+//! the job. Rules are joy-core's ([`joy_core::auth::job_token`]); this host
+//! supplies the person's key.
 
 use std::path::Path;
 
@@ -16,10 +15,10 @@ use joy_core::identity::Identity;
 use joy_core::model::item::{Item, Status};
 use joy_core::store;
 
-/// Bring the job's token in line with the step that took it from `from`
-/// to where `job` stands now: a fresh one, sealed for its platform, when
-/// `by` hands it to its AI assignee; none on a job that is new, closed
-/// or deferred. `named` is the platform the person named for it.
+/// Brings the job's token in line with the step from `from` to the job's
+/// current state: a fresh one sealed for its platform when `by` hands it to its
+/// AI assignee, none on a new, closed or deferred job. `named` is the platform
+/// the person named.
 pub fn step(
     root: &Path,
     by: &Identity,

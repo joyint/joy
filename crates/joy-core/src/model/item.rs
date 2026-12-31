@@ -22,10 +22,10 @@ pub struct Item {
     pub deps: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milestone: Option<String>,
-    /// The earliest start (JOY-02E9-C5): a calendar date or an instant.
-    /// Only a job acts on it (it is not taken before); on any other item
-    /// it is a plain date with no effect of its own, and nothing sets or
-    /// derives it that the person did not give.
+    /// The earliest start: a calendar date or an instant. Only a job acts on it
+    /// (it is not taken before); on any other item it is a plain date with no
+    /// effect of its own, and nothing sets or derives it that the person did
+    /// not give.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<crate::when::When>,
     /// The end: a calendar date or an instant. For a job the hard limit
@@ -37,9 +37,9 @@ pub struct Item {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<Capability>,
-    /// The level a job runs at (JI-019D-46): what it asks for while it
-    /// is new, and what it runs at once it is open
-    /// (`auth::grants::job_terms`). Other items carry none.
+    /// The level a job runs at: what it asks for while it is new, and what it
+    /// runs at once it is open (`auth::grants::job_terms`). Other items carry
+    /// none.
     #[serde(
         default,
         rename = "interaction-level",
@@ -50,27 +50,24 @@ pub struct Item {
     pub effort: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// Validity of a decision: where the decided rule currently stands.
-    /// Orthogonal to `status`, which tracks the work of deciding. Only
-    /// meaningful for `decision` items, and absent while one is still being
-    /// decided. A decision binds when `status == closed` and
-    /// `validity == accepted` (see the AI tutorial).
+    /// Validity of a decision: where the decided rule stands. Orthogonal to
+    /// `status`; meaningful only for `decision` items and absent while
+    /// undecided. A decision binds when `status == closed` and `validity ==
+    /// accepted` (see the AI tutorial).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validity: Option<Validity>,
-    /// For a superseded item: the ID of the item that took its place.
-    /// Setting it implies `validity == replaced`. This is a one-way
-    /// "replaced by" pointer, distinct from `parent` (containment) and
-    /// `deps` (ordering). Used most by decisions, but valid on any item.
+    /// For a superseded item: the ID of the item that replaced it; setting it
+    /// implies `validity == replaced`. A one-way pointer, distinct from
+    /// `parent` (containment) and `deps` (ordering); mostly decisions, valid on
+    /// any item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<MemberRef>,
     pub created: DateTime<Utc>,
-    /// When the item last changed: DERIVED from the event log when the
-    /// item is loaded, never written to the item file (JOY-02FF-73). It
-    /// stays in the model and in every output. An item file of joy before
-    /// may still hold it; the newer of the two counts until the 2026-12
-    /// migration takes it out of the file.
+    /// When the item last changed: DERIVED from the event log on load, never
+    /// written to the file. An older file may still hold it; the newer of the
+    /// two counts until the migration removes it.
     #[serde(default)]
     pub updated: DateTime<Utc>,
     /// Who changed it last, derived with `updated`.
@@ -78,15 +75,15 @@ pub struct Item {
     pub updated_by: Option<MemberRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Name of the Crypt zone this item belongs to. Absent or null
-    /// means the item is plaintext. The zone must be declared in the
-    /// project's `crypt.zones` registry. See ADR-038 and Crypt.md.
+    /// Name of the Crypt zone this item belongs to. Absent or null means the
+    /// item is plaintext. The zone must be declared in the project's
+    /// `crypt.zones` registry. See Crypt.md.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crypt_zone: Option<String>,
-    /// Job payload: scope, budget, window and execution activity. Only
-    /// present on `job` items; invisible to every other type. Live
-    /// execution telemetry never enters this field -- activity carry
-    /// condensed terminal results only. See JOY-01FE-37.
+    /// Job payload: scope, budget, window and execution activity. Only present
+    /// on `job` items; invisible to every other type. Live execution telemetry
+    /// never enters this field -- activity carries condensed terminal results
+    /// only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<JobSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -103,17 +100,15 @@ pub enum ItemType {
     Rework,
     Decision,
     Idea,
-    /// An assignment of work over a scope of items, executed by an AI or
-    /// human assignee. Stored under `.joy/jobs/` (not `.joy/items/`) with
-    /// `<ACRONYM>-JOB-xxxx-<hash>` IDs and excluded from default views.
-    /// Type-specific data lives in [`Item::job`]. See JOY-01FE-37.
+    /// An assignment of work over a scope of items, executed by an AI or human
+    /// assignee. Stored under `.joy/jobs/` with `<ACRONYM>-JOB-xxxx-<hash>`
+    /// IDs, excluded from default views. Data in [`Item::job`].
     Job,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Capability {
-    // Work capabilities
     Conceive,
     Plan,
     Design,
@@ -121,13 +116,11 @@ pub enum Capability {
     Test,
     Review,
     Document,
-    /// Direct delegated work: move `job` items through their gates --
-    /// setting a job to open lets its assignee take it and spend, reviewing it
-    /// accepts the delivered work. Deliberately separate from `Review`
-    /// so job acceptance and item acceptance can belong to different
-    /// people. See JOY-01FE-37.
+    /// Direct delegated work: moves `job` items through their gates (open lets
+    /// the assignee take it and spend, review accepts the delivered work).
+    /// Separate from `Review` so job acceptance and item acceptance can belong
+    /// to different people.
     Jobs,
-    // Management capabilities
     Create,
     Assign,
     Manage,
@@ -146,8 +139,8 @@ impl Capability {
         Capability::Document,
         Capability::Create,
         Capability::Assign,
-        // The three a new AI member does not get by itself, last
-        // (operator 2026-10-08): jobs, manage, delete.
+        // The three a new AI member does not get by itself come last: jobs,
+        // manage, delete.
         Capability::Jobs,
         Capability::Manage,
         Capability::Delete,
@@ -188,12 +181,10 @@ pub enum Status {
     Deferred,
 }
 
-/// Where a decision's decided rule currently stands. Orthogonal to
-/// [`Status`]: `status` tracks the work of deciding, `Validity` tracks
-/// the rule. `proposed` while undecided, `accepted` once it binds,
-/// `rejected` if never adopted, `replaced` when another item supersedes
-/// it (see [`Item::replaced_by`]), `retired` when dropped without a
-/// successor.
+/// Where a decision's rule stands, orthogonal to [`Status`]: `proposed` while
+/// undecided, `accepted` once binding, `rejected` if never adopted, `replaced`
+/// when another item supersedes it ([`Item::replaced_by`]), `retired` when
+/// dropped without successor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Validity {
@@ -221,41 +212,37 @@ pub struct Assignee {
     pub capabilities: Vec<Capability>,
 }
 
-/// Type-specific payload of a `job` item: what to work on (scope), the
-/// limits (budget; the times are the item's `from` and `until`), and the condensed record of execution
-/// activity. Plan data and terminal activity results are git-native
-/// here; live telemetry (progress, running counters) stays with the
-/// executor (platform or local runner). See JOY-01FE-37.
+/// Payload of a `job` item: scope, limits (budget; times are the item's
+/// `from`/`until`) and condensed execution activity. Plan data and terminal
+/// results are git-native; live telemetry stays with the executor (platform or
+/// local runner).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobSpec {
-    /// Target item IDs. Required at creation -- a job without scope is
-    /// just a prompt with a lifecycle. A container reference (epic or
-    /// milestone-scoped item) means its subtree; plan jobs reference
-    /// the container they create items in.
+    /// Target item IDs, required at creation. A container reference (epic or
+    /// milestone-scoped item) means its subtree; plan jobs reference the
+    /// container they create items in.
     pub scope: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<JobBudget>,
     /// The dialog axis; see [`JobFeedback`]. Absent = no dialog open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<JobFeedback>,
-    /// Append-only list of execution records, the job's activity
-    /// (JOY-027B-09). Retries and
-    /// rework are entries here, not separate objects and not a second
-    /// status axis: a job being retried simply stays `in-progress`.
+    /// Append-only list of execution records, the job's activity. Retries and
+    /// rework are entries here, not separate objects and not a second status
+    /// axis: a job being retried simply stays `in-progress`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activity: Vec<JobActivity>,
-    /// The branch the job forks from and its result merges into
-    /// (JOY-0279-BD): the branch the person who started it was on.
-    /// Absent: the checkout's default branch, as before.
+    /// The branch the job forks from and its result merges into: the branch the
+    /// person who started it was on. Absent: the checkout's default branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
     /// The branch the result is pushed to, when the person named one at
     /// the start; absent: the runner's own naming.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_branch: Option<String>,
-    /// The platform that runs this job, by its domain (JI-01A7-0F). On a
-    /// new job a preset; fixed when the job is opened. A platform touches
-    /// only the jobs that name it. Absent on a job a person works.
+    /// The platform that runs this job, by its domain. On a new job a preset;
+    /// fixed when the job is opened. A platform touches only the jobs that name
+    /// it. Absent on a job a person works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<String>,
     /// The token the job's AI assignee acts with, issued by the person
@@ -265,9 +252,9 @@ pub struct JobSpec {
     pub token: Option<JobToken>,
 }
 
-/// A job's token as the job item carries it (JI-01A7-0F): who it is
-/// sealed for, until when it holds and who issued it in clear, the token
-/// itself readable by that platform alone.
+/// A job's token as the job item carries it: who it is sealed for, until when
+/// it holds and who issued it in clear, the token itself readable by that
+/// platform alone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobToken {
     pub platform: String,
@@ -315,9 +302,9 @@ pub struct JobActivity {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<MemberRef>,
-    /// The AI model this activity ran under (the resolved ai_secrets model,
-    /// JI-0164), for cost attribution and audit. None when the adapter's
-    /// own default ran or the model was not recorded.
+    /// The AI model this activity ran under (the resolved ai_secrets model),
+    /// for cost attribution and audit. None when the adapter's own default ran
+    /// or the model was not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
@@ -343,10 +330,9 @@ impl std::fmt::Display for ActivityOutcome {
     }
 }
 
-/// Where a job's open dialog currently stands: the dialog axis,
-/// orthogonal to [`Status`] exactly like [`Validity`] on decisions.
-/// `awaited` = the assignee asked and the operator is up; `received` =
-/// the answer is in, the assignee is up; absent = no dialog open.
+/// Where a job's dialog stands, orthogonal to [`Status`] like [`Validity`] on
+/// decisions: `awaited` = assignee asked, operator is up; `received` = answer
+/// is in, assignee is up; absent = no dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum JobFeedback {
@@ -376,8 +362,8 @@ impl std::str::FromStr for JobFeedback {
     }
 }
 
-/// One entry in an item's `history` or a comment's `edits` audit list.
-/// Records who touched the artifact and when.
+/// One entry in an audit list such as a comment's `edits`: who touched the
+/// artifact and when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateEntry {
     pub date: DateTime<Utc>,
@@ -437,12 +423,10 @@ impl Item {
         }
     }
 
-    /// The validity this item stands for. Validity is the sub-state of
-    /// closed: a decision that is not closed has no decided validity and
-    /// reads as proposed, whatever is stored. A closed decision with no
-    /// stored validity is proposed too, the way `medium` is for priority.
-    /// An item that is not a decision has the validity it was given, if
-    /// any, and none otherwise. Every reader (boards, lists) asks here.
+    /// The validity this item stands for: a decision that is not closed reads
+    /// as proposed whatever is stored, and a closed one with none stored is
+    /// proposed too. Other items have the validity they were given, if any.
+    /// Every reader (boards, lists) asks here.
     pub fn effective_validity(&self) -> Option<Validity> {
         match (self.item_type == ItemType::Decision, self.validity) {
             (true, _) if self.status != Status::Closed => Some(Validity::Proposed),
@@ -451,17 +435,15 @@ impl Item {
         }
     }
 
-    /// Set the status. Validity is the sub-state of closed, so a decision's
-    /// validity follows by the one rule of the workflow (it lives here, so
-    /// the CLI, the platform and the apps behave alike):
-    ///
+    /// Set the status. A decision's validity follows by the one workflow rule
+    /// (here, so CLI, platform and apps agree):
     /// - closing without a decided validity: accepted;
     /// - setting a closed decision to anything not closed reopens it: the
     ///   decided validity goes, it is proposed again;
     /// - every other change of status leaves the validity alone.
     ///
-    /// Returns the validity change, as (before, after), when there was one.
-    /// Only an item of type decision is concerned.
+    /// Returns the validity change (before, after) if any; only decision items
+    /// are concerned.
     pub fn set_status(&mut self, to: Status) -> Option<(Validity, Validity)> {
         if self.item_type != ItemType::Decision {
             self.status = to;
@@ -479,12 +461,10 @@ impl Item {
         (after != before).then_some((before, after))
     }
 
-    /// Set the validity (`None` clears it, and an unset validity reads as
-    /// proposed). Accepted, rejected, replaced and retired close a decision;
-    /// proposed reopens a closed one, as status new (see
-    /// [`Item::set_status`]).
-    ///
-    /// Returns the status change, as (before, after), when there was one.
+    /// Set the validity (`None` clears it; unset reads as proposed). Accepted,
+    /// rejected, replaced and retired close a decision; proposed reopens a
+    /// closed one, as status new ([`Item::set_status`]). Returns the status
+    /// change (before, after) if any.
     pub fn set_validity(&mut self, to: Option<Validity>) -> Option<(Status, Status)> {
         self.validity = to;
         if self.item_type != ItemType::Decision {
@@ -677,7 +657,6 @@ pub fn slugify(title: &str) -> String {
         .chars()
         .map(|c| if c.is_alphanumeric() { c } else { '-' })
         .collect();
-    // Collapse multiple hyphens and trim
     let mut result = String::new();
     let mut prev_hyphen = false;
     for c in slug.chars() {
@@ -823,7 +802,6 @@ mod tests {
             Some((Status::Closed, Status::New))
         );
         assert_eq!(d.validity, Some(Validity::Proposed));
-        // an unset validity reads as proposed
         let mut d = decision();
         d.status = Status::Closed;
         assert_eq!(d.set_validity(None), Some((Status::Closed, Status::New)));
@@ -846,7 +824,6 @@ mod tests {
             Some((Validity::Proposed, Validity::Accepted))
         );
         assert_eq!(d.validity, Some(Validity::Accepted));
-        // an explicit proposed counts like an unset one
         let mut d = decision();
         d.validity = Some(Validity::Proposed);
         assert!(d.set_status(Status::Closed).is_some());
@@ -858,7 +835,6 @@ mod tests {
         let mut d = decision();
         d.validity = Some(Validity::Rejected);
         assert_eq!(d.effective_validity(), Some(Validity::Proposed));
-        // closing it without naming a validity accepts it
         assert_eq!(
             d.set_status(Status::Closed),
             Some((Validity::Proposed, Validity::Accepted))
@@ -994,7 +970,6 @@ mod tests {
         let yaml = serde_yaml_ng::to_string(&item).unwrap();
         let parsed: Item = serde_yaml_ng::from_str(&yaml).unwrap();
         assert_eq!(item, parsed);
-        // Validity serializes lowercase, like Status.
         assert!(yaml.contains("validity: replaced"));
         assert!(yaml.contains("replaced_by: IT-0140"));
     }

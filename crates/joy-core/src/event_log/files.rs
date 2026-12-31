@@ -1,29 +1,24 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The files of the event log (decision JOY-02FF-73).
+//! The files of the event log.
 //!
-//! While a UTC day is open, every writer appends to a file of its own:
-//! `.joy/logs/<YYYY-MM-DD>/<b8>-<w8>.yaml`, where `b8` is the first eight
-//! hex digits of sha256(branch name) and `w8` those of
-//! sha256(machine identity + absolute project path). The name is
-//! computed, never remembered: the same checkout on the same branch
-//! always arrives at the same file, two machines or two working
-//! directories never share one, so two lines of development never
-//! append to the same file and git merges them without a conflict.
+//! While a UTC day is open, every writer appends to its own file
+//! `.joy/logs/<YYYY-MM-DD>/<b8>-<w8>.yaml`: `b8` is the first eight hex digits
+//! of sha256(branch name), `w8` those of sha256(machine identity + absolute
+//! project path). The name is computed, so one checkout on one branch always
+//! arrives at the same file and two lines of development never share one, so
+//! git merges them without conflict.
 //!
-//! `joy log flush` folds the closed UTC days into one immutable file per
-//! day, `.joy/logs/<YYYY-MM-DD>-<h8>.yaml` (`h8` = sha256 of the file's
-//! bytes). Each folded line carries `w` (the file it came from) and `n`
-//! (its line number there), which is the event's identity: a reader that
-//! meets one event twice (two lines of development flushed the same day)
-//! shows it once. A flush file is never changed and never deleted; events
-//! that arrive after a day was flushed get a further flush file. The old
-//! `<YYYY-MM-DD>.log` files of joy before are read beside the new ones
-//! and `joy log flush` converts them like any other day.
+//! `joy log flush` folds closed UTC days into one immutable file per day,
+//! `.joy/logs/<YYYY-MM-DD>-<h8>.yaml` (`h8` = sha256 of the file's bytes). Each
+//! folded line carries `w` (source file) and `n` (line number there), the
+//! event's identity: an event met twice is shown once. A flush file is never
+//! changed or deleted; later events of a flushed day get a further flush file.
+//! Old `<YYYY-MM-DD>.log` files are read beside the new ones and converted by
+//! `joy log flush`.
 //!
-//! All times are UTC with milliseconds. Tools convert to local time only
-//! when they print.
+//! All times are UTC with milliseconds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -37,9 +32,8 @@ use crate::store;
 /// The writer identity of the lines that came from an old `.log` file.
 pub const LEGACY_WRITER: &str = "00000000-00000000";
 
-/// The writer identity of the events the 2026-12 item migration wrote:
-/// the `updated` an item file held, kept as an event when the log had
-/// nothing as recent (JOY-02FF-73).
+/// The writer identity of the events the item migration wrote: the `updated` an
+/// item file held, kept as an event when the log had nothing as recent.
 pub const MIGRATION_WRITER: &str = "00000000-00000001";
 
 /// The input of `b8` when HEAD names no branch (a detached HEAD).
@@ -48,7 +42,6 @@ pub const DETACHED: &str = "HEAD";
 /// The input of `b8` when the project is not in a git repository.
 pub const NO_REPOSITORY: &str = "";
 
-/// One event as the files hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     /// The UTC day the event belongs to.
@@ -70,8 +63,6 @@ impl Line {
         (self.day.clone(), self.w.clone(), self.n)
     }
 }
-
-// ---------------------------------------------------------------- names
 
 fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -163,12 +154,9 @@ fn rel(path: &Path, root: &Path) -> String {
         .replace('\\', "/")
 }
 
-// ---------------------------------------------------------------- layout
-
-/// The files that hold one UTC day.
 #[derive(Debug, Default, Clone)]
 pub struct DayFiles {
-    /// `<day>.log` of joy before.
+    /// `<day>.log`, the old single-file format.
     pub legacy: Option<PathBuf>,
     /// `<day>/<b8>-<w8>.yaml`, sorted.
     pub writers: Vec<PathBuf>,
@@ -235,8 +223,6 @@ pub fn days(root: &Path) -> Result<BTreeMap<String, DayFiles>, JoyError> {
     Ok(out)
 }
 
-// ---------------------------------------------------------------- format
-
 /// A YAML double-quoted scalar. JSON's escapes are a subset of YAML's.
 fn quote(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
@@ -290,7 +276,6 @@ fn parse_fields(line: &str) -> Option<Vec<(String, String)>> {
         let key = rest[..colon].trim().to_string();
         rest = rest[colon + 1..].trim_start();
         let (value, after) = if rest.starts_with('"') {
-            // find the closing quote, honouring backslash escapes
             let bytes = rest.as_bytes();
             let mut i = 1;
             while i < bytes.len() {
@@ -439,8 +424,6 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), JoyError> {
     })
 }
 
-// ---------------------------------------------------------------- reading
-
 fn writer_lines(day: &str, path: &Path) -> Result<Vec<Line>, JoyError> {
     let text = read(path)?;
     let w = path
@@ -468,9 +451,9 @@ fn flush_lines(day: &str, path: &Path) -> Result<Vec<Line>, JoyError> {
         .collect())
 }
 
-/// The lines of an old `.log` file. THE READER OF THE OLD FILES: joy
-/// before wrote `TIMESTAMP TARGET EVENT ["DETAILS"] [USER]`, one event per
-/// line. An event's identity is the old writer and its line number.
+/// The lines of an old `.log` file, the reader of the old format `TIMESTAMP
+/// TARGET EVENT ["DETAILS"] [USER]`, one event per line. An event's identity is
+/// the old writer and its line number.
 fn legacy_lines(day: &str, path: &Path) -> Result<Vec<Line>, JoyError> {
     let text = read(path)?;
     Ok(text
@@ -516,8 +499,6 @@ pub fn day_lines(day: &str, files: &DayFiles) -> Result<Vec<Line>, JoyError> {
     Ok(out)
 }
 
-// ---------------------------------------------------------------- writing
-
 /// Append one event to this checkout's file of the event's UTC day.
 /// Returns the path relative to `root`, for staging.
 pub fn append(
@@ -561,9 +542,6 @@ pub fn append(
     Ok(rel(&path, root))
 }
 
-// ---------------------------------------------------------------- flush
-
-/// What one `joy log flush` did.
 #[derive(Debug, Default)]
 pub struct FlushReport {
     /// Per flushed day: the new flush file (relative), its event count
@@ -820,9 +798,6 @@ pub fn write_synthetic_flush(
     Ok(r)
 }
 
-// ---------------------------------------------------------------- verify
-
-/// What `joy log verify` found wrong in one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub file: String,
@@ -903,7 +878,6 @@ pub fn verify(root: &Path) -> Result<Vec<Problem>, JoyError> {
                 note(p, "checksum does not match its lines".to_string());
             }
             let lines = flush_lines(day, p)?;
-            // sources: each writer's lines give back the writer's checksum
             let mut in_sources = false;
             let mut in_previous = false;
             for h in &parts.header {
@@ -976,13 +950,10 @@ pub fn verify(root: &Path) -> Result<Vec<Problem>, JoyError> {
     Ok(problems)
 }
 
-// ---------------------------------------------------------------- reseal
-
-/// After the files were rewritten from outside (the open / anonymous
-/// switch replaces member identities in them), give every checksum,
-/// every flush file name and every `previous` link back its truth.
-/// Flush files are renamed oldest day first, so a link always points at
-/// a file that is already final.
+/// After the files were rewritten from outside (the open / anonymous switch
+/// replaces member identities), restore every checksum, flush file name and
+/// `previous` link. Flush files are renamed oldest day first, so a link always
+/// points at a final file.
 pub fn reseal(root: &Path) -> Result<Vec<String>, JoyError> {
     let mut changed = Vec::new();
     let all = days(root)?;
@@ -1005,7 +976,6 @@ pub fn reseal(root: &Path) -> Result<Vec<String>, JoyError> {
             let text = read(p)?;
             let lines = flush_lines(day, p)?;
             let parts = split(&text);
-            // previous: the new names and sums of the files it named
             let mut previous = Vec::new();
             let mut sources = Vec::new();
             let mut section = "";
@@ -1088,8 +1058,6 @@ pub fn reseal(root: &Path) -> Result<Vec<String>, JoyError> {
     Ok(changed)
 }
 
-// ---------------------------------------------------------------- merge
-
 /// Whether `path` (relative, forward slashes) is a writer file.
 pub fn is_writer_path(path: &str) -> bool {
     let Some(rest) = path.strip_prefix(".joy/logs/") else {
@@ -1103,7 +1071,6 @@ pub fn is_writer_path(path: &str) -> bool {
     )
 }
 
-/// Whether `path` is a flush file.
 pub fn is_flush_path(path: &str) -> bool {
     path.strip_prefix(".joy/logs/")
         .and_then(|f| f.strip_suffix(".yaml"))
@@ -1112,11 +1079,10 @@ pub fn is_flush_path(path: &str) -> bool {
         })
 }
 
-/// The merge of two versions of one writer file. One writer appends to
-/// a file, so mostly one side is the other plus lines: the longer side
-/// stands. Otherwise (a cherry-pick, a revert, a hand edit) the lines of
-/// both sides are united, sorted by time, each once, and the checksum is
-/// computed again.
+/// Merge of two versions of one writer file. Mostly one side is the other plus
+/// lines: the longer side stands. Otherwise (cherry-pick, revert, hand edit)
+/// the lines of both sides are united, sorted by time, each once, and the
+/// checksum is recomputed.
 pub fn merge_writer_file(ours: &str, theirs: &str) -> String {
     let (o, t) = (split(ours), split(theirs));
     if t.events.starts_with(&o.events) && o.header.iter().take(2).eq(t.header.iter().take(2)) {
@@ -1160,9 +1126,9 @@ pub fn names_item(target: &str, id: &str) -> bool {
     target == id || continues(target, id) || continues(id, target)
 }
 
-/// The time of the newest event about item `id` in the log as the tree of
-/// a commit holds it: what the merge driver compares when both sides
-/// changed one field of the item differently (JOY-02FF-73).
+/// The time of the newest event about item `id` in the log as the tree of a
+/// commit holds it: what the merge driver compares when both sides changed one
+/// field of the item differently.
 pub fn newest_event_in_tree(
     repo: &git2::Repository,
     tree: &git2::Tree<'_>,

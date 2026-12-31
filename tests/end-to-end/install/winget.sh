@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Joydev GmbH (joydev.com)
 # SPDX-License-Identifier: MIT
-#
-# The end-to-end test of the Windows install: what a customer does, done
-# here. winget installs joy, joy.exe and joy-forge.exe answer, and winget
-# removes it again, so the machine is left as it was.
+# The end-to-end test of the Windows install: winget installs joy, joy.exe and
+# joy-forge.exe answer, and winget removes it again.
 #
 #   tests/end-to-end/install/winget.sh
 #
-# winget carries the version of its last merged manifest, which trails a
-# fresh release until the winget pull request is merged; so the check is
-# that a released version installs and runs, not that it is the newest.
-#
-# It refuses to start where joy is installed through winget already: the
-# uninstall at the end would take the person's own joy with it. Needs the
-# network and winget; fails when either is missing.
+# winget carries its last merged manifest, which trails a fresh release, so the
+# check is that a released version installs and runs, not that it is the newest.
+# It refuses to start where joy is installed through winget already, because the
+# uninstall would remove the person's own joy. Needs the network and winget;
+# fails when either is missing.
 set -euo pipefail
 
 REPO="joyint/joy"
@@ -41,9 +37,9 @@ fi
 printf '\n  winget: %s\n\n' "$ID"
 
 if out="$(winget install --id "$ID" "${QUIET[@]}" --accept-package-agreements 2>&1)"; then
-    # winget puts a portable package under its Packages directory and links
-    # the commands it names into Links; the PATH it extends reaches new
-    # shells only, so the files are looked up where winget put them.
+    # winget puts a portable package under its Packages directory and links its
+    # commands into Links; the extended PATH reaches new shells only, so the
+    # files are looked up in Packages.
     packages="$(cygpath -u "${LOCALAPPDATA:?}")/Microsoft/WinGet/Packages"
     joy="$(find "$packages" -path "*${ID}_*" -name joy.exe 2>/dev/null | head -1)"
     forge="$(find "$packages" -path "*${ID}_*" -name joy-forge.exe 2>/dev/null | head -1)"

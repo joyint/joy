@@ -1,12 +1,9 @@
 #!/usr/bin/env bats
-# End-to-end tests of this repository's `just release` (group `release` of
-# `just test-end-to-end`): the recipe as a maintainer runs it, against a
-# local bare repository as origin. joy and cargo are stand-ins on PATH that
-# do what the real ones do to the checkout (write the version, commit, tag,
-# push) and record every call, so nothing reaches the network, crates.io or
-# a forge, and every run is the same. joy's own release commands are tested
-# in joy; the forge release and the tag builds are not reached here. The
-# same file in every Joyint repository with a `just release`.
+# End-to-end tests of `just release` against a local bare repository as origin.
+# joy and cargo are stand-ins on PATH that change the checkout as the real ones
+# do (write the version, commit, tag, push) and record every call; nothing
+# reaches the network. The same file in every Joyint repository with a `just
+# release`.
 
 setup() {
     SRC="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"

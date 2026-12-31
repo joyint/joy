@@ -1,15 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The strength line above a passphrase prompt (JI-01A5-93,
-//! JOY-02CC-46): five squares and the level with the entropy in
-//! brackets, redrawn on every key while a NEW passphrase is typed.
-//! Nothing is echoed; the line is what the person sees of their typing.
-//!
-//! [`read`] is the whole of the behaviour over any key source and any
-//! writer, so a test drives it with recorded keys and reads the drawn
-//! lines. [`prompt`] is the terminal around it: raw mode, crossterm's
-//! key events, stderr.
+//! The strength line above a passphrase prompt: five squares and the level with
+//! entropy in brackets, redrawn on every key while a NEW passphrase is typed;
+//! nothing is echoed. [`read`] is the behaviour over any key source and writer
+//! (testable); [`prompt`] is the terminal around it.
 
 use std::io::{self, Write};
 
@@ -33,13 +28,12 @@ const RESET: &str = "\x1b[0m";
 /// What stands above the prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Draw {
-    /// The strength line, redrawn on every key.
-    Meter { color: bool },
-    /// Nothing: the confirmation of a passphrase just chosen. It reads
-    /// from the same key source as the meter, so what a person typed
-    /// ahead of the second prompt reaches it (a hidden line read from
-    /// the terminal on its own would never see keys the first prompt
-    /// had already taken in).
+    Meter {
+        color: bool,
+    },
+    /// Nothing: the confirmation of a passphrase just chosen. It reads from the
+    /// same key source as the meter, so what a person typed ahead of the second
+    /// prompt reaches it.
     PromptOnly,
 }
 
@@ -74,15 +68,11 @@ pub fn line(s: &Strength, color: bool) -> String {
     }
 }
 
-/// Read a passphrase from `keys`, drawing on `out`: with [`Draw::Meter`]
-/// the line, then the prompt below it, both redrawn on every key; with
-/// [`Draw::PromptOnly`] the prompt alone. What was drawn is erased
-/// before returning, so nothing of the entry lingers. `None` when the
-/// person cancelled or the keys ended before Enter.
-///
-/// Enter on an insufficient passphrase (operator 2026-10-12) does not
-/// take it: the prompt line asks `I know and accept the risk. (y/N)`,
-/// `y` takes it, anything else starts the entry over.
+/// Reads a passphrase from `keys`, drawing on `out`: [`Draw::Meter`] shows the
+/// line and the prompt below, redrawn per key; [`Draw::PromptOnly`] the prompt
+/// alone. Drawings are erased before returning. `None` on cancel or keys ending
+/// before Enter. Enter on an insufficient passphrase asks `I know and accept
+/// the risk. (y/N)`: `y` takes it, anything else restarts.
 pub fn read(
     prompt: &str,
     keys: impl IntoIterator<Item = Key>,
@@ -292,7 +282,6 @@ mod tests {
             out.contains("I know and accept the risk. (y/N) "),
             "{out:?}"
         );
-        // the first drawing, before any key
         assert!(out.starts_with("□□□□□ insufficient (entropy 0 bit)\r\nPassphrase: "));
         // one redraw per key: up, clear, line, down, clear, prompt
         let redraws: Vec<&str> = out.split("\x1b[1A\r\x1b[2K").skip(1).collect();
@@ -302,9 +291,7 @@ mod tests {
             "{:?}",
             redraws[4]
         );
-        // nothing typed is ever echoed
         assert!(!out.contains("q w e"));
-        // and both lines are gone at the end
         assert!(out.ends_with("\r\x1b[2K\x1b[1A\r\x1b[2K"));
     }
 
@@ -319,14 +306,11 @@ mod tests {
         );
         assert!(out.contains("■■■■■ excellent (entropy 116 bit)"), "{out}");
         assert!(out.contains("■■□□□ sufficient (entropy"), "{out}");
-        // a strong passphrase is taken without a question
         assert!(!out.contains("accept the risk"), "{out:?}");
     }
 
     #[test]
     fn an_insufficient_passphrase_is_taken_with_a_y_and_started_over_without() {
-        // N (the default, any other key) starts over: the line is back at
-        // nothing typed, and what follows is a new entry
         let mut keys = typed("q w e");
         keys.push(Key::Enter);
         keys.push(Key::Enter);
@@ -344,7 +328,6 @@ mod tests {
             "{after:?}"
         );
 
-        // cancel at the question is no passphrase
         let mut keys = typed("q w e");
         keys.push(Key::Enter);
         keys.push(Key::Cancel);
@@ -375,7 +358,6 @@ mod tests {
         keys.push(Key::Char('y'));
         assert_eq!(drawn(keys, false).0.as_deref(), Some("z"));
 
-        // backspace on nothing is nothing
         let keys = vec![Key::Backspace, Key::Enter];
         assert_eq!(drawn(keys, false).0.as_deref(), Some(""));
     }

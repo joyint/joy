@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# The forge boundary for the end-to-end tests (JOY-0298-E4).
-#
-# The connectors speak HTTP themselves now, so the marked
-# stub is a small server on 127.0.0.1 plus a `forges.yaml` that points
-# one host at it. `gh` stays a stub too, but only for what it still is:
-# a source of a TOKEN, never an HTTP client.
+# The forge boundary for the end-to-end tests: a small server on 127.0.0.1 plus
+# a `forges.yaml` that points one host at it. `gh` stays a stub too, only as a
+# source of a TOKEN, never an HTTP client.
 
 # Start the fake forge. Sets FAKE_FORGE_DIR, FAKE_FORGE_PORT and
 # FAKE_FORGE_BASE.
@@ -14,9 +11,9 @@ start_fake_forge() {
     : > "$FAKE_FORGE_DIR/calls"
     : > "$FAKE_FORGE_DIR/release_body"
     : > "$FAKE_FORGE_DIR/authorization"
-    # fd 3 is bats' own output stream: a child that keeps it open holds
-    # the whole run open after the last test, so it is closed here
-    # along with the two the server would write to.
+    # fd 3 is bats' own output stream: a child that keeps it open holds the
+    # whole run open after the last test, so it is closed here along with the
+    # two the server would write to.
     python3 "$BATS_TEST_DIRNAME/fake_forge.py" "$FAKE_FORGE_DIR" >/dev/null 2>&1 3>&- &
     FAKE_FORGE_PID=$!
     local waited=0
@@ -36,8 +33,8 @@ stop_fake_forge() {
     return 0
 }
 
-# Point one host at the fake through forges.yaml. HOME and
-# XDG_CONFIG_HOME are the test's own, so this file is the connector's.
+# Point one host at the fake through forges.yaml. HOME and XDG_CONFIG_HOME are
+# the test's own, so this file is the connector's.
 point_forge_at_fake() {
     local host="${1:-github.test}" kind="${2:-github}"
     mkdir -p "$XDG_CONFIG_HOME/joy"
@@ -64,14 +61,14 @@ STUB
     export PATH="$STUB_DIR:$PATH"
 }
 
-# The files that load this helper end every case by stopping the fake
-# first, then doing what setup.bash's own teardown does. `load setup`
-# runs before `load forge_fake`, so this definition is the one bats
-# calls; a server left running would otherwise outlive the whole run.
+# The files that load this helper end every case by stopping the fake first,
+# then doing what setup.bash's teardown does. `load setup` runs before `load
+# forge_fake`, so this definition is the one bats calls; otherwise a server
+# would outlive the run.
 teardown() {
     stop_fake_forge
-    # a case that trimmed the PATH (the "no gh, no curl" acceptance)
-    # hands the real one back before anything here runs
+    # a case that trimmed the PATH hands the real one back before anything here
+    # runs
     if [ -n "${SAVED_PATH:-}" ]; then
         PATH="$SAVED_PATH"
         export PATH

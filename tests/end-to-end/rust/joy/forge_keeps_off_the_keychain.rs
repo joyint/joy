@@ -1,23 +1,18 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A `joy-forge` a test starts never reaches the operating system's
-//! credential store (JOY-02DB-25); on Windows not yet (JOY-02BE-58).
+//! A `joy-forge` a test starts never reaches the operating system's credential
+//! store (not yet on Windows).
 //!
-//! The connector here is the shipped binary, started the way every
-//! test starts a process ([`joy_test_env::command`]) and with the
-//! environment it inherits from this binary's [`joy_test_env::isolate!`]
-//! and nothing taken away: the person's session bus is still in reach.
-//! It stores a pasted token, which on a machine with a working store
-//! lands in the store, and it answers that the 0600 file took it,
+//! The connector is the shipped binary with the environment from
+//! [`joy_test_env::isolate!`], nothing taken away: the person's session bus is
+//! in reach. It stores a pasted token and answers that the 0600 file took it,
 //! because the session bus it is given answers nobody
 //! (`joy_test_env::NO_SESSION_BUS`).
 //!
-//! On Linux the same case is the proof that nothing was asked: run
-//! under a private session bus with a Secret Service on it and a
-//! monitor beside it, it leaves no method call to
-//! `org.freedesktop.secrets`, and with the door open the same run
-//! leaves the calls of a store and fails here.
+//! On Linux the same case proves nothing was asked: under a private session bus
+//! with a Secret Service and a monitor it leaves no method call to
+//! `org.freedesktop.secrets`; with the door open it would.
 
 use std::io::Write;
 use std::process::Stdio;

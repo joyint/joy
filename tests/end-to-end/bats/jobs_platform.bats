@@ -1,18 +1,17 @@
 #!/usr/bin/env bats
-# The job of an AI member runs on a platform, on a token its opener
-# issues (JI-01A7-0F). A platform is a member of the project: a manager
-# adds it by its https address, joy fetches its public key from
-# /.well-known/joy-platform-key and the manager signs for it. Opening
-# the job issues a token for its assignee (seven days, this one job)
-# and seals it for the platform; `joy job revoke` takes the job back.
+# The job of an AI member runs on a platform, on a token its opener issues. A
+# platform is a project member: a manager adds it by https address, joy fetches
+# its public key from /.well-known/joy-platform-key and the manager signs for
+# it. Opening the job issues a token for its assignee (seven days, this one
+# job), sealed for the platform; `joy job revoke` takes the job back.
 #
-# The platform here is a local HTTPS server (`start_platform` in
-# setup.bash), so the cases that fetch its key run on Linux only.
+# The platform is a local HTTPS server (`start_platform` in setup.bash), so the
+# cases fetching its key run on Linux only.
 
 load setup
 
-# A project with the founder, the AI member claude (jobs included) the
-# founder delegated to, and a job for claude; sets JOB_ID and JOB_FILE.
+# A project with the founder, the AI member claude (jobs included) the founder
+# delegated to, and a job for claude; sets JOB_ID and JOB_FILE.
 project_with_a_job() {
     setup_human_auth
     joy project member add claude -c implement,create,jobs --passphrase "$TEST_PASSPHRASE"
@@ -38,12 +37,10 @@ project_with_a_job() {
     grep -q "verify_key: $PLATFORM_KEY" "$file"
     grep -q "^- jobs" "$file"
     grep -q "signature:" "$file"
-    # members stand in their own blocks
     run joy project member
     [[ "$output" == *"Persons:"* ]]
     [[ "$output" == *"Platforms:"* ]]
     [[ "$output" != *"AI members:"* ]]
-    # a second time it is there already
     run joy project member add --platform "https://$PLATFORM" --passphrase "$TEST_PASSPHRASE"
     [ "$status" -ne 0 ]
     [[ "$output" == *"already exists"* ]]
@@ -96,9 +93,7 @@ project_with_a_job() {
     grep -q "opener: $FOUNDER_EMAIL" "$JOB_FILE"
     grep -q "sealed: [0-9a-f]\{100,\}" "$JOB_FILE"
     grep -q "expires: " "$JOB_FILE"
-    # the token itself is nowhere in clear
     ! grep -q "joy_t_" "$JOB_FILE"
-    # the jobs board says where the job runs
     run joy board show jobs --json
     echo "$output" | jq -e --arg p "$PLATFORM" '[.data.groups[].items[].job.runs_on] | index($p) != null' >/dev/null
 }
@@ -159,7 +154,6 @@ project_with_a_job() {
     run joy show "$JOB_ID" --json
     echo "$output" | jq -e '.data.status == "new"' >/dev/null
     echo "$output" | jq -e --arg p "Taken back from $PLATFORM." '.data.comments[-1].text == $p' >/dev/null
-    # a job that runs nowhere has nothing to take back
     run joy job revoke "$JOB_ID"
     [ "$status" -ne 0 ]
     [[ "$output" == *"runs on no platform"* ]]
@@ -173,7 +167,6 @@ project_with_a_job() {
     joy status "$JOB_ID" new
     ! grep -q "sealed" "$JOB_FILE"
     grep -q "runs_on: $PLATFORM" "$JOB_FILE"
-    # opened again it gets a fresh token
     joy approve "$JOB_ID" --passphrase "$TEST_PASSPHRASE"
     grep -q "sealed: " "$JOB_FILE"
 }

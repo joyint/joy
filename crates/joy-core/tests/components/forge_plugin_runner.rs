@@ -1,21 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The connector runner against real child processes (JOY-0293-12).
-//!
-//! Every case here is one acceptance sentence, and each needs a
-//! process: a 1 MB answer, a connector that refuses with text on stderr,
-//! a connector that never answers and leaves a grandchild behind, a
-//! protocol 1 binary beside a protocol 2 one, and an event stream a
-//! caller reads while the child is still running. They live in their own
-//! test binary because the resolution contract has process-wide state
-//! (the registered directories of `set_plugin_dirs`), and they take one
-//! lock so that state belongs to one case at a time.
-//!
-//! Unix only: the stubs are shell scripts. The rules they prove are not
-//! unix rules, but a Windows stub is a different file format and a
-//! different kill mechanism (the job object), and neither can be
-//! exercised from here.
+//! The connector runner against real child processes: a 1 MB answer, a refusal
+//! with text on stderr, a connector that never answers and leaves a grandchild,
+//! a protocol 1 binary beside a protocol 2 one, and an event stream read while
+//! the child runs. Own test binary with one lock, because the resolution
+//! contract (`set_plugin_dirs`) is process-wide. Unix only: the stubs are shell
+//! scripts; a Windows stub differs in format and kill mechanism (job object).
 
 #![cfg(unix)]
 
@@ -31,10 +22,6 @@ use joy_core::forge_plugins::{
 };
 use joy_core::host::HostKind;
 
-// ---------------------------------------------------------------------
-// The harness
-// ---------------------------------------------------------------------
-
 /// One case at a time: the search order is process state, so two cases sharing them would test each other.
 fn lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -43,9 +30,8 @@ fn lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// The registry row every case asks with. `github` is the first row, so
-/// its binary names are `joy-forge` then `joy-github`, the order the rule
-/// fixes.
+/// The registry row every case asks with. Its binary names are `joy-forge` then
+/// `joy-github`, in that order.
 fn github() -> &'static ForgePluginSpec {
     forge_plugins::by_id("github").expect("the registry carries github")
 }
@@ -55,7 +41,6 @@ fn only(dir: &Path) {
     forge_plugins::set_plugin_dirs(vec![dir.to_path_buf()]);
 }
 
-/// Write one executable stub and hand back its path.
 fn stub(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
     {
@@ -140,9 +125,9 @@ case "$verb" in
 esac
 "#;
 
-/// A connector from before the handshake existed: clap rejects the
-/// unknown subcommand, prints usage on stderr and exits 2 with nothing
-/// on stdout. It still answers the six old verbs.
+/// A protocol 1 connector, without the handshake: clap rejects the unknown
+/// subcommand, prints usage on stderr and exits 2 with nothing on stdout. It
+/// answers the six old verbs.
 const PROTOCOL_1: &str = r#"#!/bin/sh
 if [ -n "$JOY_STUB_ARGV" ]; then
   echo "$@" >> "$JOY_STUB_ARGV"
@@ -179,10 +164,6 @@ fn argv_lines(path: &Path) -> Vec<String> {
         .collect()
 }
 
-// ---------------------------------------------------------------------
-// Resolution and the handshake
-// ---------------------------------------------------------------------
-
 /// A protocol 1 `joy-github` in `~/.cargo/bin` is
 /// reported as protocol 1, and a protocol 2 binary named `joy-forge` in
 /// the same directory wins the name order.
@@ -193,8 +174,6 @@ fn joy_forge_wins_the_name_order_over_a_stale_legacy_binary() {
     stub(cargo_bin.path(), "joy-github", PROTOCOL_1);
     only(cargo_bin.path());
 
-    // Alone in the directory, the legacy binary is what answers, and
-    // the handshake calls it by its protocol.
     let legacy = forge_plugins::resolve_plugin(github()).expect("the legacy binary is there");
     assert_eq!(legacy.protocol, 1);
     assert_eq!(legacy.plugin_version, None);
@@ -206,8 +185,6 @@ fn joy_forge_wins_the_name_order_over_a_stale_legacy_binary() {
         format!("rm {}", cargo_bin.path().join("joy-github").display())
     );
 
-    // The new connector lands beside it and nothing is deleted: the
-    // name order alone makes the stale binary harmless.
     stub(cargo_bin.path(), COMBINED_BINARY, PROTOCOL_2);
     forge_plugins::set_plugin_dirs(vec![cargo_bin.path().to_path_buf()]);
     let fresh = forge_plugins::resolve_plugin(github()).expect("the fresh binary is there");
@@ -216,18 +193,15 @@ fn joy_forge_wins_the_name_order_over_a_stale_legacy_binary() {
     assert_eq!(fresh.resolved_path, cargo_bin.path().join(COMBINED_BINARY));
     assert!(fresh.is_combined());
 
-    // The stale binary is still on disk and still visible, which is
-    // what `joy forge plugins` reports with its `rm` line.
     let candidates = forge_plugins::candidates(github());
     assert!(candidates.len() >= 2, "{candidates:?}");
     assert_eq!(candidates[0].0, cargo_bin.path().join(COMBINED_BINARY));
     assert_eq!(candidates[1].0, cargo_bin.path().join("joy-github"));
 }
 
-/// A binary placed next to the CALLING executable is
-/// found on macOS and Linux without PATH. This test binary is the
-/// caller, so the directory is the one its own executable sits in, and
-/// no directory is registered.
+/// A binary next to the CALLING executable is found on macOS and Linux without
+/// PATH. This test binary is the caller, so that directory is its own, and none
+/// is registered.
 #[test]
 fn a_connector_beside_the_calling_executable_is_found_without_path() {
     let _guard = lock();
@@ -249,11 +223,9 @@ fn a_connector_beside_the_calling_executable_is_found_without_path() {
     assert_eq!(resolved.protocol, 2);
 }
 
-/// The handshake is asked of the FILE, once per path and mtime.
-/// `joy-forge` answers for every forge it carries, which is why its
-/// answer lists them, so a machine with one connector and three
-/// registry rows spawns ONE `version` process, and the question that
-/// goes over the wire is `version` with no forge id before it.
+/// The handshake is asked of the FILE, once per path and mtime. `joy-forge`
+/// answers for every forge it carries, so one connector and three registry rows
+/// spawn ONE `version` process, sent with no forge id.
 #[test]
 fn one_file_is_asked_its_protocol_once_for_every_forge_it_carries() {
     let _guard = lock();
@@ -332,7 +304,6 @@ fn a_protocol_one_connector_answers_the_old_verbs_and_refuses_the_new_ones() {
         &Target::remote("git@github.com:o/r.git"),
         &ctx
     ));
-    // The old binary never saw a flag it does not know.
     let seen = argv_lines(&log);
     std::env::remove_var("JOY_STUB_ARGV");
     assert!(
@@ -359,21 +330,15 @@ fn a_protocol_one_connector_answers_the_old_verbs_and_refuses_the_new_ones() {
         assert!(text.contains("speaks protocol 1"), "{text}");
         assert!(text.contains(&format!("rm {}", path.display())), "{text}");
     }
-    // A host-only target is the other half of the rule: protocol 1
-    // knows `--remote` and nothing else.
+    // A host-only target: protocol 1 knows `--remote` and nothing else.
     let error = forge_plugins::claims_full(github(), &Target::host("github.com"), &ctx)
         .expect_err("protocol 1 has no --host");
     assert_eq!(error.state(), "plugin_outdated");
 }
 
-// ---------------------------------------------------------------------
-// The runner
-// ---------------------------------------------------------------------
-
-/// A connector answer of 1 MB is returned intact instead
-/// of timing out. Reading stdout only after the child exits deadlocks at
-/// the pipe buffer (64 KiB on Linux), which is well under what a
-/// repository listing produces.
+/// A connector answer of 1 MB is returned intact instead of timing out. Reading
+/// stdout only after the child exits deadlocks at the pipe buffer (64 KiB on
+/// Linux), well under what a repository listing produces.
 #[test]
 fn a_one_megabyte_answer_comes_back_whole() {
     let _guard = lock();
@@ -402,10 +367,9 @@ fn a_one_megabyte_answer_comes_back_whole() {
     }
 }
 
-/// A connector that exits 3 with text on stderr produces
-/// an error naming the connector and the text, not `None`. Stderr is
-/// piped and captured now, so the message survives a host with no
-/// terminal.
+/// A connector that exits 3 with text on stderr produces an error naming the
+/// connector and the text, not `None`. Stderr is piped and captured, so the
+/// message survives a host with no terminal.
 #[test]
 fn a_refusal_with_stderr_becomes_an_error_that_carries_both() {
     let _guard = lock();
@@ -440,11 +404,9 @@ fn a_refusal_with_stderr_becomes_an_error_that_carries_both() {
     }
 }
 
-/// JOY-02A8-F4: a connector that exits 0 and still had something to say
-/// is heard. Its stderr used to be read off the pipe and thrown away at
-/// the first zero exit, so the macOS refusal of a `ca_bundle` that
-/// names the system trust store reached nobody: the answer looked like
-/// a plain success and the sentence was gone.
+/// A connector that exits 0 and still had something to say is heard: its stderr
+/// is not dropped at a zero exit, such as the macOS refusal of a `ca_bundle`
+/// that names the system trust store.
 #[test]
 fn a_clean_answer_carries_what_the_connector_said_while_it_answered() {
     let _guard = lock();
@@ -479,10 +441,9 @@ fn a_clean_answer_carries_what_the_connector_said_while_it_answered() {
     assert_eq!(quiet.note, None, "silence is not a note");
 }
 
-/// The deadline ends the call, and the process GROUP is killed,
-/// so a `gh` or `curl` grandchild does not outlive it (and does not
-/// hold the pipe open, which would hang the runner just as badly as the
-/// old sequential read did).
+/// The deadline ends the call, and the process GROUP is killed, so a `gh` or
+/// `curl` grandchild does not outlive it and does not hold the pipe open, which
+/// would hang the runner.
 #[test]
 fn a_connector_that_never_answers_is_stopped_with_its_grandchildren() {
     let _guard = lock();
@@ -531,15 +492,11 @@ fn a_connector_that_never_answers_is_stopped_with_its_grandchildren() {
     );
 }
 
-/// The deadline bounds the CALL, not the connector's own
-/// lifetime, and the process group is killed on EVERY path.
-///
-/// This is the shape a connector that shells out to `gh`, `glab`, `tea`
-/// or `curl` takes when it works: it starts the foreign CLI, prints its
-/// answer and exits 0. The grandchild inherited stdout, and a pipe
-/// reaches end of file only when every write end is closed, so a runner
-/// that reaps the connector and then reads stdout to its end waits for
-/// the grandchild, with `timed_out == false` and nothing killed.
+/// The deadline bounds the CALL, and the process group is killed on EVERY path.
+/// A connector that shells out to `gh`, `glab`, `tea` or `curl` may exit 0
+/// while the grandchild holds the inherited stdout open; the pipe reaches end
+/// of file only when every write end closes, so a reader would wait for the
+/// grandchild.
 #[test]
 fn a_connector_that_leaves_a_grandchild_behind_does_not_hold_the_call() {
     let _guard = lock();
@@ -596,11 +553,10 @@ fn a_connector_that_leaves_a_grandchild_behind_does_not_hold_the_call() {
     );
 }
 
-/// The rule scopes "exit 2 with empty stdout" to the HANDSHAKE. A protocol
-/// 2 connector that rejects an unknown subcommand or an unknown flag (a
-/// joy-forge built before `web-url`, say) exits 2 in the same way, and
-/// telling its owner to `rm` it would contradict the protocol 2 this
-/// joy just heard it claim.
+/// "Exit 2 with empty stdout" is scoped to the HANDSHAKE. A protocol 2
+/// connector that rejects an unknown subcommand or flag (a joy-forge built
+/// before `web-url`) exits 2 the same way, and telling its owner to `rm` it
+/// would contradict its protocol 2 claim.
 #[test]
 fn an_unknown_verb_on_a_protocol_two_connector_is_a_refusal_not_a_stale_binary() {
     let _guard = lock();
@@ -623,14 +579,10 @@ fn an_unknown_verb_on_a_protocol_two_connector_is_a_refusal_not_a_stale_binary()
     assert!(text.contains("unrecognized subcommand"), "{text}");
 }
 
-/// `claims --host github.com` works with no project on disk, and
-/// every call carries the host kind and the login pin.
-///
-/// "No project on disk" is observed and not assumed: this test binary
-/// runs inside the joy repository, which IS a project, so the case
-/// moves the working directory into an empty one for the duration of
-/// the call. Without that it would only show that no `current_dir` is
-/// passed, which is a different sentence.
+/// `claims --host github.com` works with no project on disk, and every call
+/// carries the host kind and the login pin. The test binary runs inside the joy
+/// repository (a project), so the case moves the working directory into an
+/// empty one.
 #[test]
 fn a_rootless_call_carries_the_host_the_host_kind_and_the_pin() {
     let _guard = lock();
@@ -688,7 +640,6 @@ fn known_false_is_not_a_failure_and_the_failures_differ() {
     only(dir.path());
     let ctx = CallContext::rootless();
 
-    // an answer
     let known_false: forge_plugins::ForgeIdentity = forge_plugins::query(
         github(),
         "unknown-identity",
@@ -699,7 +650,6 @@ fn known_false_is_not_a_failure_and_the_failures_differ() {
     .expect("known:false is an answer, not a failure");
     assert!(!known_false.known);
 
-    // an answer this joy cannot read
     let garbled = forge_plugins::query::<serde_json::Value>(
         github(),
         "garbage",
@@ -711,7 +661,6 @@ fn known_false_is_not_a_failure_and_the_failures_differ() {
     assert_eq!(garbled.state(), "plugin_failed");
     assert!(matches!(garbled, PluginError::Unparsable { .. }));
 
-    // a refusal
     let refused = forge_plugins::query::<serde_json::Value>(
         github(),
         "refuse",
@@ -723,14 +672,11 @@ fn known_false_is_not_a_failure_and_the_failures_differ() {
     assert_eq!(refused.state(), "plugin_failed");
     assert!(matches!(refused, PluginError::Failed { .. }));
 
-    // and the best-effort surface still degrades to nothing
     assert!(forge_plugins::identity(github(), None, &ctx).is_some());
 }
 
-/// The old promise, kept: best effort is not the
-/// same as silent. Every failed call leaves one warn line naming the
-/// connector and the verb, because that pair is what a reader needs to
-/// act on.
+/// Best effort is not silent: every failed call leaves one warn line naming the
+/// connector and the verb.
 #[test]
 fn every_failed_call_is_warned_with_the_connector_and_the_verb() {
     let _guard = lock();
@@ -785,16 +731,14 @@ fn every_failed_call_is_warned_with_the_connector_and_the_verb() {
     assert!(unstartable.contains("claims"), "{unstartable}");
 }
 
-/// "a deliberately removed plugin produces a
-/// warn log line and a failing startup probe instead of a silent
-/// unknown". The two states that reach no process, `plugin_missing` and
-/// `plugin_outdated`, are the ones a caller turns into `false` and
-/// `None`, so they are the two an operator most needs in the log.
+/// The two states that reach no process, `plugin_missing` and
+/// `plugin_outdated`, are the ones a caller turns into `false` and `None`, so
+/// an operator most needs them in the log as a warn line instead of a silent
+/// unknown.
 #[test]
 fn a_removed_and_a_stale_connector_are_warned_about_on_the_normal_call_path() {
     let _guard = lock();
 
-    // Removed: nothing with any of the names exists anywhere.
     let empty = tempfile::tempdir().expect("an empty directory");
     only(empty.path());
     let ghost = ForgePluginSpec {
@@ -819,8 +763,6 @@ fn a_removed_and_a_stale_connector_are_warned_about_on_the_normal_call_path() {
     assert!(missing.contains("ghost"), "{missing}");
     assert!(missing.contains("claims"), "{missing}");
 
-    // Stale: the file that answers speaks protocol 1 and the verb is
-    // not one it knows.
     let old = tempfile::tempdir().expect("a temp directory");
     stub(old.path(), "joy-github", PROTOCOL_1);
     only(old.path());
@@ -844,10 +786,6 @@ fn a_removed_and_a_stale_connector_are_warned_about_on_the_normal_call_path() {
     assert!(stale.contains("token"), "{stale}");
     assert!(stale.contains("joy-github"), "{stale}");
 }
-
-// ---------------------------------------------------------------------
-// The streaming runner (the login event shapes)
-// ---------------------------------------------------------------------
 
 /// What a caller does with the event stream: keep the events, and
 /// answer the first one with the deadline the forge granted.
@@ -883,9 +821,9 @@ impl EventSink for Events {
     }
 }
 
-/// `run_stream` hands every line to the caller WHILE the child
-/// runs. That is what makes `login` usable: the verification code is on
-/// screen a second before the connector is done polling the forge.
+/// `run_stream` hands every line to the caller WHILE the child runs, so the
+/// verification code is on screen before the connector is done polling the
+/// forge.
 #[test]
 fn events_reach_the_caller_before_the_connector_exits() {
     let _guard = lock();
@@ -923,7 +861,6 @@ fn events_reach_the_caller_before_the_connector_exits() {
         sink.seen[1].get("event").and_then(|e| e.as_str()),
         Some("result")
     );
-    // the last event that parsed is the one a caller reads as the answer
     assert_eq!(
         outcome
             .stdout_json
@@ -943,9 +880,8 @@ fn events_reach_the_caller_before_the_connector_exits() {
     );
 }
 
-/// the second bound: after the first event the call lives for what
-/// that event granted, not for the 15 s that bounded the first one and
-/// not for ever.
+/// After the first event the call lives for what that event granted, not for
+/// the 15 s that bounded the first one and not for ever.
 #[test]
 fn the_first_event_sets_the_deadline_for_the_rest() {
     let _guard = lock();
@@ -975,11 +911,10 @@ fn the_first_event_sets_the_deadline_for_the_rest() {
     let elapsed = started.elapsed();
     assert!(outcome.timed_out, "{outcome:?}");
     assert_eq!(sink.seen.len(), 1, "{:?}", sink.seen);
-    // The granted deadline plus the last word grace, which is longer
-    // than one request of a connector on purpose (JOY-02A9-48): a poll
-    // started with a second of the code left may cost fifteen, and joy
-    // must not kill the connector before it can say so. Either way it
-    // is nowhere near the 900 s cap.
+    // The granted deadline plus the last word grace, longer than one connector
+    // request on purpose: a poll started with a second of the code left may
+    // cost fifteen, and joy must not kill the connector before it can say so.
+    // Well under the 900 s cap.
     assert!(
         elapsed < Duration::from_secs(30),
         "the granted deadline decided, not the 900 s cap: {elapsed:?}"
@@ -990,11 +925,9 @@ fn the_first_event_sets_the_deadline_for_the_rest() {
     );
 }
 
-/// The streaming half of the same rule: a connector that answered
-/// and exited must end the call, even when something it started still
-/// holds stdout open. End of file is the only other way out of the
-/// event loop, and a `gh` grandchild postpones it past every bound the
-/// caller set.
+/// The streaming half of the same rule: a connector that answered and exited
+/// must end the call even when something it started still holds stdout open,
+/// which a `gh` grandchild would otherwise do past every bound.
 #[test]
 fn a_stream_ends_at_the_connector_and_not_at_its_grandchild() {
     let _guard = lock();
@@ -1059,8 +992,6 @@ fn a_stream_ends_at_the_connector_and_not_at_its_grandchild() {
     assert!(!alive, "the grandchild {pid} outlived the stream");
 }
 
-/// Cancelling ends the call at once, and the process group goes
-/// with it.
 #[test]
 fn a_cancelled_stream_ends_the_connector_and_its_grandchildren() {
     let _guard = lock();
@@ -1110,8 +1041,6 @@ fn a_cancelled_stream_ends_the_connector_and_its_grandchildren() {
     assert!(!alive, "the grandchild {pid} outlived the cancel");
 }
 
-// ---------------------------------------------------------------------
-
 /// Keeps the fields of every warn event, so a test can read the line an
 /// operator would read. Hand written on purpose: joy-core carries no
 /// subscriber crate, not even for tests.
@@ -1149,11 +1078,9 @@ impl tracing::Subscriber for WarnLog {
     fn exit(&self, _span: &tracing::span::Id) {}
 }
 
-/// The same question within moments gets the same answer, without a
-/// second process: a project that opens asks who is acting from several
-/// corners at once, and each ask used to run the claims round and the
-/// identity call again. A sign in or out through joy ends every reused
-/// answer, so the next ask goes to the connector.
+/// The same question within moments gets the same answer without a second
+/// process: a project that opens asks who is acting from several places at
+/// once. A sign in or out through joy ends every reused answer.
 #[test]
 fn claims_and_identity_asked_again_within_moments_run_the_connector_once() {
     let _guard = lock();
@@ -1187,10 +1114,9 @@ fn claims_and_identity_asked_again_within_moments_run_the_connector_once() {
     );
 }
 
-/// `claims` is a question about a host: asked at once from several
-/// tasks, about a remote and about its bare host, from a window and from
-/// the background, as one login or none, it is one connector process.
-/// A start asked it five times (Windows, 2026-12-24).
+/// `claims` is a question about a host: asked at once from several tasks, about
+/// a remote and about its bare host, from a window and from the background, as
+/// one login or none, it is one connector process.
 #[test]
 fn claims_about_one_host_asked_at_once_from_everywhere_run_the_connector_once() {
     let _guard = lock();
@@ -1230,10 +1156,9 @@ fn claims_about_one_host_asked_at_once_from_everywhere_run_the_connector_once() 
     assert_eq!(claims, 1, "one claims process for four asks at once");
 }
 
-/// Outside a project a public host is its own forge: finding the
-/// connector for github.com, gitlab.com or codeberg.org asks no claims
-/// round, where it used to start a claims process per host and
-/// connector at every start. A host that is not public still asks.
+/// Outside a project a public host is its own forge: finding the connector for
+/// github.com, gitlab.com or codeberg.org asks no claims round. A host that is
+/// not public still asks.
 #[test]
 fn the_connector_for_a_public_host_outside_a_project_is_found_without_a_claims_round() {
     let _guard = lock();
@@ -1267,9 +1192,8 @@ fn the_connector_for_a_public_host_outside_a_project_is_found_without_a_claims_r
     assert!(after > 0, "a host that is not public is still asked");
 }
 
-/// A connector call on the thread a window host named as its window's
-/// is said, with the kind of work: a command that forgot to leave the
-/// window's thread shows up in the telemetry of the machine it held.
+/// A connector call on the thread a window host named as its window's is warned
+/// about, with the kind of work.
 #[test]
 fn a_connector_call_on_the_window_thread_is_warned() {
     let _guard = lock();

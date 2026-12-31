@@ -1,63 +1,45 @@
 [workspace]
 members = ["cargo:."]
 
-# cargo-dist is used here as a build library only (cross-compile targets
-# and installer-script generation). The release workflow itself is
-# hand-maintained in .github/workflows/release.yml so that it does not
-# conflict with joy's own forge-release step. Do NOT run 'dist init' or
-# 'dist generate' against this repo -- the resulting auto-generated
-# release.yml would clobber our hand-maintained version.
+# cargo-dist is only a build library here (cross-compile targets, installer
+# scripts). release.yml is hand-maintained: do NOT run 'dist init' or 'dist
+# generate', they overwrite it.
 [dist]
 cargo-dist-version = "0.31.0"
-# MUST stay "github" -- cargo-dist commands at runtime ('dist host
-# --steps=create' inside release.yml) read this to know the CI target;
-# an empty list panics with "couldn't find the release!?". Do NOT run
-# 'dist generate' against this repo: it would overwrite the patched
-# 'Create or update GitHub Release' step in release.yml. To upgrade
-# cargo-dist's workflow scaffolding intentionally: run 'dist generate',
-# then re-apply the create-or-upload patch (see comment in release.yml).
+# MUST stay "github": 'dist host --steps=create' in release.yml reads the CI
+# target from it, an empty list panics with "couldn't find the release!?". To
+# upgrade the workflow scaffolding, run 'dist generate' and re-apply the
+# create-or-upload patch of the 'Create or update GitHub Release' step (see
+# release.yml).
 ci = "github"
-# Tell cargo-dist not to fail when release.yml differs from what
-# 'dist generate' would emit. We deliberately keep a hand-patched
-# 'Create or update GitHub Release' step (create-or-upload semantics)
-# instead of the auto-generated 'gh release create' that conflicts with
-# joy's own forge-release step. See release.yml comment block.
+# Stops cargo-dist from failing because the hand-maintained release.yml differs
+# from what 'dist generate' would emit.
 allow-dirty = ["ci"]
-# The installers dist generates; the hand-maintained release.yml uploads
-# them with the archives. `shell` is joy-cli-installer.sh for macOS and
-# Linux, which the website serves as `curl -fsSL get.joyint.com/joy | sh`.
-# `msi` is joy-cli-x86_64-pc-windows-msvc.msi, the Windows installer to
-# download beside winget (wix/main.wxs, made by `dist generate --mode
-# msi`). `powershell` is joy-cli-installer.ps1, offered nowhere: a joy on
-# Windows that the installer once put in place runs it on `joy update`,
-# as every joy up to 0.24.2 does. Both scripts must stay on every release
-# under these names, or those installs never update again. `homebrew` is the formula
-# distribute.yml commits into the tap below; the formula is
-# named `joy` in crates/joy-cli/Cargo.toml, so a customer types
-# `brew install joyint/tap/joy`.
+# The installers dist generates; release.yml uploads them with the archives.
+# `shell`: joy-cli-installer.sh, served as `curl -fsSL get.joyint.com/joy | sh`.
+# `msi`: joy-cli-x86_64-pc-windows-msvc.msi beside winget (wix/main.wxs, `dist
+# generate --mode msi`). `powershell`: joy-cli-installer.ps1, offered nowhere,
+# but a joy on Windows installed by it runs it on `joy update` (every joy up to
+# 0.24.2). Both scripts must stay under these names on every release, or those
+# installs never update. `homebrew`: the formula distribute.yml commits into the
+# tap; it is named `joy` in crates/joy-cli/Cargo.toml, so `brew install
+# joyint/tap/joy`.
 installers = ["shell", "powershell", "msi", "homebrew"]
-# Where the shell installer puts joy and joy-forge. The installer adds
-# the directory to PATH in the shell profile when it is missing there.
+# Where the shell installer puts joy and joy-forge. The installer adds the
+# directory to PATH in the shell profile when it is missing there.
 install-path = "~/.local/bin"
 # The tap the formula goes to (github.com/joyint/homebrew-tap). dist's own
-# publish job is not used: the homebrew job of distribute.yml pushes the
-# formula of a release when `just distribute` starts it.
+# publish job is not used: distribute.yml pushes the formula.
 tap = "joyint/homebrew-tap"
 # Target platforms to build for (Rust target-triple syntax).
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
 # Runners that replace dist's defaults. release.yml, nightly.yml and
-# integration-build.yml take their matrix from `dist plan`, so this table
-# is all a runner change needs.
+# integration-build.yml take their matrix from `dist plan`, so a runner is
+# changed here alone.
 #
-# aarch64-apple-darwin is cross-compiled on GitHub's Intel macOS runner,
-# the one x86_64-apple-darwin uses already: the hosted arm64 pool
-# (macos-15) left the jobs unassigned until GitHub cancelled them with
-# "The job was not acquired by Runner of type hosted even after multiple
-# attempts", among them the v0.25.1 and v0.9.1 release runs. From mac to
-# mac dist only adds the target with rustup; nothing in the apple jobs
-# runs the built binary (codesign, the archive check and notarytool read
-# it), so an arm64 binary built on an Intel host goes through the same
-# steps.
+# aarch64-apple-darwin is cross-compiled on GitHub's Intel macOS runner. Nothing
+# in the apple jobs runs the built binary (codesign, the archive check and
+# notarytool only read it).
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15-intel"

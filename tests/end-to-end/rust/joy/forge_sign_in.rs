@@ -1,25 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The sign in verbs, driven as PROCESSES (JOY-029B-B0).
+//! The sign in verbs, driven as PROCESSES with the shipped `joy-forge` binary,
+//! for what the connector crate cannot prove: two processes refreshing one
+//! entry at once (threads would contend on the same flock), and `ps` during a
+//! `token-store` showing no token (the token goes in on stdin; the child's
+//! `/proc/<pid>/cmdline` is read while it runs).
 //!
-//! The rest of the proof runs inside the connector crate; two things
-//! cannot be proved there and are proved here, with the shipped
-//! `joy-forge` binary:
-//!
-//! - **two processes refreshing one entry at once**. Two
-//!   threads contend on the same flock, but "two joy processes" is what
-//!   the acceptance says, so two joy processes is what runs.
-//! - **`ps` during a `token-store` shows no token**. The
-//!   token goes in on stdin; here the child's own `/proc/<pid>/cmdline`
-//!   is read while it runs, which is exactly what `ps` reads.
-//!
-//! No real network and no forge CLI: PATH is emptied for every child,
-//! the forge is an in process fake on the loopback interface, and the
-//! credential store is the 0600 file, because every child runs with a
-//! cleared environment and reaches no session bus, so no Secret Service
-//! answers it. That is the machine the rule wrote the fallback for, a
-//! host whose credential store cannot be reached.
+//! No real network and no forge CLI: PATH is emptied, the forge is an in
+//! process fake on loopback, and the credential store is the 0600 file because
+//! every child has a cleared environment and no session bus.
 
 #![cfg(unix)]
 
@@ -37,17 +27,10 @@ fn connector() -> std::path::PathBuf {
     crate::product::bin("joy-forge")
 }
 
-/// Write one executable script through a child process, so that THIS
-/// process never holds a write handle on it.
-///
-/// The tests of this binary run in threads and every one of them starts
-/// children. A script written with `std::fs::write` is open for writing
-/// for a moment, and a thread that forks in that moment hands the handle
-/// to its child until that child's `exec`. joy, started right after the
-/// write, then cannot run the script: "Text file busy", which reads as
-/// `plugin_failed` (seen in CI on 2026-09-29). joy runs in a process of
-/// its own here, so the test cannot retry the spawn; it keeps the handle
-/// out of reach instead.
+/// Write an executable script through a child process so THIS process never
+/// holds a write handle on it: a thread forking meanwhile would pass the handle
+/// on, and joy would fail with "Text file busy" (`plugin_failed`), with no
+/// retry possible.
 fn write_script(path: &std::path::Path, body: &str) {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt;
@@ -73,10 +56,9 @@ fn write_script(path: &std::path::Path, body: &str) {
         .expect("make the script executable");
 }
 
-/// One sandbox per case: its own config directory (the credential file
-/// lives there), its own state directory (the refresh locks of
-/// The rule and the login memory live there) and its own
-/// `forges.yaml`.
+/// One sandbox per case: its own config directory (the credential file lives
+/// there), its own state directory (the refresh locks and the login memory) and
+/// its own `forges.yaml`.
 struct Sandbox {
     dir: tempfile::TempDir,
 }
@@ -113,20 +95,15 @@ impl Sandbox {
             .env("HOME", self.path())
             .env("XDG_CONFIG_HOME", self.path().join("config"))
             .env("XDG_STATE_HOME", self.path().join("state"))
-            // No credential store answers here, which is the case the
-            // 0600 file exists for.
+            // No credential store answers here, so the 0600 file is used.
             .env("DBUS_SESSION_BUS_ADDRESS", joy_test_env::NO_SESSION_BUS)
             .env("XDG_RUNTIME_DIR", self.path().join("run"));
         command
     }
 
-    /// Put a fake `gh` on this sandbox's PATH, with a `hosts.yml` that
-    /// names these logins, the active one first.
-    ///
-    /// Spawning a forge CLI by name is the rule, so a
-    /// test of that path has to have one to spawn. This one prints a
-    /// token per `--user` and nothing else, exactly as
-    /// `gh auth token` does.
+    /// Put a fake `gh` on this sandbox's PATH, with a `hosts.yml` that names
+    /// these logins, the active one first. It prints a token per `--user` and
+    /// nothing else, as `gh auth token` does.
     fn with_gh(&self, host: &str, logins: &[&str]) {
         let bin = self.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -177,15 +154,10 @@ impl Sandbox {
     }
 }
 
-/// Everything `ps` would have shown for a running child, sampled for
-/// as long as the case lets it run.
-///
-/// Sampling once is not enough and stopping at the child's own argv is
-/// worse than not sampling at all: that window ENDS before the token
-/// has even been written, so a connector that put the secret in an
-/// argv afterwards would pass. The watcher runs beside the child from
-/// the spawn until the case stops it, which is after the child has
-/// read the token and answered.
+/// Everything `ps` would show for a running child, sampled while the case runs.
+/// One sample, or sampling only up to the child's own argv, is not enough: that
+/// window ends before the token is written. The watcher runs from the spawn
+/// until the child has read the token and answered.
 #[cfg(target_os = "linux")]
 struct ProcessWatch {
     stop: Arc<std::sync::atomic::AtomicBool>,
@@ -225,9 +197,8 @@ impl ProcessWatch {
         self.samples.lock().expect("the samples").clone()
     }
 
-    /// Wait until the child carries its OWN argv: between the fork and
-    /// the exec it still carries the parent's, so a case that asserted
-    /// on the first sample would be asserting about this test binary.
+    /// Wait until the child carries its OWN argv: between fork and exec it
+    /// still carries the parent's.
     fn until_the_child_has_its_own(&self, needle: &str) -> usize {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -260,14 +231,10 @@ fn answer_of(output: &std::process::Output) -> Value {
     })
 }
 
-/// Two joy processes refreshing the
-/// same entry at once produce ONE refresh and one `busy`, and the token
-/// still works afterwards.
-///
-/// The fake holds the first refresh past the ten second bound
-/// on purpose: that bound is what turns the second process from "a
-/// second refresh" into "an answer that says busy", and a refresh that
-/// answered instantly would never reach it.
+/// Two joy processes refreshing the same entry at once produce ONE refresh and
+/// one `busy`, and the token still works afterwards. The fake holds the first
+/// refresh past the ten second bound, which turns the second process into a
+/// `busy` answer.
 #[test]
 fn two_processes_refreshing_one_entry_produce_one_refresh_and_one_busy() {
     let refreshes = Arc::new(AtomicUsize::new(0));
@@ -275,8 +242,7 @@ fn two_processes_refreshing_one_entry_produce_one_refresh_and_one_busy() {
     let fake = FakeForge::start(move |call| {
         if call.path == "/login/oauth/access_token" {
             let round = counter.fetch_add(1, Ordering::SeqCst);
-            // Only the first caller is slow; a second one would answer
-            // at once, and the test would not notice it had happened.
+            // Only the first caller is slow.
             if round == 0 {
                 std::thread::sleep(std::time::Duration::from_millis(11_500));
             }
@@ -339,8 +305,6 @@ fn two_processes_refreshing_one_entry_produce_one_refresh_and_one_busy() {
         "exactly one refresh reached the forge"
     );
 
-    // And the token still works afterwards: a third call reads the
-    // stored one and refreshes nothing.
     let third = sandbox
         .connector()
         .args(["github", "token", "--host", "forge.test"])
@@ -353,13 +317,10 @@ fn two_processes_refreshing_one_entry_produce_one_refresh_and_one_busy() {
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
 }
 
-/// R2 (operator rule 2026-09-30): the engine's one retry after a 401 for
-/// a token that worked before, run against the real connector BINARY,
-/// not the library the case above drives in process. `token --renew`
-/// asks for a refresh whatever the record's own local clock says, and
-/// the plain `token` beside it proves the flag is what makes the
-/// difference: without it, a record that is not locally expired never
-/// spends the forge.
+/// The engine's one retry after a 401 for a token that worked before, against
+/// the real connector BINARY. `token --renew` refreshes whatever the record's
+/// local clock says; plain `token` does not spend the forge on a record that is
+/// not locally expired.
 #[test]
 fn renew_forces_the_connector_to_refresh_a_token_the_local_clock_still_calls_good() {
     let refreshes = Arc::new(AtomicUsize::new(0));
@@ -411,8 +372,6 @@ fn renew_forces_the_connector_to_refresh_a_token_the_local_clock_still_calls_goo
     assert_eq!(answer["token"], "renewed", "{answer}");
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
 
-    // A third, plain call reads the rotated record back and refreshes
-    // nothing further: the renewal this test asked for is exactly one.
     let third = sandbox
         .connector()
         .args(["github", "token", "--host", "forge.test"])
@@ -422,11 +381,9 @@ fn renew_forces_the_connector_to_refresh_a_token_the_local_clock_still_calls_goo
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
 }
 
-/// R3 (operator rule 2026-09-30): the forge's own named refusal of a
-/// refresh, run against the real connector BINARY. The record is marked
-/// on disk, and a second connector process - a fresh one, reading the
-/// same file - never spends the forge again on a refusal it already has
-/// in writing.
+/// The forge's own named refusal of a refresh, run against the real connector
+/// BINARY. The record is marked on disk, and a second connector process reading
+/// the same file never spends the forge again on a refusal it already has.
 #[test]
 fn a_named_refusal_through_the_connector_binary_is_remembered_across_processes() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -483,18 +440,17 @@ fn a_named_refusal_through_the_connector_binary_is_remembered_across_processes()
     );
 }
 
-/// `token-store` reads the token from STDIN, and `ps`
-/// during the run shows no token. `/proc/<pid>/cmdline` is what `ps`
-/// reads, so that is what this asserts, on the running child.
+/// `token-store` reads the token from STDIN, and `ps` during the run shows no
+/// token. `/proc/<pid>/cmdline` is what `ps` reads, so that is asserted on the
+/// running child.
 #[test]
 #[cfg(target_os = "linux")]
 fn the_token_of_a_token_store_is_never_in_the_process_list() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
         "/api/v3/user" => {
-            // The forge answers slowly on purpose: the window in which
-            // the connector really HOLDS the pasted token is the window
-            // this case has to sample, and an instant answer would
-            // close it before one sample fell into it.
+            // The forge answers slowly on purpose: the connector must HOLD the
+            // pasted token during the window this case samples; an instant
+            // answer would close it first.
             std::thread::sleep(std::time::Duration::from_millis(500));
             if call.authorization() == Some("Bearer ghp_the_pasted_secret") {
                 Reply::json(200, r#"{"login":"scotty","id":7}"#)
@@ -517,9 +473,8 @@ fn the_token_of_a_token_store_is_never_in_the_process_list() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the connector");
-    // `/proc/<pid>/cmdline` is sampled from the spawn until the child
-    // has read the token and answered, and every sample is asserted
-    // over.
+    // `/proc/<pid>/cmdline` is sampled from the spawn until the child has read
+    // the token and answered, and every sample is asserted.
     let watch = watch_the_process_list(child.id());
     let before_the_token = watch.until_the_child_has_its_own("token-store");
     {
@@ -544,7 +499,6 @@ fn the_token_of_a_token_store_is_never_in_the_process_list() {
     assert_eq!(answer["source"], "file", "the 0600 file");
     assert_eq!(answer["scopes"], "repo user:email");
 
-    // It is stored, so `token` finds it without asking the forge again.
     let before = fake.calls().len();
     let read = sandbox
         .connector()
@@ -560,7 +514,6 @@ fn the_token_of_a_token_store_is_never_in_the_process_list() {
         "a stored token costs no request"
     );
 
-    // The file joy wrote is readable by its owner alone.
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(sandbox.tokens_file())
         .unwrap()
@@ -602,10 +555,9 @@ fn web_url_answers_without_a_credential_and_without_a_request() {
     assert!(fake.calls().is_empty());
 }
 
-/// A delegated session is refused instantly, and the refusal
-/// names the headless door. The connector refuses this for itself, so
-/// an agent image that carries the binary cannot start a browser flow
-/// nobody can finish.
+/// A delegated session is refused instantly, naming the headless door. The
+/// connector refuses for itself, so an agent image that carries the binary
+/// cannot start a browser flow nobody can finish.
 #[test]
 fn a_delegated_login_is_refused_by_the_connector_itself() {
     let fake = FakeForge::start(|_| Reply::json(500, "{}"));
@@ -632,9 +584,8 @@ fn a_delegated_login_is_refused_by_the_connector_itself() {
     assert!(fake.calls().is_empty(), "nothing was contacted");
 }
 
-/// `login` prints the
-/// verification line within fifteen seconds and the CALLER SEES IT
-/// BEFORE THE PROCESS EXITS. The line is read off the child's stdout
+/// `login` prints the verification line within fifteen seconds and the CALLER
+/// SEES IT BEFORE THE PROCESS EXITS: the line is read off the child's stdout
 /// while it is still polling the forge.
 #[test]
 fn a_login_prints_its_verification_line_while_it_is_still_running() {
@@ -645,8 +596,8 @@ fn a_login_prints_its_verification_line_while_it_is_still_running() {
                 "verification_uri":"https://forge.test/login/device",
                 "expires_in":900,"interval":5}"#,
         ),
-        // Nobody ever finishes the sign in: the point is the FIRST
-        // line, and the child is ended once it has been read.
+        // Nobody finishes the sign in: only the FIRST line matters, and the
+        // child is ended once it is read.
         "/login/oauth/access_token" => Reply::json(200, r#"{"error":"authorization_pending"}"#),
         _ => Reply::not_found(),
     });
@@ -687,8 +638,6 @@ fn a_login_prints_its_verification_line_while_it_is_still_running() {
     let line = rx
         .recv_timeout(std::time::Duration::from_secs(15))
         .expect("the verification line inside fifteen seconds");
-    // The child is still polling: it has not exited, and this line
-    // reached the caller anyway.
     assert!(
         matches!(child.try_wait(), Ok(None)),
         "the caller sees the line BEFORE the process exits"
@@ -703,10 +652,9 @@ fn a_login_prints_its_verification_line_while_it_is_still_running() {
     let _ = child.wait();
 }
 
-/// On a machine with a signed in gh, `token` answers
-/// `"source":"gh"` with zero clicks and zero dialogs. There is no
-/// credential of joy's own here, and no credential store is reachable
-/// either, so the only way to the token is spawning gh.
+/// On a machine with a signed in gh, `token` answers `"source":"gh"` with no
+/// clicks and no dialogs. There is no credential of joy's own and no credential
+/// store is reachable, so the only way to the token is spawning gh.
 #[test]
 fn a_signed_in_gh_answers_the_token_verb_by_being_spawned() {
     let fake = FakeForge::start(|_| Reply::not_found());
@@ -725,8 +673,8 @@ fn a_signed_in_gh_answers_the_token_verb_by_being_spawned() {
         fake.calls().is_empty(),
         "reading gh's token costs no forge request"
     );
-    // joy never writes, refreshes or revokes what gh owns: `logout`
-    // names gh's own command and removes nothing.
+    // joy never writes, refreshes or revokes what gh owns: `logout` names gh's
+    // own command and removes nothing.
     let out = sandbox
         .connector_with_gh("scotty")
         .args(["github", "logout", "--host", "forge.test"])
@@ -738,20 +686,12 @@ fn a_signed_in_gh_answers_the_token_verb_by_being_spawned() {
     assert_eq!(answer["command"], "gh auth logout --hostname forge.test");
 }
 
-/// Every plugin call carries the host kind as a protocol field, and
-/// the plugin uses it to skip any step that can raise an operating
-/// system dialog.
-///
-/// A DELEGATED session is an agent the person lent this machine to. G2
-/// and the rule say it inherits everything through the joy CLI, so it READS
-/// the credential the person stored and it changes nothing of it: no
-/// `token-store`, no `logout`, no refresh. The rule refuses `login` on top
-/// of that, and the promise holds because a read is the one access
-/// that raises no question of joy's own.
-///
-/// This runs through the shipped binary, so the wiring from
-/// `--host-kind delegated` to the read only vault is what is under
-/// test and not a flag a test set itself.
+/// Every plugin call carries the host kind, and the plugin skips any step that
+/// can raise an operating system dialog. A DELEGATED session (an agent the
+/// person lent this machine to) READS the stored credential and changes
+/// nothing: no `token-store`, no `logout`, no refresh, and `login` is refused.
+/// Run through the shipped binary, so the wiring from `--host-kind delegated`
+/// to the read only vault is tested.
 #[test]
 fn a_delegated_session_reads_this_persons_credential_and_changes_nothing() {
     let fake = FakeForge::start(|_| Reply::not_found());
@@ -775,16 +715,14 @@ fn a_delegated_session_reads_this_persons_credential_and_changes_nothing() {
         command
     };
 
-    // it READS what the person stored: the agent runs on their machine
-    // and refusing this would refuse it every contact they can make
     let answer = answer_of(&delegated("token").output().expect("the connector"));
     assert_eq!(answer["known"], true, "{answer}");
     assert_eq!(answer["token"], "gho_of_this_person");
     assert_eq!(answer["login"], "scotty");
     assert_eq!(answer["source"], "file");
 
-    // it signs nothing out. This verb revokes at the forge before it
-    // removes anything, so reaching it would sign the PERSON out.
+    // It signs nothing out. This verb revokes at the forge before it removes
+    // anything, so reaching it would sign the PERSON out.
     let out = answer_of(&delegated("logout").output().expect("the connector"));
     assert_eq!(out["removed"], false, "{out}");
     assert_eq!(out["revoked"], false, "{out}");
@@ -796,7 +734,6 @@ fn a_delegated_session_reads_this_persons_credential_and_changes_nothing() {
         "{out}"
     );
 
-    // and it stores nothing of its own
     let mut child = delegated("token-store")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -813,17 +750,15 @@ fn a_delegated_session_reads_this_persons_credential_and_changes_nothing() {
     assert_eq!(stored["known"], false, "{stored}");
     assert_eq!(stored["reason"], "unsupported", "{stored}");
 
-    // the person's own file is byte for byte what it was, after all
-    // three, and the fake was never contacted by any of them
     assert_eq!(
         std::fs::read_to_string(sandbox.tokens_file()).unwrap(),
         before
     );
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 
-    // A BACKGROUND host is this person's own machine and keeps the
-    // whole vault, because the desktop's sync poll is a background host
-    // and has to be able to store a token as well.
+    // A BACKGROUND host is this person's own machine and keeps the whole vault:
+    // the desktop's sync poll is a background host and must be able to store a
+    // token.
     for kind in ["background", "interactive"] {
         let output = sandbox
             .connector()
@@ -843,11 +778,9 @@ fn a_delegated_session_reads_this_persons_credential_and_changes_nothing() {
     }
 }
 
-/// The other half of the same rule: a credential that
-/// expired under a delegated session is NOT renewed, because a forge
-/// that rotates refresh tokens would retire the one the person holds
-/// and sign them out of their own machine. The answer says who has to
-/// sign in instead, and it never asks anybody itself.
+/// A credential that expired under a delegated session is NOT renewed: a forge
+/// that rotates refresh tokens would retire the person's own and sign them out.
+/// The answer says who has to sign in, and never asks anybody itself.
 #[test]
 fn a_delegated_session_never_refreshes_the_credential_it_inherited() {
     let refreshes = Arc::new(AtomicUsize::new(0));
@@ -898,9 +831,8 @@ fn a_delegated_session_never_refreshes_the_credential_it_inherited() {
         before
     );
 
-    // the platform's own hand over is untouched by all of this: the
-    // variable the CALLER named is the whole answer where it is given,
-    // expired entry or not, and it costs no request
+    // The variable the CALLER named is the whole answer where it is given,
+    // expired entry or not, and costs no request.
     let handed = sandbox
         .connector()
         .env("JOY_TEST_DELEGATED_TOKEN", "gho_handed_to_the_agent")
@@ -922,8 +854,8 @@ fn a_delegated_session_never_refreshes_the_credential_it_inherited() {
     assert_eq!(handed["source"], "env");
     assert_eq!(refreshes.load(Ordering::SeqCst), 0, "no refresh was spent");
 
-    // the person's own session still renews it, so this is the
-    // delegated host's rule and not everybody's
+    // The person's own session still renews it: the rule is the delegated
+    // host's only.
     let own = sandbox
         .connector()
         .args([
@@ -940,9 +872,8 @@ fn a_delegated_session_never_refreshes_the_credential_it_inherited() {
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
 }
 
-/// Through the shipped binary: `--for` is the direction of the
-/// probe, and the first that answers 200, and for a push direction
-/// reports write, wins.
+/// `--for` is the direction of the probe: the first login that answers 200
+/// wins, and for a push direction one that reports write.
 #[test]
 fn the_for_flag_decides_which_login_the_probe_accepts() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -976,9 +907,8 @@ fn the_for_flag_decides_which_login_the_probe_accepts() {
     let reading = ask("read");
     assert_eq!(reading["login"], "scotty", "{reading}");
     assert_eq!(reading["chose_by"], "probe");
-    // The memory now names scotty, and a push must not take it: the
-    // probe for a push direction asks again and finds the login that
-    // can push.
+    // The memory now names scotty, and a push must not take it: the probe for a
+    // push direction asks again and finds the login that can push.
     let pushing = ask("write");
     assert_eq!(pushing["login"], "work", "{pushing}");
     assert_eq!(pushing["token"], "gh-token-of-work");
@@ -1000,13 +930,9 @@ fn the_for_flag_decides_which_login_the_probe_accepts() {
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("read, write, create or release"));
 }
 
-/// A host with TWO gh accounts answers `token` for a
-/// repository only the second account can reach, and reports
-/// `"chose_by":"probe"`.
-///
-/// This is the trap gh documents itself: "Without the --user flag, the
-/// active account for the host is chosen", and the active account here
-/// is the one that cannot reach the repository.
+/// A host with TWO gh accounts answers `token` for a repository only the second
+/// account can reach, with `"chose_by":"probe"`. Without `--user` gh chooses
+/// the active account, which here cannot reach the repository.
 #[test]
 fn a_host_with_two_gh_accounts_probes_for_the_one_that_reaches_the_repository() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -1046,16 +972,11 @@ fn a_host_with_two_gh_accounts_probes_for_the_one_that_reaches_the_repository() 
         "one request per candidate, never per contact"
     );
 
-    // The winner is remembered per remote, so the second call picks the
-    // login without asking any candidate: ONE request, not two,
-    // and it is the reach of the remembered login alone.
-    //
-    // That one request is deliberate (JOY-02A9-48). The memory decides
-    // which LOGIN answers and knows nothing about reachability, and an
-    // answer that skipped the question entirely made the organisation
-    // wall depend on a memory row: the same machine said
-    // "no login of yours can reach this" one minute and
-    // "your organisation must approve Joy" the next.
+    // The winner is remembered per remote, so the second call picks the login
+    // without asking any candidate: ONE request, the reach of the remembered
+    // login alone. The memory decides which LOGIN answers and knows nothing
+    // about reachability, so skipping that request would make the organisation
+    // wall depend on a memory row.
     let before = fake.calls().len();
     let again = sandbox
         .connector_with_gh("scotty")

@@ -1,32 +1,28 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The update framework: what a joy-managed artefact is, and how a
-//! caller asks about it.
+//! The update framework: what a joy-managed artefact is, and how a caller asks
+//! about it.
 //!
-//! Moved out of joy-cli (operator decision 2026-07-29) so that everyone
-//! who opens a project runs THE SAME reconciles: the CLI at its version
-//! sync, the desktop when it opens a project, the platform when it loads
-//! one. Before that only the CLI ran them, so a migration written for
-//! everybody reached whoever happened to use the terminal.
+//! Everyone who opens a project runs the same reconciles: the CLI at its
+//! version sync, the desktop when it opens a project, the platform when it
+//! loads one.
 //!
-//! Each layer owns its own items and hands them to [`refresh`] or
-//! [`check`]: joy-core the repo artefacts below, joy-chat-store its chat
-//! storage, joy-cli the AI tool files. Nobody assembles someone else's.
+//! Each layer owns its own items and hands them to [`refresh`] or [`check`]:
+//! joy-core the repo artefacts below, joy-chat-store its chat storage, joy-cli
+//! the AI tool files. Nobody assembles someone else's.
 
 use std::path::Path;
 
 use crate::init;
 use crate::vcs::Vcs;
 
-/// The joy version this build stamps a synced repo with. joy-core and
-/// the CLI move in one workspace version, so the marker means the same
-/// thing whoever ran the sync.
+/// The joy version this build stamps a synced repo with. joy-core and the CLI
+/// share one workspace version.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// What an update item may fail with. This framework stays off anyhow,
-/// and the callers do not share one error type either, so the trait
-/// takes the boxed standard error every layer can turn its own into.
+/// What an update item may fail with: the boxed standard error, which every
+/// layer can turn its own error into. This framework stays off anyhow.
 pub type UpdateResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Section labels used to group items in the output.
@@ -36,7 +32,6 @@ pub const SECTION_EMBEDDED: &str = "Embedded files";
 pub const SECTION_AUTH: &str = "Auth artefacts";
 pub const SECTION_AI: &str = "AI tool files";
 
-/// Visual-and-semantic state of a check row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RowMark {
     /// Up to date. Renders with `check_mark`. Does not contribute to
@@ -50,7 +45,6 @@ pub enum RowMark {
     Info,
 }
 
-/// Read-only result of an [`UpdateItem::check`].
 pub struct CheckRow {
     /// Display name shown left-aligned in the row.
     pub name: String,
@@ -60,7 +54,6 @@ pub struct CheckRow {
 }
 
 impl RowMark {
-    /// Convenience for items that only distinguish ok/stale.
     pub fn from_ok(ok: bool) -> Self {
         if ok {
             RowMark::Ok
@@ -89,10 +82,10 @@ pub fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Returns the recorded `joy.last-sync-version` when it is newer than
-/// `current_version`; `None` otherwise. Used by the top-level
-/// downgrade guard in `main.rs` and by [`VersionMarkerItem`] to refuse
-/// rolling repo state back to an older binary's templates.
+/// The recorded `joy.last-sync-version` when it is newer than
+/// `current_version`, else `None`. Used by the downgrade guard in `main.rs` and
+/// by [`VersionMarkerItem`] to refuse rolling repo state back to an older
+/// binary's templates.
 pub fn marker_ahead_of(root: &std::path::Path, current_version: &str) -> Option<String> {
     marker_ahead(init::last_sync_version(root).as_deref(), current_version)
 }
@@ -107,27 +100,20 @@ pub fn marker_ahead(marker: Option<&str>, current_version: &str) -> Option<Strin
     }
 }
 
-/// Write result of an [`UpdateItem::refresh`].
 pub struct RefreshRow {
     pub name: String,
-    /// `Some(verb)` when the item was actually changed (e.g.
-    /// "rendered", "registered", "refreshed"). `None` when already up
-    /// to date and therefore not displayed in the terse `joy update`
-    /// output.
+    /// `Some(verb)` (e.g. "rendered", "registered", "refreshed") when the item
+    /// changed; `None` when already up to date, which the terse `joy update`
+    /// output omits.
     pub action: Option<&'static str>,
 }
 
 /// Where an item belongs.
 ///
-/// A developer's checkout gets everything joy manages: hooks, ignore
-/// blocks, embedded files, the version marker. A server's clone of
-/// someone else's repository gets NONE of that — it holds the project's
-/// data and must not author repo hygiene into it (operator, 2026-07-29:
-/// the platform started installing hooks into every project it served).
-/// What both need is the data reconciles (schema, layout, chat storage)
-/// and joy's bookkeeping about that data: SECURITY.md and the
-/// `.gitattributes` block (operator, 2026-10-19, JOY-02DF-6E). Hooks and
-/// CI files stay the person's to see and check in.
+/// A developer's checkout gets everything joy manages: hooks, ignore blocks,
+/// embedded files, the version marker. A server's clone gets only the data
+/// reconciles (schema, layout, chat storage) and the bookkeeping about that
+/// data (SECURITY.md, the `.gitattributes` block), never hooks or CI files.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
     /// Runs wherever the project is opened, server included.
@@ -150,9 +136,9 @@ pub trait UpdateItem: Sync + Send {
     fn refresh(&self, root: &Path) -> UpdateResult<Vec<RefreshRow>>;
 }
 
-/// The two facts the repo items ask about project.yaml and SECURITY.md:
-/// whether SECURITY.md is current, whether the schema needs migrating,
-/// the migrated value, and where SECURITY.md sits.
+/// What the repo items ask about project.yaml and SECURITY.md: whether
+/// SECURITY.md is current, whether the schema needs migrating, the migrated
+/// value, and where SECURITY.md sits.
 pub fn project_state(
     root: &Path,
 ) -> UpdateResult<(bool, bool, serde_yaml_ng::Value, std::path::PathBuf)> {
@@ -188,11 +174,8 @@ pub fn block_present(path: &Path, marker: &str, entries: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-// -- the repo's own artefacts -------------------------------------------
-//
-// Everything joy manages in a checkout that needs nothing above this
-// crate. The AI tool files live in joy-cli and the chat storage in
-// joy-chat-store, each with the code that owns them.
+// The repo's own artefacts: everything joy manages in a checkout that needs
+// nothing above this crate.
 
 struct VersionMarkerItem;
 
@@ -224,9 +207,9 @@ impl UpdateItem for VersionMarkerItem {
     }
     fn refresh(&self, root: &Path) -> UpdateResult<Vec<RefreshRow>> {
         let current = CURRENT_VERSION;
-        // Refuse to roll the marker back: a newer marker means a more
-        // recent joy version touched this repo. Overwriting would
-        // claim downgrade work that did not happen.
+        // Refuse to roll the marker back: a newer marker means a more recent
+        // joy touched this repo, and overwriting would claim downgrade work
+        // that did not happen.
         if marker_ahead_of(root, current).is_some() {
             return Ok(vec![RefreshRow {
                 name: "version marker".into(),
@@ -572,13 +555,8 @@ pub fn core_items() -> Vec<Box<dyn UpdateItem>> {
     ]
 }
 
-// -- what a sync changed ----------------------------------------------
-//
-// A sync rewrites files in the checkout and nobody commits them: they
-// lie there as changes nobody remembers making, are taken for leftovers
-// and discarded, and then something stops working with no trace of why
-// (JOY-02CF-EE). So whoever runs a sync looks at the checkout before,
-// asks afterwards what the sync changed, and commits exactly that
+// Whoever runs a sync looks at the checkout before, asks afterwards what the
+// sync changed, and commits exactly that
 // ([`crate::git_ops::commit_project_update`]).
 
 /// The checkout as it stood before a sync.
@@ -589,7 +567,6 @@ pub struct Before {
     marker: Option<String>,
 }
 
-/// Look at the checkout before a sync runs in it.
 pub fn before(root: &Path) -> Before {
     Before {
         picture: crate::vcs::forge::checkout_picture(root),
@@ -597,27 +574,23 @@ pub fn before(root: &Path) -> Before {
     }
 }
 
-/// What a sync changed in a checkout.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Changed {
     /// The paths the sync changed that joy commits.
     pub paths: Vec<String>,
-    /// The paths the sync changed that joy leaves to the person: a file
-    /// outside joy's own directory that already carried uncommitted
-    /// changes before the sync. Committing it would take the person's
-    /// half finished edit into joy's commit.
+    /// The paths the sync changed that joy leaves to the person: files outside
+    /// joy's directory that already had uncommitted changes, which joy's commit
+    /// must not take along.
     pub left: Vec<String>,
     /// The joy version the clone was synced with before, `None` when it
     /// never was.
     pub from: Option<String>,
 }
 
-/// Which paths changed in the checkout since [`before`] looked at it.
-///
-/// A path counts when it differs from HEAD now and either did not
-/// before, or holds something else than it did. Under joy's own
-/// directory everything that changed is joy's to commit; elsewhere only
-/// a file that was clean before.
+/// Which paths changed in the checkout since [`before`]: a path counts when it
+/// differs from HEAD and either did not before or holds something else than it
+/// did. Under joy's own directory everything changed is joy's to commit;
+/// elsewhere only files that were clean before.
 pub fn changed_since(root: &Path, before: &Before) -> Changed {
     let mut changed = Changed {
         from: before.marker.clone(),
@@ -639,9 +612,6 @@ mod tests {
     use super::*;
     use std::cmp::Ordering;
 
-    /// A sync's changes are told apart from what lay in the checkout
-    /// before, and a file of the person's that the sync also wrote into
-    /// is left to them unless it is joy's own (JOY-02CF-EE).
     #[test]
     fn what_a_sync_changed_is_told_from_what_lay_there_before() {
         let dir = tempfile::tempdir().unwrap();
@@ -667,7 +637,6 @@ mod tests {
         std::fs::write(root.join(".joy/project.yaml"), "name: renamed").unwrap();
         let before = before(root);
 
-        // the sync
         std::fs::write(root.join("SECURITY.md"), "new").unwrap();
         std::fs::write(root.join(".gitignore"), "target\nmine\njoy's block").unwrap();
         std::fs::write(root.join(".joy/project.yaml"), "name: renamed\nschema: 2").unwrap();
@@ -686,7 +655,6 @@ mod tests {
         assert_eq!(changed.left, [".gitignore"]);
         assert_eq!(changed.from.as_deref(), Some("0.1.0"));
 
-        // and a second look finds nothing new
         let again = super::before(root);
         assert_eq!(
             changed_since(root, &again),
@@ -709,8 +677,8 @@ mod tests {
 
     #[test]
     fn cmp_version_tolerates_pre_release_suffix_on_patch() {
-        // We strip non-digits from the patch component, so "rc1"
-        // suffixes do not break the compare.
+        // Non-digits are stripped from the patch component, so "rc1" suffixes
+        // do not break the compare.
         assert_eq!(cmp_version("0.14.2-rc1", "0.14.2"), Ordering::Equal);
         assert_eq!(cmp_version("0.14.2-rc1", "0.14.3"), Ordering::Less);
     }

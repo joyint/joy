@@ -1,20 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! One file per member under `.joy/members/` (JI-019D-46).
-//!
-//! project.yaml keeps the project and the list of member ids; who a
-//! member is and what they may do is in `members/<id>.yaml`. The id is
-//! the file name and appears nowhere inside the file. In an open project
-//! nothing else carries it either: items and logs name a person by
-//! address and an AI member by name. In an anonymous project the id is
-//! what stands for a person everywhere, and their address is in the
-//! encrypted `members.yaml` ([`crate::members_file`]).
-//!
-//! This module is the shape on disk and nothing else. Every reader and
-//! writer goes through [`crate::store::load_project`] and
-//! [`crate::store::save_project`] and sees the same member map as
-//! before.
+//! One file per member under `.joy/members/`. project.yaml keeps the project
+//! and the member ids; who a member is and may do is in `members/<id>.yaml`.
+//! The id is the file name, not inside the file. Open project: items and logs
+//! name a person by address and an AI member by name. Anonymous project: the id
+//! stands for a person everywhere, the address is in the encrypted
+//! `members.yaml` ([`crate::members_file`]). This module is the shape on disk
+//! only: readers and writers go through [`crate::store::load_project`] and
+//! [`crate::store::save_project`] and see the same member map.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +25,6 @@ use crate::model::project::{
 };
 use joy_model::InteractionLevel;
 
-/// The directory under `.joy/` that holds the member files.
 pub const MEMBERS_DIR: &str = "members";
 
 /// The capabilities of a member as the file says them: `all`, or the
@@ -108,7 +101,6 @@ struct Identity {
     enrollment_verifier: Option<String>,
 }
 
-/// The directory of the member files of the project at `root`.
 pub fn members_dir(root: &Path) -> PathBuf {
     crate::store::joy_dir(root).join(MEMBERS_DIR)
 }
@@ -233,10 +225,9 @@ fn file_id_of(key: &str, member: &Member) -> String {
     member_id::new_member_file_id()
 }
 
-/// Write the member files so that they say exactly `members` in `shape`,
-/// and hand back the ids in the order project.yaml lists them. A file
-/// whose member is unchanged and whose shape is `shape` already is left
-/// alone, a file whose member is gone is removed.
+/// Write the member files so they say exactly `members` in `shape`, returning
+/// the ids in project.yaml order. A file whose member is unchanged and already
+/// in `shape` is left alone; a file whose member is gone is removed.
 pub(crate) fn write(
     root: &Path,
     members: &BTreeMap<String, Member>,
@@ -370,7 +361,6 @@ mod tests {
         let listed: Vec<String> =
             serde_yaml_ng::from_value(value.get("members").unwrap().clone()).unwrap();
         assert_eq!(listed.len(), 2);
-        // nothing of a member is left in project.yaml
         assert!(!raw.contains("founder@example.com"), "{raw}");
         assert!(!raw.contains("claude"), "{raw}");
 
@@ -432,9 +422,6 @@ mod tests {
         );
     }
 
-    /// A member file of format 4 says what its member is; joy names a
-    /// file that does not, or says a word it does not know, and guesses
-    /// nothing.
     #[test]
     fn a_member_file_without_a_type_or_with_an_unknown_one_is_named() {
         let dir = tempfile::tempdir().unwrap();
@@ -459,8 +446,6 @@ mod tests {
         assert!(err.contains(&id) && err.contains("robot"), "{err}");
     }
 
-    /// A platform member is read and written, and nothing is assigned to
-    /// it yet.
     #[test]
     fn a_platform_member_is_kept_and_takes_no_work() {
         let dir = tempfile::tempdir().unwrap();
@@ -481,9 +466,8 @@ mod tests {
         assert!(err.contains("platform member"), "{err}");
     }
 
-    /// A project of joy 0.23 is read and written in its own shape until a
-    /// person says yes to the update: its files keep `email` and `name`,
-    /// and project.yaml keeps the format it says.
+    /// A project of joy 0.23 keeps its files with `email` and `name`, and
+    /// project.yaml keeps the format it says, until the update is accepted.
     #[test]
     fn member_files_of_joy_0_23_stay_as_they_are_until_the_update() {
         let dir = tempfile::tempdir().unwrap();
@@ -510,7 +494,6 @@ mod tests {
             "{before}"
         );
 
-        // a change before the update is written the way it was
         let mut changed = loaded.clone();
         changed
             .member_by_email_mut("founder@example.com")
@@ -525,8 +508,6 @@ mod tests {
         assert!(yaml.starts_with("format: 2\n"), "{yaml}");
     }
 
-    /// The yes rewrites every file in format 4, keeps each member's date,
-    /// and lifts project.yaml to 4 in the same write.
     #[test]
     fn the_update_brings_every_file_into_format_4_with_its_date() {
         let dir = tempfile::tempdir().unwrap();
@@ -585,7 +566,6 @@ mod tests {
         let claude_before = std::fs::read_to_string(file_path(root, &claude_id)).unwrap();
         let founder_before = std::fs::read_to_string(file_path(root, &founder_id)).unwrap();
 
-        // Change the founder only, a moment later.
         std::thread::sleep(std::time::Duration::from_millis(5));
         loaded
             .member_by_email_mut("founder@example.com")
@@ -620,8 +600,6 @@ mod tests {
         assert!(after.member_by_key("claude").is_none());
     }
 
-    /// What is staged is what is written: the list, a new file, and the
-    /// removal of a file whose member is gone.
     #[test]
     fn the_member_files_are_staged_with_the_project_removals_included() {
         let dir = tempfile::tempdir().unwrap();

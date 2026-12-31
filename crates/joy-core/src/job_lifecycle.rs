@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The job lifecycle (JOY-02D9-0F): the one place that says where a job
-//! stands and what happens to it next, for every host alike.
-//!
-//! A job is an item (JOY-01FE-37) and walks the item's statuses. What a
-//! person does with it is the item machinery's. What the PLATFORM does
-//! with it, and what every surface shows about it, is decided here and
-//! nowhere else (operator 2026-10-16, after a job went to review over a
-//! missing API key and nobody could say why):
+//! The job lifecycle: the one place that says where a job stands and what
+//! happens next, for every host. A job is an item and walks the item's
+//! statuses; what a person does with it is the item machinery's. What the
+//! PLATFORM does and what every surface shows is decided here:
 //!
 //! | where it stands                      | the platform             | the signal            |
 //! |--------------------------------------|--------------------------|-----------------------|
@@ -22,12 +18,10 @@
 //! | a round was stopped by a person      | stays as the person set  | normal                |
 //! | review, the answer is in             | the round resumes        | normal                |
 //!
-//! Review is the one place where a person is needed; new with the
-//! blocked signal means "not set up yet". The dialog between the person
-//! and the AI runs over the job's comments, in both directions.
-//!
-//! Nothing here reads a database or the network. What only a host knows
-//! (whether the assignee's agent can run here: a key, an adapter) comes
+//! Review is the one place a person is needed; new with the blocked signal
+//! means "not set up yet". The dialog between person and AI runs over the job's
+//! comments. Nothing here reads a database or the network: what only a host
+//! knows (whether the assignee's agent can run here: a key, an adapter) comes
 //! in as the host's sentence and goes out as the reason, unchanged.
 
 use crate::migrations::ai_member_name;
@@ -39,7 +33,6 @@ use joy_model::InteractionLevel;
 /// or the one thing a person has to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
-    /// Nothing to say.
     Normal,
     /// The job cannot start, and why. Only in new and open.
     Blocked(String),
@@ -96,10 +89,9 @@ pub fn spent_cents(job: &Item) -> u64 {
         .unwrap_or(0)
 }
 
-/// The cap a job runs under (JP-012F-B5): its own budget when it has
-/// one, 0 included (a real zero: a model that costs nothing may run, a
-/// paid one stops at its first cost); the project default when it has
-/// none of its own. None for an item that is not a job.
+/// The cap a job runs under: its own budget (0 is a real zero: a free model
+/// runs, a paid one stops at its first cost), else the project default. None
+/// for a non-job.
 pub fn budget_cap(job: &Item, default_cents: u64) -> Option<u64> {
     let spec = job.job.as_ref()?;
     Some(
@@ -110,10 +102,9 @@ pub fn budget_cap(job: &Item, default_cents: u64) -> Option<u64> {
     )
 }
 
-/// Why a round must not start, if so: money has flowed and none is
-/// left. A fresh job under a zero cap may start (Horst 2026-09-09: free
-/// models); it is the recorded spend reaching the cap that ends the
-/// job's rounds.
+/// Why a round must not start, if so: money has flowed and none is left. A
+/// fresh job under a zero cap may start; it is the recorded spend reaching the
+/// cap that ends the job's rounds.
 pub fn budget_exceeded(job: &Item, default_cents: u64) -> Option<String> {
     let max = budget_cap(job, default_cents)?;
     let spent = spent_cents(job);
@@ -133,14 +124,11 @@ pub fn remaining_budget_cents(job: &Item, default_cents: u64) -> Option<u64> {
     Some(max.saturating_sub(spent_cents(job)))
 }
 
-/// Why the job cannot start now, if so, for the person `person_key`
-/// (who approved it, or who looks at it): no assignee yet; what the
-/// host says about the assignee's agent (`host_block`); the budget used
-/// up; and, while the job is still new, the assignee without the jobs
-/// capability for the person or the job asking for a level it may not
-/// run at for them (from the approval on the level is the job's own,
-/// JI-0166-D8). A job assigned to a person is never blocked here: they
-/// start it themselves.
+/// Why the job cannot start, if so, for `person_key` (who approved it or looks
+/// at it): no assignee; the host's word on the assignee's agent (`host_block`);
+/// budget used up; and while new, an assignee without the jobs capability for
+/// the person, or a level the job may not run at for them. A job assigned to a
+/// person is never blocked here.
 pub fn start_block(
     project: &Project,
     job: &Item,
@@ -166,10 +154,9 @@ pub fn start_block(
     crate::auth::grants::job_terms(project, job, person_key).err()
 }
 
-/// Where a job goes when a round of it ends with `outcome`: to review,
-/// whatever the round brought (its work, a question in the comments, or
-/// an error), because that is where a person is needed. A round a
-/// person stopped leaves the status as the person set it.
+/// Where a job goes when a round ends with `outcome`: review whatever it
+/// brought (work, a question, an error), since a person is needed there; a
+/// round a person stopped leaves the status as set.
 pub fn after_round(outcome: ActivityOutcome) -> Option<Status> {
     match outcome {
         ActivityOutcome::Succeeded | ActivityOutcome::Failed => Some(Status::Review),
@@ -189,8 +176,8 @@ pub fn signal(job: &Item, block: Option<&str>) -> Signal {
             None => Signal::Normal,
         },
         Status::InProgress => {
-            // a question from before questions went to review (data
-            // written by an older platform) still reads as one
+            // Data written by an older platform: an awaited feedback still
+            // reads as a question.
             if feedback == Some(JobFeedback::Awaited) {
                 Signal::Question
             } else {
@@ -220,17 +207,15 @@ pub fn locked(job: &Item, signal: &Signal) -> bool {
     job.status == Status::New && matches!(signal, Signal::Blocked(_))
 }
 
-/// Whether the platform sends an open job back to new: it cannot start
-/// (`block`, which [`start_block`] gives only for a job the platform
-/// would have to start: one with an AI assignee, or none). Written with
-/// the reason in the event log, nothing on the job's activity: a job
-/// that never ran stays one that never ran, so its assignee takes it
-/// once it is set up.
+/// Whether the platform sends an open job back to new: it cannot start (`block`
+/// from [`start_block`], given only for a job the platform would start: AI
+/// assignee or none). Written with the reason in the event log, nothing on the
+/// job's activity, so a job that never ran stays one and its assignee takes it
+/// once set up.
 pub fn bounces(job: &Item, block: Option<&str>) -> bool {
     job.status == Status::Open && block.is_some()
 }
 
-/// The event log line of a bounce.
 pub fn bounce_event(reason: &str) -> String {
     format!("open -> new: {reason}")
 }
@@ -243,10 +228,9 @@ pub fn resumes(job: &Item) -> bool {
         && job.job.as_ref().and_then(|s| s.feedback) == Some(JobFeedback::Received)
 }
 
-/// The words the platform lends the AI when a tool it asked for is not
-/// allowed at the job's level: as the AI would ask, with what the
-/// person can do about it. A job runs at proposing or at autonomous; at
-/// autonomous a refusal is final.
+/// The words lent to the AI when a tool it asked for is not allowed at the
+/// job's level: as the AI would ask, with what the person can do. A job runs at
+/// proposing or autonomous; at autonomous a refusal is final.
 pub fn escalation_words(tool: &str, level: InteractionLevel) -> String {
     match level {
         InteractionLevel::Autonomous => format!(
@@ -322,8 +306,7 @@ mod tests {
         item
     }
 
-    /// Every combination, against the table in the module doc: the
-    /// signal says the one thing a person has to know, and nothing else.
+    /// Every combination, against the table in the module doc.
     #[test]
     fn the_signal_of_every_combination_follows_the_table() {
         for status in STATUSES {
@@ -352,7 +335,6 @@ mod tests {
                             (Status::Closed | Status::Deferred, _, _, _) => Signal::Normal,
                         };
                         assert_eq!(got, want, "{status} {feedback:?} {last:?} {block:?}");
-                        // the bar is locked in new while blocked, nowhere else
                         assert_eq!(
                             locked(&j, &got),
                             status == Status::New && block.is_some(),
@@ -364,8 +346,6 @@ mod tests {
         }
     }
 
-    /// A round ends in review whatever it brought; only a person's stop
-    /// leaves the status alone.
     #[test]
     fn every_round_that_ends_by_itself_goes_to_review() {
         assert_eq!(
@@ -390,7 +370,6 @@ mod tests {
             return true;
         }
         if j.status == Status::Open && block.is_none() {
-            // the assignee takes it
             j.status = Status::InProgress;
             return true;
         }
@@ -400,17 +379,15 @@ mod tests {
                 j.status = to;
                 return true;
             }
-            // stopped by a person: the person set the status
             j.status = Status::Open;
             return false;
         }
         false
     }
 
-    /// Left alone, every job comes to rest within a few steps: no job
-    /// goes open, new, open on its own, and no answered question runs a
-    /// round twice. From every start, with and without a block, and
-    /// whatever the next round brings.
+    /// Left alone, every job comes to rest within a few steps: none goes open,
+    /// new, open on its own, and no answered question runs a round twice, from
+    /// every start, with and without a block, whatever the next round brings.
     #[test]
     fn left_alone_every_job_settles() {
         for status in STATUSES {
@@ -427,15 +404,12 @@ mod tests {
                                     "{status} {feedback:?} {last:?} {block:?}: never settles"
                                 );
                             }
-                            // and once at rest, the platform has nothing to do
                             let before = (j.status.clone(), j.job.as_ref().unwrap().feedback);
                             assert!(!platform_step(&mut j, block, next));
                             assert_eq!(
                                 before,
                                 (j.status.clone(), j.job.as_ref().unwrap().feedback)
                             );
-                            // at rest, a job is never open with a block,
-                            // and never in-progress with an answer waiting
                             assert!(!(j.status == Status::Open && block.is_some()));
                             assert!(!resumes(&j));
                         }
@@ -445,8 +419,6 @@ mod tests {
         }
     }
 
-    /// The budget: a fresh job under a zero cap may start, a job that
-    /// spent its cap may not.
     #[test]
     fn the_budget_ends_a_jobs_rounds_once_money_flowed() {
         let fresh = job(Status::Open, None, None);
@@ -462,8 +434,6 @@ mod tests {
         assert_eq!(budget_cap(&not_a_job, 500), None);
     }
 
-    /// The words of an escalation name the tool, the level and what the
-    /// person can do; at autonomous nothing can be raised.
     #[test]
     fn the_escalation_speaks_as_the_ai_would() {
         let asked = escalation_words("git commit", InteractionLevel::Proposing);

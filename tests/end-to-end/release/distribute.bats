@@ -1,14 +1,10 @@
 #!/usr/bin/env bats
-# End-to-end tests of this repository's `just distribute` (group `release`
-# of `just test-end-to-end`): the recipe as a maintainer runs it, on a
-# throwaway repository with this repository's justfile, a released version
-# v0.0.2 and two older ones, v0.0.0 from before there was a `distribute`,
-# and a checkout that is ahead of them. gh, curl
-# and cargo are stand-ins: gh answers from files and records what it was
-# asked to start, curl is the index of crates.io, a list of crates, and
-# `cargo publish` adds to that list. Nothing reaches a forge, a registry or
-# the network. What distribute.yml does on the forge is not reached here.
-# The same file in every Joyint repository with a `just distribute`.
+# End-to-end tests of `just distribute` on a throwaway repository with this
+# repository's justfile, a released version v0.0.2, two older ones (v0.0.0
+# without a `distribute` recipe) and a checkout ahead of them. gh, curl and
+# cargo are stand-ins that answer from files and record calls; nothing reaches
+# the network. The same file in every Joyint repository with a `just
+# distribute`.
 
 setup() {
     SRC="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
@@ -65,7 +61,6 @@ STANDIN
     (cd "$SRC" && git ls-files -z '*justfile' | xargs -0 tar -c) | tar -x
     echo /target/ > .gitignore
     [ ! -f "$SRC/.github/workflows/release.yml" ] || { mkdir -p .github/workflows; cp "$SRC/.github/workflows/release.yml" .github/workflows/; }
-    # The crates the justfile uploads and the siblings it takes along
     crates=$(just --show publish-crates 2>/dev/null | sed -n 's/^ *crates=(\(.*\))$/\1/p')
     siblings=$(just --show publish-crates 2>/dev/null | sed -n 's/^ *for sibling in \(.*\); do$/\1/p')
     for sibling in $siblings; do

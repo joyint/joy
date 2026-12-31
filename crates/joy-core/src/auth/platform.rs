@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Platform members (JI-01A7-0F): a platform instance that runs the jobs
-//! of AI members is a member of the project, named by its domain, with
-//! its public key and the capability `jobs`.
+//! Platform members: a platform instance that runs AI members' jobs is a
+//! project member named by its domain, with its public key and the capability
+//! `jobs`.
 //!
-//! A person with the manage capability adds it and signs for it
-//! ([`super::vouch`]). The key does two things: a job's token is sealed
-//! for it ([`super::job_token`]), and the platform proves with it that
-//! it is the member it says ([`identity`]). Nothing is assigned to a
-//! platform and nobody delegates to one; what it may write itself is
-//! two things, a job of its own back to new and a comment
-//! ([`crate::guard`]).
+//! A person with the manage capability adds and signs it ([`super::vouch`]).
+//! The key seals a job's token ([`super::job_token`]) and proves the platform's
+//! identity ([`identity`]). It may itself write only a job of its own back to
+//! new and a comment ([`crate::guard`]).
 
 use super::{vouch, IdentityKeypair, PublicKey};
 use crate::identity::Identity;
@@ -24,9 +21,9 @@ use crate::model::project::{
 /// path, answering with the hex-encoded Ed25519 key and nothing else.
 pub const KEY_PATH: &str = "/.well-known/joy-platform-key";
 
-/// Whether the project keeps its members in a way that can hold a
-/// platform member and a job's token: member files that say their type
-/// (JOY-02DB-09). The sentence is what a person reads otherwise.
+/// Whether the project keeps its members in a way that can hold a platform
+/// member and a job's token: member files that say their type. The error is the
+/// sentence a person reads otherwise.
 pub fn fits(project: &Project) -> Result<(), String> {
     let in_shape = project.member_layout() == MemberLayout::Files
         && project.member_file_shape() == MemberFileShape::Identity;
@@ -39,10 +36,8 @@ pub fn fits(project: &Project) -> Result<(), String> {
     }
 }
 
-/// The domain a platform is named by, from the address a person gives:
-/// `https://app.joyint.com` is `app.joyint.com`. Only https, because
-/// the key fetched from there is what the person signs for; a port
-/// stays part of the name.
+/// The domain a platform is named by: `https://app.joyint.com` is
+/// `app.joyint.com`. Only https; a port stays part of the name.
 pub fn domain_of(url: &str) -> Result<String, String> {
     let rest = url
         .trim()
@@ -63,7 +58,6 @@ pub fn domain_of(url: &str) -> Result<String, String> {
     }
 }
 
-/// The address a platform's key is fetched from.
 pub fn key_url(domain: &str) -> String {
     format!("https://{domain}{KEY_PATH}")
 }

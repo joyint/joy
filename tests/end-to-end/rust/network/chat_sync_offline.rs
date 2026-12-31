@@ -7,15 +7,10 @@
 use joy_chat_store::chat_ref::sync_with_forge;
 
 #[test]
-/// The state that arrives is a DISTINGUISHING one and not the
-/// `error` every JoyError carries anyway (JOY-02A3-E4): nobody
-/// answers on this port, so the verdict is `offline`, and a banner
-/// can say "no connection" and offer the one action the rule names
-/// instead of showing a sentence and guessing at the rest.
-///
-/// The forge is a port on THIS machine that nothing listens on: a
-/// contact that really fails on the wire, with no network and no
-/// forge anywhere near the test.
+/// The state that arrives is a DISTINGUISHING one, not the generic `error`:
+/// nobody answers on this port, so the verdict is `offline` and a banner can
+/// offer the one action the rule names. The forge is a loopback port nothing
+/// listens on: a contact that really fails on the wire.
 fn a_chat_sync_nobody_answers_reaches_the_caller_as_offline() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("checkout");
@@ -27,8 +22,7 @@ fn a_chat_sync_nobody_answers_reaches_the_caller_as_offline() {
         repo.commit(Some("HEAD"), &sig, &sig, "seed", &tree, &[])
             .unwrap();
     }
-    // A port with no listener, which nobody else is given while the
-    // case runs (JOY-02EB-84).
+    // A port with no listener, which nobody else is given while the case runs.
     let closed = joy_test_env::ClosedPort::new();
     let port = closed.port();
     repo.remote("origin", &format!("http://127.0.0.1:{port}/joyint/app.git"))

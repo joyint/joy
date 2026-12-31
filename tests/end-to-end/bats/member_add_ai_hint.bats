@@ -1,6 +1,4 @@
 #!/usr/bin/env bats
-# joy project member add: next-steps hint for AI members and discoverability
-# from `joy ai --help` (JOY-0183-04).
 
 load setup
 
@@ -35,25 +33,20 @@ load setup
     [[ "$output" == *"joy project member add <name>"* ]]
 }
 
-# --- end-to-end: the workflow that the next-steps hint guides users through ---
-
 @test "end-to-end: add generic AI member, issue token, redeem, act as AI" {
     setup_human_auth
 
-    # Step 1: register a generic AI member (e.g. a chat-only tool).
     run joy project member add copilot-chat \
         --passphrase "$TEST_PASSPHRASE"
     [ "$status" -eq 0 ]
     members_grep -q "^  copilot-chat:"
 
-    # Step 2: issue a delegation token (as the next-steps hint instructs).
-    # The command prints the token wrapped in double quotes; strip them
-    # for the bare value used on the next line.
+    # The command prints the token wrapped in double quotes; strip them for the
+    # bare value used on the next line.
     local token
     token=$(joy auth token add copilot-chat --passphrase "$TEST_PASSPHRASE" | tr -d '"')
     [[ "$token" == joy_t_* ]]
 
-    # Step 3: AI redeems the token via --json and learns its identity + auth.
     local redeem
     redeem=$(joy auth --token "$token" --json)
     local member session
@@ -62,11 +55,9 @@ load setup
     [ "$member" = "copilot-chat" ]
     [[ "$session" == joy_s_* ]]
 
-    # Step 4: use --session to act as the AI on a write command.
     run joy --session "$session" add task "ai-created item"
     [ "$status" -eq 0 ]
 
-    # Verify the created item is recorded with the AI as author in the event log.
     run log_grep -q "copilot-chat"
     [ "$status" -eq 0 ]
 }
@@ -77,15 +68,13 @@ load setup
     local good="$JOY_SESSION"
     unset JOY_SESSION
 
-    # The good session works.
     run joy --session "$good" auth status
     [ "$status" -eq 0 ]
     [[ "$output" == *"Member:"*"testai"* ]]
 
-    # A garbage value must not yield the AI session, and it must not
-    # yield the session of the person who signed in here either: a
-    # process that carries a session value never falls back to a human
-    # session. It is told that the value is dead, and it stands as
+    # A garbage value must not yield the AI session, nor the session of the
+    # person signed in here: a process that carries a session value never falls
+    # back to a human session. It is told the value is dead, and stands as
     # unproven as git config.
     run joy --session "joy_s_bogus" auth status
     [[ "$output" == *"JOY_SESSION is no longer valid"* ]]

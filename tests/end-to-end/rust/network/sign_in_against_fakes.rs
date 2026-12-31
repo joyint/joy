@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The sign in verbs against in process fakes (JOY-029B-B0).
-//!
-//! Every OAuth and REST behaviour is proved here, and nothing
-//! in this file contacts a real forge: the device endpoints, the token
-//! endpoint, the PKCE authorize step and the REST calls are all a
-//! `FakeForge` on `127.0.0.1`, and the "browser" is a TCP connection
-//! this test opens to the loopback listener itself.
+//! The sign in verbs against in process fakes. Every OAuth and REST behaviour
+//! is proved here with nothing contacting a real forge: device endpoints, token
+//! endpoint, PKCE authorize step and REST calls are a `FakeForge` on
+//! `127.0.0.1`, and the "browser" is a TCP connection the test opens to the
+//! loopback listener.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -43,7 +41,6 @@ fn events_of(events: &[Value], name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The fake's account endpoint: the same answer every test needs.
 fn user_reply() -> Reply {
     Reply::json(
         200,
@@ -52,14 +49,11 @@ fn user_reply() -> Reply {
     .with_header("X-OAuth-Scopes", "repo, user:email")
 }
 
-/// After a
-/// successful login `token` answers `"source":"keychain"` with the
-/// granted scopes, and the 0600 file is not written at all.
-///
-/// The store here is an in process one with an operating system's
-/// semantics (it persists across `Entry` objects). A test must never
-/// write into the person's own keychain, and on a machine with a real
-/// Secret Service `Vault::real` would.
+/// After a successful login `token` answers `"source":"keychain"` with the
+/// granted scopes, and the 0600 file is not written. The store is an in process
+/// one with an operating system's semantics (it persists across `Entry`
+/// objects), since `Vault::real` would write into the person's keychain on a
+/// machine with a Secret Service.
 #[test]
 fn a_login_stores_its_token_in_the_credential_store_and_token_reads_it_back() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -108,26 +102,23 @@ fn a_login_stores_its_token_in_the_credential_store_and_token_reads_it_back() {
     assert_eq!(answer["token"], "gho_in_the_keychain");
     assert_eq!(answer["login"], "scotty");
     assert_eq!(answer["scopes"], "repo user:email");
-    // Step 3: the only login the host holds, and the list it
-    // reads comes from the index entry, because `Entry::new` cannot
-    // enumerate.
+    // The only login the host holds; the list it reads comes from the index
+    // entry, because `Entry::new` cannot enumerate.
     assert_eq!(answer["chose_by"], "only");
     assert!(
         !vault.file().exists(),
         "a store that answered means no 0600 file at all"
     );
 
-    // And `logout` takes it out of that same store.
     let out = verbs::logout(&forge, &Target::Host("forge.test".into()), &ctx);
     assert_eq!(out["removed"], true, "{out}");
     assert_eq!(out["source"], "keychain");
     assert!(vault.logins("forge.test").is_empty());
 }
 
-/// The device grant, end to end. The verification event
-/// carries the code and the URL, `slow_down` adds five seconds, the
-/// `result` names the login and the store, and the token never appears
-/// in an event.
+/// The device grant, end to end. The verification event carries the code and
+/// the URL, `slow_down` adds five seconds, the `result` names the login and the
+/// store, and the token never appears in an event.
 #[test]
 fn a_device_login_streams_its_events_and_stores_the_token() {
     let polls = Arc::new(AtomicUsize::new(0));
@@ -173,8 +164,8 @@ fn a_device_login_streams_its_events_and_stores_the_token() {
     assert_eq!(verification["expires_in"], 900);
     assert_eq!(verification["interval"], 5);
     assert_eq!(verification["host"], "forge.test");
-    // it is the FIRST event, so a caller sees the code before anything
-    // else happens (the first event bound)
+    // It is the FIRST event, so a caller sees the code before anything else
+    // happens.
     assert_eq!(events[0]["event"], "verification");
 
     assert_eq!(events_of(&events, "waiting").len(), 1);
@@ -206,8 +197,6 @@ fn a_device_login_streams_its_events_and_stores_the_token() {
         "no event may carry the token"
     );
 
-    // And afterwards `token` answers with the stored credential, the
-    // granted set and the login it belongs to.
     let answer = verbs::token(&forge, &Target::Host("forge.test".into()), None, &ctx);
     assert_eq!(answer["known"], true);
     assert_eq!(answer["token"], "gho_from_the_fake");
@@ -277,8 +266,8 @@ fn a_forge_with_the_device_flow_switched_off_says_so_by_name() {
     );
 }
 
-/// Layer 3: the agent image carries `joy forge login`, so the
-/// connector refuses it too, instantly, and names the headless door.
+/// The agent image carries `joy forge login`, so the connector refuses it too,
+/// instantly, and names the headless door.
 #[test]
 fn a_delegated_session_is_refused_before_anything_is_contacted() {
     let fake = FakeForge::start(|_| Reply::json(500, "{}"));
@@ -305,10 +294,9 @@ fn a_delegated_session_is_refused_before_anything_is_contacted() {
     assert!(fake.calls().is_empty(), "nothing is contacted at all");
 }
 
-/// The Gitea family has no device grant in any released version,
-/// so the door is the authorization code flow with PKCE S256 on a
-/// loopback listener. The connector never opens a browser: this test IS
-/// the browser.
+/// The Gitea family has no device grant in any released version, so the door is
+/// the authorization code flow with PKCE S256 on a loopback listener. The
+/// connector never opens a browser: this test IS the browser.
 #[test]
 fn a_pkce_login_answers_the_loopback_redirect_and_exchanges_the_code() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -322,9 +310,8 @@ fn a_pkce_login_answers_the_loopback_redirect_and_exchanges_the_code() {
             );
         }
         match call.path.as_str() {
-            // No `X-OAuth-Scopes` here: the Gitea family's token answer
-            // carries no scope field and its API does not introspect
-            // one, which is the case the rule writes the rule for.
+            // No `X-OAuth-Scopes` here: the Gitea family's token answer carries
+            // no scope field and its API does not introspect one.
             "/user" => Reply::json(200, r#"{"login":"scotty","id":12345}"#),
             _ => Reply::not_found(),
         }
@@ -390,12 +377,11 @@ fn a_pkce_login_answers_the_loopback_redirect_and_exchanges_the_code() {
     );
 }
 
-/// "newline delimited JSON on stdout, one object per line, each
-/// flushed", and that is why the `waiting` ticks have to leave the
-/// connector WHILE it waits. A Gitea, Forgejo or Codeberg sign in waits
-/// up to fifteen minutes for the person; a connector that collected the
-/// ticks and printed them afterwards would be silent for all of it and
-/// then replay nine hundred stale lines at once.
+/// Newline delimited JSON on stdout, one object per line, each flushed: the
+/// `waiting` ticks must leave the connector WHILE it waits. A Gitea, Forgejo or
+/// Codeberg sign in waits up to fifteen minutes; collecting the ticks and
+/// printing them afterwards would be silent for all of it and then replay nine
+/// hundred lines at once.
 #[test]
 fn a_pkce_login_reports_the_seconds_left_while_it_is_still_waiting() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -497,8 +483,8 @@ fn a_pkce_redirect_with_a_strange_state_is_refused() {
     );
 }
 
-/// A sink that hands every event to the test as it is flushed, which is
-/// what makes the loopback half of the PKCE flow drivable at all.
+/// A sink that hands every event to the test as it is flushed, which makes the
+/// loopback half of the PKCE flow drivable.
 struct Channel(std::sync::mpsc::Sender<Value>);
 
 impl Events for Channel {
@@ -543,11 +529,8 @@ fn knock(port: u16, path: &str) {
     let _ = stream.read_to_string(&mut answer);
 }
 
-// -- token-store, logout, the refresh lock and the probe -----------------------
-
-/// `token-store` reads ONE token, validates it with `identity`
-/// and stores it, and then answers the same object as `token`. The
-/// token is never an argument in either direction: it arrives as a
+/// `token-store` reads ONE token, validates it with `identity`, stores it, and
+/// answers the same object as `token`. The token is never an argument: it is a
 /// parameter here and on the child's stdin in the CLI.
 #[test]
 fn token_store_validates_the_token_with_the_forge_before_it_stores_it() {
@@ -585,7 +568,6 @@ fn token_store_validates_the_token_with_the_forge_before_it_stores_it() {
     assert_eq!(stored["scopes"], "repo user:email");
     assert_eq!(stored["chose_by"], "only");
 
-    // and it is there for the next call
     let again = verbs::token(&forge, &host, None, &ctx);
     assert_eq!(again["token"], "the-right-token");
     assert_eq!(again["login"], "scotty");
@@ -597,16 +579,14 @@ fn token_store_validates_the_token_with_the_forge_before_it_stores_it() {
     }
 }
 
-/// JOY-02A8-F4: "the forge refused this token" and "the forge could not
-/// be reached" are two facts and get two answers. Collapsing them into
-/// `no-login` told a person on a train that their credential had been
-/// rejected and sent them, through `needs_sign_in`, at a door that
-/// could not open either.
+/// "The forge refused this token" and "the forge could not be reached" are two
+/// facts and get two answers: collapsing them into `no-login` would tell a
+/// person without a connection that their credential had been rejected.
 #[test]
 fn a_forge_that_cannot_be_reached_is_not_a_forge_that_refused_the_token() {
-    // A base nobody listens on and nobody else is given while the case
-    // runs, so the connection is REFUSED rather than hanging and the
-    // case stays as fast as every other one here (JOY-02EB-84).
+    // A base nobody listens on and nobody else is given while the case runs, so
+    // the connection is REFUSED rather than hanging and the case stays as fast
+    // as every other one here.
     let closed = joy_test_env::ClosedPort::new();
     let base = closed.base();
     let dir = tempfile::tempdir().unwrap();
@@ -629,8 +609,8 @@ fn a_forge_that_cannot_be_reached_is_not_a_forge_that_refused_the_token() {
         !message.contains("did not accept"),
         "nothing accepted or refused anything: {message}"
     );
-    // The token is not stored either: a credential that was never
-    // checked is not a credential this machine may keep.
+    // The token is not stored either: a credential that was never checked is
+    // not one this machine may keep.
     assert_eq!(verbs::token(&forge, &host, None, &ctx)["known"], false);
 }
 
@@ -703,13 +683,11 @@ fn logout_names_the_foreign_command_for_a_foreign_credential() {
     assert_eq!(answer["command"], "gh auth logout --hostname forge.test");
 }
 
-/// Verbatim: "the lock lives in the plugin and is taken by every
-/// `token`, `login`, `token-store` and `logout` call that may write".
-///
-/// `logout` writes: it deletes the entry. Without the lock a refresh
-/// running beside it re reads the entry under its own lock, sees the
-/// record this call is about to delete, renews it and writes it back,
-/// and the credential the person just revoked is alive again.
+/// The lock lives in the plugin and is taken by every `token`, `login`,
+/// `token-store` and `logout` call that may write. `logout` deletes the entry:
+/// without the lock a refresh beside it re reads the entry, renews the record
+/// about to be deleted and writes it back, reviving the credential the person
+/// just revoked.
 #[test]
 fn logout_takes_the_refresh_lock_and_never_deletes_beside_a_refresh() {
     let fake = FakeForge::start(|_| Reply::text(204, ""));
@@ -748,24 +726,21 @@ fn logout_takes_the_refresh_lock_and_never_deletes_beside_a_refresh() {
         fake.calls().is_empty(),
         "nothing is revoked either: the entry was never read"
     );
-    // and the credential is still exactly where it was
     assert_eq!(
         verbs::token(&forge, &host, None, &ctx)["token"],
         "gho_stored"
     );
     drop(held);
 
-    // With the lock free the same call removes it.
     let answer = verbs::logout(&forge, &host, &ctx);
     assert_eq!(answer["removed"], true);
     assert_eq!(answer["login"], "scotty");
     assert!(path.exists(), "the lock file is never unlinked");
 }
 
-/// `logout` on a host that holds two of joy's OWN logins removes
-/// nothing and names them. Naming gh's command there would be a lie
-/// twice over: joy holds these credentials, and which one to sign out
-/// is not a thing this call may guess at.
+/// `logout` on a host that holds two of joy's OWN logins removes nothing and
+/// names them: joy holds these credentials, and which one to sign out is not a
+/// thing this call may guess at.
 #[test]
 fn logout_on_a_host_with_two_logins_asks_which_one() {
     let fake = FakeForge::start(|_| Reply::text(204, ""));
@@ -797,10 +772,8 @@ fn logout_on_a_host_with_two_logins_asks_which_one() {
     assert!(message.contains("scotty, work"), "{message}");
     assert!(message.contains("--login"), "{message}");
     assert_eq!(answer["logins"], json!(["scotty", "work"]));
-    // and nothing was removed
     assert_eq!(ctx.vault().logins("forge.test").len(), 2);
 
-    // Named, it removes exactly the one named.
     let named = sandbox(dir.path()).with_login("work");
     let answer = verbs::logout(&forge, &host, &named);
     assert_eq!(answer["removed"], true);
@@ -808,10 +781,9 @@ fn logout_on_a_host_with_two_logins_asks_which_one() {
     assert_eq!(ctx.vault().logins("forge.test"), vec!["scotty".to_string()]);
 }
 
-/// The acceptance is "`logout` removes the entry". A state directory
-/// that could not be written is a refusal and never a reported success:
-/// answering `"removed": true` while the token is still in the file is
-/// the one thing this verb must not do.
+/// `logout` removes the entry. A state directory that could not be written is a
+/// refusal and never a reported success: answering `"removed": true` while the
+/// token is still in the file is the one thing this verb must not do.
 #[test]
 fn logout_that_could_not_write_the_file_does_not_report_success() {
     let fake = FakeForge::start(|_| Reply::text(204, ""));
@@ -852,10 +824,9 @@ fn logout_that_could_not_write_the_file_does_not_report_success() {
     );
 }
 
-/// An expired token is refreshed exactly once, the whole answer
-/// is written back (a forge that ROTATES its refresh token leaves no
-/// stale one behind), and the second reader sees the new token without
-/// a second refresh.
+/// An expired token is refreshed exactly once, the whole answer is written back
+/// (a forge that ROTATES its refresh token leaves no stale one), and the second
+/// reader sees the new token without a refresh.
 #[test]
 fn an_expired_token_is_refreshed_once_and_the_rotation_is_written_back() {
     let refreshes = Arc::new(AtomicUsize::new(0));
@@ -910,7 +881,6 @@ fn an_expired_token_is_refreshed_once_and_the_rotation_is_written_back() {
     assert_eq!(record.refresh_token.as_deref(), Some("rt-new-0"));
     assert_eq!(record.token, "fresh-0");
 
-    // A fresh context reads the stored token and refreshes nothing.
     let second = sandbox(dir.path());
     assert_eq!(
         verbs::token(&forge, &host, None, &second)["token"],
@@ -971,10 +941,9 @@ fn a_held_refresh_lock_answers_busy_and_refreshes_nothing() {
     drop(held);
 }
 
-/// R2 (operator rule 2026-09-30): `--renew` tells `fresh()` to attempt a
-/// refresh whatever the record's own local expiry says, which is the
-/// engine's one retry after a 401 for a token the local clock still
-/// believes is good.
+/// `--renew` tells `fresh()` to attempt a refresh whatever the record's own
+/// local expiry says: the engine's one retry after a 401 for a token the local
+/// clock still believes is good.
 #[test]
 fn renew_forces_a_refresh_of_a_token_that_is_not_locally_expired() {
     let refreshes = Arc::new(AtomicUsize::new(0));
@@ -1016,9 +985,6 @@ fn renew_forces_a_refresh_of_a_token_that_is_not_locally_expired() {
     assert_eq!(plain["token"], "still-good-by-the-clock");
     assert_eq!(refreshes.load(Ordering::SeqCst), 0);
 
-    // `--renew` asks anyway (the engine's one retry after a 401 the
-    // local clock never saw coming), and the answer carries what the
-    // forge granted.
     let renewed = verbs::token_with(&forge, &host, None, &ctx, true);
     assert_eq!(renewed["token"], "renewed");
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
@@ -1026,11 +992,10 @@ fn renew_forces_a_refresh_of_a_token_that_is_not_locally_expired() {
     assert_eq!(record.refresh_token.as_deref(), Some("rt-new"));
 }
 
-/// R3 (operator rule 2026-09-30): a refresh the forge itself REFUSES by
-/// name is not a transport hiccup. The record is marked with the
-/// refusal, the refresh token stays exactly where it was, the answer is
-/// `needs_sign_in` with the sentence naming the host and the forge's own
-/// word, and a second call never spends the forge asking again.
+/// A refresh the forge REFUSES by name is not a transport hiccup: the record is
+/// marked with the refusal, the refresh token stays, the answer is
+/// `needs_sign_in` naming the host and the forge's word, and a second call
+/// never spends the forge again.
 #[test]
 fn a_named_refusal_marks_the_record_and_is_never_asked_about_twice() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1069,8 +1034,8 @@ fn a_named_refusal_marks_the_record_and_is_never_asked_about_twice() {
     assert!(message.contains("invalid_grant"), "{message}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    // The record is marked, and the refresh token is untouched: this is
-    // a mark that stops the NEXT spend, not a reason to throw it away.
+    // The record is marked, and the refresh token is untouched: the mark stops
+    // the NEXT spend, it is not a reason to throw the token away.
     let (record, _) = ctx.vault().get("forge.test", Some("scotty")).unwrap();
     assert_eq!(record.refused_reason.as_deref(), Some("invalid_grant"));
     assert!(record.refused_at.is_some());
@@ -1088,16 +1053,12 @@ fn a_named_refusal_marks_the_record_and_is_never_asked_about_twice() {
     );
 }
 
-/// R3, the race the sequential test above cannot see: two holders find
-/// the same expired, refreshable record at once (the ordinary shape of
-/// two concurrent operations against one host, not a rare edge case).
-/// One takes the lock, gets a named refusal, and writes the mark
-/// (`refused_reason`/`refused_at`; the token itself untouched, so the
-/// fingerprint it started with never moves). The other was queued on
-/// the SAME lock and acquires it right after: it must read that mark
-/// under the lock and answer `needs_sign_in` from it, never spend a
-/// second live request with the very refresh token the forge just
-/// refused.
+/// The race the sequential test cannot see: two holders find the same expired
+/// refreshable record at once. One takes the lock, gets a named refusal and
+/// writes the mark (`refused_reason`/`refused_at`, token untouched). The other,
+/// queued on the SAME lock, must read that mark under the lock and answer
+/// `needs_sign_in`, never spend a second request with the refused refresh
+/// token.
 #[test]
 fn a_second_holder_queued_on_the_lock_reads_the_refusal_and_never_spends_the_forge_again() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1105,8 +1066,8 @@ fn a_second_holder_queued_on_the_lock_reads_the_refusal_and_never_spends_the_for
     let fake = FakeForge::start(move |call| {
         if call.path == "/login/oauth/access_token" {
             counter.fetch_add(1, Ordering::SeqCst);
-            // Hold the door open a little so the second holder is
-            // genuinely queued on the lock, not merely lucky.
+            // Hold the door open a little so the second holder is genuinely
+            // queued on the lock, not merely lucky.
             std::thread::sleep(std::time::Duration::from_millis(40));
             return Reply::json(400, r#"{"error":"invalid_grant"}"#);
         }
@@ -1160,9 +1121,8 @@ fn a_second_holder_queued_on_the_lock_reads_the_refusal_and_never_spends_the_for
     assert_eq!(record.refresh_token.as_deref(), Some("rt-old"));
 }
 
-/// R3: a failure on joy's own side or the wire's (a 5xx page here) is
-/// NOT a named refusal. The record is untouched and the old token
-/// stands, exactly as an ordinary transport failure always has.
+/// A failure on joy's own side or the wire's (a 5xx page here) is NOT a named
+/// refusal. The record is untouched and the old token stands.
 #[test]
 fn a_5xx_during_a_refresh_marks_nothing_and_keeps_the_old_token() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1204,12 +1164,10 @@ fn a_5xx_during_a_refresh_marks_nothing_and_keeps_the_old_token() {
     assert_eq!(record.refresh_token.as_deref(), Some("rt-old"));
 }
 
-/// R2/R3 (operator rule 2026-09-30): `--renew` asked for a REAL refresh
-/// attempt, and a 5xx page - joy's own failure or the wire's - is what
-/// answered. Handing back the stale token here would send the engine's
-/// retry at the SAME 401 it just saw and let it read as `needs_sign_in`;
-/// instead the door says plainly that the forge could not be reached,
-/// and marks nothing.
+/// `--renew` asked for a REAL refresh attempt and a 5xx page (joy's or the
+/// wire's failure) answered. Returning the stale token would send the engine's
+/// retry at the SAME 401 and read as `needs_sign_in`; the door says the forge
+/// could not be reached and marks nothing.
 #[test]
 fn renew_that_cannot_be_attempted_answers_offline_and_marks_nothing() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1305,22 +1263,16 @@ fn a_repository_only_the_second_login_reaches_is_chosen_by_the_probe() {
     assert_eq!(fake.calls().len(), 2, "the memory spends no request");
 }
 
-/// The first that answers 200, and for a push direction reports
-/// write, wins.
-///
-/// This is the section's own "This is not academic" case: a private
-/// repository where the login the probe reaches first holds Reporter
-/// rights and the other holds Developer rights. The first one answers
-/// 200, so a probe that reads nothing but the status hands the push to
-/// the account that cannot push, and the push then fails 403 under the
-/// wrong login.
+/// The first login that answers 200, and for a push direction reports write,
+/// wins. Where the first login probed holds Reporter rights and the other
+/// Developer rights, a probe reading only the status would give the push to the
+/// account that cannot push (403 under the wrong login).
 #[test]
 fn a_push_direction_refuses_a_login_that_can_only_read() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
         "/repos/acme/widgets" => match call.authorization() {
             // Reporter: sees the repository, may not push.
             Some("Bearer token-of-scotty") => Reply::json(200, r#"{"permissions":{"push":false}}"#),
-            // Developer: both.
             Some("Bearer token-of-work") => Reply::json(200, r#"{"permissions":{"push":true}}"#),
             _ => Reply::not_found(),
         },
@@ -1354,23 +1306,21 @@ fn a_push_direction_refuses_a_login_that_can_only_read() {
     let creating = verbs::token(&forge, &remote, Some(Purpose::Create), &sandbox(dir.path()));
     assert_eq!(creating["login"], "work", "{creating}");
 
-    // Reading is a different question, and `scotty` answers it first.
     let reading = verbs::token(&forge, &remote, Some(Purpose::Read), &sandbox(dir.path()));
     assert_eq!(reading["login"], "scotty", "{reading}");
 
-    // No direction stated: a login that can push outranks one that can
-    // only read, and a caller that asked for nothing is never refused a
-    // credential that would have worked.
+    // No direction stated: a login that can push outranks one that can only
+    // read, so a caller that asked for nothing is never refused a credential
+    // that would have worked.
     let neither = verbs::token(&forge, &remote, None, &sandbox(dir.path()));
     assert_eq!(neither["login"], "work", "{neither}");
 }
 
-/// The rule is the order for a REMOTE, and `token` is not the only verb
-/// that needs one: `store`, `files`, `release`, `repositories` and
-/// `create-repository` all reach their credential through `Ctx::token`.
-/// A host with two logins, no pin and no memory is decided by the probe
-/// there too, or `joy release publish` publishes under whichever
-/// account the forge CLI last switched to.
+/// The login order is for a REMOTE, and `token` is not the only verb that needs
+/// one: `store`, `files`, `release`, `repositories` and `create-repository`
+/// reach their credential through `Ctx::token`. A host with two logins, no pin
+/// and no memory is decided by the probe there too, or `joy release publish`
+/// would use the account the forge CLI last switched to.
 #[test]
 fn every_verb_reaches_its_credential_through_the_whole_login_order() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -1402,7 +1352,6 @@ fn every_verb_reaches_its_credential_through_the_whole_login_order() {
     let remote = "https://forge.test/acme/widgets.git";
     let ctx = sandbox(dir.path()).with_remote(remote).with_forge(forge);
 
-    // This is the call every verb makes.
     assert_eq!(
         ctx.token("github", "forge.test").as_deref(),
         Some("token-of-work"),
@@ -1424,9 +1373,8 @@ fn every_verb_reaches_its_credential_through_the_whole_login_order() {
     );
 }
 
-/// Step 5, for a push: a repository every login can read and
-/// none can push to is not "cannot reach", and the sentence says which
-/// it is.
+/// For a push: a repository every login can read and none can push to is not
+/// "cannot reach", and the sentence says which it is.
 #[test]
 fn a_repository_nobody_may_push_to_says_that_and_not_something_else() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -1459,11 +1407,10 @@ fn a_repository_nobody_may_push_to_says_that_and_not_something_else() {
     assert!(message.contains("can push to acme/widgets"), "{message}");
 }
 
-/// The classifier reads the evidence, and joy does not destroy
-/// it. A forge that could not be ASKED has told joy nothing about any
-/// login, so "none of your logins can reach this repository" is a claim
-/// this call has no ground for, and the login memory of the remote is
-/// the answer the next online call would get for free.
+/// The classifier reads the evidence and joy does not destroy it. A forge that
+/// could not be ASKED told joy nothing about any login, so "none of your logins
+/// can reach this repository" has no ground; the login memory of the remote
+/// answers the next online call for free.
 #[test]
 fn a_forge_that_cannot_be_reached_is_not_a_login_that_cannot_reach_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -1506,8 +1453,8 @@ fn a_forge_that_cannot_be_reached_is_not_a_login_that_cannot_reach_it() {
     );
 }
 
-/// Step 5: when no login reaches the repository, the answer says
-/// so and names the logins that were tried.
+/// When no login reaches the repository, the answer says so and names the
+/// logins that were tried.
 #[test]
 fn no_login_that_reaches_the_repository_is_its_own_answer() {
     let fake = FakeForge::start(|_| Reply::not_found());
@@ -1539,8 +1486,7 @@ fn no_login_that_reaches_the_repository_is_its_own_answer() {
     assert!(message.contains("acme/widgets"), "{message}");
 }
 
-/// Step 1: the device local pin wins over everything and spends
-/// no request.
+/// The device local pin wins over everything and spends no request.
 #[test]
 fn the_device_local_pin_decides_without_a_single_request() {
     let fake = FakeForge::start(|_| Reply::not_found());
@@ -1587,16 +1533,12 @@ fn web_url_answers_the_https_twin_of_a_remote() {
     assert!(fake.calls().is_empty(), "the twin costs no request");
 }
 
-/// G2 and the rule: a delegated agent inherits everything through the joy
-/// CLI, so it READS the credential the person stored and it changes
-/// nothing of it. It stores nothing, it signs nothing out, and where a
-/// refresh would be needed it answers with the sentence that names who
-/// has to sign in (a delegated host never prompts).
-///
-/// The vault here is the person's own file with the flag `Ctx::new`
-/// sets for a `Delegated` host; the wiring from the host kind to the
-/// flag is `a_delegated_call_gets_the_persons_vault_read_only` in the
-/// crate's own tests, because it needs the real store.
+/// A delegated agent READS the credential the person stored and changes
+/// nothing: it stores nothing, signs nothing out, and where a refresh is needed
+/// answers with the sentence naming who has to sign in (a delegated host never
+/// prompts). The vault is the person's own file with the flag `Ctx::new` sets
+/// for a `Delegated` host; the wiring from host kind to flag is tested by
+/// `a_delegated_call_gets_the_persons_vault_read_only` in the crate's tests.
 #[test]
 fn a_delegated_session_reads_the_stored_credential_and_never_changes_it() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1612,7 +1554,6 @@ fn a_delegated_session_reads_the_stored_credential_and_never_changes_it() {
     let forge = TestForge::device(fake.base());
     let host = Target::Host("forge.test".into());
 
-    // what the person stored on this machine, on their own session
     let person = sandbox(dir.path());
     person
         .vault()
@@ -1634,8 +1575,8 @@ fn a_delegated_session_reads_the_stored_credential_and_never_changes_it() {
     agent.host_kind = HostKind::Delegated;
     let agent = agent.with_vault(Vault::file_at(dir.path().join("config")).read_only());
 
-    // it READS: this is the whole point, and refusing it here would
-    // refuse the agent every contact the person can make
+    // It READS: refusing it here would refuse the agent every contact the
+    // person can make.
     let answer = verbs::token(&forge, &host, None, &agent);
     assert_eq!(answer["known"], true, "{answer}");
     assert_eq!(answer["token"], "gho_the_persons_token");
@@ -1702,13 +1643,12 @@ fn a_delegated_session_reads_the_stored_credential_and_never_changes_it() {
     );
     assert!(message.contains("sign in again"), "{message}");
     assert_eq!(calls.load(Ordering::SeqCst), 0, "no refresh was spent");
-    // the record the person holds is untouched, refresh token included
     let (still, _) = person.vault().get("forge.test", Some("scotty")).unwrap();
     assert_eq!(still.token, "gho_the_persons_token");
     assert_eq!(still.refresh_token.as_deref(), Some("rt-the-persons"));
 
-    // the person's own session still refreshes, so the rule is the
-    // delegated host's and not everybody's
+    // The person's own session still refreshes, so the rule is the delegated
+    // host's only.
     assert_eq!(
         verbs::token(&forge, &host, None, &person)["token"],
         "renewed",
@@ -1717,11 +1657,9 @@ fn a_delegated_session_reads_the_stored_credential_and_never_changes_it() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-// -- the organisation wall (JOY-02A9-48) ------------------------------
-
-/// The body GitHub writes when an OAuth application is not approved for
-/// an organisation. It is the cheap reading: the forge names
-/// the restriction itself and joy spends no second request on it.
+/// The body GitHub writes when an OAuth application is not approved for an
+/// organisation: the forge names the restriction itself, so joy spends no
+/// second request on it.
 const RESTRICTED: &str = r#"{"message":"Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited."}"#;
 
 fn two_logins(ctx: &Ctx) {
@@ -1739,12 +1677,10 @@ fn two_logins(ctx: &Ctx) {
     }
 }
 
-/// JOY-02A9-48, finding 2: a 403 that names OAuth App access
-/// restrictions is the ORGANISATION's wall and not "this login is not
-/// the one". Telling a person to "sign in with the login that can"
-/// sends them round a door that refuses every account they have, while
-/// the one action that helps belongs to an owner of the organisation,
-/// on one page.
+/// A 403 that names OAuth App access restrictions is the ORGANISATION's wall,
+/// not "this login is not the one". "Sign in with the login that can" would
+/// send a person round a door that refuses every account they have, while the
+/// one action that helps belongs to an organisation owner, on one page.
 #[test]
 fn a_403_that_names_the_restriction_answers_needs_org_approval() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -1782,11 +1718,9 @@ fn a_403_that_names_the_restriction_answers_needs_org_approval() {
     );
 }
 
-/// The second reading, and the one the operator's own probe
-/// met: GitHub answers 404 rather than 403 for a private repository a
-/// token may not see. The 404 alone decides nothing; the OWNER's own
-/// record, refused with the restriction named, is what says the wall is
-/// there.
+/// GitHub answers 404 rather than 403 for a private repository a token may not
+/// see. The 404 alone decides nothing; the OWNER's own record, refused with the
+/// restriction named, says the wall is there.
 #[test]
 fn a_404_with_the_owner_record_refused_is_the_wall() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -1818,12 +1752,10 @@ fn a_404_with_the_owner_record_refused_is_the_wall() {
     );
 }
 
-/// And joy invents no wall: where the owner's record names no
-/// restriction, a 404 is a repository that was renamed, deleted or
-/// never visible to these logins, which is the step 5 and says so.
-/// This is the mistyped `acme/widgts` of a member of `acme` too
-/// (JOY-02A9-48): belonging to the owner organisation is not evidence
-/// of a wall, and joy no longer asks who belongs to what.
+/// joy invents no wall: where the owner's record names no restriction, a 404 is
+/// a repository that was renamed, deleted or never visible to these logins,
+/// such as a member's mistyped `acme/widgts`. Belonging to the owner
+/// organisation is not evidence of a wall.
 #[test]
 fn a_404_with_no_restriction_named_is_still_no_login_for_repo() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -1851,12 +1783,10 @@ fn a_404_with_no_restriction_named_is_still_no_login_for_repo() {
     );
 }
 
-/// JOY-02A9-48, finding 2, second half: whether a person is told about
-/// the wall may not depend on a memory row. The pin and the memory of
-/// The rule choose the LOGIN without spending a request, which is what
-/// they are for; they know nothing about the repository, and a call
-/// that skipped the question entirely answered "here is your token" for
-/// a repository the token cannot reach.
+/// Whether a person is told about the wall may not depend on a memory row. The
+/// pin and memory choose the LOGIN without a request and know nothing about the
+/// repository; skipping the question would answer "here is your token" for a
+/// repository the token cannot reach.
 #[test]
 fn the_wall_is_answered_whether_a_pin_a_memory_or_the_probe_chose_the_login() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -1891,8 +1821,8 @@ fn the_wall_is_answered_whether_a_pin_a_memory_or_the_probe_chose_the_login() {
     assert_eq!(answer["reason"], "needs_org_approval", "{answer}");
     assert_eq!(answer["chose_by"], serde_json::Value::Null);
 
-    // The only login this machine holds, which is step 3 and also spends
-    // no request on the choice.
+    // The only login this machine holds, which also spends no request on the
+    // choice.
     let alone = tempfile::tempdir().unwrap();
     let only = sandbox(alone.path());
     only.vault()
@@ -1933,9 +1863,6 @@ fn a_remembered_login_that_reaches_the_repository_still_answers_at_once() {
     assert_eq!(fake.calls().len(), 1, "{:#?}", fake.calls());
 }
 
-// -- transient transport failures while polling (JOY-02A9-48) ------------------
-
-/// The device code answer every case below starts from.
 fn device_code(expires_in: i64, interval: i64) -> Reply {
     Reply::json(
         200,
@@ -1947,10 +1874,9 @@ fn device_code(expires_in: i64, interval: i64) -> Reply {
     )
 }
 
-/// JOY-02A9-48, finding 3: a DNS hiccup while the person is still on
-/// the forge's page is a wait, not an end. The poll that got no answer
-/// says what it is waiting out and is tried again until the code
-/// expires; the sign in then finishes as if nothing had happened.
+/// A DNS hiccup while the person is still on the forge's page is a wait, not an
+/// end: the poll that got no answer says what it is waiting out and retries
+/// until the code expires, then the sign in finishes normally.
 #[test]
 fn a_device_poll_rides_out_a_transport_failure_and_still_signs_in() {
     let polls = Arc::new(AtomicUsize::new(0));
@@ -1958,7 +1884,6 @@ fn a_device_poll_rides_out_a_transport_failure_and_still_signs_in() {
     let fake = FakeForge::start(move |call| match call.path.as_str() {
         "/login/device/code" => device_code(900, 5),
         "/login/oauth/access_token" => match counter.fetch_add(1, Ordering::SeqCst) {
-            // the name did not resolve, twice
             0 | 1 => Reply::hang_up(),
             2 => Reply::json(200, r#"{"error":"authorization_pending"}"#),
             _ => Reply::json(
@@ -2009,9 +1934,8 @@ fn a_device_poll_rides_out_a_transport_failure_and_still_signs_in() {
     assert_eq!(waiting[2]["seconds_left"], 885);
 }
 
-/// The other half of the rule: `network` is reported only where the
-/// code ran out without ONE answer from the forge. Then it is the
-/// truth, and it names the host.
+/// `network` is reported only where the code ran out without ONE answer from
+/// the forge. Then it is the truth, and it names the host.
 #[test]
 fn a_device_poll_that_never_reached_the_forge_reports_network_when_the_code_expires() {
     let fake = FakeForge::start(|call| match call.path.as_str() {
@@ -2046,9 +1970,9 @@ fn a_device_poll_that_never_reached_the_forge_reports_network_when_the_code_expi
     let _ = dir;
 }
 
-/// And a code that really expired says so, even when the last polls
-/// found nothing: the forge answered once, so the person's code running
-/// out is the story and "no connection" would be a second, wrong one.
+/// A code that really expired says so, even when the last polls found nothing:
+/// the forge answered once, so the code running out is the story and "no
+/// connection" would be a second, wrong one.
 #[test]
 fn a_code_that_expired_after_one_answer_is_expired_and_not_a_network_fault() {
     let polls = Arc::new(AtomicUsize::new(0));
@@ -2078,11 +2002,10 @@ fn a_code_that_expired_after_one_answer_is_expired_and_not_a_network_fault() {
     assert_eq!(polls.load(Ordering::SeqCst), 4);
 }
 
-/// The same rule at the PKCE exchange (JOY-02A9-48, finding 3): the
-/// person has approved joy in their browser by then, and throwing the
-/// authorization code away for a DNS hiccup makes them do the whole
-/// flow again. The exchange is retried inside the same window, and the
-/// wait says what it is waiting out.
+/// The same rule at the PKCE exchange: the person has approved joy by then, and
+/// discarding the authorization code for a DNS hiccup would make them redo the
+/// flow. The exchange is retried inside the same window and the wait says what
+/// it is waiting out.
 #[test]
 fn a_pkce_exchange_rides_out_a_transport_failure_and_still_signs_in() {
     let tries = Arc::new(AtomicUsize::new(0));

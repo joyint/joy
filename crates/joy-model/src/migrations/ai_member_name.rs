@@ -1,33 +1,17 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Reading the name of an AI member (JI-019D-46): THE one way, for
-//! every crate and every host.
+//! Reading the name of an AI member: the one way, for every crate.
 //!
-//! An AI member is its name: `claude`. Before that it was written in a
-//! legacy form, with a prefix and a suffix around the name. Nothing joy
-//! writes carries that form any more, and no code works with it. It is
-//! accepted in two places only, and cut down to the name right there:
+//! An AI member is its name (`claude`). The legacy form, a prefix and a suffix
+//! around the name, is accepted only where something old is READ (file, chat,
+//! token, log, local store) or where a person TYPES it in a chat mention, and
+//! is cut down there via [`read`] (or a `de` function on a serde field). Old
+//! data is not rewritten; what is written carries the name.
 //!
-//! - where something is READ that was written back then: a file, a
-//!   chat, a token, a log, a local store;
-//! - where a person TYPES it in a chat: a mention.
-//!
-//! Whoever reads a member from one of those calls [`read`] (or names one
-//! of the `de` functions on a serde field) and holds the name from then
-//! on. That is the whole method. Old data is not rewritten for it: it is
-//! read this way for as long as it exists, and whatever is written is
-//! written with the name.
-//!
-//! This is a migration applied on read, like the others
-//! (`joy_core::migrations`). It lives in this crate because the chat
-//! crate reads members too and has to compile for the browser, where
-//! joy-core cannot go; joy-core hands it on as
-//! `joy_core::migrations::ai_member_name`.
-//!
-//! THE one place that knows the legacy form. Nothing else spells it
-//! out, tests for it or builds it; a test reads the sources of each
-//! repository and fails where one does.
+//! A migration applied on read; it lives here because the chat crate must
+//! compile for the browser. Only this module knows the legacy form; a test
+//! reads the sources of each repository and fails where another spells it.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -40,7 +24,6 @@ const AFTER: &str = "@joy";
 /// The event log's way to name who an AI member acted for, after its id.
 const DELEGATED_BY: &str = " delegated-by:";
 
-/// Whether `id` is in the legacy form.
 pub fn is_legacy(id: &str) -> bool {
     id.starts_with(BEFORE)
 }
@@ -52,9 +35,9 @@ fn bare(id: &str) -> &str {
         .unwrap_or(id)
 }
 
-/// A member as it was read or mentioned: an AI member's name, whichever
-/// form it came in; a person's id as it is. Takes the event log's
-/// `<member> delegated-by:<person>` too.
+/// A member as read or mentioned: an AI member's name, whichever form it came
+/// in; a person's id as it is. Takes the event log's `<member>
+/// delegated-by:<person>` too.
 pub fn read(read: &str) -> Cow<'_, str> {
     if !is_legacy(read) {
         return Cow::Borrowed(read);
@@ -65,7 +48,6 @@ pub fn read(read: &str) -> Cow<'_, str> {
     }
 }
 
-/// [`read`], for a string that is kept.
 pub fn read_owned(read: String) -> String {
     if is_legacy(&read) {
         self::read(&read).into_owned()
@@ -74,9 +56,9 @@ pub fn read_owned(read: String) -> String {
     }
 }
 
-/// The legacy form of the AI member called `name`: what a signature or
-/// a key from back then was made over. Only for holding such a one
-/// against what it was made over, never to write anything.
+/// The legacy form of the AI member called `name`: what an old signature or key
+/// was made over. Only for holding such a one against what it was made over,
+/// never to write anything.
 pub fn legacy_form(name: &str) -> String {
     format!("{BEFORE}{name}{AFTER}")
 }
@@ -99,8 +81,7 @@ pub fn de_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>
         .collect())
 }
 
-/// Read a map kept by member (serde `deserialize_with`), see
-/// [`read_map`].
+/// Read a map kept by member (serde `deserialize_with`), see [`read_map`].
 pub fn de_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
 where
     D: Deserializer<'de>,
@@ -109,9 +90,8 @@ where
     Ok(read_map(BTreeMap::<String, V>::deserialize(deserializer)?))
 }
 
-/// A map kept by member as it was read, with every AI member under its
-/// name. Where one AI member stands in it in both forms, the entry
-/// under the name wins.
+/// A map kept by member with every AI member under its name. Where one AI
+/// member stands in it in both forms, the entry under the name wins.
 pub fn read_map<V>(read: BTreeMap<String, V>) -> BTreeMap<String, V> {
     if !read.keys().any(|key| is_legacy(key)) {
         return read;

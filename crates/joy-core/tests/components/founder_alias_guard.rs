@@ -1,20 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The capture guard on the founding address (JOY-0253-8A):
-//! a forge alias address must never become a
-//! member key, not even when a person names it themselves.
-//!
-//! Decided here, once: `--user` and the terminal ask are explicit
-//! overrides and are refused all the same, because the split identity the
-//! alias produces is the same whoever typed it, and the person cannot see
-//! that their forge handed them an alias. The surfaces that OFFER
-//! addresses filter aliases out before showing them, so this
-//! refusal is only ever met by someone who typed one.
-//!
-//! Its own process: it puts a plugin stub on the PATH, which is
-//! process state. Unix only, because the stub is a shell script; the rule
-//! it proves is platform independent and the other cases cover it.
+//! The capture guard on the founding address: a forge alias address must never
+//! become a member key, even when a person names it. `--user` and the terminal
+//! ask are explicit overrides and are refused too, because the split identity
+//! is the same whoever typed it. Surfaces that OFFER addresses filter aliases
+//! out, so only someone who typed one meets this. Own process: it puts a plugin
+//! stub on PATH. Unix only.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -27,10 +19,10 @@ use joy_core::init::{self, InitOptions, TerminalAsk};
 const ALIAS: &str = "1234+scotty@users.noreply.example.com";
 const REAL: &str = "scotty@example.com";
 
-/// A `joy-github` on the PATH that claims every remote and calls exactly
-/// one address an alias, on a machine that has no git identity of its own
-/// (otherwise the ask below is never reached). Both are process state, so
-/// both are applied once for this binary.
+/// A `joy-github` on the PATH that claims every remote and calls exactly one
+/// address an alias, on a machine with no git identity of its own (otherwise
+/// the ask is never reached). Both are process state, applied once for this
+/// binary.
 fn plugin_stub_on_the_path() {
     static STUB: OnceLock<(tempfile::TempDir, tempfile::TempDir)> = OnceLock::new();
     STUB.get_or_init(|| {
@@ -90,8 +82,6 @@ fn checkout_with_a_github_remote(root: &Path) {
         .unwrap();
 }
 
-/// The guard refuses the alias even though the person named it with
-/// `--user`, and leaves no project behind.
 #[test]
 fn an_explicitly_named_alias_is_refused() {
     plugin_stub_on_the_path();
@@ -113,8 +103,8 @@ fn an_explicitly_named_alias_is_refused() {
     assert!(!dir.path().join(".joy").exists());
 }
 
-/// A writer a test can read back, so the case can check what the person
-/// at the terminal was actually told.
+/// A writer a test can read back, so the case can check what the person at the
+/// terminal was told.
 #[derive(Clone, Default)]
 struct Transcript(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -134,10 +124,9 @@ impl std::io::Write for Transcript {
     }
 }
 
-/// An address a person types at the ask is an override like any other and
-/// meets the same guard: it is refused, the refusal is SAID, and the
-/// person is asked again. The alias never becomes a member key, and the
-/// person keeps the init they were in the middle of.
+/// An address a person types at the ask meets the same guard: it is refused,
+/// the refusal is SAID, and the person is asked again. The alias never becomes
+/// a member key, and the person keeps the init in progress.
 #[test]
 fn an_alias_typed_at_the_ask_is_rejected_and_the_person_asked_again() {
     plugin_stub_on_the_path();
@@ -192,8 +181,6 @@ fn only_aliases_end_the_run_with_the_named_refusal() {
     assert!(!dir.path().join(".joy").exists());
 }
 
-/// The guard refuses aliases, not addresses: the person's real one founds
-/// the project with the same plugin answering.
 #[test]
 fn the_real_address_founds_the_project() {
     plugin_stub_on_the_path();

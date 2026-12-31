@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy find (JOY-0127-F0, ADR-036 §1).
 
 load setup
 

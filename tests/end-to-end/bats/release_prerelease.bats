@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# JOY-02AE-84: prerelease-aware `joy release bump` / `joy release record`
-# (keyword bump from a prerelease base, prerelease labels, explicit-version
-# validation, SemVer 2.0 ordering, and item rollup into the final release).
 
 load setup
 
@@ -72,8 +69,8 @@ load setup
 
     run joy release ls
     [ "$status" -eq 0 ]
-    # v0.1.0 (stable) must be listed before its own -alpha / -beta
-    # prereleases: SemVer 2.0 precedence, not lexicographic order.
+    # v0.1.0 (stable) must be listed before its own -alpha / -beta prereleases:
+    # SemVer 2.0 precedence, not lexicographic order.
     stable_line=$(echo "$output" | grep -n "v0.1.0 " | cut -d: -f1)
     alpha_line=$(echo "$output" | grep -n "v0.1.0-alpha" | cut -d: -f1)
     beta_line=$(echo "$output" | grep -n "v0.1.0-beta" | cut -d: -f1)

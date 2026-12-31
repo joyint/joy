@@ -1,19 +1,13 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The AI files from before ADR-024 go.
-//!
-//! Before ADR-024 the AI integration synced intermediate instruction,
-//! skill and capability files into `.joy/ai/` and `.joy/capabilities/`.
-//! Every template is embedded in the binary now and rendered straight
-//! into the tool directories (`.claude/`, `.qwen/`, `AGENTS.md`,
-//! `.github/`); nothing reads these files, but an AI tool that finds one
-//! in an old repo takes its content for current. This reconcile deletes
-//! them and stages the deletion, and removes `.joy/ai/` when nothing else
-//! is left in it.
-//!
-//! One-shot, filesystem-aware, idempotent: a repo without these files is
-//! a no-op.
+//! The AI files of the earlier integration go: it synced instruction, skill and
+//! capability files into `.joy/ai/` and `.joy/capabilities/`. Templates are
+//! embedded and rendered into the tool directories (`.claude/`, `.qwen/`,
+//! `AGENTS.md`, `.github/`); nothing reads the old files, but an AI tool
+//! finding one in an old repo takes it for current. Deletes them, stages the
+//! deletion, and removes `.joy/ai/` when empty. One-shot, filesystem-aware,
+//! idempotent.
 
 use std::path::Path;
 

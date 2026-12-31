@@ -1,19 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The packaging fact: the libgit2 this binary links speaks
-//! https and ssh.
-//!
-//! Until the git2 only move the CLI reached a forge by spawning `git`,
-//! so the transports libgit2 was built with did not matter here and
-//! joy-cli left `joy-core/forge-net` off. Now every CLI contact travels
-//! through libgit2, and a build without the transports answers each of
-//! them with "unsupported URL protocol" - a refusal the classifier can
-//! only read as `error` and no person can act on.
-//!
-//! This is a property of the LINKED library, not of a manifest line, so
-//! it is asserted where it is felt. Reading the manifest instead would
-//! pass on a machine where cargo resolved the feature away.
+//! The libgit2 this binary links must speak https and ssh: every CLI contact
+//! goes through it, and without the transports each answers "unsupported URL
+//! protocol", which the classifier reads only as `error`. This is a property of
+//! the LINKED library, asserted here because reading the manifest would pass
+//! where cargo resolved the feature away.
 
 /// joy's own binary is built from this crate, so the libgit2 a test
 /// binary links is the one `joy` links: same workspace, same unified
@@ -33,9 +25,7 @@ fn the_cli_links_a_libgit2_that_can_reach_a_forge() {
     );
 }
 
-/// The same fact read from the engine's side: joy-core's own transport
-/// probe agrees with the linked library, so a caller that asks joy-core
-/// "can you reach this remote" gets the true answer here.
+/// joy-core's own transport probe agrees with the linked library.
 #[test]
 fn the_engine_agrees_that_the_transports_are_there() {
     assert!(

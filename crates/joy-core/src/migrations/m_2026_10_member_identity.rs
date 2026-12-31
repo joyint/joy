@@ -1,25 +1,20 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The member files of joy 0.23 into the shape of format 4 (JOY-02DB-09),
-//! a migration under ADR JOY-0244-9E: delete this module and its lines in
-//! `migrations` (waiting, update_with, prepare_update, finish_update), in
-//! `member_files` (read, write) and in `model::project` (`de_members`) once
-//! no project from before is left. Nothing else names the old shape.
+//! The member files of joy 0.23 into the shape of format 4. Delete this module
+//! and its lines in `migrations` (waiting, update_with, prepare_update,
+//! finish_update), `member_files` (read, write) and `model::project`
+//! (`de_members`) when no such project is left.
 //!
-//! joy 0.23 wrote a person's address as `email: <address>` at the top of
-//! the file and the seed wrap four lines below as `seed_wrap_passphrase`.
-//! Secret scanners read that as an address and its password (GitGuardian,
-//! 2026-10-17). Format 4 says what a member is under `type` and puts the
-//! name it goes by as the one key under `identity`, with the keys below
-//! it; `seed_wrap_passphrase` is `seed_wrap`, `email_match` is
-//! `email_tag`.
+//! joy 0.23 wrote a person's address as `email: <address>` and the seed wrap as
+//! `seed_wrap_passphrase`. Format 4 says what a member is under `type` and puts
+//! the name it goes by as the one key under `identity`, keys below it;
+//! `seed_wrap_passphrase` is `seed_wrap`, `email_match` is `email_tag`.
 //!
-//! An older joy cannot read format 4, so the files are rewritten when a
-//! person says yes to the update and at no other moment (JOY-02CC-C1).
-//! Until then a project of format 2 or 3 is read and written in the shape
-//! it has: [`from_flat`] on every read, [`to_flat`] on every write. No
-//! signature covers the shape of a file, so nothing is signed here.
+//! An older joy cannot read format 4, so files are rewritten only when a person
+//! says yes to the update. Until then a project of format 2 or 3 is read and
+//! written in its own shape ([`from_flat`] on read, [`to_flat`] on write). No
+//! signature covers a file's shape, so nothing is signed.
 
 use std::path::Path;
 

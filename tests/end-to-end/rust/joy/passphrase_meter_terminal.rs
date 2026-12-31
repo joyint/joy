@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 //! The strength line above the prompt when a passphrase is CHOSEN on a
-//! terminal (JI-01A5-93, JOY-02CC-46): `joy auth init` draws it, it
-//! changes with the typing, a weak passphrase is accepted all the same,
-//! and nothing typed is echoed. The harness is `founder_terminal.rs`'s;
-//! `openpty` is unix only.
+//! terminal: `joy auth init` draws it, it follows the typing, a weak passphrase
+//! is still accepted, and nothing typed is echoed. Harness:
+//! `founder_terminal.rs`'s; `openpty` is unix only.
 
 #![cfg(unix)]
 
@@ -35,11 +34,10 @@ impl Terminal {
             )
         };
         assert_eq!(rc, 0, "openpty");
-        // The answers are typed before joy asks, and a terminal echoes
-        // what is typed; with echo off, anything of the passphrase in
-        // the output is joy's doing.
-        // SAFETY: termios is read and written on the descriptor openpty
-        // just returned.
+        // The answers are typed before joy asks and a terminal echoes what is
+        // typed; with echo off, anything of the passphrase in the output is
+        // joy's doing. SAFETY: termios is read and written on the descriptor
+        // openpty just returned.
         unsafe {
             let mut termios: libc::termios = std::mem::zeroed();
             assert_eq!(libc::tcgetattr(follower, &mut termios), 0, "tcgetattr");
@@ -84,10 +82,10 @@ fn joy_on_a_terminal(root: &Path, home: &Path, args: &[&str], answers: &str) -> 
         .stdin(stdin)
         .stdout(stdout)
         .stderr(stderr);
-    // The confirm prompt reads `/dev/tty`, not stdin, so the pty has to
-    // be the child's CONTROLLING terminal: a new session, and the
-    // terminal on its stdin claimed as that session's own.
-    // SAFETY: both calls are async-signal-safe and only touch the child.
+    // The confirm prompt reads `/dev/tty`, not stdin, so the pty has to be the
+    // child's CONTROLLING terminal: a new session with the stdin terminal as
+    // its own. SAFETY: both calls are async-signal-safe and only touch the
+    // child.
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(|| {
@@ -243,7 +241,6 @@ fn the_default_answer_starts_the_entry_over() {
     assert!(seen.contains("RECOVERY KEY"), "{seen}");
 }
 
-/// Six random words fill the bar and the line says excellent.
 #[test]
 fn a_strong_passphrase_fills_the_bar() {
     let (_dir, root, home) = project();

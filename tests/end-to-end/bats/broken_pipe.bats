@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# JOY-019A-1E: read commands piped into a short-circuiting consumer
-# (head, less ... q) must not panic on stderr when the pipe closes.
+# Read commands piped into a short-circuiting consumer (head, less ... q) must
+# not panic on stderr when the pipe closes.
 
 load setup
 

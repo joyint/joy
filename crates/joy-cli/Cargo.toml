@@ -24,31 +24,23 @@ eula = false
 name = "joy"
 path = "src/main.rs"
 
-# The one forge connector: a bin of the package that
-# already produces `joy`, so one archive, one package and one sidecar
-# per platform cover the connector too. The
-# legacy `joy-<forge>` names stay as bins of their own crates for the
-# deprecation window.
+# The one forge connector: a bin of the package that already produces `joy`, so
+# one archive, one package and one sidecar per platform cover the connector too.
+# The legacy `joy-<forge>` names stay as bins of their own crates.
 [[bin]]
 name = "joy-forge"
 path = "src/bin/joy-forge.rs"
 
 [dependencies]
 joy-process = { workspace = true }
-# `interactive` is the feature: this binary is the CLI a person
-# types at, so it carries `login`, `logout` and the token paste. The
-# platform asks for `forge-net` alone and must never see this feature,
-# which `just guard-interactive` checks.
+# `interactive`: this binary is the CLI a person types at, so it carries
+# `login`, `logout` and the token paste. The platform asks for `forge-net` alone
+# and must never see this feature (`just guard-interactive` checks).
 #
-# `forge-net` is the packaging fact. Until now only the desktop
-# asked for it, and the CLI reached a forge by spawning the git binary.
-# With the git2 only move every CLI contact - the chat ref
-# transfer, the release push, the tag push - travels through libgit2, and
-# without the https and ssh transports compiled in libgit2 answers each
-# of them with "unsupported URL protocol", which the classifier reads as
-# `error` and no person can act on. The cost is stated rather than
-# hidden: on unix this pulls vendored OpenSSL into every CLI build and
-# into `cargo install joy-cli`.
+# `forge-net`: every CLI contact with a forge (chat ref transfer, release push,
+# tag push) goes through libgit2, which without the https and ssh transports
+# answers "unsupported URL protocol", something no person can act on. On unix it
+# pulls vendored OpenSSL into every CLI build and into `cargo install joy-cli`.
 joy-core = { version = "0.25.8", path = "../joy-core", features = ["tutorial", "interactive", "forge-net"] }
 # The forge connectors, linked as LIBRARIES into the `joy-forge` bin
 # above. `joy` itself never calls them: nothing in its call graph
@@ -72,8 +64,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
 
-# The passphrase meter reads keys in raw mode (JOY-02CC-46), and the
-# terminal size comes from it.
+# The passphrase meter reads keys in raw mode, and the terminal size comes from
+# it.
 crossterm = "0.28"
 zeroize = "1"
 
@@ -86,8 +78,8 @@ hex = "0.4"
 axoupdater = { version = "0.10", features = ["blocking"] }
 
 [dev-dependencies]
-# What a test never inherits from the person's shell, said once
-# (JOY-02BB-C7). Path only, so a publish drops it.
+# Keeps the person's shell and session out of tests. Path only, so a publish
+# drops it.
 joy-test-env = { path = "../joy-test-env" }
 # Reading back what joy committed (the signature fields). joy-core
 # already builds this exact git2; the tests just look at the result.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# End-to-end tests for the YAML-aware Git merge driver (JOY-00B0).
-# Exercises the actual git merge path: gitattributes pattern matching,
-# driver invocation, encrypted-blob handling, and log union.
+# The YAML-aware Git merge driver through the actual git merge path:
+# gitattributes pattern matching, driver invocation, encrypted-blob handling,
+# and log union.
 
 load setup
 
@@ -87,11 +87,9 @@ load setup
     run git merge --no-edit -q branch-a
     [ "$status" -eq 0 ]
 
-    # Titles are not in the log (JOY-0175-9B); both per-branch
-    # creation events must survive the union merge by ID.
+    # Both per-branch creation events must survive the union merge by ID.
     log_grep -q "$A_ID item.created"
     log_grep -q "$B_ID item.created"
-    # No conflict markers leaked into any log file.
     ! grep -rlq '^<<<<<<< ' .joy/logs 2>/dev/null
 }
 
@@ -101,7 +99,8 @@ load setup
     BRANCH=$(git symbolic-ref --short HEAD)
 
     # Plant a fake JOYCRYPT-prefixed file at a path that matches merge=joy-yaml.
-    # Layout: 'JOYCRYPT' + 0x01 (version) + 0x07 (zone-len) + 'default' + payload.
+    # Layout: 'JOYCRYPT' + 0x01 (version) + 0x07 (zone-len) + 'default' +
+    # payload.
     printf 'JOYCRYPT\x01\x07defaultBASE_PAYLOAD' > .joy/items/JOY-FAKE-EN.yaml
     git add -A && git commit -m "fake encrypted base [no-item]" --quiet
 
@@ -123,6 +122,5 @@ load setup
     # ours=branch-b (older), theirs=branch-a (newer) -> driver picks theirs.
     grep -aq "BRANCH_A_PAYLOAD" .joy/items/JOY-FAKE-EN.yaml
     ! grep -aq "BRANCH_B_PAYLOAD" .joy/items/JOY-FAKE-EN.yaml
-    # And the driver did not concatenate or insert YAML / conflict markers.
     ! grep -aq '<<<<<<<' .joy/items/JOY-FAKE-EN.yaml
 }

@@ -1,17 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Opening and sealing a chat: the two operations that need a key.
-//!
-//! This is the seam the app runs in its webview (JAPP-0135-FD). Storage
-//! hands over what it holds for one chat, [`Sealed`], plus the reader's
-//! seed; [`open`] gives back the chat. A save goes the other way: [`seal`]
-//! turns the chat the person edited into new slots and blobs, and storage
-//! writes those bytes without ever seeing a key.
-//!
-//! Everything that used to sit between those two acts, the epoch DAG, the
-//! coverage bookkeeping, the delta, lives here now. It has no business
-//! knowing about git, and git has no business knowing about it.
+//! Opening and sealing a chat: the two operations that need a key. The seam the
+//! app runs in its webview. Storage hands over what it holds for a chat
+//! ([`Sealed`]) plus the reader's seed; [`open`] returns the chat. [`seal`]
+//! turns the edited chat into new slots and blobs that storage writes without
+//! seeing a key. The epoch DAG, coverage bookkeeping and delta live here, not
+//! in the git layer.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +34,6 @@ pub struct Sealed {
 /// to seal a change onto it without losing anyone else's.
 #[derive(Debug, Clone)]
 pub struct Opened {
-    /// The folded chat.
     pub chat: Chat,
     /// Every event the reader could open. A foreign epoch stays sealed and
     /// is simply absent, never an error.
@@ -55,13 +49,12 @@ pub struct Opened {
 pub struct Write {
     pub slots: Vec<(String, Vec<u8>)>,
     pub blobs: Vec<(String, Vec<u8>)>,
-    /// Sealed attachment blobs (JOY-024C-97), stored under `att/` next
-    /// to the message log; message parts reference them by name.
+    /// Sealed attachment blobs, stored under `att/` next to the message log;
+    /// message parts reference them by name.
     pub attachments: Vec<(String, Vec<u8>)>,
 }
 
 impl Write {
-    /// Nothing to store.
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty() && self.blobs.is_empty() && self.attachments.is_empty()
     }
@@ -76,14 +69,10 @@ pub struct Member {
     pub verify_key: PublicKey,
 }
 
-/// Who a chat's key must reach: its participants, or every project member
-/// when the list is empty (the team chat's "everyone" convention, old
-/// General chats included).
-///
-/// Both sides ask THIS function. Storage knows the project from disk and
-/// the webview gets it over the wire, but the rule is one rule, or the
-/// same chat would be sealed for different people depending on who saved
-/// it.
+/// Who a chat's key must reach: its participants, or every project member when
+/// the list is empty (team chats, old General chats). Storage and the webview
+/// both call this one rule, or the same chat would be sealed for different
+/// people depending on who saved it.
 pub fn recipients(chat: &Chat, members: &[Member]) -> Vec<(String, PublicKey)> {
     use crate::model::chat::ChatKind;
     let everyone =
@@ -125,12 +114,11 @@ pub fn open(cid: &str, sealed: &Sealed, seed: &[u8; 32]) -> Opened {
     }
 }
 
-/// Seal raw attachment bytes for this chat (JOY-024C-97): under the
-/// ACTIVE epoch's content key when the reader holds it. Returns the
-/// content-addressed attachment name (the part's `attachment` value) and
-/// the sealed bytes for storage. The caller stores the blob and puts the
-/// name into a [`crate::model::chat::MessagePart`]; both then ride the
-/// same save. Refuses above [`chat_seal::MAX_ATTACHMENT_BYTES`].
+/// Seal raw attachment bytes under the ACTIVE epoch's content key when the
+/// reader holds it. Returns the content-addressed attachment name (the part's
+/// `attachment` value) and the sealed bytes; the caller stores the blob and
+/// puts the name into a [`crate::model::chat::MessagePart`]. Refuses above
+/// [`chat_seal::MAX_ATTACHMENT_BYTES`].
 pub fn seal_attachment(
     cid: &str,
     opened: &Opened,
@@ -153,16 +141,11 @@ pub fn open_attachment(opened: &Opened, blob: &[u8]) -> Option<Vec<u8>> {
     chat_seal::open_attachment(blob, &opened.epoch_keys)
 }
 
-/// Seal the change from `opened.chat` to `next` for `recipients`.
-///
-/// `recipients` is (member id, verify_key) for everyone the chat is for;
-/// the caller reads that from the project, because who belongs to a
-/// project is not this crate's business. An empty list is refused: a chat
-/// with no recipient could only be sealed to nobody.
-///
-/// The reader's own view is the baseline, so two writers who cannot see
-/// each other's epochs still converge: the events are a CRDT and the
-/// storage side unions the blobs.
+/// Seal the change from `opened.chat` to `next` for `recipients`, (member id,
+/// verify_key) for everyone the chat is for, read from the project by the
+/// caller. An empty list is refused. The reader's own view is the baseline, so
+/// two writers who cannot see each other's epochs still converge: the events
+/// are a CRDT and storage unions the blobs.
 pub fn seal(
     cid: &str,
     opened: &Opened,
@@ -181,8 +164,6 @@ pub fn seal(
     let mut new_events: Vec<(String, ChatEvent)> = Vec::new();
     let mut new_slots: Vec<[u8; SLOT_LEN]> = Vec::new();
 
-    // --- active epoch: mint on a new chat, rotate on a removal and when
-    //     an invitation's key is retired ----------------------------------
     let mut active = active_epoch(&opened.events);
     if active.is_none() {
         let e0 = chat_wrap::new_epoch_id();
@@ -204,12 +185,11 @@ pub fn seal(
     let removed = cov
         .keys()
         .any(|(e, m)| e == &active && !recip_ids.contains(m.as_str()));
-    // A recipient is on record in the active epoch only under a key that
-    // is no longer theirs: above all an invitation's key, after the
-    // invited member redeemed and holds a key of their own (JOY-02F0-B6).
-    // That key is retired here, whoever writes next: what is written
-    // from now on is sealed under a new epoch the one-time password never
-    // opens, and the member reads the older ones under their own key.
+    // A recipient is on record in the active epoch only under a key that is no
+    // longer theirs, above all an invitation's key after the member redeemed
+    // and holds their own. That key is retired here, whoever writes next: later
+    // writes use a new epoch the one-time password never opens, and the member
+    // reads older ones under their own key.
     let retired = recipients.iter().any(|(member, vk)| {
         cov.get(&(active.clone(), member.clone()))
             .is_some_and(|vks| !vks.contains(&vk.to_hex()))
@@ -233,8 +213,6 @@ pub fn seal(
         .get(&active)
         .ok_or_else(|| ChatError::auth("active epoch key missing"))?;
 
-    // --- coverage: each recipient in the active epoch, plus a re-wrap of
-    //     any older epoch they already held under a now-changed key ------
     let is_covered = |cov: &BTreeMap<(String, String), BTreeSet<String>>,
                       pending: &[(String, ChatEvent)],
                       epoch: &str,
@@ -299,12 +277,10 @@ pub fn seal(
         }
     }
 
-    // --- semantic delta, sealed under the active epoch -------------------
     for ev in chat_events::diff(&opened.chat, next, &writer_tag) {
         new_events.push((active.clone(), ev));
     }
 
-    // --- name the bytes --------------------------------------------------
     let mut write = Write::default();
     for slot in &new_slots {
         write.slots.push((chat_wrap::slot_id(slot), slot.to_vec()));
@@ -319,13 +295,11 @@ pub fn seal(
     Ok(write)
 }
 
-/// Seal a chat for the members it is for RIGHT NOW, without changing a
-/// word in it (JOY-02F0-B6): what is written when a member is invited
-/// (the invitation's key gets a slot) and when the invited member
-/// redeems (with the invitation's seed, for the key they hold from then
-/// on). `None` when `seed` opens nothing of this chat or the chat is for
-/// nobody with a key; a chat whose recipients all hold their slot gives
-/// an empty [`Write`].
+/// Seal a chat for the members it is for right now, without changing a word: on
+/// invitation (a slot for the invitation's key) and on redemption (with the
+/// invitation's seed, for the member's own key). `None` when `seed` opens
+/// nothing of this chat or nobody with a key is a recipient; if all recipients
+/// already hold a slot the [`Write`] is empty.
 pub fn reseal(
     cid: &str,
     sealed: &Sealed,
@@ -353,7 +327,6 @@ pub fn epoch_key(cid: &str, sealed: &Sealed, seed: &[u8; 32], epoch: &str) -> Op
         .copied()
 }
 
-/// When the chat was created, from its own events.
 fn created_of(events: &[ChatEvent]) -> Option<DateTime<Utc>> {
     events
         .iter()
@@ -484,9 +457,8 @@ mod tests {
 
     #[test]
     fn an_addressed_ai_reads_the_line_that_addressed_it() {
-        // The operator's case, end to end (JAPP-0161-DC): a chat that
-        // belongs to one person, then a line that addresses an AI. The
-        // client takes the AI along as a participant when it seals, and
+        // A chat that belongs to one person, then a line that addresses an AI.
+        // The client takes the AI along as a participant when it seals, and
         // from that moment the AI's own key opens the chat. Without the
         // participant it opens nothing and answers nothing.
         let horst = [1u8; 32];
@@ -497,17 +469,14 @@ mod tests {
         let mut chat = Chat::new(CID, vec![MemberRef::new("horst@example.com")], Utc::now());
         chat.kind = ChatKind::Direct;
 
-        // the person writes to themselves first
         let opened = open(CID, &stored, &horst);
         chat.messages
             .push(line("m1", "horst@example.com", "nur ich"));
         let write = seal(CID, &opened, &chat, &recipients(&chat, &members), &horst).unwrap();
         store(&mut stored, write);
 
-        // nothing for the AI yet: it is not in the chat
         assert!(open(CID, &stored, &vibe).chat.messages.is_empty());
 
-        // now the line that addresses it, sealed WITH the AI as participant
         let opened = open(CID, &stored, &horst);
         let mut next = opened.chat.clone();
         next.participants.push(MemberRef::new("vibe"));
@@ -516,7 +485,6 @@ mod tests {
         let write = seal(CID, &opened, &next, &recipients(&next, &members), &horst).unwrap();
         store(&mut stored, write);
 
-        // the AI opens the chat and SEES the line that addressed it
         let seen = open(CID, &stored, &vibe).chat;
         assert!(
             seen.messages.iter().any(|m| m.text == "@vibe ping"),
@@ -525,14 +493,11 @@ mod tests {
         );
     }
 
-    /// The double answer on integration (2026-10-08), from what is
-    /// stored to what is written next. A chat sealed when an AI member
-    /// still went by its legacy form, opened today: the member is in it
-    /// ONCE, under its name, with the session it had. A line that
-    /// addresses it adds nobody (two entries were two turns, and two
-    /// answers), and the write keeps the chat's key: an AI member whose
-    /// coverage stood under the legacy form counted as someone who had left,
-    /// so every write rotated the key.
+    /// A chat sealed while an AI member went by its legacy form, opened now:
+    /// the member is in it ONCE, under its name, with its session. A line
+    /// addressing it adds nobody, and the write keeps the chat's key (coverage
+    /// under the legacy form would count as someone who left and rotate the key
+    /// on every write).
     #[test]
     fn a_chat_sealed_under_an_ai_members_legacy_form_holds_it_once_and_keeps_its_key() {
         let horst = [1u8; 32];
@@ -546,7 +511,6 @@ mod tests {
                 .collect()
         };
 
-        // a team chat with the AI member in it and a line of its own
         let mut chat = Chat::new(
             CID,
             vec![MemberRef::new("horst@example.com"), MemberRef::new("vibe")],
@@ -566,8 +530,8 @@ mod tests {
         .unwrap();
         store(&mut today, write);
 
-        // the same events as a release from before sealed them: the AI
-        // member by its legacy form, wherever an event names it
+        // The same events as an older release sealed them: the AI member by its
+        // legacy form, wherever an event names it.
         let written = open(CID, &today, &horst);
         let (epoch, ck) = written.epoch_keys.iter().next().expect("one epoch");
         let older = joy_model::migrations::ai_member_name::legacy_form("vibe");
@@ -594,7 +558,6 @@ mod tests {
             "participant, coverage, session and line: {renamed}"
         );
 
-        // opened today
         let opened = open(CID, &stored, &horst);
         assert_eq!(ais(&opened.chat), ["vibe"]);
         assert_eq!(
@@ -603,8 +566,6 @@ mod tests {
         );
         assert_eq!(opened.chat.messages[0].author.id(), "vibe");
 
-        // a line that addresses the member: the client takes an addressed
-        // AI member along only when it is not in the chat yet
         let mut next = opened.chat.clone();
         if !next.participants.iter().any(|p| p.id() == "vibe") {
             next.participants.push(MemberRef::new("vibe"));
@@ -618,7 +579,6 @@ mod tests {
         );
         store(&mut stored, write);
 
-        // one AI member to ask a turn of, and it reads the line
         let after = open(CID, &stored, &horst).chat;
         assert_eq!(ais(&after), ["vibe"]);
         assert!(open(CID, &stored, &vibe)
@@ -760,11 +720,10 @@ mod tests {
         assert!(again.is_empty(), "a re-save must produce no new bytes");
     }
 
-    /// The invitation's key is retired by whoever writes next once the
-    /// invited member holds a key of their own (JOY-02F0-B6): not only by
-    /// the member's own take-over, which a closed tab or a failed write
-    /// can miss. The one-time password then opens nothing written after
-    /// the redemption, and the member reads all of it.
+    /// The invitation's key is retired by whoever writes next once the invited
+    /// member holds their own key, not only by the member's own take-over (a
+    /// closed tab or failed write can miss it). The one-time password then
+    /// opens nothing written after the redemption; the member reads all of it.
     #[test]
     fn an_invitations_key_is_retired_by_whoever_writes_next() {
         let horst = [1u8; 32];
@@ -775,7 +734,6 @@ mod tests {
         chat.messages
             .push(line("m1", "horst@example.com", "before"));
 
-        // invited: the member is sealed for under the invitation's key
         let invited = vec![member("horst@example.com", 1), member("new@example.com", 4)];
         let mut stored = Sealed::default();
         let opened = open(CID, &stored, &horst);
@@ -783,7 +741,6 @@ mod tests {
         store(&mut stored, write);
         assert_eq!(open(CID, &stored, &invitation).chat.messages.len(), 1);
 
-        // redeemed, and nobody took over: Horst writes the next line
         let redeemed = vec![member("horst@example.com", 1), member("new@example.com", 5)];
         let opened = open(CID, &stored, &horst);
         let mut next = opened.chat.clone();
@@ -810,7 +767,6 @@ mod tests {
             "the password opens nothing new"
         );
 
-        // and a further line does not rotate again
         let opened = open(CID, &stored, &horst);
         let mut third = opened.chat.clone();
         third.messages.push(line("m3", "horst@example.com", "more"));

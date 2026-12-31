@@ -1,23 +1,19 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Spawn the user's text editor on a tempfile and return what they
-//! wrote. Used when a Joy command needs free-form input (`joy comment`
-//! with no TEXT, a text option written without its value such as
-//! `joy edit --description`, see [`text_option`]). See JOY-00A5.
+//! Spawns the user's editor on a tempfile and returns what they wrote, for
+//! free-form input (`joy comment` without TEXT, a text option without value
+//! such as `joy edit --description`, see [`text_option`]).
 //!
 //! Editor resolution order:
-//! 1. `editor_flag` argument (passed via --editor on the command line)
-//! 2. `editor` in the member's own joy config (local or global). The
-//!    committed `.joy/config.defaults.yaml` is repository content and
-//!    never names a command to run.
+//! 1. `editor_flag` (--editor)
+//! 2. `editor` in the member's own joy config (local or global); the committed
+//!    `.joy/config.defaults.yaml` never names a command to run
 //! 3. `$VISUAL`
 //! 4. `$EDITOR`
-//! 5. on Windows `edit`, Microsoft's terminal editor, where it is installed
+//! 5. on Windows `edit`, where installed
 //!
-//! Returns `Ok(Some(text))` on success, `Ok(None)` when the user
-//! saved an empty file (interpreted as "abort", same convention as
-//! git commit -e).
+//! `Ok(None)` means the user saved an empty file ("abort", as git commit -e).
 
 use anyhow::{anyhow, Result};
 use std::fs;
@@ -45,15 +41,10 @@ pub fn edit_text(
     Ok(Some(trimmed.to_string()))
 }
 
-/// A text option of a command (JOY-031B-7C): `--description "text"`
-/// gives the text, `--description` alone opens the editor on `current`
-/// and gives what the person saved.
-///
-/// `None` is "leave it as it is": the option was not written, or the
-/// person saved nothing. Without a terminal (CI, an AI member, a pipe)
-/// and with `--json` no editor can be answered, and the missing value is
-/// the error it always was, in clap's words. `option` is the option's
-/// long name.
+/// A text option: `--description "text"` gives the text, bare `--description`
+/// opens the editor on `current`. `None` leaves the value as is (absent or
+/// nothing saved). Without a terminal or with `--json` no editor can open and
+/// clap's missing-value error stands. `option` is the long name.
 pub fn text_option(
     given: Option<Option<String>>,
     current: &str,
@@ -104,9 +95,8 @@ fn run(editor: &str, path: &Path) -> std::io::Result<ExitStatus> {
         .status()
 }
 
-/// Windows has no `sh` of its own (JOY-0315-CE), so joy starts the
-/// program itself, with its flags. It is looked up as Windows does it:
-/// `code` is a `code.cmd`.
+/// Windows has no `sh` of its own, so joy starts the program itself, with its
+/// flags. It is looked up as Windows does it: `code` is a `code.cmd`.
 #[cfg(windows)]
 fn run(editor: &str, path: &Path) -> std::io::Result<ExitStatus> {
     let argv = split_command(editor, |whole| joy_process::resolve(whole).is_some());
@@ -120,10 +110,9 @@ fn run(editor: &str, path: &Path) -> std::io::Result<ExitStatus> {
         .status()
 }
 
-/// The words of an editor command. Quotes, double or single, hold a word
-/// with spaces together; a backslash is a backslash, as in a Windows path.
-/// A command that is a program as it stands (a path with spaces, written
-/// without quotes) is one word.
+/// Words of an editor command. Single or double quotes keep a word with spaces
+/// together; a backslash is literal (Windows paths). A command that is a
+/// program as it stands (path with spaces, unquoted) is one word.
 #[cfg(any(windows, test))]
 fn split_command(editor: &str, is_program: impl Fn(&str) -> bool) -> Vec<String> {
     let editor = editor.trim();

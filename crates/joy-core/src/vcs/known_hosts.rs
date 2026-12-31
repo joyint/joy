@@ -3,35 +3,23 @@
 
 //! The known_hosts files, read by joy itself.
 //!
-//! libgit2 reads ONE file and matches it with `strcmp`: `~/.ssh/known_hosts`
-//! (`SSH_DIR ".ssh"`, `KNOWN_HOSTS_FILE "known_hosts"`,
-//! ssh_libssh2.c:426-427) through `libssh2_knownhost_readfile`, whose
-//! matcher compares plain names byte for byte (knownhost.c:407-414).
-//! So `known_hosts2`, `/etc/ssh/ssh_known_hosts`, every
-//! `UserKnownHostsFile` and `GlobalKnownHostsFile` the person wrote,
-//! every wildcard pattern, `@revoked` and `@cert-authority` are
-//! invisible to a joy contact unless joy reads them, which is what this
-//! module does. The hashed form IS read by libssh2, but a person on
-//! Ubuntu has hashed entries for every host (`HashKnownHosts yes` in
-//! /etc/ssh/ssh_config), so joy has to read it as well to answer "do I
-//! know this host" without libgit2.
+//! libgit2 reads one file, `~/.ssh/known_hosts`, through
+//! `libssh2_knownhost_readfile`, which compares plain names byte for byte
+//! (ssh_libssh2.c:426-427, knownhost.c:407-414). So `known_hosts2`,
+//! `/etc/ssh/ssh_known_hosts`, every `UserKnownHostsFile` and
+//! `GlobalKnownHostsFile`, wildcard patterns, `@revoked` and `@cert-authority`
+//! are invisible unless joy reads them. Hashed entries are read by libssh2 too,
+//! but joy must read them to answer "do I know this host" without libgit2.
 //!
-//! Two things here are not obvious and both are load bearing:
-//!
-//! - **One unparsable line kills the whole file.**
-//!   `libssh2_knownhost_readfile` stops at the first line its parser
-//!   refuses and returns a negative value for the file
-//!   ("Failed to parse known hosts file", knownhost.c:960-985), which
-//!   libgit2 turns into "error reading known_hosts"
-//!   (ssh_libssh2.c:443, :466) and which ends the connection. So joy
-//!   validates `~/.ssh/known_hosts` with libssh2's OWN rules
-//!   ([`validate_text`]) before the first ssh contact of a process and
-//!   names the line number, instead of letting a person read
-//!   "error reading known_hosts" about a file with four hundred lines.
-//! - **A hashed line is the normal case, not the exception.** Ubuntu
-//!   ships `HashKnownHosts yes`, so the file holds
-//!   `|1|<salt>|<hash>` and the name is recoverable only by computing
-//!   `HMAC-SHA1(salt, name)` per line (knownhost.c:416-441).
+//! - One unparsable line kills the whole file: `libssh2_knownhost_readfile`
+//!   stops at the first line it refuses ("Failed to parse known hosts file",
+//!   knownhost.c:960-985), libgit2 turns that into "error reading known_hosts"
+//!   (ssh_libssh2.c:443, :466) and the connection ends. joy validates the file
+//!   with libssh2's own rules ([`validate_text`]) before the first ssh contact
+//!   and names the line number.
+//! - A hashed line is the normal case (Ubuntu ships `HashKnownHosts yes`):
+//!   `|1|<salt>|<hash>`, the name recoverable only by `HMAC-SHA1(salt, name)`
+//!   per line (knownhost.c:416-441).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -45,17 +33,15 @@ pub const DEFAULT_PORT: u16 = 22;
 /// The marker a line may carry in front of the host field (man sshd).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Marker {
-    /// No marker: an ordinary line.
     None,
     /// `@revoked`: a key that is "never accepted for authentication",
     /// whatever the host kind and whatever else the files say.
     Revoked,
-    /// `@cert-authority`: a CA that signs host certificates. Out of
-    /// scope for this version, and therefore never a match.
+    /// `@cert-authority`: a CA that signs host certificates. Never a match: not
+    /// supported.
     CertAuthority,
 }
 
-/// The host field of one line: a pattern list, or the hashed form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HostField {
     /// `github.com`, `*.example.com,!build.example.com`,
@@ -66,7 +52,6 @@ enum HostField {
     Hashed { salt: Vec<u8>, hash: Vec<u8> },
 }
 
-/// One line of a known_hosts file, as joy reads it.
 #[derive(Debug, Clone)]
 pub struct Entry {
     marker: Marker,
@@ -80,12 +65,10 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The key type this line carries.
     pub fn key_type(&self) -> &str {
         &self.key_type
     }
 
-    /// The line number in its file, one based, as a person counts.
     pub fn line(&self) -> usize {
         self.line
     }
@@ -125,34 +108,38 @@ impl Entry {
 /// What the files say about the key a host just presented.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-    /// A line names this host and this exact key: the host is known.
-    Known { file: PathBuf, line: usize },
+    Known {
+        file: PathBuf,
+        line: usize,
+    },
     /// A line names this host and this exact key and carries
     /// `@revoked`. Refused in every host kind.
-    Revoked { file: PathBuf, line: usize },
+    Revoked {
+        file: PathBuf,
+        line: usize,
+    },
     /// A line names this host and this key TYPE with another key. The
     /// one case joy never writes and never accepts.
     Mismatch {
         file: PathBuf,
         line: usize,
-        /// The fingerprint the file expects.
         expected: String,
     },
-    /// Lines name this host, but none for this key type. Not a
-    /// mismatch: ssh would offer to add this type, and the sentence has
-    /// to say which types are already there.
-    UnknownKeyType { known_types: Vec<String> },
+    /// Lines name this host, but none for this key type. Not a mismatch: ssh
+    /// would offer to add this type, and the sentence has to say which types
+    /// are already there.
+    UnknownKeyType {
+        known_types: Vec<String>,
+    },
     /// No file holds any line for this host. The only state in which a
     /// pin may be consulted.
     Unknown,
 }
 
-/// What every file joy reads says about one presented host key.
-///
-/// The files are read in the order ssh reads them (every
-/// `UserKnownHostsFile` first, then every `GlobalKnownHostsFile`), and
-/// the whole set is read before the verdict is formed, because a
-/// `@revoked` line in the last file beats a match in the first one.
+/// What every file joy reads says about one presented host key. Files are read
+/// in ssh's order (`UserKnownHostsFile`s, then `GlobalKnownHostsFile`s) and all
+/// before the verdict, because a `@revoked` line in the last file beats a match
+/// in the first.
 pub fn look_up(files: &[PathBuf], host: &str, port: u16, key_type: &str, key: &[u8]) -> Verdict {
     let name = host_field(host, port);
     let mut mismatch: Option<Verdict> = None;
@@ -167,11 +154,11 @@ pub fn look_up(files: &[PathBuf], host: &str, port: u16, key_type: &str, key: &[
                 continue;
             }
             if entry.marker == Marker::Revoked {
-                // unconditional, and it beats every other line, in
-                // every file: man sshd says a revoked key is "never
-                // accepted for authentication". A revoked line about
-                // ANOTHER key says nothing about this one, so it is
-                // neither a mismatch nor a key type this host has.
+                // unconditional, and it beats every other line in every file
+                // (man sshd: a revoked key is "never accepted for
+                // authentication"). A revoked line about ANOTHER key says
+                // nothing about this one: neither a mismatch nor a key type
+                // this host has.
                 if entry.key == key {
                     return Verdict::Revoked {
                         file: file.clone(),
@@ -287,11 +274,10 @@ pub fn fingerprint(key: &[u8]) -> String {
     )
 }
 
-/// The key type a raw host key blob names itself, which is the first
-/// ssh string field of the blob (`ssh-ed25519`,
-/// `ssh-ed25519-cert-v01@openssh.com`). joy reads it because git2
-/// reports every type it does not know as `SshHostKeyType::Unknown`
-/// with no name at all (cert.rs:52-62).
+/// The key type a raw host key blob names itself: the first ssh string field
+/// (`ssh-ed25519`, `ssh-ed25519-cert-v01@openssh.com`). git2 reports every type
+/// it does not know as `SshHostKeyType::Unknown` without a name
+/// (cert.rs:52-62).
 pub fn key_type_in_blob(key: &[u8]) -> Option<String> {
     let (length, rest) = key.split_at_checked(4)?;
     let length = u32::from_be_bytes([length[0], length[1], length[2], length[3]]) as usize;
@@ -304,21 +290,17 @@ pub fn key_type_in_blob(key: &[u8]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Whether a key type is an OpenSSH host CERTIFICATE rather than a key.
-/// joy refuses those by name: `@cert-authority` is out of scope for
-/// this version, and a certificate arrives with no usable type from
-/// git2 at all.
+/// Whether a key type is an OpenSSH host certificate rather than a key. joy
+/// refuses those by name: `@cert-authority` is not supported, and a certificate
+/// arrives with no usable type from git2 at all.
 pub fn is_certificate_type(key_type: &str) -> bool {
     key_type.ends_with("-cert-v01@openssh.com")
 }
 
-/// The line joy would write for this key, exactly as it writes it:
-/// hashed when the person's config says `HashKnownHosts yes`, bracketed
-/// when the port is not 22.
-///
-/// `salt` is the hash salt, so a test can write the same line twice;
-/// production passes `None` and gets twenty random bytes, which is the
-/// digest length OpenSSH uses.
+/// The line joy would write for this key: hashed when the config says
+/// `HashKnownHosts yes`, bracketed when the port is not 22. `salt` lets a test
+/// write the same line twice; production passes `None` and gets twenty random
+/// bytes (OpenSSH's digest length).
 pub fn line_for(
     host: &str,
     port: u16,
@@ -353,26 +335,20 @@ pub fn line_for(
     )
 }
 
-/// Append one line to the first `UserKnownHostsFile`, under the cross
-/// process lock, and answer the line that was written.
-///
-/// The directory is created 0700 and the file 0600 when they are
-/// missing, which is what ssh requires of them. An existing line is
-/// never rewritten and the file is never truncated: joy only ever adds.
-///
-/// The lock is [`crate::util::file_lock`], held on a lock file of joy's own under the state directory
-/// rather than on `known_hosts` itself: on Windows the lock is
-/// MANDATORY for the locked range, so locking the file a concurrent
-/// contact is reading would turn a second joy thread's contact into
-/// "error reading known_hosts".
+/// Append one line to the first `UserKnownHostsFile` under the cross process
+/// lock; returns the line written. The directory is created 0700 and the file
+/// 0600 (ssh requires it); joy only adds, never rewrites or truncates. The lock
+/// is [`crate::util::file_lock`] on a lock file under joy's state directory,
+/// not on `known_hosts`: on Windows the lock is mandatory for the range, so
+/// locking the file would break a concurrent reading contact.
 pub fn append(file: &Path, line: &str) -> Result<(), String> {
     if let Some(parent) = file.parent() {
         create_ssh_dir(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let _lock = lock_for(file);
-    // A file a person's editor left without its last newline would
-    // swallow the new line into its last one and spoil both: the break
-    // goes first, in the same write (VCS2-02).
+    // A file a person's editor left without its last newline would swallow the
+    // new line into its last one and spoil both: the break goes first, in the
+    // same write.
     let unterminated = lacks_final_newline(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut handle = open_private(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let text = if unterminated {
@@ -404,11 +380,10 @@ fn lacks_final_newline(file: &Path) -> std::io::Result<bool> {
     Ok(last[0] != b'\n')
 }
 
-/// The lock that guards one known_hosts append. A lock joy cannot take
-/// is not a reason to refuse the contact: the append is one `write` of
-/// one line opened for append, which no operating system tears, and the
-/// lock is there so two joy processes do not interleave a
-/// read-modify-write, not to make the write itself atomic.
+/// The lock guarding one known_hosts append. A lock joy cannot take does not
+/// refuse the contact: the append is one `write` of one line opened for append,
+/// which no OS tears; the lock only keeps two joy processes from interleaving a
+/// read-modify-write.
 fn lock_for(file: &Path) -> Option<crate::util::file_lock::FileLock> {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(file.to_string_lossy().as_bytes());
@@ -461,37 +436,25 @@ fn open_private(file: &Path) -> std::io::Result<std::fs::File> {
         .open(file)
 }
 
-// ---- the pre validation of ~/.ssh/known_hosts ------------------------
-
 /// A line libssh2 refuses, which means the whole file is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     /// One based, as a person counts lines in an editor.
     pub line: usize,
-    /// What is wrong with it, in joy's words.
     pub reason: &'static str,
 }
 
-/// The first line of `text` that `libssh2_knownhost_readfile` would
-/// refuse, and with it the whole file.
-///
-/// These are libssh2's own rules, read off knownhost.c, and not a
-/// stricter reading of man sshd: the point is to name the line libssh2
-/// will die on, so every rule here has its source beside it.
+/// The first line of `text` that `libssh2_knownhost_readfile` would refuse, and
+/// with it the whole file. These are libssh2's own rules read off knownhost.c,
+/// not a stricter man sshd reading: each rule has its source beside it.
 pub fn validate_text(text: &str) -> Option<Fault> {
     validate_bytes(text.as_bytes())
 }
 
-/// The same rules over the BYTES a file really holds.
-///
-/// libssh2 and OpenSSH read known_hosts as bytes, and joy reads it the
-/// same way: a comment field copied out of a key file carries whatever
-/// bytes that file carried, and a line that is not UTF-8 is a line
-/// libssh2 still parses. Counting bytes is also the only way to index
-/// a line safely: `text[3..]` on a host field of two characters and a
-/// key field that starts with a multi-byte one would panic on a char
-/// boundary, inside the check that is there to keep one bad line from
-/// killing every ssh contact.
+/// The same rules over the bytes a file holds: libssh2 and OpenSSH read bytes,
+/// and a non-UTF-8 line (a comment copied from a key file) is still parsed.
+/// Byte indexing is also the only safe way: `text[3..]` on a two character host
+/// field followed by a multi-byte key field would panic on a char boundary.
 pub fn validate_bytes(bytes: &[u8]) -> Option<Fault> {
     bytes
         .split(|byte| *byte == b'\n')
@@ -538,11 +501,10 @@ fn line_fault(raw: &[u8]) -> Option<&'static str> {
         }
         return None;
     }
-    // hashed_hostline, knownhost.c:674-728. libssh2 takes this branch
-    // for a host field SHORTER than three characters as well, and then
-    // reads the salt out of the key field, which is why the text below
-    // is the whole line from the host field's fourth byte and not the
-    // host field alone.
+    // hashed_hostline, knownhost.c:674-728. libssh2 takes this branch for a
+    // host field SHORTER than three characters too and reads the salt from the
+    // key field, so the text below is the whole line from the host field's
+    // fourth byte.
     let after_marker = &text[3.min(text.len())..];
     let Some(bar) = after_marker.iter().position(|byte| *byte == b'|') else {
         // no separator: libssh2 returns 0 and simply stores nothing
@@ -566,24 +528,19 @@ fn line_fault(raw: &[u8]) -> Option<&'static str> {
         return Some("the hash of the hashed host field is too long");
     }
     let hash = &after_marker[bar + 1..][..hash_len.min(after_marker.len() - bar - 1)];
-    // _libssh2_base64_decode skips every character outside the
-    // alphabet, including '=', and fails on exactly one thing: a count
-    // of base64 characters that leaves a lone partial octet
-    // (misc.c:396-424)
+    // _libssh2_base64_decode skips every character outside the alphabet,
+    // including '=', and fails only on a count of base64 characters that leaves
+    // a lone partial octet (misc.c:396-424)
     if base64_digits(salt) % 4 == 1 || base64_digits(hash) % 4 == 1 {
         return Some("the hashed host field is not base64");
     }
     None
 }
 
-/// The refusal sentence for `~/.ssh/known_hosts` when libssh2 would
-/// choke on it, `None` when the file is fine or absent.
-///
-/// The file is read ONCE per process: it is the file libgit2 reads
-/// itself (`SSH_DIR ".ssh"`, `KNOWN_HOSTS_FILE "known_hosts"`,
-/// ssh_libssh2.c:426-427) and it is read before every ssh contact, so
-/// checking it per contact would be one stat and one parse per fetch
-/// for a fault that does not appear while a process runs.
+/// The refusal sentence for `~/.ssh/known_hosts` when libssh2 would choke on
+/// it, `None` when the file is fine or absent. Read once per process: libgit2
+/// reads the same file (ssh_libssh2.c:426-427) before every ssh contact, and
+/// the fault cannot appear while a process runs.
 pub fn user_file_refusal() -> Option<String> {
     static CHECKED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     CHECKED
@@ -594,7 +551,6 @@ pub fn user_file_refusal() -> Option<String> {
         .clone()
 }
 
-/// The sentence for one file and the bytes it holds.
 fn refusal_for(path: &Path, text: &[u8]) -> Option<String> {
     let fault = validate_bytes(text)?;
     Some(format!(
@@ -619,7 +575,6 @@ fn base64_digits(bytes: &[u8]) -> usize {
         .count()
 }
 
-/// A line without its leading blanks.
 fn trim_blanks(bytes: &[u8]) -> &[u8] {
     let at = bytes
         .iter()
@@ -628,11 +583,9 @@ fn trim_blanks(bytes: &[u8]) -> &[u8] {
     &bytes[at..]
 }
 
-/// The bytes of one known_hosts file, with every skip said out loud.
-///
-/// A file that is not there is the normal case and the quiet one. A
-/// file joy may not read is not: ssh reads it, so joy would decide
-/// about a host on less than ssh knows, and a `Background` host would
+/// The bytes of one known_hosts file, every skip said out loud. A missing file
+/// is the quiet normal case. A file joy may not read is not: ssh reads it, so
+/// joy would decide on less than ssh knows, and a `Background` host would
 /// refuse a host the file names.
 fn read_bytes(file: &Path) -> Option<Vec<u8>> {
     match std::fs::read(file) {
@@ -652,14 +605,10 @@ fn read_bytes(file: &Path) -> Option<Vec<u8>> {
     }
 }
 
-/// The text of one known_hosts file, decoded the way it has to be
-/// decoded: every field joy reads is ASCII (a host name, a key type, a
-/// base64 blob), so a byte no UTF-8 decoder accepts can only sit in a
-/// comment, and reading it as a replacement character changes no host,
-/// no type and no key. Dropping the whole file for such a byte would
-/// make joy call a host unknown that the file names, which a
-/// `Background` host then refuses and an `accept-new` host answers
-/// with a duplicate line.
+/// The text of one known_hosts file: every field joy reads is ASCII, so a
+/// non-UTF-8 byte sits in a comment and a replacement character changes no
+/// host, type or key. Dropping the file would make joy call a named host
+/// unknown (`Background` refuses it, `accept-new` appends a duplicate line).
 fn read_text(file: &Path) -> Option<String> {
     match String::from_utf8(read_bytes(file)?) {
         Ok(text) => Some(text),
@@ -673,8 +622,6 @@ fn read_text(file: &Path) -> Option<String> {
         }
     }
 }
-
-// ---- the small primitives --------------------------------------------
 
 /// A base64 field of a known_hosts line, read the way libssh2 reads it:
 /// padding optional, and nothing else in the alphabet.
@@ -702,9 +649,8 @@ fn hmac_sha1(salt: &[u8], name: &[u8]) -> Vec<u8> {
 fn wildcard_match(pattern: &str, name: &str) -> bool {
     let pattern: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
     let name: Vec<char> = name.to_ascii_lowercase().chars().collect();
-    // the classic two index walk with one remembered star, which needs
-    // no allocation per step and cannot go quadratic on a pattern a
-    // person would write
+    // two index walk with one remembered star: no allocation per step, and not
+    // quadratic on a pattern a person would write
     let (mut p, mut n) = (0usize, 0usize);
     let (mut star, mut resume) = (None, 0usize);
     while n < name.len() {
@@ -725,8 +671,6 @@ fn wildcard_match(pattern: &str, name: &str) -> bool {
     }
     pattern[p..].iter().all(|c| *c == '*')
 }
-
-// ---- the pinned host keys of the three public forges ------------------
 
 pub mod pins;
 

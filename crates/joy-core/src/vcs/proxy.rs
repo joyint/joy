@@ -1,72 +1,45 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! THE proxy decision of one contact, and the
-//! reading half of the trust store hatch, whose one
-//! `git2::opts` call lives in this crate's `lib.rs` because it is
-//! process global and must run before the first contact.
+//! The proxy decision of one contact, and the reading half of the trust store
+//! hatch (its one `git2::opts` call is in `lib.rs`: process global, must run
+//! before the first contact).
 //!
-//! Until joy dropped the git binary, git read the proxy configuration
-//! and joy never had to. `git2::ProxyOptions` derives `Default`, which
-//! is `GIT_PROXY_NONE` (proxy_options.rs:9-16, libgit2-sys
-//! lib.rs:1906-1909), so a joy that passes nothing behind a corporate
-//! proxy does not fail with a sentence, it times out. Every
-//! `FetchOptions`, every `PushOptions` and every `connect_auth` in
-//! joy-core therefore carries the options [`options_for`] built, and
-//! there is one such function.
+//! `git2::ProxyOptions` defaults to `GIT_PROXY_NONE` (proxy_options.rs:9-16),
+//! so a contact that passes nothing behind a corporate proxy times out. Every
+//! `FetchOptions`, `PushOptions` and `connect_auth` carries the options
+//! [`options_for`] built.
 //!
-//! It decides between the three outcomes:
+//! 1. **Bypassed** (`GIT_PROXY_NONE`): the host matches joy's NO_PROXY
+//!    evaluation, or the configuration turns the proxy off with an empty value.
+//!    joy applies NO_PROXY to config proxies too, because libgit2 applies it
+//!    only to the environment branch (remote.c:1085-1133). The matcher trims
+//!    each entry; libgit2 does not (`NO_PROXY="a.com, b.com"` loses `b.com`).
+//! 2. **Auto** (`GIT_PROXY_AUTO`): joy found no proxy; libgit2 walks its own
+//!    order (remote.c:1085-1194).
+//! 3. **Specified** (`GIT_PROXY_SPECIFIED`): whenever joy knows a proxy,
+//!    including `ALL_PROXY`/`all_proxy` (libgit2 never reads it) and injected
+//!    credentials. Required on Windows: under AUTO the 407 path passes a NULL
+//!    URL into `acquire_credentials` (winhttp.c:1255-1270).
 //!
-//! 1. **Bypassed** (`GIT_PROXY_NONE`). The host matches joy's own
-//!    NO_PROXY evaluation, or the configuration turns the proxy off
-//!    with an empty value. joy evaluates NO_PROXY itself and applies it
-//!    to proxies from git config as well, because libgit2 applies it
-//!    only to the environment branch (`http_proxy_config` never looks
-//!    at no_proxy, remote.c:1085-1133) while git applies it always. The
-//!    matcher follows libgit2's own grammar (net.c:1070-1117) and
-//!    additionally TRIMS each entry, because libgit2 does not and
-//!    `NO_PROXY="a.com, b.com"` therefore silently loses `b.com`.
-//! 2. **Auto** (`GIT_PROXY_AUTO`). joy found no proxy of its own and
-//!    lets libgit2 walk its order (remote.c:1085-1194). joy does not
-//!    reimplement that walk to replace it; it repeats it only far
-//!    enough to KNOW the proxy, which is what outcome 3 needs.
-//! 3. **Specified** (`GIT_PROXY_SPECIFIED`). Whenever joy knows a
-//!    proxy. That covers `ALL_PROXY`/`all_proxy`, which libgit2 never
-//!    reads and git does, and it covers injected credentials. On
-//!    Windows it is also the only correct mode: under `GIT_PROXY_AUTO`
-//!    the 407 path passes a NULL URL into `acquire_credentials`
-//!    (winhttp.c:1255-1270), so joy uses `GIT_PROXY_SPECIFIED` whenever
-//!    a proxy is known.
+//! **Proxy credentials.** git2 0.21 hardwires `credentials: None` in
+//! `ProxyOptions::raw` (proxy_options.rs:44-53), so a 407 cannot be answered by
+//! callback. libgit2 presents a proxy URL's own userinfo first
+//! (http.c:141-152), so joy resolves the credential through its helper runner
+//! (`protocol=http`, `host=<proxyhost>[:port]`), builds the URL in memory and
+//! passes it as `ProxyOptions::url`. The credential never reaches git config, a
+//! log line or an error text: [`Proxy`] prints its NAME (`host:port`), its
+//! `Debug` is handwritten, and the one libgit2 message that could echo the URL
+//! goes through [`scrubbed`].
 //!
-//! **Proxy credentials.** git2 0.21 hardwires `credentials: None` and
-//! `certificate_check: None` in `ProxyOptions::raw`
-//! (proxy_options.rs:44-53) and offers no setter, so joy can never
-//! answer a 407 through a callback. It answers it the only way that
-//! works: libgit2 presents a proxy URL's own userinfo before it
-//! consults any callback (http.c:141-152), so joy resolves the proxy
-//! credential through its own helper runner (`protocol=http`,
-//! `host=<proxyhost>[:port]`), builds the URL in memory and
-//! passes it as `ProxyOptions::url`. The credential never touches the
-//! person's git config, and it never appears in a log line or an error
-//! text: [`Proxy`] prints its NAME, which is `host:port` and nothing
-//! else, its `Debug` is written by hand for that reason, and the one
-//! libgit2 message that could echo the URL back goes through
-//! [`scrubbed`] on its way to a person.
+//! **SOCKS is not supported.** libgit2 treats any proxy URL as HTTP and speaks
+//! HTTP CONNECT (httpclient.c:686-700); `socks5://host` without a port fails
+//! with "invalid URL" (net.c:110-123, http.c:340-342). joy refuses a non
+//! http/https scheme by name before the contact ([`Unsupported`]).
 //!
-//! **Not supported, and said so instead of failing obscurely**: SOCKS
-//! proxies. libgit2 parses any proxy URL as an HTTP proxy and always
-//! speaks HTTP CONNECT (httpclient.c:686-700); a `socks5://host`
-//! without an explicit port is rejected with libgit2's own "invalid
-//! URL" because no default port exists for that scheme (net.c:110-123,
-//! http.c:340-342). joy detects a non http/https proxy scheme BEFORE
-//! the contact and refuses by name ([`Unsupported`]).
-//!
-//! Off Windows only Basic reaches a proxy at all, because libgit2-sys
-//! defines neither `GIT_NTLM` nor `GIT_GSSAPI` (build.rs:256-269) and
-//! both aliases resolve to `git_http_auth_dummy` (auth_ntlm.h:15,
-//! auth_negotiate.h:15, auth.c:65-71). That asymmetry is not hidden: it
-//! is the `proxy_auth` guidance, which
-//! [`super::contact::verdict`] writes.
+//! Off Windows only Basic reaches a proxy: libgit2-sys defines neither
+//! `GIT_NTLM` nor `GIT_GSSAPI` (build.rs:256-269). [`super::contact::verdict`]
+//! writes this as the `proxy_auth` guidance.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -74,7 +47,6 @@ use std::path::Path;
 use super::remote_url::{RemoteUrl, Transport};
 use crate::host::HostKind;
 
-/// Which of the three outcomes this contact got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// `GIT_PROXY_NONE`: NO_PROXY matched, the configuration turns the
@@ -86,11 +58,9 @@ pub enum Outcome {
     Specified,
 }
 
-/// The proxy decision of one contact.
-///
-/// The URL it holds may carry a password, so this type has no `Display`
-/// and its `Debug` prints the NAME only. Every log line, every error
-/// text and every piece of evidence takes [`Proxy::name`].
+/// The URL it holds may carry a password, so this type has no `Display` and its
+/// `Debug` prints the name only. Every log line, error text and piece of
+/// evidence takes [`Proxy::name`].
 #[derive(Clone, PartialEq, Eq)]
 pub struct Proxy {
     outcome: Outcome,
@@ -134,9 +104,8 @@ impl Proxy {
         }
     }
 
-    /// The options this contact carries. Built fresh per call site,
-    /// because `git2::ProxyOptions` is not `Clone` and each of
-    /// `FetchOptions`, `PushOptions` and `connect_auth` wants its own.
+    /// The options for this contact. Built fresh per call site, because
+    /// `git2::ProxyOptions` is not `Clone`.
     pub fn options(&self) -> git2::ProxyOptions<'static> {
         let mut options = git2::ProxyOptions::new();
         match (&self.outcome, &self.url) {
@@ -164,10 +133,8 @@ impl Proxy {
     }
 }
 
-/// A proxy joy will not use, with the sentence that says why.
-///
-/// It is raised BEFORE the contact, so no socket is opened and no
-/// person is left reading libgit2's "invalid URL".
+/// A proxy joy will not use, with the sentence that says why. Raised before the
+/// contact, so no socket is opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported {
     pub sentence: String,
@@ -190,10 +157,10 @@ struct Noted {
 }
 
 thread_local! {
-    /// The proxy THIS thread's contact went through, for the evidence:
-    /// a 407 names the proxy and never the forge. libgit2
-    /// calls back on the contact's own thread, which is the same scope
-    /// the certificate cell of [`super::certificates`] uses.
+    /// The proxy THIS thread's contact went through, for the evidence: a 407
+    /// names the proxy and never the forge. libgit2 calls back on the contact's
+    /// own thread, the same scope as the certificate cell of
+    /// [`super::certificates`].
     static CURRENT: RefCell<Option<Noted>> = const { RefCell::new(None) };
 }
 
@@ -229,19 +196,15 @@ pub(crate) fn note(name: Option<&str>, credentialed: bool) {
     });
 }
 
-/// THE proxy options of one contact.
-///
-/// `url` is the remote URL the contact travels over and `repo` the
-/// repository it belongs to, or `None` for a clone, which has none yet.
+/// The proxy options of one contact. `url` is the remote URL, `repo` its
+/// repository, `None` for a clone.
 pub fn options_for(url: &str, repo: Option<&git2::Repository>) -> Result<Proxy, Unsupported> {
     let config = repo
         .and_then(|r| r.config().ok())
         .or_else(|| git2::Config::open_default().ok())
         .and_then(|mut c| c.snapshot().ok());
     let remote = repo.and_then(|r| remote_name_for(r, url));
-    // The same config the decision reads answers for the proxy
-    // credential: a person who configures a proxy for one repository
-    // configures its login there too.
+    // The proxy credential is looked up in the same config as the decision.
     let mut credential = |proxy: &ProxyUrl| helper_credential(proxy, config.as_ref());
     let proxy = decide(
         url,
@@ -264,8 +227,8 @@ pub fn options_for(url: &str, repo: Option<&git2::Repository>) -> Result<Proxy, 
 }
 
 /// The name of the remote that carries `url`, for `remote.<name>.proxy`
-/// (remote.c:1105-1111). libgit2 reads it off the remote object; joy
-/// has the URL and asks the repository which of its remotes that is.
+/// (remote.c:1105-1111). libgit2 reads it off the remote object; joy has only
+/// the URL and asks the repository.
 fn remote_name_for(repo: &git2::Repository, url: &str) -> Option<String> {
     let names = repo.remotes().ok()?;
     names
@@ -281,16 +244,9 @@ fn remote_name_for(repo: &git2::Repository, url: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-// ---- the environment, read once and handed in --------------------------
-
-/// The four environment variables a proxy decision reads, lower case
-/// first and upper case second, exactly as libgit2 does
-/// (remote.c:1137-1160).
-///
-/// They are a parameter and not a read inside the decision so that the
-/// decision itself is a function of its inputs: the process environment
-/// is shared by every thread of a desktop app, and a test that sets one
-/// would decide what another test sees.
+/// The four environment variables a proxy decision reads, lower case first
+/// (remote.c:1137-1160). They are a parameter, not read inside the decision, so
+/// tests that set one do not affect each other.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Environment {
     pub https_proxy: Option<String>,
@@ -321,8 +277,6 @@ fn either(lower: &str, upper: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-// ---- the decision ------------------------------------------------------
-
 /// Where a proxy came from, for the log and for the failure text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -330,8 +284,8 @@ enum Source {
     Environment,
 }
 
-/// The whole decision, with the environment and the credential lookup
-/// handed in so that both have a test.
+/// The whole decision, with the environment and the credential lookup handed
+/// in.
 fn decide(
     url: &str,
     config: Option<&git2::Config>,
@@ -340,19 +294,18 @@ fn decide(
     credential: &mut dyn FnMut(&ProxyUrl) -> Option<(String, String)>,
 ) -> Result<Proxy, Unsupported> {
     let Some(target) = RemoteUrl::parse(url).filter(|t| t.transport.takes_helper()) else {
-        // ssh, git:// and a path take no HTTP proxy. libgit2 would
-        // ignore the options anyway; saying so here keeps the ssh
-        // chain's failures free of a proxy that never applied.
+        // ssh, git:// and a path take no HTTP proxy. libgit2 would ignore the
+        // options; bypassing keeps the ssh chain's failures free of a proxy
+        // that never applied.
         return Ok(Proxy::bypassed());
     };
     let port = target.port.unwrap_or(match target.transport {
         Transport::Https => 443,
         _ => 80,
     });
-    // NO_PROXY first, and for EVERY source: this is the half libgit2
-    // does not do (remote.c:1085-1133 never looks at no_proxy), and
-    // doing it after the lookup would leave a config sourced proxy in
-    // place for a host the person excluded.
+    // NO_PROXY first, for EVERY source: libgit2 never looks at no_proxy for a
+    // config sourced proxy (remote.c:1085-1133), so checking after the lookup
+    // would keep that proxy for an excluded host.
     if let Some(list) = env.no_proxy.as_deref() {
         if no_proxy_matches(&target.host, port, list) {
             tracing::debug!(host = %target.host, "NO_PROXY excludes this host");
@@ -367,9 +320,8 @@ fn decide(
         return Ok(Proxy::auto());
     };
     if value.trim().is_empty() {
-        // git's own way of switching a proxy off for one repository or
-        // one URL, and libgit2's too: an entry that is present and
-        // empty ends the search (remote.c:1051-1068, http.c:336).
+        // An entry that is present and empty switches the proxy off and ends
+        // the search, as in git and libgit2 (remote.c:1051-1068, http.c:336).
         tracing::debug!(?source, "the configuration turns the proxy off");
         return Ok(Proxy::bypassed());
     }
@@ -393,14 +345,10 @@ fn decide(
     })
 }
 
-/// The config half of libgit2's order, repeated so that joy KNOWS the
-/// proxy (remote.c:1085-1133): `remote.<name>.proxy`, then
-/// `http.<url>.proxy` from the full URL down the path to the bare host,
-/// then `http.proxy`.
-///
-/// `Some("")` is an answer: an entry that exists and is empty turns the
-/// proxy off and ends the search, which is how a repository switches a
-/// global proxy off.
+/// The config half of libgit2's order, so joy knows the proxy
+/// (remote.c:1085-1133): `remote.<name>.proxy`, then `http.<url>.proxy` from
+/// the full URL down to the bare host, then `http.proxy`. `Some("")` is an
+/// answer: an empty entry turns the proxy off and ends the search.
 fn config_proxy(
     config: &git2::Config,
     remote: Option<&str>,
@@ -420,16 +368,11 @@ fn config_proxy(
     config.get_string("http.proxy").ok()
 }
 
-/// The `http.<url>.proxy` keys libgit2 tries, most specific first.
-///
-/// The key is `http.` plus `git_net_url_fmt` plus `.proxy`, and
-/// `git_net_url_fmt` writes `scheme://[user[:password]@]host[:port]path`
-/// with the port left out when it is the scheme's default
-/// (net.c:1021-1055). `url_config_trim` then walks the path down: a
-/// trailing slash goes first, otherwise the last segment does, and the
-/// walk ends AFTER the key with the empty path, which is the bare host
-/// (remote.c:1071-1083, :1112-1126). So `https://github.com/o/r.git`
-/// asks five keys, ending at `https://github.com`.
+/// The `http.<url>.proxy` keys libgit2 tries, most specific first. The URL is
+/// written as `scheme://[user[:password]@]host[:port]path`, port omitted when
+/// default (net.c:1021-1055); the path is trimmed a segment at a time down to
+/// the bare host (remote.c:1071-1083, :1112-1126). `https://github.com/o/r.git`
+/// asks five keys.
 fn url_config_keys(target: &RemoteUrl, port: u16) -> Vec<String> {
     let default_port = matches!(
         (target.transport, port),
@@ -482,27 +425,14 @@ fn env_proxy(target: &RemoteUrl, env: &Environment) -> Option<String> {
     per_scheme.or_else(|| env.all_proxy.clone())
 }
 
-/// joy's own NO_PROXY evaluation, which is ONE function for the
-/// whole product (JOY-02A3-E4): `joy_forge_net::proxy::no_proxy_matches`
-/// is this function, so a host the person excluded is excluded for a
-/// git contact here and for a connector's REST call there, by the same
-/// rule and with the same answer.
+/// joy's NO_PROXY evaluation; `joy_forge_net::proxy::no_proxy_matches` is this
+/// function, so git contacts and connector REST calls exclude the same hosts.
+/// It lives here because the network layer depends on this crate (a second edge
+/// would be a cycle).
 ///
-/// The implementation lives HERE and not in the shared network layer,
-/// because that layer depends on this crate already: the refresh lock
-/// takes `joy_core::util::file_lock`, the one lock primitive.
-/// Two edges would be a cycle, and cargo says so
-/// before rustc does. Nothing about the matcher needs libgit2, so this
-/// direction costs a connector nothing it is forbidden to link:
-/// joy-core's default build carries no network transport at all, the
-/// `forge-net` feature carries it.
-///
-/// The grammar is libgit2's (net.c:1070-1117): a comma separated list
-/// of `*`, `*.domain`, `.domain`, `host` and `host:port`, with no CIDR
-/// and no wildcard inside a name. The one difference is deliberate:
-/// every entry is TRIMMED, because libgit2 compares the bytes as they
-/// stand and `NO_PROXY="a.com, b.com"` therefore silently loses
-/// `b.com`, which is the shape a person writes.
+/// Grammar as libgit2 (net.c:1070-1117): comma separated `*`, `*.domain`,
+/// `.domain`, `host`, `host:port`; no CIDR, no wildcard inside a name. Entries
+/// are trimmed.
 pub fn no_proxy_matches(host: &str, port: u16, list: &str) -> bool {
     list.split(',')
         .map(str::trim)
@@ -533,11 +463,10 @@ fn pattern_matches(host: &str, port: u16, pattern: &str) -> bool {
         Some((domain, tail)) if tail.chars().all(|c| c.is_ascii_digit()) && !tail.is_empty() => {
             match tail.parse::<u16>() {
                 Ok(port) => (domain, Some(port)),
-                // A port no contact can have: libgit2 compares the port
-                // TEXT (net.c:1100-1103), so `acme.example:99999` matches
-                // nothing there. It must not become "this pattern names
-                // no port", which would bypass the proxy for the host on
-                // every port.
+                // A port no contact can have: libgit2 compares the port TEXT
+                // (net.c:1100-1103), so `acme.example:99999` matches nothing.
+                // It must not become "names no port", which would bypass the
+                // proxy on every port.
                 Err(_) => return false,
             }
         }
@@ -572,9 +501,6 @@ fn pattern_matches(host: &str, port: u16, pattern: &str) -> bool {
     host.len() == domain.len() || host.as_bytes()[host.len() - domain.len() - 1] == b'.'
 }
 
-// ---- the proxy URL -----------------------------------------------------
-
-/// A proxy URL joy will use, taken apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxyUrl {
     pub scheme: String,
@@ -585,12 +511,10 @@ pub struct ProxyUrl {
 }
 
 impl ProxyUrl {
-    /// Read a proxy URL, or refuse it by name.
-    ///
-    /// A value with no scheme is http, as `git_net_url_parse_http`
-    /// treats it (net.c:466-486). A scheme that is not http or https is
-    /// refused here, before a socket is opened: libgit2 would speak
-    /// HTTP CONNECT to it anyway (httpclient.c:686-700).
+    /// Read a proxy URL, or refuse it by name. No scheme means http
+    /// (net.c:466-486). A scheme other than http or https is refused before a
+    /// socket opens: libgit2 would speak HTTP CONNECT to it
+    /// (httpclient.c:686-700).
     pub fn parse(value: &str) -> Result<ProxyUrl, Unsupported> {
         let (scheme, rest) = match value.split_once("://") {
             Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
@@ -624,9 +548,8 @@ impl ProxyUrl {
         } else {
             parsed.host.clone()
         };
-        // The userinfo is split by joy, because `RemoteUrl` keeps the
-        // whole `user:password` in one field: it parses REMOTES, where
-        // a password in the URL is a shape joy never writes.
+        // `RemoteUrl` keeps the whole `user:password` in one field, so the
+        // userinfo is split here.
         let (user, password) = match parsed.user.as_deref() {
             Some(userinfo) => match userinfo.split_once(':') {
                 Some((user, password)) => {
@@ -644,10 +567,9 @@ impl ProxyUrl {
         })
     }
 
-    /// The URL libgit2 gets, with the credential percent encoded:
-    /// libgit2 percent DECODES the userinfo it parses (net.c:401-409),
-    /// so a password with a `@` or a `:` in it has to arrive encoded or
-    /// it is read as part of the host.
+    /// The URL libgit2 gets, credential percent encoded: libgit2 decodes the
+    /// userinfo (net.c:401-409), so a `@` or `:` in a password must arrive
+    /// encoded.
     fn with_credentials(&self, user: Option<&str>, password: Option<&str>) -> String {
         match (user, password) {
             (Some(user), Some(password)) => format!(
@@ -664,15 +586,9 @@ impl ProxyUrl {
         }
     }
 
-    /// What joy asks its credential helper runner about: `protocol=http`
-    /// and `host=<proxyhost>[:port]`, whatever the proxy's own
-    /// scheme is.
-    ///
-    /// The protocol is `http` for an `https://` proxy too, and that is
-    /// deliberate: it is one login, to one machine in the middle,
-    /// and a person who stored it once should not have to store it
-    /// again because the proxy URL gained a `s`. libgit2 presents the
-    /// userinfo the same way either way (http.c:141-152).
+    /// What joy asks its helper runner about: `protocol=http` and
+    /// `host=<proxyhost>[:port]`, whatever the proxy's scheme. An `https://`
+    /// proxy uses the same entry: one login to one machine.
     fn credential_url(&self) -> String {
         format!("http://{}", self.name)
     }
@@ -707,17 +623,10 @@ pub fn redacted(value: &str) -> String {
     }
 }
 
-/// Any URL in a text libgit2 wrote, with its userinfo taken out.
-///
-/// There is one libgit2 message that echoes the proxy URL joy built,
-/// userinfo included: `git_error_set(GIT_ERROR_HTTP, "invalid URL:
-/// '%s'", proxy)` (http.c:340-342), reached when `git_net_url_parse_http`
-/// succeeds on that URL and `git_net_url_valid` then refuses it. joy
-/// validates the host and the port itself and percent encodes the
-/// userinfo, so this is a narrow door, but the promise is absolute
-/// ("never appears in a log line or an error text") and the defence is
-/// cheap. [`redacted`] does the same for one URL joy holds as a whole;
-/// this does it for a sentence with a URL somewhere inside it.
+/// Any URL in a text libgit2 wrote, with its userinfo taken out. libgit2 echoes
+/// the proxy URL joy built, userinfo included, in `invalid URL: '%s'`
+/// (http.c:340-342). [`redacted`] handles one URL; this handles a sentence
+/// containing one.
 pub fn scrubbed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -747,9 +656,8 @@ pub fn scrubbed(text: &str) -> String {
     out
 }
 
-/// Everything but the unreserved set of RFC 3986 is encoded: joy has no
-/// URL crate, and the whole point is that a `:` or an `@` in a password
-/// must not be read as a delimiter.
+/// Everything but the unreserved set of RFC 3986 is encoded, so a `:` or an `@`
+/// in a password is not read as a delimiter.
 fn percent_encode(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -782,14 +690,10 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The proxy credential from joy's own helper runner.
-///
-/// The host kind is [`HostKind::Background`] whatever the contact's own
-/// kind is, on purpose: this lookup runs BEFORE the contact, where
-/// nobody has been told why they are being asked, and a helper that
-/// draws a window here would draw it on every open proxy too. The way
-/// in for a person is the `proxy_auth` state's own next step,
-/// which stores the answer under this same host.
+/// The proxy credential from joy's helper runner. The host kind is
+/// [`HostKind::Background`] whatever the contact's kind: the lookup runs before
+/// the contact, where nobody was told why they are asked. A person's way in is
+/// the `proxy_auth` state's next step.
 fn helper_credential(proxy: &ProxyUrl, config: Option<&git2::Config>) -> Option<(String, String)> {
     let opened;
     let config = match config {
@@ -816,8 +720,6 @@ fn helper_credential(proxy: &ProxyUrl, config: Option<&git2::Config>) -> Option<
     }
 }
 
-// ---- the Linux only CA escape hatch, read here, applied in lib.rs ------
-
 /// One CA location a person or an operator configured, with the place
 /// it came from so that a refusal can name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -840,10 +742,8 @@ pub enum CaKind {
 
 /// The `ca_bundle` and `ca_dir` entries of `forges.yaml`.
 ///
-/// The setting is process global, so it cannot be per host: the FIRST
-/// entry that carries one wins, and the log says which host it came
-/// from. joy reads only these two keys here; the rest of the file
-/// belongs to the connector.
+/// The setting is process global, so it cannot be per host: the FIRST entry
+/// that carries one wins, and the log says which host it came from.
 pub fn forges_yaml_ca(file: &Path) -> Vec<CaEntry> {
     let Ok(text) = std::fs::read_to_string(file) else {
         return Vec::new();
@@ -882,9 +782,7 @@ pub fn forges_yaml_ca(file: &Path) -> Vec<CaEntry> {
     found
 }
 
-/// The two keys of `forges.yaml` this module reads. Every other key of
-/// The rule belongs to the connector, and serde ignores what it does not
-/// name.
+/// The two keys of `forges.yaml` this module reads; serde ignores the rest.
 #[derive(Debug, serde::Deserialize)]
 struct ForgeEntry {
     #[serde(default)]
@@ -893,10 +791,8 @@ struct ForgeEntry {
     ca_dir: Option<String>,
 }
 
-/// `http.sslCAInfo` and `http.sslCAPath` from git config: the ONE named
-/// exception, because that is the setting a corporate
-/// workstation image already carries. libgit2 itself reads neither (no
-/// hit for either key in the whole 1.9.6 tree).
+/// `http.sslCAInfo` and `http.sslCAPath` from git config. libgit2 itself reads
+/// neither.
 pub fn git_config_ca(config: &git2::Config) -> Vec<CaEntry> {
     let mut found = Vec::new();
     if let Ok(value) = config.get_string("http.sslCAInfo") {
@@ -922,9 +818,9 @@ pub fn git_config_ca(config: &git2::Config) -> Vec<CaEntry> {
     found
 }
 
-/// Which certificate store this build talks to. The escape hatch exists
-/// for exactly one of them, because `GIT_OPT_SET_SSL_CERT_LOCATIONS` is
-/// compiled only for OpenSSL and mbedTLS (settings.c:207-223).
+/// Which certificate store this build talks to. The escape hatch exists only
+/// for OpenSSL, because `GIT_OPT_SET_SSL_CERT_LOCATIONS` is compiled only for
+/// OpenSSL and mbedTLS (settings.c:207-223).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustStore {
     /// Linux and every other OpenSSL build.
@@ -937,7 +833,7 @@ pub enum TrustStore {
 }
 
 impl TrustStore {
-    /// The store THIS build talks to (libgit2-sys build.rs:257-269).
+    /// The store this build talks to (libgit2-sys build.rs:257-269).
     pub fn of_this_build() -> TrustStore {
         if cfg!(target_os = "macos") {
             TrustStore::Keychain
@@ -949,7 +845,6 @@ impl TrustStore {
     }
 }
 
-/// What to do with the configured CA locations on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaDecision {
     /// Nothing was configured, and the system store decides alone.
@@ -960,11 +855,7 @@ pub enum CaDecision {
     Refused(Vec<String>),
 }
 
-/// The decision over the entries that were found.
-///
-/// `forges.yaml` wins over git config for the same kind: it is joy's
-/// own file and the operator ships it, while `http.sslCAInfo` is
-/// whatever the workstation image happened to carry.
+/// `forges.yaml` wins over git config for the same kind.
 pub fn ca_decision(entries: Vec<CaEntry>, store: TrustStore) -> CaDecision {
     if entries.is_empty() {
         return CaDecision::Nothing;

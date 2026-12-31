@@ -1,29 +1,18 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The contact budget (JOY-0295-36), measured in HTTP REQUESTS.
-//!
-//! The acceptance criterion is written in requests per
-//! host, not in contacts, because a contact is not a unit: the first
+//! The contact budget, measured in HTTP REQUESTS, not contacts: the first
 //! request of every new connection to a private repository carries no
-//! `Authorization` header and is answered 401, and the credential
-//! callback then replays it (libgit2 httpclient.c:566-568). One fetch
-//! used to cost FIVE requests, because joy dropped the `RemoteConnection`
-//! before `remote.download` and libgit2 reconnected and paid the 401
-//! challenge a second time.
+//! `Authorization` header and is answered 401, and the credential callback
+//! replays it (libgit2 httpclient.c:566-568). One fetch costs THREE requests;
+//! dropping the `RemoteConnection` before `remote.download` would make libgit2
+//! reconnect and pay the 401 again (five).
 //!
-//! This test is the counting proxy the criterion names, moved into the
-//! process: a minimal git smart-HTTP server on the loopback interface
-//! that demands Basic authentication and counts every request it
-//! answers. It needs no network and no forge.
-//!
-//! Two notes on how literally to read it. The criterion says "a private
-//! https remote" and the server below speaks plain http on 127.0.0.1:
-//! the request count is what is measured and TLS adds no HTTP request,
-//! but the handshake is not exercised here. And the gap table is
-//! process-wide state, so both tests take [`SERIAL`] before they touch
-//! it; cargo runs them on two threads in one binary, and without the
-//! lock one test could silently pay the other's gap.
+//! A minimal git smart-HTTP server on loopback demands Basic authentication and
+//! counts every request it answers; no network or forge needed. It speaks plain
+//! http while the budget is for https: TLS adds no HTTP request, but the
+//! handshake is not exercised. The gap table is process-wide, so both tests
+//! take [`SERIAL`].
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -31,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use joy_core::vcs::contact;
-use joy_core::vcs::forge::{fetch_ref, Auth};
+use joy_core::vcs::forge::{clone_and, fetch_ref, Auth, CLONE_DEPTH_FULL};
 use joy_core::vcs::resolver;
 
 const CHATS_REF: &str = "refs/joy/chats";
@@ -40,15 +29,13 @@ const CHATS_REF: &str = "refs/joy/chats";
 /// run one at a time.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// joy's own state file, inside this case's temporary directory. A
-/// contact that authenticates writes down that a credential worked on
-/// the host (JOY-02A9-48), and a test must never write that into
-/// the person's own state directory.
+/// joy's own state file, inside this case's temporary directory. A contact that
+/// authenticates writes down that a credential worked on the host, and a test
+/// must never write that into the person's own state directory.
 fn state_file_in(tmp: &std::path::Path) {
     resolver::set_state_file(Some(tmp.join("forge-state.json")));
 }
 
-/// One HTTP request the server answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Request {
     verb: String,
@@ -181,7 +168,6 @@ fn serve_kind(
                     }
                     count.fetch_add(1, Ordering::SeqCst);
                     let status = if private && !authenticated {
-                        // the 401 every private repository answers first
                         respond(
                             &mut stream,
                             401,
@@ -309,7 +295,6 @@ fn one_fetch_of_a_private_remote_costs_three_requests() {
         "one upload-pack: {seen:#?}"
     );
 
-    // and the objects really arrived
     let repo = git2::Repository::open(&checkout).expect("open");
     assert_eq!(
         repo.find_reference("refs/joy/chats-tracking")
@@ -319,13 +304,10 @@ fn one_fetch_of_a_private_remote_costs_three_requests() {
     );
     assert!(repo.find_commit(tip).is_ok(), "the commit was downloaded");
 
-    // The other half of the credential memory the test above reads:
-    // a token that really went over the wire IS remembered. The
-    // resolver hands every candidate over inside its own chain,
-    // so the note has to sit on each of the chain's
-    // hand-over points; the sibling test proves the negative case, and
-    // without this one an engine that noted nothing at all would pass
-    // both.
+    // A token that went over the wire IS remembered. The resolver hands every
+    // candidate over inside its own chain, so the note must sit on each
+    // hand-over point; the sibling test proves the negative, and without this
+    // one an engine noting nothing would pass both.
     assert!(
         contact::credential_answers("127.0.0.1", contact::Transport::Https, true),
         "a token the forge accepted is what joy has for this host"
@@ -334,6 +316,45 @@ fn one_fetch_of_a_private_remote_costs_three_requests() {
         contact::token_worked_before("127.0.0.1"),
         "and a 404 on this host is no longer read as 'never signed in'"
     );
+
+    contact::set_gaps("");
+    resolver::set_state_file(None);
+}
+
+#[test]
+fn a_clone_with_the_chats_ref_costs_no_request_more() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().expect("tempdir");
+    state_file_in(tmp.path());
+    let forge = tmp.path().join("forge.git");
+    let (refs, tip) = forge_repository(&forge);
+    contact::set_gaps("127.0.0.1=0,default=0");
+
+    for (name, extra) in [
+        ("plain", &[][..]),
+        ("with-chats", &[(CHATS_REF, "refs/joy/chats-tracking")][..]),
+    ] {
+        let server = serve_public(forge.clone(), refs.clone(), tip);
+        let checkout = tmp.path().join(name);
+        clone_and(
+            &format!("http://127.0.0.1:{}/forge.git", server.port),
+            &Auth::token(""),
+            &checkout,
+            CLONE_DEPTH_FULL,
+            extra,
+            &mut |_| true,
+        )
+        .expect("the clone lands");
+        let seen = server.seen.lock().unwrap().clone();
+        let verbs: Vec<&str> = seen.iter().map(|r| r.verb.as_str()).collect();
+        assert_eq!(verbs, ["GET", "POST"], "{name}: {seen:#?}");
+        let repo = git2::Repository::open(&checkout).expect("open");
+        assert_eq!(
+            repo.refname_to_id("refs/joy/chats-tracking").ok(),
+            (!extra.is_empty()).then_some(tip),
+            "{name}"
+        );
+    }
 
     contact::set_gaps("");
     resolver::set_state_file(None);
@@ -381,11 +402,10 @@ fn one_poll_tick_makes_one_contact_for_two_refs() {
     resolver::set_state_file(None);
 }
 
-/// The acceptance, measured from OUTSIDE the crate with the public
-/// API: "after a 429 the next contact to that host waits at least twice
-/// the gap". The next one, not the one after it: the slot for the next
-/// contact is reserved while the failing contact is still running, so
-/// the strike has to widen a reservation that already exists.
+/// Measured from outside the crate: after a 429 the next contact to that host
+/// waits at least twice the gap. The next one, not the one after: its slot is
+/// reserved while the failing contact still runs, so the strike must widen an
+/// existing reservation.
 #[test]
 fn after_a_429_the_next_contact_to_that_host_waits_twice_the_gap() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -425,11 +445,10 @@ fn after_a_429_the_next_contact_to_that_host_waits_twice_the_gap() {
     resolver::set_state_file(None);
 }
 
-/// No anonymous polling, on the desktop's own shape: `Auth::Local`
-/// says "the machine's own credentials" for every host, and on a host
-/// where the machine has none it hands over nothing at all. The engine
-/// learns that from the contact itself and polls the host once every
-/// fifteen minutes, with the sentence that says why.
+/// No anonymous polling, on the desktop's own shape: `Auth::Local` says "the
+/// machine's own credentials" for every host and hands over nothing where the
+/// machine has none. The engine learns that from the contact itself and polls
+/// the host once every fifteen minutes, with the sentence that says why.
 #[test]
 fn a_public_remote_nobody_is_signed_in_for_is_polled_every_fifteen_minutes() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -442,9 +461,9 @@ fn a_public_remote_nobody_is_signed_in_for_is_polled_every_fifteen_minutes() {
 
     let checkout = tmp.path().join("checkout");
     let repo = git2::Repository::init(&checkout).expect("init");
-    // the same server under its OTHER name, so this test's host memory
-    // is its own and the order of the tests in this binary cannot
-    // change what it measures
+    // The same server under its OTHER name, so this test's host memory is its
+    // own and the order of the tests in this binary cannot change what it
+    // measures.
     repo.remote(
         "origin",
         &format!("http://localhost:{}/forge.git", server.port),
@@ -470,7 +489,6 @@ fn a_public_remote_nobody_is_signed_in_for_is_polled_every_fifteen_minutes() {
         "a public repository answers the first request: no challenge, no credential"
     );
 
-    // and now the engine knows: nothing was ever presented here
     assert!(!contact::credential_answers(
         "localhost",
         contact::Transport::Https,
@@ -482,7 +500,6 @@ fn a_public_remote_nobody_is_signed_in_for_is_polled_every_fifteen_minutes() {
         "an https remote with no credential is polled once every 15 minutes"
     );
 
-    // the door holds the next tick of the window, and the surface says why
     let held = joy_core::vcs::forge::ls_remote_ref_poll(&checkout, &Auth::Local, CHATS_REF)
         .expect_err("the second poll inside the window is held");
     assert_eq!(contact::failure_of(&held), contact::Failure::RateLimited);

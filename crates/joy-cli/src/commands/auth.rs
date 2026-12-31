@@ -173,21 +173,18 @@ pub fn run(args: AuthArgs) -> Result<()> {
     }
 }
 
-/// Resolve the member-selector for this invocation. `--user` always
-/// wins; otherwise this repository's own git config (local before
-/// global), then the account the forge tool for the remote's host
-/// reports (JOY-02AE-1A). Centralised here so every
-/// auth path uses the same rule (JOY-00F3-AE), and the same rule `joy
-/// auth init` uses.
+/// Resolve the member selector: `--user` wins; else this repository's git
+/// config (local before global), then the account the forge tool for the
+/// remote's host reports. The same rule `joy auth init` uses.
 fn resolve_user(root: &Path, user_flag: Option<&str>) -> Result<String> {
     let project = store::load_project(root)?;
     name_the_member(root, &project, user_flag)
 }
 
-/// The member this auth command is for, and the question a person is
-/// asked when nothing names one. `joy auth` is the command that signs
-/// in, so it may not answer "run `joy auth`": at a terminal it asks for
-/// the address, and where nobody can be asked it names the one way left.
+/// The member this auth command is for, or the question asked when nothing
+/// names one. `joy auth` signs in, so it may not answer "run `joy auth`": at a
+/// terminal it asks for the address; where nobody can be asked it names the one
+/// way left.
 fn name_the_member(
     root: &Path,
     project: &joy_core::model::project::Project,
@@ -214,34 +211,28 @@ fn resolve_token(flag: Option<&str>) -> Option<String> {
 
 /// Read passphrase from flag or prompt interactively.
 ///
-/// When no flag is given and stdin is not a terminal (piped, redirected
-/// from `/dev/null`, or otherwise non-interactive), refuse to prompt and
-/// surface a clear error. `rpassword` would otherwise reach for
-/// `/dev/tty` directly and block indefinitely on terminals where bats /
-/// other test harnesses redirected stdin but cannot intercept the
-/// controlling TTY.
+/// With no flag and stdin not a terminal (piped, `/dev/null`, non-interactive),
+/// refuse with a clear error: `rpassword` would reach for `/dev/tty` and block
+/// indefinitely where test harnesses redirected stdin.
 ///
-/// `pub(crate)` so every command shares the same rule. The passphrase
-/// comes from the global `--passphrase`, else `--passphrase-stdin` (one
-/// line, no echo, trailing newline stripped; for GUI frontends and CI
-/// pipelines that keep the secret out of the process listing,
-/// JOY-018E-21), else the terminal.
+/// Sources: the global `--passphrase`, else `--passphrase-stdin` (one line, no
+/// echo, trailing newline stripped; keeps the secret out of the process
+/// listing), else the terminal.
 pub(crate) fn read_passphrase(prompt: &str) -> Result<String> {
     read_passphrase_with(prompt, hidden_line)
 }
 
 /// A passphrase the person CHOOSES (auth init, the OTP redeem, init
-/// --anonymous): the same sources as [`read_passphrase`], and at the
-/// terminal the prompt with the strength line above it (JOY-02CC-46).
+/// --anonymous): the same sources as [`read_passphrase`], and at the terminal
+/// the prompt with the strength line above it.
 pub(crate) fn read_chosen_passphrase(prompt: &str) -> Result<String> {
     read_passphrase_with(prompt, crate::passphrase_meter::prompt)
 }
 
-/// The hidden line rpassword reads, with the prompt erased afterwards so
-/// the lingering "Passphrase:" does not read as if Joy had echoed the
-/// secret. rpassword emits a trailing CR+LF after the hidden input, so
-/// the cursor is on the line *below* the prompt: move up one line, to
-/// column 0, and clear it.
+/// The hidden line rpassword reads, with the prompt erased afterwards so a
+/// lingering "Passphrase:" does not look like Joy echoed the secret. rpassword
+/// emits CR+LF after the input, so the cursor is below the prompt: move up one
+/// line, to column 0, and clear it.
 fn hidden_line(prompt: &str) -> Result<String> {
     use std::io::IsTerminal;
     let passphrase = rpassword::prompt_password(prompt)?;
@@ -306,14 +297,11 @@ fn read_new_passphrase(flag: Option<&str>, prompt: &str) -> Result<String> {
     crate::passphrase_meter::prompt(prompt)
 }
 
-/// `joy auth init` — first-time setup for the current member.
-///
-/// Returns the validated passphrase so callers that bootstrap auth as part
-/// of a larger flow (e.g. `joy ai init`) can pass it forward to subsequent
-/// operations in the same invocation without re-prompting the user.
-///
-/// `persist_session` is false for exactly those callers: only `joy auth`
-/// and `joy auth init` leave a session behind (operator, 2026-09-27).
+/// `joy auth init`: first-time setup for the current member. Returns the
+/// validated passphrase so callers that bootstrap auth in a larger flow (e.g.
+/// `joy ai init`) can pass it on without re-prompting. `persist_session` is
+/// false for those callers: only `joy auth` and `joy auth init` leave a session
+/// behind.
 pub(crate) fn run_init(
     user_flag: Option<&str>,
     anonymous: bool,
@@ -324,11 +312,10 @@ pub(crate) fn run_init(
 
     let mut project = store::load_project(&root)?;
 
-    // Determine who we are. The member is NAMED here (JOY-02AE-1A):
-    // `--user`, else this repository's own git config,
-    // else the forge account. The project is never guessed from, not
-    // even when it has exactly one member: the project file travels
-    // with every clone.
+    // Determine who we are. The member is NAMED here: `--user`, else this
+    // repository's own git config, else the forge account. The project is never
+    // guessed from, not even when it has exactly one member: the project file
+    // travels with every clone.
     let email = name_the_member(&root, &project, user_flag)?;
     let member = project.member_by_email(&email);
     if member.is_none() {
@@ -346,7 +333,6 @@ pub(crate) fn run_init(
         );
     }
 
-    // Get passphrase
     let interactive = !crate::auth_gate::passphrase_given();
     if interactive {
         eprintln!("Setting up authentication for {}.", color::id(&email));
@@ -355,7 +341,6 @@ pub(crate) fn run_init(
     let passphrase = read_chosen_passphrase("  Passphrase: ")?;
     accept_passphrase(&passphrase)?;
 
-    // Confirm (only in interactive mode)
     if interactive {
         let confirm = crate::passphrase_meter::confirm("  Confirm:    ")?;
         if passphrase != confirm {
@@ -363,10 +348,10 @@ pub(crate) fn run_init(
         }
     }
 
-    // Wrapped-seed model (ADR-039): generate a random seed, wrap it under
-    // both a passphrase-derived KEK and a recovery-key-derived KEK. The
-    // identity keypair derives from the seed and stays stable across
-    // passphrase rotation.
+    // Wrapped-seed model: generate a random seed, wrap it under both a
+    // passphrase-derived KEK and a recovery-key-derived KEK. The identity
+    // keypair derives from the seed and stays stable across passphrase
+    // rotation.
     let salt = generate_salt();
     let seed = seed_mod::Seed::generate();
     let recovery = seed_mod::RecoveryKey::generate();
@@ -375,11 +360,11 @@ pub(crate) fn run_init(
     let keypair = IdentityKeypair::from_seed(seed.as_bytes());
     let public_key = keypair.public_key();
 
-    // ONE enrollment implementation with the desktop app and the platform:
-    // the already-enrolled guard, the invitation posture and the four fields.
-    // A member who WAS invited is refused here, so an invited slot cannot be
-    // claimed with a self-chosen key instead of the OTP (the attestation signs
-    // the verifier, not the verify key, and would not catch it).
+    // ONE enrollment implementation shared with the desktop app and the
+    // platform: already-enrolled guard, invitation posture, the four fields. An
+    // invited member is refused here, so an invited slot cannot be claimed with
+    // a self-chosen key instead of the OTP (the attestation signs the verifier,
+    // not the verify key).
     joy_core::auth::enroll::apply_enrollment(
         &mut project,
         &email,
@@ -391,15 +376,15 @@ pub(crate) fn run_init(
             seed_wrap_recovery: wrap_recovery,
         },
     )?;
-    // JOY-00FD-93: close the attestation chain while the founder is the only
-    // unattested member.
+    // Close the attestation chain while the founder is the only unattested
+    // member.
     joy_core::auth::enroll::reverse_attest_founder(&mut project, &email, &keypair);
 
-    // Determine the on-disk member key. In anonymous mode (ADR-042) the founder
-    // is rekeyed to an opaque id before the project file is persisted, so the
-    // git e-mail never lands in a written -- let alone committed -- project.yaml.
-    // switch_to_anonymous performs the rekey and writes the email_tag verifier
-    // plus the encrypted members.yaml; in open mode we just persist as-is.
+    // Determine the on-disk member key. In anonymous mode the founder is
+    // rekeyed to an opaque id before project.yaml is persisted, so the git
+    // e-mail never lands in it. switch_to_anonymous performs the rekey and
+    // writes the email_tag verifier plus the encrypted members.yaml; in open
+    // mode persist as-is.
     let session_member = if anonymous {
         let renamed = joy_core::privacy::switch_to_anonymous(&root, &mut project, seed.as_bytes())?;
         let project_rel = format!("{}/{}", store::JOY_DIR, store::PROJECT_FILE);
@@ -419,12 +404,11 @@ pub(crate) fn run_init(
         email.clone()
     };
 
-    // Create initial session
     if persist_session {
         let project_id = session::project_id(&root)?;
         let mut session_token =
             session::create_session(&keypair, &session_member, &project_id, None);
-        // Anonymous mode (ADR-042): cache the members.yaml zone key so later commands
+        // Anonymous mode: cache the members.yaml zone key so later commands
         // resolve opaque ids without re-entering the passphrase.
         session_token.members_zone_key =
             cached_members_zone_key(&project, &session_member, seed.as_bytes());
@@ -470,7 +454,7 @@ pub(crate) fn run_init(
     Ok(passphrase)
 }
 
-/// `joy auth` — authenticate by passphrase (human) or delegation token (AI).
+/// `joy auth`: authenticate by passphrase (human) or delegation token (AI).
 fn run_auth(token_flag: Option<&str>, user_flag: Option<&str>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
@@ -478,12 +462,10 @@ fn run_auth(token_flag: Option<&str>, user_flag: Option<&str>) -> Result<()> {
     let project = store::load_project(&root)?;
     let project_id = session::project_id(&root)?;
 
-    // Check for delegation token (--token flag or JOY_TOKEN env var)
     if let Some(token_str) = resolve_token(token_flag) {
         return auth_with_token(&root, &project, &project_id, &token_str);
     }
 
-    // Human authentication via passphrase
     let email = resolve_user(&root, user_flag)?;
     auth_with_passphrase(&root, &project, &email)
 }
@@ -497,10 +479,9 @@ fn auth_with_passphrase(
     email: &str,
 ) -> Result<()> {
     // In anonymous mode the member map is keyed by the opaque id, not the git
-    // e-mail (ADR-042); resolve it so the lookup, session and audit actor share
-    // one key. A miss consults the project's forge plugin (JOY-0253-8A):
-    // a forge alias address still finds its member. In open mode (or when
-    // nothing resolves) this is the e-mail.
+    // e-mail: resolve it so lookup, session and audit actor share one key. A
+    // miss consults the project's forge plugin (a forge alias address still
+    // finds its member). Otherwise the key is the e-mail.
     let member_key = joy_core::privacy::member_key_for_email_or_forge(project, root, email, None)
         .unwrap_or_else(|| email.to_string());
     let member = project.member_by_key(&member_key).ok_or_else(|| {
@@ -527,10 +508,10 @@ fn auth_with_passphrase(
 
     let passphrase = read_passphrase("Passphrase: ")?;
 
-    // ADR-039: legacy entries (no seed_wrap_*) migrate here first, with
-    // the interactive recovery-key printout; the shared core login below
-    // then finds a wrapped seed. JOY-01EA: the flow itself lives in
-    // joy_core::auth::login so the desktop app runs the exact same code.
+    // Legacy entries (no seed_wrap_*) migrate here first, with the interactive
+    // recovery-key printout; the shared core login below then finds a wrapped
+    // seed. The flow itself lives in joy_core::auth::login so the desktop app
+    // runs the exact same code.
     if member.seed_wrap.is_none() {
         let key = derive_key(&passphrase, &salt)?;
         let kp = IdentityKeypair::from_derived_key(&key);
@@ -544,12 +525,10 @@ fn auth_with_passphrase(
     if outcome.relocked > 0 {
         println!("Re-locked {} unlocked file(s).", outcome.relocked);
     }
-    // Who authenticated, as the person reads it. Not `email`: it may be
-    // an opaque `m-<hex>` id in an anonymous project (`--user` can pass
-    // one directly) or a forge alias git config still carries, and
-    // telling somebody they are either is not what ADR-042 or the alias
-    // resolution ask for. The login resolved the real address on
-    // its way through members.yaml and hands it back.
+    // Who authenticated, as the person reads it. Not `email`: it may be an
+    // opaque `m-<hex>` id (`--user` can pass one) or a forge alias from git
+    // config. The login resolved the real address through members.yaml and
+    // returns it.
     println!(
         "Authenticated as {}. Session active (24h).",
         outcome.address
@@ -559,8 +538,8 @@ fn auth_with_passphrase(
 }
 
 /// In anonymous mode, the hex-encoded members.yaml zone key for `member_key`,
-/// unwrapped with the member's own seed, to cache in the session (ADR-042).
-/// `None` in open mode or on any failure.
+/// unwrapped with the member's own seed, to cache in the session. `None` in
+/// open mode or on any failure.
 fn cached_members_zone_key(
     project: &joy_core::model::project::Project,
     member_key: &str,
@@ -575,11 +554,10 @@ fn cached_members_zone_key(
     Some(hex::encode(zk.as_bytes()))
 }
 
-/// JOY-014C-29 lazy migration: convert a legacy member entry (no
-/// seed_wrap_*) to the wrapped-seed model on first authenticated `joy
-/// auth`. Generates a fresh recovery key and writes both wraps. The
-/// keypair is preserved because the legacy `derived_key` becomes the
-/// new seed; verify_key stays valid.
+/// Lazy migration of a legacy member entry (no seed_wrap_*) to the wrapped-seed
+/// model on first authenticated `joy auth`: generates a fresh recovery key and
+/// writes both wraps. The legacy `derived_key` becomes the seed, so the keypair
+/// and verify_key stay valid.
 fn migrate_to_wrapped_seed(
     root: &std::path::Path,
     email: &str,
@@ -591,9 +569,9 @@ fn migrate_to_wrapped_seed(
 
     let seed = seed_mod::Seed::from_derived_key(derived_key);
     let recovery = seed_mod::RecoveryKey::generate();
-    // ADR-039: during migration KEK_passphrase happens to equal the
-    // seed, so the wrap is structural rather than secret-bearing. After
-    // any subsequent passphrase change the wraps decouple naturally.
+    // During migration KEK_passphrase happens to equal the seed, so the wrap is
+    // structural rather than secret-bearing. After any subsequent passphrase
+    // change the wraps decouple naturally.
     let wrap_passphrase = seed_mod::wrap_seed_for_migration(&seed);
     let wrap_recovery = seed_mod::wrap_seed_with_recovery(&seed, &recovery, kdf_nonce)?;
 
@@ -621,34 +599,30 @@ fn migrate_to_wrapped_seed(
     Ok(())
 }
 
-/// Authenticate an AI member via delegation token.
 fn auth_with_token(
     root: &std::path::Path,
     project: &joy_core::model::project::Project,
     project_id: &str,
     token_str: &str,
 ) -> Result<()> {
-    // Redeem through the shared joy-core path — the SAME code the platform
-    // uses in-process (JI-0175-B0): validation, ephemeral proof-of-
-    // possession keypair, crypt-scope delegation key, and the F2
-    // delegated_by claim all live in one place. The CLI adds only local
-    // persistence, the eval-able handle, and the audit event below.
+    // Redeem through the shared joy-core path, the same code the platform runs
+    // in-process: validation, ephemeral proof-of-possession keypair,
+    // crypt-scope delegation key and the delegated_by claim. The CLI adds local
+    // persistence, the eval-able handle and the audit event.
     let redeemed = joy_core::auth::redeem::redeem_ai_session(project, project_id, token_str)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let session_token = redeemed.token;
     let env_value = redeemed.session_env;
 
-    // The session file lands in the local state dir; JOY_SESSION carries
-    // the ephemeral private key (ADR-033 §2), never persisted to a config
-    // file (that would contradict proof of possession).
+    // The session file lands in the local state dir; JOY_SESSION carries the
+    // ephemeral private key, never persisted to a config file (that would
+    // contradict proof of possession).
     session::save_session(project_id, &session_token)?;
 
-    // Output session handle for eval (stdout) -- SSH-agent pattern.
-    // Status message goes to stderr so `eval $(joy auth --token ...)` works.
-    // What this AI member may do for the person it acts for, said with
-    // the session, so it knows its level and its capabilities from the
-    // first moment and has nothing to look up or guess (JI-019D-46). A
-    // project from before the member files has no such answer.
+    // Output session handle for eval (stdout), SSH-agent pattern; the status
+    // message goes to stderr so `eval $(joy auth --token ...)` works. What this
+    // AI member may do for the person it acts for is said with the session. A
+    // project without member files has no such answer.
     let may = joy_core::auth::grants::applies(project)
         .then(|| {
             joy_core::auth::grants::shown(project, &redeemed.member, Some(&redeemed.delegated_by))
@@ -695,7 +669,7 @@ fn auth_with_token(
 
     // Record the delegating operator by their at-rest member key (opaque id in
     // anonymous mode), never the cleartext e-mail from the token claim, so this
-    // committed log line carries no PII in anonymous mode (ADR-042).
+    // committed log line carries no PII in anonymous mode.
     let actor = match joy_core::privacy::delegated_by_at_rest(project, &redeemed.delegated_by) {
         Some(operator) => format!("{} delegated-by:{}", redeemed.member, operator),
         None => redeemed.member.clone(),
@@ -714,19 +688,13 @@ fn auth_with_token(
     Ok(())
 }
 
-/// Where `joy auth status` got the member it just named (operator
-/// decision 2026-09-19, JOY-02AE-1A), in the words a
-/// person can act on.
-///
-/// The order is `resolve_identity`'s own: a delegation session names the
-/// AI and the operator behind it; failing that, the person's own session
-/// at this terminal (operator, 2026-09-27); failing that, git config
-/// (the repository's own file or the person's global one, read as one
-/// merged value, so this does not try to say which of the two it was);
-/// failing that, the forge account for the remote's host. The device pin
-/// is not in this list any more: `run_status` already refused before
-/// calling this function when nothing named a member, so a non-empty
-/// member here is always one of the four, checked in the same order.
+/// Where `joy auth status` got the member it just named, in words a person can
+/// act on. The order is `resolve_identity`'s: a delegation session (the AI and
+/// its operator); the person's own session at this terminal; git config
+/// (repository file or global, read as one merged value, so which one is not
+/// said); the forge account for the remote's host. `run_status` already refused
+/// when nothing named a member, so a non-empty member is always one of the
+/// four.
 fn identity_source(
     root: &std::path::Path,
     project: &joy_core::model::project::Project,
@@ -757,29 +725,26 @@ fn identity_source(
     "the forge account for this remote's host".to_string()
 }
 
-/// `joy auth status` — show current session state and any AI sessions
-/// the calling user has delegated to.
+/// `joy auth status`: show current session state and any AI sessions the
+/// calling user has delegated to.
 fn run_status() -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
 
     let identity =
         joy_core::identity::resolve_identity(&root).map_err(|e| anyhow::anyhow!("{e}"))?;
-    // Nothing says who acts here: no delegation session, no git config
-    // naming a member, and no forge account naming one either (operator
-    // decision 2026-09-19, JOY-02AE-1A). Say the
-    // sentence that names the remedy instead of printing "No active
-    // session for " with an empty name in it.
+    // Nothing says who acts here: no delegation session, no git config naming a
+    // member, and no forge account naming one either. Say the sentence that
+    // names the remedy instead of printing "No active session for " with an
+    // empty name in it.
     if identity.member.id().trim().is_empty() {
         return Err(joy_core::error::JoyError::UnknownActingMember.into());
     }
     let project = store::load_project(&root)?;
     let project_id = session::project_id(&root)?;
-    // Where the answer came from, so a person can see why this machine
-    // named them: a delegation session names the AI, git config or the
-    // forge account name a human (JOY-02AE-1A). Without this line a
-    // machine that answers with a member nobody expected looks like a
-    // machine reading somebody's mind.
+    // Where the answer came from, so a person can see why this machine named
+    // them: a delegation session names the AI, git config or the forge account
+    // name a human.
     let source = identity_source(&root, &project, &identity);
 
     // AI identities authenticate via the env-carried session (per-session
@@ -800,9 +765,9 @@ fn run_status() -> Result<()> {
         .member_by_key(identity.member.id())
         .is_some_and(|m| m.verify_key.is_some());
 
-    // Delegated AI sessions: only the human delegator's own ai_delegations
-    // are surfaced here. We do not enumerate sessions delegated by other
-    // humans -- that is not this caller's audit surface.
+    // Delegated AI sessions: only the human delegator's own ai_delegations are
+    // surfaced here. Sessions delegated by other humans are not this caller's
+    // audit surface.
     let delegated_sessions: Vec<DelegatedSession> = project
         .member_by_key(identity.member.id())
         .map(|m| m.ai_delegations.keys().cloned().collect::<Vec<_>>())
@@ -810,7 +775,7 @@ fn run_status() -> Result<()> {
         .into_iter()
         .map(|ai_id| {
             // Newest live session wins the display; an AI may hold several
-            // concurrent sessions (one per redemption, JOY-01E1-E7).
+            // concurrent sessions (one per redemption).
             let sess = session::list_member_sessions(&project_id, &ai_id)
                 .ok()
                 .and_then(|sessions| {
@@ -951,22 +916,21 @@ struct DelegatedSession {
     expires_in_seconds: Option<i64>,
 }
 
-/// `joy auth reset [member]` — reset authentication for yourself or another member.
+/// `joy auth reset [member]`: reset authentication for yourself or another
+/// member.
 fn run_reset(args: ResetArgs) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
 
     let mut project = store::load_project(&root)?;
     // The acting member is resolve_identity's own answer (the delegation
-    // session, then git config, then the forge account, since the
-    // operator's 2026-09-19 correction, JOY-02AE-1A), and it is already
-    // an at-rest member key, which is what `target` is consumed as below.
+    // session, then git config, then the forge account), and it is already an
+    // at-rest member key, which is what `target` is consumed as below.
     let acting = joy_core::identity::acting_human_key(&root)?;
 
     let target = args.member.as_deref().unwrap_or(&acting);
     let resetting_other = target != acting;
 
-    // Verify the acting user's identity via passphrase
     let acting_member = project
         .member_by_key(&acting)
         .ok_or_else(|| anyhow::anyhow!("{} is not a registered project member.", acting))?;
@@ -978,23 +942,20 @@ fn run_reset(args: ResetArgs) -> Result<()> {
         );
     }
 
-    // Authenticate the acting user
     let passphrase = read_passphrase("Passphrase: ")?;
     let _ = joy_core::auth::unlock_identity(acting_member, &passphrase)?;
 
-    // If resetting another member, check manage capability
     if resetting_other {
         crate::auth_gate::enforce_at(&root, &joy_core::guard::Action::ManageProject, "project")?;
     }
 
     // Verify target member exists. `target` is consumed throughout this
     // function as an at-rest member key (session removal, audit, display all
-    // key off it), so it is resolved by key here too (ADR-042).
+    // key off it), so it is resolved by key here too.
     if !project.has_member_key(target) {
         anyhow::bail!("member not found: {}", target);
     }
 
-    // Reset target member's auth fields
     let m = project.member_by_key_mut(target).unwrap();
     m.verify_key = None;
     m.kdf_nonce = None;
@@ -1004,7 +965,6 @@ fn run_reset(args: ResetArgs) -> Result<()> {
 
     store::save_project(&root, &project)?;
 
-    // Remove own session if resetting self
     let project_id = session::project_id(&root)?;
     if !resetting_other {
         session::remove_session(&project_id, target)?;
@@ -1025,21 +985,19 @@ fn run_reset(args: ResetArgs) -> Result<()> {
     Ok(())
 }
 
-/// `joy auth token` — manage delegation tokens.
 fn run_token(args: TokenArgs, user_flag: Option<&str>) -> Result<()> {
     match args.command {
         TokenCommand::Add(a) => run_token_add(a, user_flag),
     }
 }
 
-/// `joy auth token add <ai-member>` — create a delegation token.
 fn run_token_add(args: TokenAddArgs, user_flag: Option<&str>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
     let email = resolve_user(&root, user_flag)?;
-    // The operator's at-rest key (the address in open mode, the opaque id
-    // in anonymous mode, ADR-042), then the auth gate: the session of
-    // this terminal, else the passphrase asked once.
+    // The operator's at-rest key (the address in open mode, the opaque id in
+    // anonymous mode), then the auth gate: the session of this terminal, else
+    // the passphrase asked once.
     let project = store::load_project(&root)?;
     let operator_key =
         joy_core::privacy::member_key_for_email_or_forge(&project, &root, &email, None)
@@ -1063,8 +1021,8 @@ fn run_token_add(args: TokenAddArgs, user_flag: Option<&str>) -> Result<()> {
     }
 
     // stdout stays exactly the quoted token so it can be copied or piped
-    // without stripping noise (JOY-0185-66). The redeem hint goes to stderr,
-    // so it is visible to the operator but not part of the captured token.
+    // without stripping noise. The redeem hint goes to stderr, so it is visible
+    // to the operator but not part of the captured token.
     eprintln!(
         "To redeem within {hours}h: {joy} auth --token <TOKEN> --json",
         joy = crate::JOY
@@ -1074,8 +1032,8 @@ fn run_token_add(args: TokenAddArgs, user_flag: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// The refusal for an id that is no AI member's (JOY-02D1-21): an AI
-/// member is known by its name, so the sentence asks for no prefix.
+/// The refusal for an id that is no AI member's: an AI member is known by its
+/// name, so the sentence asks for no prefix.
 fn not_an_ai_member(id: &str) -> String {
     format!(
         "{id} is not an AI member: an AI member is known by its name, \
@@ -1083,22 +1041,18 @@ fn not_an_ai_member(id: &str) -> String {
     )
 }
 
-/// Create a delegation token for `ai_member` issued by the human
-/// `operator`. Returns `(encoded_token, ttl_hours)`.
+/// Create a delegation token for `ai_member` issued by the human `operator`.
+/// Returns `(encoded_token, ttl_hours)`.
 ///
-/// `operator` names the issuing human in EITHER of the two forms a
-/// caller can hold: an address a person typed (`joy auth token add
-/// --user`), or their at-rest member key, which is what identity
-/// resolution answers with and what `joy
-/// project member add --with-token` has always passed. It is not an
-/// e-mail: in an anonymous project the key is the opaque `m-<hex>` id
-/// (ADR-042). The first thing this function does is resolve it to the
-/// key, and nothing below looks at the raw string again.
+/// `operator` is either an address a person typed (`joy auth token add --user`)
+/// or their at-rest member key (what identity resolution answers with and `joy
+/// project member add --with-token` passes; in an anonymous project the opaque
+/// `m-<hex>` id). It is resolved to the key first; nothing below looks at the
+/// raw string.
 ///
-/// Shared between `joy auth token add` and `joy project member add
-/// --with-token` so both code paths use the same delegation key
-/// derivation, project.yaml bookkeeping, and session bootstrap. The
-/// caller is responsible for any user-facing output.
+/// Shared by `joy auth token add` and `joy project member add --with-token`:
+/// one delegation key derivation, project.yaml bookkeeping and session
+/// bootstrap. The caller does the user-facing output.
 pub(crate) fn create_delegation_token(
     root: &Path,
     operator: &crate::auth_gate::Unlocked,
@@ -1118,10 +1072,10 @@ pub(crate) fn create_delegation_token(
         );
     }
 
-    // The operator came through the auth gate already: their at-rest
-    // member key (the opaque id in anonymous mode, ADR-042, which is what
-    // sessions, the guard identity and the attestation are keyed by), the
-    // key that signs, and the seed the delegation derives from.
+    // The operator came through the auth gate already: their at-rest member key
+    // (the opaque id in anonymous mode, which is what sessions, the guard
+    // identity and the attestation are keyed by), the key that signs, and the
+    // seed the delegation derives from.
     let member_key = operator.member_key.clone();
     let member = project
         .member_by_key(&member_key)
@@ -1130,10 +1084,9 @@ pub(crate) fn create_delegation_token(
     let identity_seed = operator.seed;
     let project_id = session::project_id(root)?;
 
-    // Guard: requires manage capability. We construct an explicit
-    // Identity from the resolved member id so that --user takes effect
-    // here too (otherwise resolve_identity would fall back to the git
-    // email and refuse the action, JOY-00F3-AE).
+    // Guard: requires manage capability. We construct an explicit Identity from
+    // the resolved member id so that --user takes effect here too (otherwise
+    // resolve_identity would fall back to the git email and refuse the action).
     let identity = joy_core::identity::Identity {
         member: member_key.clone().into(),
         delegated_by: None,
@@ -1146,22 +1099,21 @@ pub(crate) fn create_delegation_token(
         .enforce(root, "project", &identity)?;
 
     // The delegation private key is never persisted on disk. Three cases:
-    //   - no project.yaml entry yet  -> bootstrap: fresh salt, derive
-    //     seed, register verifier+salt in one project.yaml write.
-    //   - entry has delegation_salt -> re-derive seed from the operator's
-    //     passphrase-unwrapped identity seed plus the recorded salt; no
-    //     project.yaml write. Verifier double-checked.
-    //   - entry has no delegation_salt (legacy random keypair) -> bail
-    //     with a rotate-first message; the original seed is unrecoverable.
+    //   - no project.yaml entry yet -> bootstrap: fresh salt, derive seed,
+    //     register verifier+salt in one write.
+    //   - entry has delegation_salt -> re-derive the seed from the operator's
+    //     identity seed plus the recorded salt; no write; verifier
+    //     double-checked.
+    //   - entry has no delegation_salt (legacy random keypair) -> bail with a
+    //     rotate-first message; the seed is unrecoverable.
     let token_grant = joy_core::auth::grants::token_grant(member, ai_member);
     let existing_entry = member.delegation_to(ai_member);
     let existing_public = existing_entry.map(|e| e.delegation_verifier.clone());
     let existing_salt = existing_entry.and_then(|e| e.delegation_salt.clone());
 
-    // `delegation_salt_to_persist` is `Some` only when we end up writing
-    // a brand-new project.yaml entry (the bootstrap case). The 32-byte
-    // seed comes back so the caller can embed it in the token
-    // (ADR-041 §3).
+    // `delegation_salt_to_persist` is `Some` only when we end up writing a
+    // brand-new project.yaml entry (the bootstrap case). The 32-byte seed comes
+    // back so the caller can embed it in the token.
     let (delegation_keypair, delegation_seed, delegation_salt_to_persist): (
         IdentityKeypair,
         [u8; 32],
@@ -1208,8 +1160,8 @@ pub(crate) fn create_delegation_token(
     let new_entry = delegation_salt_to_persist.is_some();
     let delegation_salt_hex = delegation_salt_to_persist;
 
-    // ADR-034 relaxes §3: tokens are multi-use within a single TTL. Default
-    // 24h covers a typical working session; human can override with --ttl.
+    // Tokens are multi-use within a single TTL. Default 24h covers a typical
+    // working session; human can override with --ttl.
     const DEFAULT_TOKEN_TTL_HOURS: i64 = 24;
     let ttl = Some(
         ttl_hours_override
@@ -1223,18 +1175,11 @@ pub(crate) fn create_delegation_token(
             delegation_seed: &delegation_seed,
         },
         token::TokenIssueParams {
-            // The RESOLVED key, never the string the caller handed in.
-            // The claim is what redemption looks the operator up by and
-            // what `delegated_by_at_rest` turns into the `delegated-by:`
-            // of every committed actor, so a token issued with `--user
-            // alice@example.com` used to carry a cleartext address while
-            // one issued from the member pin carried `m-<hex>`: the same
-            // operator, two spellings, and both ends had to accept both.
-            // Issuing the key closes that at the source. In open mode
-            // the key IS the address, so nothing changes there; in
-            // anonymous mode no address is written into the token at
-            // all, which is what ADR-042 asks of everything that leaves
-            // this project.
+            // The RESOLVED key, never the string the caller handed in:
+            // redemption looks the operator up by this claim and
+            // `delegated_by_at_rest` turns it into the `delegated-by:` of every
+            // committed actor. In open mode the key is the address; in
+            // anonymous mode no address goes into the token.
             ai_member,
             human: &member_key,
             project_id: &project_id,
@@ -1246,26 +1191,15 @@ pub(crate) fn create_delegation_token(
         },
     );
 
-    // Persist the delegation public key on first issuance. Subsequent
-    // issuances for the same (human, AI) pair produce no project.yaml
-    // write since the key is stable (ADR-033).
+    // Persist the delegation public key on first issuance. Subsequent issuances
+    // for the same (human, AI) pair produce no project.yaml write since the key
+    // is stable.
     let mut project_mut = store::load_project(root)?;
     if new_entry {
-        // By the operator's at-rest KEY, the one resolved at the top of
-        // this function, and never by their address again. The lookup
-        // here used to be `member_by_email_mut` on the caller's raw
-        // string, which resolves an ADDRESS through the member map's
-        // e-mail matcher. It found the operator while the acting member
-        // was still a git config address; once identity resolution
-        // started answering with an at-rest member KEY instead,
-        // an anonymous project handed this function the
-        // operator's opaque `m-<hex>` id, no address matched it, and the
-        // `if let` wrote NOTHING. The token was printed all the same, and
-        // redeeming it then failed with "no delegation registered for
-        // <ai> by <operator>": a token that could never work, from a
-        // command that reported success. A member the map cannot find is
-        // an error here now, so the next shape of this mistake cannot be
-        // a silent one.
+        // Look the operator up by the at-rest KEY resolved at the top, never by
+        // address: in an anonymous project the id is an opaque `m-<hex>` that
+        // no address matcher finds, and a silent miss would print a token that
+        // can never be redeemed. A member not found is an error.
         let m = project_mut.member_by_key_mut(&member_key).ok_or_else(|| {
             anyhow::anyhow!(
                 "{} is not a registered project member.",
@@ -1285,14 +1219,11 @@ pub(crate) fn create_delegation_token(
         );
     }
 
-    // F4 (JI-0175-B0): give the AI member its own verify_key so chats wrap
-    // for it via the ordinary member path, replacing the platform
-    // custodian. The FIRST delegation sets it; further delegators (or a
-    // second operator) leave an existing key alone, so the member has one
-    // stable wrapping key. On revocation the takeover is handled by the
-    // rotate path, not here. Doing this at token issuance means the key is
-    // in place exactly when the platform gains the delegation to read as
-    // the AI.
+    // Give the AI member its own verify_key so chats wrap for it via the
+    // ordinary member path. The first delegation sets it; later delegators
+    // leave an existing key alone, so the member has one stable wrapping key.
+    // Revocation takeover is the rotate path's job. Set at token issuance so
+    // the key exists when the platform gains the delegation.
     let ai_verify = delegation_keypair.public_key().to_hex();
     let set_ai_verify = project_mut
         .member_by_key(ai_member)
@@ -1312,11 +1243,9 @@ pub(crate) fn create_delegation_token(
     Ok((encoded, hours))
 }
 
-/// `joy auth delegation ls [ai-member]` -- list registered delegations.
-///
-/// Reads `project.yaml`'s `members.*.ai_delegations.*` and prints one
-/// row per registered (operator, AI) pair. With a member id, the output
-/// is filtered to that AI; without, every (operator, AI) pair is shown.
+/// `joy auth delegation ls [ai-member]`: list registered delegations. Prints
+/// one row per (operator, AI) pair from `project.yaml`'s
+/// `members.*.ai_delegations.*`, filtered to the given AI if one is named.
 fn run_delegation_ls(filter_member: Option<&str>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
@@ -1393,13 +1322,9 @@ fn run_delegation_ls(filter_member: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `joy auth passphrase` - change the current member's passphrase.
-///
-/// Verifies the current passphrase against the stored public key,
-/// derives a fresh keypair from the new passphrase + a fresh salt,
-/// writes the new public_key and salt, and invalidates any active
-/// session for this member. Attestations on this member remain valid
-/// because `public_key` is not in the signed_fields set (JOY-00FB-58).
+/// `joy auth passphrase`: change the current member's passphrase. Re-wraps the
+/// seed under the new one (keypair and verify_key stay the same) and
+/// invalidates the member's active sessions. Attestations stay valid.
 fn run_passphrase(new_flag: Option<&str>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
@@ -1425,10 +1350,9 @@ fn run_passphrase(new_flag: Option<&str>) -> Result<()> {
 
     let current_pass = read_passphrase("Current passphrase: ")?;
 
-    // ADR-039: in the wrapped-seed model the seed and keypair are stable
-    // across passphrase rotation; we only re-wrap seed_wrap.
-    // Legacy entries (no seed_wrap_*) are migrated transparently first
-    // and then re-wrapped under the new passphrase.
+    // The seed and keypair are stable across passphrase rotation; only
+    // seed_wrap is re-wrapped. Legacy entries (no seed_wrap_*) are migrated
+    // transparently first and then re-wrapped under the new passphrase.
     let seed = if let Some(wrap_hex) = member.seed_wrap.as_deref() {
         seed_mod::unwrap_seed_with_passphrase(wrap_hex, &current_pass, &current_salt)?
     } else {
@@ -1496,17 +1420,15 @@ fn run_passphrase(new_flag: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `joy auth recover` - recovery-key paths (ADR-039).
+/// `joy auth recover`: recovery-key paths.
 ///
-/// `--recovery-key`: passphrase-loss recovery. User provides their
-/// recovery key plus a new passphrase. Joy unwraps the seed via the
-/// recovery KEK, re-wraps it under the new passphrase KEK, leaves the
-/// recovery wrap untouched. Identity keypair is preserved.
+/// `--recovery-key`: passphrase-loss recovery. The recovery key plus a new
+/// passphrase unwraps the seed via the recovery KEK and re-wraps it under the
+/// new passphrase KEK; the recovery wrap and the identity keypair stay.
 ///
-/// `--regenerate-key`: rotate the recovery key. User authenticates with
-/// the current passphrase. Joy unwraps the seed, generates a new
-/// recovery key, re-wraps the seed under the new recovery KEK, leaves
-/// the passphrase wrap untouched. Old recovery key becomes useless.
+/// `--regenerate-key`: rotate the recovery key. After authenticating with the
+/// current passphrase, the seed is re-wrapped under a new recovery KEK; the
+/// passphrase wrap stays and the old recovery key is useless.
 fn run_recover(args: RecoverArgs) -> Result<()> {
     if !args.recovery_key && !args.regenerate_key {
         anyhow::bail!(
@@ -1570,7 +1492,6 @@ fn run_recover(args: RecoverArgs) -> Result<()> {
         );
         joy_core::git_ops::auto_git_post_command(&root, "auth recover --recovery-key", &acting);
     } else {
-        // --regenerate-key: rotate the recovery wrap.
         let wrap_passphrase_hex = member.seed_wrap.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
                 "{} has no passphrase wrap. The legacy auth schema needs `joy auth` once first.",
@@ -1600,39 +1521,37 @@ fn run_recover(args: RecoverArgs) -> Result<()> {
     Ok(())
 }
 
-/// `joy auth --otp <code> --passphrase <new>` - redeem a one-time password
-/// and set the member's passphrase (JOY-0072). First-time onboarding for
-/// a newly-added human member.
+/// `joy auth --otp <code> --passphrase <new>`: redeem a one-time password and
+/// set the member's passphrase (first-time onboarding of a newly added human
+/// member).
 ///
-/// If the redeeming member has manage capability and the founder entry
-/// currently has no attestation, reverse-attests the founder with the
-/// redeemer's fresh identity key (JOY-00FD-93). Closes the attestation
-/// chain implicitly, without CLI output.
+/// If the redeemer has manage capability and the founder entry has no
+/// attestation yet, the founder is reverse-attested with the redeemer's fresh
+/// identity key, silently.
 fn run_auth_otp(otp: &str, user_flag: Option<&str>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
 
-    // Who redeems is the host's answer, not git config's. When
-    // nothing here names a member, the OTP still does: it is an identity
-    // proof of its own (JOY-0257-FC), so an unresolvable name is no reason
-    // to refuse before the redemption was even tried.
+    // Who redeems is the host's answer, not git config's. When nothing here
+    // names a member, the OTP still does: it is an identity proof of its own,
+    // so an unresolvable name is no reason to refuse before the redemption was
+    // even tried.
     let project = store::load_project(&root)?;
     let member = joy_core::identity::acting_member(&root, &project, user_flag).ok();
 
-    // The redemption itself (verify the OTP, derive and apply the wrapped
-    // seed, close the founder attestation, open a session) lives in joy-core
-    // so the desktop app runs the exact same flow instead of shelling out or
-    // re-implementing it; only the I/O below is the CLI's.
+    // The redemption itself (verify the OTP, derive and apply the wrapped seed,
+    // close the founder attestation, open a session) lives in joy-core so the
+    // desktop app runs the exact same flow; only the I/O below is the CLI's.
     let passphrase = read_chosen_passphrase("Choose passphrase: ")?;
-    // What opens the team chats for the invitation, asked before the
-    // redemption spends it (JOY-02F0-B6).
+    // What opens the team chats for the invitation, asked before the redemption
+    // spends it.
     let invitation = joy_core::auth::enroll::invitation_seed(&project, otp);
     let outcome =
         joy_core::auth::enroll::redeem_with_passphrase(&root, otp, &passphrase, member.as_deref())?;
-    // The team chats are sealed for the key the member holds from now
-    // on, so they read them at once and nobody has to write first. The
-    // member is enrolled either way: a chat store that cannot be written
-    // is said, and is no reason to call the redemption failed.
+    // The team chats are sealed for the key the member holds from now on, so
+    // they read them at once and nobody has to write first. The member is
+    // enrolled either way: a chat store that cannot be written is said, and is
+    // no reason to call the redemption failed.
     if let Some(seed) = invitation {
         if let Err(e) = joy_chat_store::chat_store::seal_for_current_members(&root, &seed) {
             eprintln!("Warning: the team chats could not be opened for you yet: {e}");
@@ -1657,19 +1576,13 @@ fn run_auth_otp(otp: &str, user_flag: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `joy ai rotate <ai-member>` - rotate the (human, AI) delegation keypair (ADR-033).
+/// `joy ai rotate <ai-member>`: rotate the (human, AI) delegation keypair.
+/// Writes a fresh delegation salt and verifier for the acting human and the AI
+/// member to `project.yaml` with a `rotated` timestamp, in one commit. Tokens
+/// and sessions of the prior keypair become invalid.
 ///
-/// Replaces the delegation keypair for the acting human and the given AI
-/// member with a fresh one: generates a new Ed25519 pair, writes the
-/// private half to local state (overwriting any prior file), updates
-/// `project.yaml` with the new public key and a `rotated` timestamp in a
-/// single commit. Any tokens signed by the prior keypair, and any sessions
-/// bound to those tokens, become invalid (signature verification against
-/// the new delegation public key will fail).
-///
-/// Precondition: a delegation entry exists in `project.yaml` for
-/// `(acting human, member)`. For the initial delegation use
-/// `joy auth token add`, not rotate.
+/// Precondition: a delegation entry for `(acting human, member)` exists. The
+/// initial delegation uses `joy auth token add`.
 pub fn run_ai_rotate(member: &str) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
@@ -1727,11 +1640,10 @@ pub fn run_ai_rotate(member: &str) -> Result<()> {
         delegation::derive_delegation_seed(&identity_seed, &new_salt, &project_id, member);
     let new_kp = IdentityKeypair::from_seed(&new_seed);
 
-    // Update project.yaml: new delegation_verifier + new delegation_salt +
-    // rotated timestamp. Single write; the old keypair is unreachable after
-    // this point. Legacy entries (no delegation_salt under ADR-033 §1) gain
-    // the salt here, which unblocks future multi-machine bootstrap on
-    // every machine downstream.
+    // Update project.yaml: new delegation_verifier + delegation_salt + rotated
+    // timestamp, one write; the old keypair is unreachable afterwards. Entries
+    // without a delegation_salt gain it here, which enables multi-machine
+    // bootstrap.
     let mut project_mut = store::load_project(&root)?;
     let entry = project_mut
         .member_by_key_mut(&acting)
@@ -1766,7 +1678,7 @@ mod tests {
     use super::*;
 
     /// An AI member is known by its name and a person by an address: the
-    /// refusal says that, and asks for no prefix (JOY-02D1-21).
+    /// refusal says that, and asks for no prefix.
     #[test]
     fn the_refusal_says_what_an_ai_member_is_known_by() {
         let refusal = not_an_ai_member("dev@example.com");

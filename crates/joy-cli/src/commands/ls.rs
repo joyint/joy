@@ -93,8 +93,8 @@ pub fn run(args: LsArgs) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = store::find_project_root(&cwd).ok_or(joy_core::error::JoyError::NotInitialized)?;
 
-    // ADR-040: install zone keys upfront so encrypted items decrypt
-    // transparently. No-op when the project has no Crypt activity.
+    // Install zone keys upfront so encrypted items decrypt transparently. No-op
+    // when the project has no Crypt activity.
     crate::crypt_session::ensure_zone_keys()?;
 
     let (all_items, locked) = items::load_items_with_locked(&root)?;
@@ -201,8 +201,8 @@ pub(crate) fn truncate_title(s: &str, max_len: usize) -> String {
     format!("{}...", &s[..end])
 }
 
-/// The `from` and `until` cells: a day as the day, a moment in local
-/// time, `-` when it says none. Nothing is filled in (JOY-02E9-C5).
+/// The `from` and `until` cells: a day as the day, a moment in local time, `-`
+/// when it says none. Nothing is filled in.
 fn when_cell(when: Option<joy_core::when::When>) -> String {
     when.map(|w| w.label()).unwrap_or_else(|| "-".to_string())
 }
@@ -225,7 +225,6 @@ fn print_table(
 ) {
     let term_width = terminal_width();
 
-    // Pass 1: compute dynamic column widths from data
     let col_raw = |header: &str, f: &dyn Fn(&Item) -> String| -> usize {
         items
             .iter()
@@ -252,10 +251,9 @@ fn print_table(
     let w_prio = col_raw(h_prio, &|i| color::priority_display(&i.priority).0);
     let w_eff = col_raw(h_eff, &|i| color::effort_label(i.effort));
 
-    // ENC column appears only when at least one item in the project is
-    // encrypted (own-zone marker on a plaintext or accessible item, or
-    // a locked placeholder). Otherwise it is hidden entirely so the
-    // table stays compact for plain projects.
+    // ENC column shows only when some item is encrypted (own-zone marker on a
+    // plaintext or accessible item, or a locked placeholder), so plain projects
+    // stay compact.
     let any_encrypted = items.iter().any(|i| i.crypt_zone.is_some()) || !locked.is_empty();
     let w_enc = if any_encrypted {
         let from_items = items
@@ -346,7 +344,6 @@ fn print_table(
         min_title_width
     };
 
-    // Pass 2: print header
     let sep_len = term_width.min(fixed_width + title_width);
     println!("{}", color::label(&"-".repeat(sep_len)));
 
@@ -405,7 +402,6 @@ fn print_table(
 
     println!("{}", color::label(&"-".repeat(sep_len)));
 
-    // Pass 2: print rows
     for item in items {
         let blocked_str = if item.is_blocked_by(all_items) {
             " [blocked]".to_string()
@@ -506,9 +502,9 @@ fn print_table(
         println!("{line}");
     }
 
-    // Locked-encrypted-item rows: stars in the typed columns, the
-    // zone in the title slot. Filename gives us the ID, JOYCRYPT magic
-    // header gives us the zone -- nothing is decrypted. See JOY-0174-D3.
+    // Locked-encrypted-item rows: stars in the typed columns, the zone in the
+    // title slot. The filename gives the ID, the JOYCRYPT magic header the
+    // zone; nothing is decrypted.
     for l in locked {
         let stars = "***";
         let mut line = format!(
@@ -555,9 +551,9 @@ fn print_table(
                 pad_colored(&color::inactive(stars), stars, w_until)
             ));
         }
-        // ENC column always present here (locked items imply
-        // any_encrypted = true), so render the zone name and let the
-        // title carry the "no access" hint without repeating the zone.
+        // ENC column is always present here (locked items imply any_encrypted),
+        // so the zone name is rendered and the title carries the "no access"
+        // hint without repeating it.
         line.push_str(&format!(
             "  {}",
             pad_colored(&color::inactive(&l.zone), &l.zone, w_enc)
@@ -582,15 +578,9 @@ pub(crate) fn pad_colored(colored: &str, raw: &str, width: usize) -> String {
     format!("{}{}", colored, " ".repeat(padding))
 }
 
-// -- Tree by parent hierarchy (recursive) --
-
-/// Walk up the parent chain of every primary item and pull in any
-/// ancestor that is not already in the visible set, so the hierarchy
-/// stays connected even when an ancestor is excluded by the current
-/// filter or sits in a different milestone bucket.
-///
-/// Returns the expanded item list and the set of ancestor IDs that
-/// were added as context (rendered greyed-out by callers).
+/// Pulls in every ancestor of a primary item that is not in the visible set, so
+/// the hierarchy stays connected despite the filter or milestone bucket.
+/// Returns the expanded list and the added ancestor IDs (rendered greyed-out).
 fn expand_with_ancestors<'a>(
     primary: &[&'a Item],
     all_items: &'a [Item],
@@ -637,14 +627,12 @@ fn print_tree_by_parent(items: &[&Item], all_items: &[Item]) {
         })
         .collect();
 
-    // Pass 1: walk the tree to build a flat ordered list of (prefix, item, is_dim).
     let mut rows: Vec<(String, &Item, bool)> = Vec::new();
     for (i, root) in roots.iter().enumerate() {
         let is_last = i == roots.len() - 1;
         collect_tree_rows(root, &expanded, &context_ids, "", is_last, &mut rows);
     }
 
-    // Pass 2: compute column widths from the flat row list.
     let w_id = rows
         .iter()
         .map(|(prefix, item, _)| display_width(&format!("{}{}", prefix, item.id)))
@@ -685,7 +673,6 @@ fn print_tree_by_parent(items: &[&Item], all_items: &[Item]) {
     let title_width = term_width.saturating_sub(fixed_width);
     let sep_len = term_width.min(fixed_width + title_width);
 
-    // Print header (matches joy ls).
     println!("{}", color::label(&"-".repeat(sep_len)));
     println!(
         "{}  {}  {}  {}  {}  {}",
@@ -698,7 +685,6 @@ fn print_tree_by_parent(items: &[&Item], all_items: &[Item]) {
     );
     println!("{}", color::label(&"-".repeat(sep_len)));
 
-    // Print rows.
     for (prefix, item, dim) in &rows {
         let id_with_prefix_raw = format!("{}{}", prefix, item.id);
         let id_with_prefix_colored = if *dim {
@@ -740,7 +726,6 @@ fn print_tree_by_parent(items: &[&Item], all_items: &[Item]) {
         );
     }
 
-    // Print footer.
     println!("{}", color::label(&"-".repeat(sep_len)));
     println!("{}", color::label(&color::plural(primary_count, "item")));
 }
@@ -798,17 +783,14 @@ mod tests {
         keys.iter().map(|s| (*s).to_string()).collect()
     }
 
-    /// CLI-04: the cut falls on a column, never inside a character
-    /// (release show, release record and the member table cut with this).
     #[test]
     fn a_title_is_cut_between_characters_not_inside_one() {
-        // "a" is one byte, every "Ü" two: a byte cut at 2 split the first
+        // "a" is one byte, every "Ü" two
         assert_eq!(truncate_title("aÜÜÜÜÜ", 5), "aÜ...");
         assert_eq!(truncate_title("ÜÜÜÜÜÜ", 5), "ÜÜ...");
         // an emoji is four bytes and two columns wide
         assert_eq!(truncate_title("ab😀😀😀", 6), "ab...");
         assert_eq!(truncate_title("a😀😀😀😀", 7), "a😀...");
-        // what fits is left alone, and the narrowest widths are dots
         assert_eq!(truncate_title("Übersicht", 9), "Übersicht");
         assert_eq!(truncate_title("Übersicht", 2), "..");
     }
@@ -852,7 +834,6 @@ mod tests {
 
     #[test]
     fn validity_column_via_key() {
-        // -c validity / -c val turns the column on.
         assert!(
             ExtraColumns::from_args(&cols(&["validity"]))
                 .unwrap()

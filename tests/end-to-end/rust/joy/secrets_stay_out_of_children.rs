@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A passphrase given to joy never reaches a process joy starts
-//! (JOY-02FE-EF), driven through the real binary.
-//!
-//! joy used to write `--passphrase` into its own environment as
-//! `JOY_PASSPHRASE`, and every child inherited it: a forge connector and
-//! the `gh` or `curl` it runs, a credential helper, the editor. The
-//! editor is the child a person starts most directly, so it stands in
-//! for all of them here: it writes the environment it was given.
+//! A passphrase given to joy never reaches a process joy starts (forge
+//! connector and the `gh` or `curl` it runs, credential helper, editor): none
+//! may inherit `JOY_PASSPHRASE`. Driven through the real binary; the editor
+//! stands in for all of them, writing the environment it was given.
 
 #![cfg(unix)]
 

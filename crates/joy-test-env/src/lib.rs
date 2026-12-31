@@ -1,97 +1,52 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What a joy test never inherits from the person's shell and session,
-//! said once (JOY-02BB-C7).
+//! What a joy test never inherits from the person's shell and session.
 //!
-//! A developer's shell carries joy's own state: `JOY_SESSION` of the
-//! project they work in, sometimes `JOY_USER` or `JOY_PASSPHRASE`, and
-//! git's identity variables. A test that starts `joy`, or calls joy-core
-//! in its own process, inherits all of it unless it says otherwise, and
-//! then answers for the developer instead of for the person the case
-//! built. Every test binary used to keep its own list of what to remove,
-//! and the lists drifted: with those three variables set, 47 cases in 10
-//! binaries failed on a machine where CI was green.
+//! No variable whose name starts with `JOY_` (a prefix, so later variables are
+//! covered) and none of [`GIT_IDENTITY`]; a case sets what it wants itself
+//! afterwards.
 //!
-//! The rule is a prefix, not a list, so a variable joy learns to read
-//! tomorrow is covered the day it is added: a test inherits no variable
-//! whose name starts with `JOY_`, and none of [`GIT_IDENTITY`]. What a
-//! case wants set, it sets itself, after this.
+//! Credential store: every call goes through `joy_core::keychain`, built on
+//! keyring's default credential builder. The sweep replaces that builder in
+//! this process with [`NoStore`], which answers every call as unavailable, so
+//! callers take their fallback (the connector its 0600 file). The product has
+//! no switch for it; a process a test starts meets the machine's real store.
 //!
-//! The operating system's credential store is the third thing a test
-//! must not reach. The forge connector keeps tokens there and the
-//! desktop app its remembered seed and platform session, and a test that
-//! reaches it reads and writes the developer's own keychain. On
-//! 2026-10-04 gnome-keyring aborted during a run of this suite, on a
-//! client that was gone in the middle of its negotiation; a watch on the
-//! bus then showed the suite asking the Secret Service for its test
-//! hosts. Every call into that store goes through one door,
-//! `joy_core::keychain`, which builds its entries with keyring's default
-//! credential builder. The sweep replaces that builder in this process
-//! with [`NoStore`], a store that answers every call as unavailable: the
-//! test meets a machine without a credential store, on every system, and
-//! every caller takes the fallback it already has, the connector its
-//! 0600 file. The product has no switch for it; the store is replaced in
-//! the test process alone. A process a test starts is the real product
-//! and meets the store of the machine it runs on.
+//! Forge CLIs: joy asks `gh`, `glab` and `tea` for their token. Stand-ins sit
+//! first on PATH ([`forge_cli_dir`]), signed in nowhere; a case needing a `gh`
+//! that answers puts its own before them. The variables those CLIs take a token
+//! or config directory from ([`FORGE_CLI`]) are not inherited. Unix only.
 //!
-//! The fourth is the person's forge CLI. joy asks `gh`, `glab` and `tea`
-//! for the token they hold, so that nobody signs in twice, and a test
-//! that runs with the developer's PATH asks the developer's own `gh` and
-//! is handed their real token. So a test finds stand-ins first on PATH
-//! ([`forge_cli_dir`]): the three programs, installed and signed in
-//! nowhere, the same on every machine. A case that needs a `gh` that
-//! answers puts its own before them, as `forge_sign_in.rs` does. The
-//! variables those CLIs and joy take a token or a config directory from
-//! ([`FORGE_CLI`]) are not inherited either. Unix only: Windows starts a
-//! program by its `.exe`, which a script cannot stand in for.
+//! Ports: a case needing an address nobody answers at must not free a port,
+//! because under nextest it goes to another case's fake forge; [`ClosedPort`]
+//! keeps it bound and never listening.
 //!
-//! The fifth is another case's server. A case that needs an address
-//! nobody answers at must not free a port and point joy at it: under
-//! cargo-nextest every case is a process of its own and they run side by
-//! side, so the port a case let go of is handed to the next fake forge
-//! another case binds, and joy is answered by that one. On 2026-12-01 a
-//! token check aimed at such a port got a fake's 404 and read it as a
-//! refused token (JOY-02EB-84). [`ClosedPort`] keeps the port: bound and
-//! never listening, so every connection to it is refused and no other
-//! socket is given it while the case runs.
+//! The home directory is NOT removed: a case reading `~/.config/gh/hosts.yml`
+//! or `~/.gitconfig` brings its own HOME.
 //!
-//! What this crate does NOT take away is the person's home directory. A
-//! case that reads `~/.config/gh/hosts.yml` or `~/.gitconfig` through
-//! joy has to bring its own HOME, as the cases about identity do.
+//! Two entries:
+//! - [`isolate!`] once in the root of every test binary (each file directly
+//!   under `tests`, and under `#[cfg(test)]` every crate root: `lib.rs`,
+//!   `main.rs`, `src/bin/*.rs`); it sweeps the process at load, before the
+//!   first case.
+//! - [`command`] for every process a test starts.
 //!
-//! Two entries, one for each way a test reaches joy:
-//!
-//! - [`isolate!`] once in the root of every test binary: each file
-//!   directly under a `tests` directory, and under `#[cfg(test)]` the
-//!   root of every crate (`lib.rs`, `main.rs`, `src/bin/*.rs`). It sweeps
-//!   the process when the binary loads, before the first case runs, so
-//!   everything a case reaches in its own process, and everything
-//!   joy-core starts from there, runs without the person's session and
-//!   without their credential store.
-//! - [`command`] for every process a test starts itself, `joy` and
-//!   anything that may start it (a hook, a shell).
-//!
-//! Which case reaches the outside cannot be read off its source
-//! (`sign_in_against_fakes` sets no variable and still had the person's
-//! `gh` ask their keychain; a unit test in joy-forge-net's `src` ran
-//! their `glab`), which is why the rule is per binary and leaves out
-//! only what lies below it: this crate, and joy-process, which this
-//! crate is built on and whose cases start nothing but their own test
-//! binary. `just guard-test-env` holds both halves.
+//! The rule is per binary, since which case reaches the outside cannot be read
+//! off its source. Left out: this crate and joy-process. `just guard-test-env`
+//! holds both halves.
 
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
 
-/// The prefix of every variable joy reads for itself.
 pub const JOY_PREFIX: &str = "JOY_";
 
-/// The variables git, and joy with it, take a person's address from
-/// when no config names one.
+/// The variables git, and joy with it, take a person's address from when no
+/// config names one.
 pub const GIT_IDENTITY: [&str; 3] = ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL", "EMAIL"];
 
-/// The variables a forge CLI, and joy with it, takes a token or its
-/// config directory from.
+/// The variables a forge CLI, and joy with it, takes a token or its config
+/// directory from.
 pub const FORGE_CLI: [&str; 9] = [
     "GH_TOKEN",
     "GITHUB_TOKEN",
@@ -104,8 +59,8 @@ pub const FORGE_CLI: [&str; 9] = [
     "TEA_CONFIG_DIR",
 ];
 
-/// The directory of the forge CLI stand-ins, written by this crate's
-/// build script: `gh`, `glab` and `tea`, installed and signed in nowhere.
+/// The directory of the forge CLI stand-ins written by this crate's build
+/// script: `gh`, `glab` and `tea`, signed in nowhere.
 pub fn forge_cli_dir() -> &'static std::path::Path {
     std::path::Path::new(env!("JOY_TEST_ENV_FORGE_CLIS"))
 }
@@ -118,10 +73,8 @@ fn path_without_the_persons_forge_clis() -> OsString {
     std::env::join_paths(std::iter::once(stand_ins.clone()).chain(rest)).unwrap_or(inherited)
 }
 
-/// A credential store that answers every call as unavailable: a machine
-/// without one. [`isolate!`] installs it as keyring's default builder,
-/// so `joy_core::keychain` in a test binary never reaches the person's
-/// keychain.
+/// A credential store that answers every call as unavailable: a machine without
+/// one. [`isolate!`] installs it as keyring's default builder.
 #[derive(Debug, Default)]
 pub struct NoStore;
 
@@ -167,15 +120,11 @@ impl keyring::credential::CredentialBuilderApi for NoStore {
     }
 }
 
-/// The session bus address a process a test starts is given: a path
-/// that cannot exist, so no Secret Service answers it and the real
-/// product meets a Linux machine without a credential store. This is
-/// the machine's environment, not a switch of the product; elsewhere the
-/// variable means nothing.
+/// The session bus address a process a test starts is given: a path that cannot
+/// exist, so no Secret Service answers and the real product meets a Linux
+/// machine without a credential store. The variable means nothing elsewhere.
 pub const NO_SESSION_BUS: &str = "unix:path=/dev/null/no-session-bus";
 
-/// Is `name` a variable a test must not inherit?
-///
 /// Windows reads a variable whatever the case of its name, so there
 /// `Joy_Session` is `JOY_SESSION` and is compared that way.
 pub fn is_inherited_state(name: &OsStr) -> bool {
@@ -192,8 +141,6 @@ pub fn is_inherited_state(name: &OsStr) -> bool {
         || FORGE_CLI.contains(&name.as_str())
 }
 
-/// The variables of this process, right now, that a test must not
-/// inherit.
 pub fn inherited_state() -> Vec<OsString> {
     std::env::vars_os()
         .map(|(name, _)| name)
@@ -201,11 +148,10 @@ pub fn inherited_state() -> Vec<OsString> {
         .collect()
 }
 
-/// A [`Command`] for `program` that inherits none of the person's joy
-/// state: [`joy_process::command`], with every variable of
-/// [`inherited_state`] removed, the forge CLI stand-ins first on PATH
-/// and [`NO_SESSION_BUS`] as its session bus. A case that wants one of
-/// them sets it on the returned command.
+/// A [`Command`] for `program` with none of the person's joy state:
+/// [`joy_process::command`] minus every variable of [`inherited_state`],
+/// stand-ins first on PATH, [`NO_SESSION_BUS`] as session bus. A case sets what
+/// it wants on the returned command.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = joy_process::command(program);
     for name in inherited_state() {
@@ -216,9 +162,8 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
-/// Sweep THIS process: remove the person's joy state, replace the
-/// credential store with [`NoStore`] and put the forge CLI stand-ins
-/// first on PATH.
+/// Sweep THIS process: remove the person's joy state, replace the credential
+/// store with [`NoStore`] and put the forge CLI stand-ins first on PATH.
 fn sweep() {
     for name in inherited_state() {
         std::env::remove_var(name);
@@ -227,31 +172,19 @@ fn sweep() {
     std::env::set_var("PATH", path_without_the_persons_forge_clis());
 }
 
-/// [`sweep`], once per process. This is what [`isolate!`] runs when the
-/// test binary loads; nothing else has to call it.
-///
-/// Once, because the environment is process wide and the cases of a
-/// binary run side by side: a second sweep would take away what a case
-/// has set for itself in the meantime.
+/// [`sweep`], once per process. [`isolate!`] runs it when the test binary
+/// loads. Once, because the environment is process wide and the cases run side
+/// by side: a second sweep would take away what a case has set.
 pub fn scrub_process() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(sweep);
 }
 
-/// Leave the person's shell and session when this test binary LOADS,
-/// before its first case runs: [`scrub_process`], from a function the
-/// loader calls ahead of `main`.
-///
-/// Once in the root of every test binary, see the crate documentation.
-/// Rust has no hook that runs before the tests of a binary, and a call
-/// at the start of every case is a line somebody forgets, in the one
-/// case that then reaches the developer's keychain. The loader has such
-/// a hook on every system joy builds for, and this is its plain form: a
-/// function pointer in the section the loader runs through before
-/// `main` (`.init_array` on ELF, `__mod_init_func` on Mach-O,
-/// `.CRT$XCU` on Windows). At that point the process has one thread, so
-/// moving the environment there races with nothing, and no case has
-/// asked the credential store anything yet.
+/// Sweep when the test binary LOADS, before its first case: [`scrub_process`]
+/// from a function the loader calls ahead of `main` (a pointer in `.init_array`
+/// on ELF, `__mod_init_func` on Mach-O, `.CRT$XCU` on Windows). Rust has no
+/// such hook; at that point the process has one thread, so moving the
+/// environment races with nothing.
 #[macro_export]
 macro_rules! isolate {
     () => {
@@ -268,10 +201,8 @@ macro_rules! isolate {
     };
 }
 
-/// Everything joy keeps about the project at `root` and its members, as
-/// one text: project.yaml and the member files under `.joy/members`
-/// (JI-019D-46). A case that asks "is this recorded for a member" reads
-/// this and does not have to know which file holds it.
+/// Everything joy keeps about the project at `root` and its members, as one
+/// text: project.yaml and the member files under `.joy/members`.
 pub fn project_text(root: &std::path::Path) -> String {
     let joy = root.join(".joy");
     let mut text = std::fs::read_to_string(joy.join("project.yaml")).unwrap_or_default();
@@ -285,21 +216,18 @@ pub fn project_text(root: &std::path::Path) -> String {
     text
 }
 
-/// A loopback address that refuses every connection, and that no other
-/// socket is given for as long as this value lives (see the fifth point
-/// above). Bound and never listening: a connect is answered with a reset
-/// at once, which is what a forge that is down looks like to joy.
+/// A loopback address that refuses every connection and that no other socket is
+/// given while this value lives: bound and never listening, so a connect is
+/// reset at once.
 ///
-/// macOS drops a connection to such a socket without an answer, so the
-/// port there is one nobody holds, taken from below the range the system
-/// hands out by itself (49152 and up): no `bind` to port 0 is given it.
+/// macOS drops such a connection without an answer, so there the port is one
+/// nobody holds, below the range the system hands out (49152 and up).
 pub struct ClosedPort {
     _socket: Option<socket2::Socket>,
     addr: std::net::SocketAddr,
 }
 
 impl ClosedPort {
-    /// Take a free port on 127.0.0.1 and keep it.
     #[cfg(target_os = "macos")]
     pub fn new() -> ClosedPort {
         let first = 20000 + (std::process::id() % 20000) as u16;
@@ -313,7 +241,6 @@ impl ClosedPort {
         }
     }
 
-    /// Take a free port on 127.0.0.1 and keep it.
     #[cfg(not(target_os = "macos"))]
     pub fn new() -> ClosedPort {
         use socket2::{Domain, Protocol, Socket, Type};
@@ -332,12 +259,10 @@ impl ClosedPort {
         }
     }
 
-    /// The port.
     pub fn port(&self) -> u16 {
         self.addr.port()
     }
 
-    /// The base URL a connector or a remote is pointed at.
     pub fn base(&self) -> String {
         format!("http://{}", self.addr)
     }
@@ -369,13 +294,8 @@ mod tests {
     #[test]
     fn a_closed_port_is_given_to_no_other_listener() {
         let closed = ClosedPort::new();
-        // Asked for by number: refused while the closed port lives. On
-        // macOS nothing holds the port, and no case asks by number.
         #[cfg(not(target_os = "macos"))]
         assert!(std::net::TcpListener::bind(("127.0.0.1", closed.port())).is_err());
-        // Asked for by "any free port": never handed out. Enough binds to
-        // walk past it many times over, each port let go at once, which is
-        // how a fake forge's freed port came back to the next fake.
         for _ in 0..20_000 {
             let other = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
             assert_ne!(other.local_addr().unwrap().port(), closed.port());
@@ -401,11 +321,9 @@ mod tests {
         for name in ["HOME", "PATH", "GIT_CONFIG_NOSYSTEM", "ENJOY_THIS"] {
             assert!(!is_inherited_state(OsStr::new(name)), "{name}");
         }
-        // The case of a name counts where the system says it does.
         assert_eq!(is_inherited_state(OsStr::new("joy_session")), cfg!(windows));
     }
 
-    /// The stand-ins are programs, and they know nobody.
     #[cfg(unix)]
     #[test]
     fn the_forge_cli_stand_ins_are_installed_and_signed_in_nowhere() {
@@ -418,9 +336,9 @@ mod tests {
         }
     }
 
-    /// ONE case for everything that moves the environment of this
-    /// process, which is process wide: a second case beside it would
-    /// read what this one set.
+    /// ONE case for everything that moves the environment of this process,
+    /// which is process wide: a second case beside it would read what this one
+    /// set.
     #[test]
     fn a_command_and_the_process_lose_what_the_shell_carried() {
         std::env::set_var("JOY_SESSION", "joy_s_of-the-developer");
@@ -448,7 +366,6 @@ mod tests {
             "the forge CLI stand-ins come before the person's"
         );
 
-        // What the case sets after that stands.
         command.env("JOY_SESSION", "joy_s_of-the-case");
         assert!(command.get_envs().any(|(key, value)| {
             key == OsStr::new("JOY_SESSION") && value == Some(OsStr::new("joy_s_of-the-case"))

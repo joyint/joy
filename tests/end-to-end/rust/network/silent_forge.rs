@@ -8,16 +8,13 @@
 use joy_core::vcs::forge::{fetch_branch, Auth};
 
 #[test]
-/// A forge that accepts the connection and then says nothing, the way
-/// Codeberg's proxy did on 2026-09-03 before its own 504 at thirty
-/// seconds: the fetch gives up on our socket bound (JP-0115-EC), not
-/// on the forge's. The listener answers nothing for longer than the
-/// bound, so the fetch's return is the bound firing.
+/// A forge that accepts the connection and then says nothing: the fetch gives
+/// up on our socket bound, not on the forge's. The listener answers nothing for
+/// longer than the bound, so the fetch's return is the bound firing.
 fn a_silent_forge_is_given_up_on_within_the_bound() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        // accept and hold every connection without a byte in reply
         let mut held = Vec::new();
         while let Ok((stream, _)) = listener.accept() {
             held.push(stream);
@@ -41,9 +38,9 @@ fn a_silent_forge_is_given_up_on_within_the_bound() {
     let result = fetch_branch(tmp.path(), &Auth::token("x"));
     let took = started.elapsed();
     let error = result.expect_err("a silent forge cannot deliver a branch");
-    // and the state is "nobody answered", not a certificate fault:
-    // the bound surfaces as libgit2's raw EAGAIN under class Ssl
-    // (JOY-0278-85), and the classifier reads it for what it is
+    // and the state is "nobody answered", not a certificate fault: the bound
+    // surfaces as libgit2's raw EAGAIN under class Ssl, and the classifier
+    // reads it for what it is
     let sentence = error.to_string();
     assert_eq!(
         joy_core::vcs::contact::failure_of(&error),
@@ -54,10 +51,9 @@ fn a_silent_forge_is_given_up_on_within_the_bound() {
         sentence.contains("No connection to 127.0.0.1"),
         "the sentence names the host: {sentence}"
     );
-    // libgit2's own words stay in the detail line, and
-    // where joy's own bound fired instead there are none: WinHTTP
-    // reads neither libgit2 option and never returned, so the
-    // detail is joy's own sentence and says so (`super::bound`).
+    // libgit2's own words stay in the detail line; where joy's own bound fired
+    // instead there are none: WinHTTP reads neither libgit2 option and never
+    // returned, so the detail is joy's own sentence (`super::bound`).
     let detail = joy_core::vcs::contact::detail_of(&error).unwrap_or_default();
     assert!(!sentence.contains("libgit2"), "sentence {sentence:?}");
     assert!(

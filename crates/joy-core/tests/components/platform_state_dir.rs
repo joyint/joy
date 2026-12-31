@@ -1,23 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! End-to-end check that the native (non-XDG) state-directory branch of
-//! `dirs_state_dir()` resolves to a usable, writable location and that a
-//! real session save/load roundtrip works through it. See JOY-01A2-96.
-//!
-//! The in-crate unit `save_load_roundtrip` exercises the XDG branch (it sets
-//! `XDG_STATE_HOME`), which is identical code on every platform. This test
-//! deliberately clears `XDG_STATE_HOME` so the *platform-native* branch runs:
-//! `$HOME/.local/state` on Unix, `%LOCALAPPDATA%` on Windows. On a
-//! `windows-latest` CI runner it therefore proves the Windows branch end to
-//! end (cfg!(windows) routing + real file I/O with backslash paths); on Unix
-//! it proves the `$HOME/.local/state` path. It also guards against the
-//! "silent fallback to `.`" regression by asserting the session file lands
-//! under the controlled temp dir, never the current working directory.
-//!
-//! Lives in `tests/` (a process of its own) so its
-//! env-var mutation cannot race the in-crate unit test that sets
-//! `XDG_STATE_HOME`. It is the only env-mutating test in this binary.
+//! Checks that the native (non-XDG) branch of `dirs_state_dir()` resolves to a
+//! usable, writable location and that a session save/load roundtrip works
+//! through it. The test clears `XDG_STATE_HOME` so `$HOME/.local/state` (Unix)
+//! or `%LOCALAPPDATA%` (Windows) is used, and asserts the file lands under the
+//! controlled temp dir, never the working directory. Own process, so its env
+//! mutation cannot race the in-crate unit test that sets `XDG_STATE_HOME`.
 
 use joy_core::auth::session::{self, create_session};
 use joy_core::auth::{derive_key, IdentityKeypair, PublicKey, Salt};
@@ -54,8 +43,6 @@ fn native_state_dir_roundtrip_lands_under_home_base() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().to_path_buf();
 
-    // Save the env we are about to mutate, restore it on the way out so other
-    // test binaries (and the developer's shell) are unaffected.
     let saved_xdg = std::env::var_os("XDG_STATE_HOME");
     let saved_home = std::env::var_os("HOME");
     let saved_local = std::env::var_os("LOCALAPPDATA");
@@ -63,12 +50,9 @@ fn native_state_dir_roundtrip_lands_under_home_base() {
     // SAFETY: single env-mutating test in its own process;
     // no other thread in this binary touches these vars.
     unsafe {
-        // Force the native branch: no XDG override.
         std::env::remove_var("XDG_STATE_HOME");
-        // Drive both platform bases to the same controlled temp dir so the
-        // assertion holds regardless of host OS:
-        //   Unix    -> $HOME/.local/state
-        //   Windows -> %LOCALAPPDATA%
+        // Both platform bases point to the same temp dir so the assertion holds
+        // on any host OS: Unix `$HOME/.local/state`, Windows `%LOCALAPPDATA%`.
         std::env::set_var("HOME", &base);
         std::env::set_var("LOCALAPPDATA", &base);
     }
@@ -83,7 +67,7 @@ fn native_state_dir_roundtrip_lands_under_home_base() {
     let claims = session::validate_session(&loaded, &pk, "TST").expect("loaded session validates");
     assert_eq!(claims.member, "test@example.com");
 
-    // The file must live under our controlled base dir -- proves the native
+    // The file must live under the controlled base dir: proves the native
     // branch was used and that it did NOT silently fall back to ".".
     assert!(
         contains_json(&base),

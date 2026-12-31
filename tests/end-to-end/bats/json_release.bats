@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy release ls/show (JOY-012E-B9, ADR-036 §1).
 
 load setup
 

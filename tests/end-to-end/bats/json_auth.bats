@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy auth (--token, token add) (JOY-0138-A7, ADR-036 §1).
 
 load setup
 

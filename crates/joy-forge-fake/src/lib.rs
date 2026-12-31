@@ -1,27 +1,22 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The fakes the end-to-end tests of the forge connection drive joy
-//! against. Test code only: a dev-dependency of the end-to-end tests,
+//! Fakes for the end-to-end tests of the forge connection. Test code only:
 //! never published, never in a shipped binary.
 //!
-//! - [`FakeForge`]: a tiny HTTP/1.1 server on the loopback interface
-//!   that answers whatever the test's handler says and records every
-//!   request it saw, so a test can assert on the URL a connector built
-//!   and on the header a token travelled in. No real network is ever
-//!   touched: the address is `127.0.0.1` on a port the operating system
-//!   picks.
+//! - [`FakeForge`]: an HTTP/1.1 server on the loopback interface, on a port the
+//!   operating system picks, that answers what the test's handler says and
+//!   records every request.
 //! - [`TestForge`]: a forge whose every endpoint is the fake.
 //! - [`NoWait`]: a clock that waits nothing.
-//! - [`MemoryKeychain`]: a credential store that persists across
-//!   entries, installed as keyring's default builder.
+//! - [`MemoryKeychain`]: a credential store that persists across entries,
+//!   installed as keyring's default builder.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// One request the fake saw.
 #[derive(Debug, Clone)]
 pub struct Call {
     pub method: String,
@@ -41,18 +36,15 @@ impl Call {
             .map(|(_, value)| value.as_str())
     }
 
-    /// The `Authorization` header, where one arrived.
     pub fn authorization(&self) -> Option<&str> {
         self.header("authorization")
     }
 
-    /// The body as JSON.
     pub fn json(&self) -> Option<serde_json::Value> {
         serde_json::from_str(&self.body).ok()
     }
 }
 
-/// What the fake answers.
 #[derive(Debug, Clone)]
 pub struct Reply {
     pub status: u16,
@@ -81,11 +73,8 @@ impl Reply {
         Reply::json(404, r#"{"message":"Not Found"}"#)
     }
 
-    /// Answer nothing at all and close the connection: the fake's way
-    /// of being a name that does not resolve, a connection that is
-    /// refused or a network that drops. The client sees a transport
-    /// failure and no status, which is the evidence the rule insists on
-    /// keeping apart from a refusal.
+    /// Answer nothing and close the connection: the client sees a transport
+    /// failure and no status.
     pub fn hang_up() -> Self {
         Reply {
             status: 0,
@@ -94,7 +83,6 @@ impl Reply {
         }
     }
 
-    /// Whether this is [`Reply::hang_up`].
     fn is_hang_up(&self) -> bool {
         self.status == 0
     }
@@ -169,7 +157,6 @@ impl FakeForge {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Whether any request went to this path.
     pub fn saw(&self, method: &str, path: &str) -> bool {
         self.calls()
             .iter()
@@ -234,8 +221,6 @@ where
     calls.lock().unwrap_or_else(|e| e.into_inner()).push(call);
     let mut out = stream;
     if reply.is_hang_up() {
-        // The request was seen and counted; nothing is answered, and
-        // the connection closes under the client.
         let _ = out.shutdown(std::net::Shutdown::Both);
         return;
     }
@@ -271,18 +256,8 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-// -- a forge to drive the sign in verbs against ------------------
-
-/// A forge whose every endpoint is the in process fake, for the tests
-/// of `auth::verbs`.
-///
-/// It exists so that `login`, `token`, `token-store` and `logout` can
-/// be proved without a real forge and without the three connector
-/// crates: the shapes, the event stream, the refresh lock and
-/// the login order are the connector's own business, and this
-/// is the forge that stands still while they are checked.
-///
-/// Its id is `github`, so the scope tables apply unchanged.
+/// A forge whose every endpoint is the in process fake, for the tests of
+/// `auth::verbs`. Its id is `github`, so the scope tables apply unchanged.
 pub struct TestForge {
     /// The fake's base URL, e.g. `http://127.0.0.1:34567`.
     pub base: String,
@@ -295,9 +270,8 @@ pub struct TestForge {
     pub walls_orgs: bool,
 }
 
-/// Whether the OWNER's own organisation record is refused with the
-/// restriction named, which is the paid reading and the only
-/// one: the forge itself says the wall exists (JOY-02A9-48).
+/// Whether the OWNER's own organisation record is refused with the restriction
+/// named: the paid reading, the only one that proves the wall.
 fn owner_record_is_walled(
     host: &str,
     repo_path: &str,
@@ -323,7 +297,6 @@ fn owner_record_is_walled(
 }
 
 impl TestForge {
-    /// A device grant forge on this fake.
     pub fn device(base: impl Into<String>) -> TestForge {
         TestForge {
             base: base.into(),
@@ -334,7 +307,7 @@ impl TestForge {
         }
     }
 
-    /// A PKCE loopback forge on this fake (the Gitea family's door).
+    /// A PKCE loopback forge (the Gitea family's door).
     pub fn pkce(base: impl Into<String>) -> TestForge {
         TestForge {
             base: base.into(),
@@ -345,13 +318,11 @@ impl TestForge {
         }
     }
 
-    /// Say which logins a forge CLI holds on this host.
     pub fn with_foreign(mut self, logins: &[&str]) -> TestForge {
         self.foreign = logins.iter().map(|login| login.to_string()).collect();
         self
     }
 
-    /// A forge that knows GitHub's organisation wall.
     pub fn with_org_walls(mut self) -> TestForge {
         self.walls_orgs = true;
         self
@@ -493,7 +464,7 @@ impl joy_forge_net::forge::Forge for TestForge {
                         .collect()
                 })
                 .unwrap_or_default(),
-            // The granted set, space separated, as the rule asks for it.
+            // The granted set, space separated.
             scopes: answer
                 .header("x-oauth-scopes")
                 .map(|raw| joy_forge_net::scope::parse_granted(raw).join(" ")),
@@ -514,9 +485,8 @@ impl joy_forge_net::forge::Forge for TestForge {
             .call()
             .ok()?;
         if !answer.ok() {
-            // The cheap reading, the way the GitHub connector
-            // reads it: the forge names the restriction in the body of
-            // its own 403, and that costs no request.
+            // The cheap reading: the forge names the restriction in the body of
+            // its own 403, which costs no request.
             if self.walls_orgs
                 && answer.status == 403
                 && answer.body.contains("OAuth App access restrictions")
@@ -549,10 +519,10 @@ impl joy_forge_net::forge::Forge for TestForge {
         token: &str,
         ctx: &joy_forge_net::forge::Ctx,
     ) -> bool {
-        // The paid reading: is the OWNER's own record refused with the
-        // restriction named? Membership is not a reading, because every
-        // mistyped repository under an organisation a person belongs to
-        // would answer 404 too (JOY-02A9-48).
+        // The paid reading: the OWNER's own record is refused with the
+        // restriction named. Membership proves nothing, because a mistyped
+        // repository under an organisation the person belongs to also answers
+        // 404.
         self.walls_orgs && owner_record_is_walled(host, repo_path, token, ctx, &self.base)
     }
 
@@ -600,13 +570,9 @@ impl joy_forge_net::forge::Forge for TestForge {
     }
 }
 
-// -- a clock that waits nothing ---------------------------------------
-
-/// A clock that records what it was asked to wait and waits nothing.
-///
-/// Its `now` moves by exactly what it was asked to sleep, so a fifteen
-/// minute device grant is proved in a millisecond and the countdown the
-/// events carry is the one a real clock would produce.
+/// A clock that records what it was asked to wait and waits nothing. Its `now`
+/// advances by exactly what it was asked to sleep, so the countdown the events
+/// carry matches a real clock.
 pub struct NoWait {
     waits: Mutex<Vec<std::time::Duration>>,
     started: std::time::Instant,
@@ -641,15 +607,11 @@ impl joy_forge_net::auth::oauth::Clock for NoWait {
     }
 }
 
-// -- a credential store that keeps what it is given -------------------
-
-/// An in process credential store with the semantics an operating
-/// system's one has: it persists across `Entry` objects, which is
-/// exactly the property keyring's own mock lacks and which the read back
-/// of the vault's checked write tests for. [`MemoryKeychain::install`]
-/// makes it keyring's default builder in this process, so
-/// `joy_core::keychain` and every vault built with `Keys::Os` reach it
-/// and never the person's keychain.
+/// An in process credential store that persists across `Entry` objects like an
+/// operating system's one, which keyring's own mock does not.
+/// [`MemoryKeychain::install`] makes it keyring's default builder in this
+/// process, so `joy_core::keychain` and every vault built with `Keys::Os` never
+/// reach the person's keychain.
 #[derive(Debug, Default, Clone)]
 pub struct MemoryKeychain {
     entries: Arc<Mutex<Entries>>,
@@ -671,7 +633,6 @@ impl MemoryKeychain {
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
-    /// Whether the store holds nothing.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

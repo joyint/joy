@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `isolate!` runs when the binary loads (JOY-02BB-C7). This binary is
-//! the proof: its one case does nothing but look, so what it finds was
-//! done before it ran. `just test-components` and CI run it on every
-//! system joy builds for, which is where the loader's section name is
-//! checked.
+//! `isolate!` runs when the binary loads; this binary's one case only looks, so
+//! what it finds was done before it ran. It runs on every system joy builds
+//! for, which checks the loader's section name.
 
 #[test]
 fn the_process_was_swept_before_the_first_case_ran() {

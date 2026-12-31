@@ -1,33 +1,26 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! THE chat turn core (JI-0179-4F, JOY-0249-D2): one codebase for every
-//! host.
+//! The chat turn core: one codebase for every host.
 //!
-//! The turn LOOP lives in the sealed chat client (sealedChatProvider),
-//! shared by the web and the desktop app, because only the key holder
-//! can read the conversation (operator decision 2026-07-28). What a host
-//! contributes is exactly ONE turn: run the agent, stream its live
-//! activity, and return the outcome. Until 2026-08 each host had its own
-//! copy of that too — its own level fallback, its own outcome assembly,
-//! its own activity field mapping — and every fix that landed in one
-//! copy silently made the other one poorer.
+//! The turn LOOP lives in the sealed chat client (sealedChatProvider), shared
+//! by the web and the desktop app, because only the key holder can read the
+//! conversation. What a host contributes is exactly ONE turn: run the agent,
+//! stream its live activity, and return the outcome.
 //!
-//! The rule: hosts never decide anything product-shaped. This module
-//! owns the per-turn choreography ([`run_host_turn`]), the live-activity
-//! wire shape ([`WireActivity`]), the delivery contract ([`TurnSink`]:
-//! everything a turn streamed is DELIVERED before its result returns,
-//! so a stray trailing chunk can never overtake the reply), the level
-//! resolution, the execution record and every sentence a person reads.
-//! A host implements only the last mile: publish one [`WireActivity`]
-//! on its transport, and run one agent.
+//! Hosts never decide anything product-shaped. This module owns the per-turn
+//! choreography ([`run_host_turn`]), the live-activity wire shape
+//! ([`WireActivity`]), the delivery contract ([`TurnSink`]: everything a turn
+//! streamed is DELIVERED before its result returns, so a stray trailing chunk
+//! can never overtake the reply), the level resolution, the execution record
+//! and every sentence a person reads. A host implements only the last mile:
+//! publish one [`WireActivity`] on its transport, and run one agent.
 //!
-//! The waiting state of a turn is NOT on this wire (JAPP-0268-E8,
-//! JP-0134-48): the client that drives the turn persists a `turn`
-//! message under the id its reply will carry and replaces it with the
-//! outcome, so every participant sees the running turn from the chat
-//! itself. Hosts stream only what the agent produced meanwhile, and the
-//! questions the lane puts to the person the turn runs for (JOY-028A-DC).
+//! The waiting state of a turn is NOT on this wire: the client that drives the
+//! turn persists a `turn` message under the id its reply will carry and
+//! replaces it with the outcome, so every participant sees the running turn
+//! from the chat itself. Hosts stream only what the agent produced meanwhile,
+//! and the questions the lane puts to the person the turn runs for.
 
 use std::future::Future;
 use std::path::Path;
@@ -37,40 +30,42 @@ use joy_chat::model::AgentMode;
 use joy_core::member_ref::MemberRef;
 use joy_core::model::config::InteractionLevel;
 
-/// Live activity of a RUNNING turn (JI-0172-EE): the agent's streamed
-/// chunks, thoughts and tool calls, and the questions the lane puts to
-/// the person the turn runs for (JOY-028A-DC). One vocabulary for every
-/// transport; ephemeral: it fills the persisted running-turn row while
-/// the turn runs, and the persisted outcome is the only truth.
+/// Live activity of a RUNNING turn: streamed chunks, thoughts, tool calls, and
+/// the questions to the present person. One vocabulary for every transport;
+/// ephemeral, it fills the running-turn row and the persisted outcome is the
+/// only truth.
 #[derive(Debug, Clone)]
 pub enum TurnActivity {
-    /// A piece of the reply text.
-    Chunk { text: String },
-    /// A piece of the reasoning text.
-    Thought { text: String },
+    Chunk {
+        text: String,
+    },
+    Thought {
+        text: String,
+    },
     /// A tool call started or changed status.
     Tool {
         id: String,
         title: String,
         status: String,
     },
-    /// A non-text content block arrived (JOY-024B-AC interim): the fact
-    /// and its shape, never the payload — visible instead of dropped
-    /// until content v2 carries the media itself.
-    Content { kind: String, label: String },
-    /// The turn's plan, whole, as Markdown: every event REPLACES the
-    /// last (a protocol plan update carries the full list; the tool's
-    /// own plan arrives once at the end). One shape for every tool
-    /// (`crate::adapter_behaviour`).
-    Plan { text: String },
-    /// The lane asks the present person about a tool call the policy
-    /// does not grant, and again once the question is settled
-    /// (`crate::acp_lane::TurnGate`). Never produced from an agent
-    /// notification.
+    /// A non-text content block arrived: the fact and its shape, never the
+    /// payload.
+    Content {
+        kind: String,
+        label: String,
+    },
+    /// The turn's plan, whole, as Markdown: every event REPLACES the last (a
+    /// protocol plan update carries the full list; the tool's own plan arrives
+    /// once at the end). One shape for every tool.
+    Plan {
+        text: String,
+    },
+    /// The lane asks the present person about a tool call the policy does not
+    /// grant, and again once settled (`crate::acp_lane::TurnGate`). Never
+    /// produced from an agent notification.
     Gate(GateQuestion),
 }
 
-/// One question a running turn puts to its present person (JOY-028A-DC).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GateQuestion {
     /// The lane's id of the question, unique per turn gate registry; the
@@ -89,12 +84,10 @@ pub struct GateQuestion {
     pub answered: Option<&'static str>,
 }
 
-/// One choice the agent offered for a question.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct GateOption {
     /// The agent's option id, sent back verbatim when the person picks it.
     pub id: String,
-    /// The agent's label for it.
     pub name: String,
     /// The ACP option kind as its wire word: "allow_once" |
     /// "allow_always" | "reject_once" | "reject_always".
@@ -102,10 +95,9 @@ pub struct GateOption {
 }
 
 impl TurnActivity {
-    /// The wire kind, identical on the bus and the Tauri event, so the
-    /// channel needs exactly one switch.
-    /// PAIRED with chat-client TURN_ACTIVITY_KINDS (JAPP-01A4-6E): a new
-    /// kind lands in both lists in the same change.
+    /// The wire kind, identical on the bus and the Tauri event, so the channel
+    /// needs exactly one switch. PAIRED with chat-client TURN_ACTIVITY_KINDS: a
+    /// new kind lands in both lists in the same change.
     pub fn kind(&self) -> &'static str {
         match self {
             TurnActivity::Chunk { .. } => "turn-chunk",
@@ -118,21 +110,14 @@ impl TurnActivity {
     }
 }
 
-/// The ONE wire shape of a live turn event, on every transport
-/// (JOY-0249-D2): the chat bus wraps it in its ChatEvent, the Tauri
-/// event carries it directly; the client folds both into the same
-/// TurnActivityEvent. Field reuse by design: `text` is the chunk or
-/// thought text, the tool title or the content label, `tool` the
-/// tool-call id or the content kind, `payload` the tool status. A gate
-/// puts its title in `text`, the gate id in `tool` and the JSON
-/// `{call, options, answered}` in `payload`.
+/// The ONE wire shape of a live turn event on every transport (chat bus
+/// ChatEvent, Tauri event; the client folds both into TurnActivityEvent). Field
+/// reuse: `text` is chunk or thought text, tool title or content label; `tool`
+/// the tool-call id or content kind; `payload` the tool status. A gate: title
+/// in `text`, gate id in `tool`, JSON `{call, options, answered}` in `payload`.
 ///
-/// Every event names its turn (`turn_id`): the id of the turn's message,
-/// the marker the driving client wrote and the reply that replaces it.
-/// The bus and the turn's own call are two connections with no order
-/// between them, so a client CAN see a turn's last chunk after its reply;
-/// with the id it attaches every event to the one turn it belongs to and
-/// an event of a settled turn has no place left to go (JAPP-0278-A2).
+/// Every event names its turn (`turn_id`): the bus and the turn's own call have
+/// no order, so the id attaches an event to its turn.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireActivity {
@@ -147,7 +132,6 @@ pub struct WireActivity {
 }
 
 impl WireActivity {
-    /// One streamed activity event of the turn `turn_id` on the wire.
     pub fn of(turn_id: &str, activity: &TurnActivity) -> Self {
         let (text, tool, payload) = match activity {
             TurnActivity::Chunk { text }
@@ -180,26 +164,16 @@ impl WireActivity {
     }
 }
 
-/// How live turn events reach the room. The ONE host-specific part of
-/// the streaming path: the platform awaits a chat-bus publish, the
-/// desktop wraps its (synchronous) Tauri emit.
+/// How live turn events reach the room: the ONE host-specific part of streaming
+/// (platform: awaited chat-bus publish; desktop: synchronous Tauri emit).
 ///
-/// The delivery CONTRACT (JOY-0249-D2): the shared lane awaits every
-/// delivery and drains the stream before a turn's result returns, so the
-/// host has handed every event over before it answers. A delivery the
-/// sink does not finish in time (JOY-02ED-B4: one idle span per event
-/// while the prompt runs, one shared span for the whole tail after it,
-/// never past the turn's hard limit) ends the sink's part of the turn:
-/// it gets no further events, and the turn's record names an end so the
-/// person sees that something is missing: one already named (capped,
-/// auth-required) stays, otherwise it ends as timed out. Only a delivery
-/// during the prompt also cancels the prompt. What the client
-/// sees is a different matter: the events travel the bus, the result its
-/// own call, and the two are not ordered against each other. That is
-/// why every event names its turn (`WireActivity::turn_id`), and the
-/// client attaches by that, never by arrival. Implementations swallow
-/// their own transport errors — a lost ephemeral event must never fail
-/// the turn.
+/// The lane awaits every delivery and drains before a turn's result returns. A
+/// delivery not finished in time (one idle span per event in the prompt, one
+/// shared span for the tail, never past the hard limit) ends the sink's part:
+/// no more events, and the record names an end (a named one stays, else timed
+/// out); during the prompt it also cancels. Events and result travel unordered,
+/// so events name their turn (`WireActivity::turn_id`). Implementations swallow
+/// transport errors: a lost ephemeral event must never fail the turn.
 pub trait TurnSink: Send + Sync {
     fn deliver<'a>(
         &'a self,
@@ -214,9 +188,8 @@ pub enum Usability {
     Usable,
     /// Platform: the sender has no usable API key for this member.
     NoKey,
-    /// Platform: the sender has not delegated to this member, so a turn
-    /// could not act under their name. The AI never acts under anyone
-    /// else's (operator rule, 2026-07-29: no exception).
+    /// Platform: the sender has not delegated to this member, so a turn could
+    /// not act under their name. The AI never acts under anyone else's.
     NotDelegated,
     /// Desktop: the tool is not installed on this machine.
     NotInstalled {
@@ -228,26 +201,18 @@ pub enum Usability {
     AdapterNotSetUp,
 }
 
-/// The words a notice of a turn that did not run carries as its reason
-/// (`ChatMessage::reason`, JOY-02EE-B7): one kebab-case word per cause,
-/// the client's short head is picked by it and the sentence stays the
-/// details. Every host sets them from here.
+/// The reason word of a notice for a turn that did not run
+/// (`ChatMessage::reason`): one kebab-case word per cause; the client picks its
+/// short head by it, the sentence stays the details. Every host sets them from
+/// here.
 pub mod reason {
-    /// The sender has no usable API key for the member.
     pub const NO_KEY: &str = "no-key";
-    /// The sender has not delegated to the member.
     pub const NOT_DELEGATED: &str = "not-delegated";
-    /// The tool is not installed on this machine.
     pub const NOT_INSTALLED: &str = "not-installed";
-    /// The tool is not activated in this project.
     pub const NOT_ACTIVATED: &str = "not-activated";
-    /// The member names no adapter, or one no host knows.
     pub const ADAPTER_NOT_SET_UP: &str = "adapter-not-set-up";
-    /// The member's monthly budget is spent.
     pub const BUDGET_USED_UP: &str = "budget-used-up";
-    /// The member's grants do not allow the turn.
     pub const NOT_ALLOWED: &str = "not-allowed";
-    /// The provider rejected the API key the turn ran on.
     pub const KEY_REJECTED: &str = "key-rejected";
 }
 
@@ -270,14 +235,13 @@ impl Usability {
 /// plumbing (docker lane on the platform, PATH lane on the desktop).
 pub struct TurnRequest<'a> {
     pub member: &'a str,
-    /// The message id of the turn (JAPP-0278-A2): the marker the client
-    /// wrote, the reply that replaces it, and the name on every streamed
-    /// event of this turn.
+    /// The message id of the turn: the marker the client wrote, the reply that
+    /// replaces it, and the name on every streamed event of this turn.
     pub turn_id: &'a str,
     /// The full transcript prompt; a fresh session replays this.
     pub prompt: String,
-    /// The delta since the member's last turn; a live session prefers it
-    /// (JP-0085-F4). None when there is nothing new.
+    /// The delta since the member's last turn; a live session prefers it. None
+    /// when there is nothing new.
     pub prompt_delta: Option<String>,
     /// The one-way derived agent mode for the ACP boundary.
     pub mode: AgentMode,
@@ -307,16 +271,15 @@ pub struct TurnOutcome {
     pub model: Option<String>,
     /// The turn was stopped early by a per-message spend cap.
     pub capped: bool,
-    /// How many permission round-trips this turn was REFUSED. An agent
-    /// that is not allowed to do what it planned typically ends its turn
-    /// without a word (measured with vibe-acp 2.22, JAPP-0152-81).
+    /// How many permission round-trips this turn was REFUSED. An agent that is
+    /// not allowed to do what it planned typically ends its turn without a
+    /// word.
     pub denied: u32,
     pub budget: Option<BudgetSnapshot>,
 }
 
-/// The pre-turn capability check, before the host spends anything: a
-/// refusal here costs nothing (the platform refuses before spending,
-/// JI-014A).
+/// The pre-turn capability check, before the host spends anything: a refusal
+/// here costs nothing.
 pub enum Preflight {
     Ready,
     BudgetExhausted,
@@ -328,26 +291,22 @@ pub enum Preflight {
 pub struct HostTurnSpec<'a> {
     pub root: &'a Path,
     pub member: &'a str,
-    /// The message id of the turn, minted by the client that drives it
-    /// (JAPP-0268-E8): its marker, its reply and every streamed event of
-    /// it carry this one id (JAPP-0278-A2).
+    /// The message id of the turn, minted by the client that drives it: its
+    /// marker, its reply and every streamed event of it carry this one id.
     pub turn_id: &'a str,
     pub prompt: String,
     pub prompt_delta: Option<String>,
-    /// The level the person chose for this turn (JI-018C-06); only the
-    /// client knows it, so it sends it. It never reaches beyond what the
-    /// AI member may do for them.
+    /// The level the person chose for this turn; only the client knows it, so
+    /// it sends it. It never reaches beyond what the AI member may do for them.
     pub level_override: Option<InteractionLevel>,
-    /// The person the turn runs for, by member id: what the AI member
-    /// may do is what the project and this person allow it
-    /// (JI-019D-46).
+    /// The person the turn runs for, by member id: what the AI member may do is
+    /// what the project and this person allow it.
     pub delegator: &'a str,
 }
 
-/// What the client gets back from one host turn: either the reply with
-/// its execution record, or the one human sentence why there is none.
-/// Serializes camelCase: it IS the wire shape of the desktop's Tauri
-/// answer, and the platform's proto mirrors the same fields.
+/// What the client gets back from one host turn: the reply with its execution
+/// record, or the one human sentence why there is none. camelCase: it IS the
+/// wire shape of the desktop's Tauri answer, mirrored by the platform's proto.
 #[derive(Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostTurnOutcome {
@@ -363,12 +322,10 @@ pub struct HostTurnOutcome {
     pub reason: String,
 }
 
-/// Run ONE host turn: resolve the level, run the agent, assemble the
-/// outcome. The choreography both hosts used to copy by hand — level
-/// fallback, timing, execution record, error wording — lives here
-/// exactly once. `run_agent` is the host's agent plumbing; everything it
-/// streams rides the [`TurnSink`] the host handed to its lane, delivered
-/// in order and drained before this returns.
+/// Run ONE host turn: resolve the level, run the agent, assemble the outcome
+/// (level fallback, timing, execution record, error wording live here once).
+/// `run_agent` is the host's plumbing; what it streams rides the [`TurnSink`]
+/// given to its lane, delivered in order and drained before this returns.
 pub fn run_host_turn(
     spec: HostTurnSpec,
     run_agent: impl FnOnce(&TurnRequest) -> Result<TurnOutcome, String>,
@@ -401,23 +358,22 @@ pub fn run_host_turn(
         level,
     };
     let started = std::time::Instant::now();
-    // Nothing settles the running-turn row from here: the client that
-    // drives the turn replaces its own persisted marker with this outcome
-    // (JAPP-0268-E8, JAPP-0169-78). This side being finished is not the
-    // room having the answer — the client still has to seal and commit.
+    // Nothing settles the running-turn row from here: the driving client
+    // replaces its own persisted marker with this outcome, and still has to
+    // seal and commit.
     match run_agent(&request) {
         Ok(out) => HostTurnOutcome {
             turn_ms: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
             tool_steps: out.tool_steps,
-            // level, model, cost, tokens and the budget snapshot: the
-            // execution record the info popover reads (JAPP-016A-E0).
+            // level, model, cost, tokens and the budget snapshot: the execution
+            // record the info popover reads
             details: turn_details(&out, level).unwrap_or_default(),
             model: out.model.clone().unwrap_or_default(),
             reply: out.reply,
             ..Default::default()
         },
-        // The adapter's raw text is container-prefixed and tag-wrapped;
-        // this module owns the wording both hosts show (JP-00A8-C9).
+        // The adapter's raw text is container-prefixed and tag-wrapped; this
+        // module owns the wording both hosts show.
         Err(raw) => {
             let (notice, reason) = humanized(alias, &raw);
             HostTurnOutcome {
@@ -445,16 +401,15 @@ pub fn usability_refusal(
 }
 
 /// The one sentence per unusable condition. None: the member is usable.
-/// `sender` is the person the turn would act for. Every member in it is
-/// shown the way joy shows a member ([`MemberRef::display`], through the
-/// resolver the host installed), never by its raw ref.
+/// `sender` is the person the turn would act for; members are shown the way joy
+/// shows a member ([`MemberRef::display`] via the host's resolver), never by
+/// raw ref.
 pub fn usability_notice(alias: &str, usability: &Usability, sender: &MemberRef) -> Option<String> {
     let alias = MemberRef::new(alias).display();
     let sender = sender.display();
     match usability {
         Usability::Usable => None,
-        // One short line each (Horst 2026-09-30: nobody reads a paragraph
-        // in a chat): what is wrong, and where to fix it.
+        // One short line each: what is wrong, and where to fix it.
         Usability::NoKey => Some(format!(
             "@{alias} has no API key for {sender}. Settings → AI members."
         )),
@@ -473,9 +428,9 @@ pub fn usability_notice(alias: &str, usability: &Usability, sender: &MemberRef) 
     }
 }
 
-/// The execution record for ONE finished turn (JI-014A / JI-0162):
-/// level, model, cost, tokens and the budget snapshot where a host has
-/// one, folded into the details the info popover reads.
+/// The execution record for ONE finished turn: level, model, cost, tokens and
+/// the budget snapshot where a host has one, folded into the details the info
+/// popover reads.
 pub fn turn_details(out: &TurnOutcome, level: InteractionLevel) -> Option<String> {
     joy_chat_store::turn_meta::augment_details(
         out.details.clone(),
@@ -490,7 +445,6 @@ pub fn turn_details(out: &TurnOutcome, level: InteractionLevel) -> Option<String
     )
 }
 
-/// What the room is told when a member's money is spent.
 pub fn budget_notice(alias: &str) -> String {
     format!("@{alias} is over its monthly budget. Settings → AI members.")
 }
@@ -505,12 +459,11 @@ pub fn budget_refusal(alias: &str) -> HostTurnOutcome {
     }
 }
 
-/// Turn a raw adapter error into a human chat notice (operator
-/// 2026-07-20). The adapter emits container-prefixed, tag-wrapped text
-/// like `acp chat turn in joyint-project-…: <vibe_stop_event>Price limit
-/// exceeded: $0.07 > $0.05</vibe_stop_event>`; none of that belongs in a
-/// chat. A spend/budget stop points at Settings without inventing a
-/// figure; anything else becomes a short honest line.
+/// Turn a raw adapter error into a human chat notice. The adapter emits
+/// container-prefixed, tag-wrapped text like `acp chat turn in
+/// joyint-project-…: <vibe_stop_event>Price limit exceeded: $0.07 >
+/// $0.05</vibe_stop_event>`. A spend/budget stop points at Settings without
+/// inventing a figure; anything else becomes a short honest line.
 pub fn humanize_turn_error(alias: &str, raw: &str) -> String {
     humanized(alias, raw).0
 }
@@ -538,10 +491,7 @@ fn humanized(alias: &str, raw: &str) -> (String, Option<&'static str>) {
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = cleaned.to_lowercase();
     // The provider refused the key: nothing about the turn is wrong and no
-    // retry will help, so say what it is and who can fix it (Horst
-    // 2026-09-30: five retries on Integrate against an expired Mistral
-    // key, each answered "could not finish this turn: acp prompt: API
-    // error from mistral … Invalid API key").
+    // retry will help, so say what it is and who can fix it.
     if lower.contains("invalid api key")
         || lower.contains("incorrect api key")
         || lower.contains("api key expired")
@@ -588,8 +538,7 @@ fn humanized(alias: &str, raw: &str) -> (String, Option<&'static str>) {
 mod tests {
     use super::*;
 
-    /// A member without an adapter is told so, with where to set one up:
-    /// the same sentence on the desktop and the platform.
+    /// The same sentence on the desktop and the platform.
     #[test]
     fn a_member_without_an_adapter_is_sent_to_the_ai_member_settings() {
         let sender = MemberRef::new("dev@example.com");
@@ -603,7 +552,7 @@ mod tests {
     }
 
     /// Every condition that refuses a turn carries its word, and a usable
-    /// member none: the client's head is chosen by it (JOY-02EE-B7).
+    /// member none: the client's head is chosen by it.
     #[test]
     fn each_refusal_carries_its_reason() {
         let sender = MemberRef::new("dev@example.com");
@@ -623,7 +572,7 @@ mod tests {
             assert_eq!(usability.reason(), Some(word));
             let refusal = usability_refusal("vibe", &usability, &sender).expect("refused");
             assert_eq!(refusal.reason, word);
-            // the sentence stays what it was: it becomes the details
+            // the sentence stays the details
             assert_eq!(
                 Some(refusal.notice),
                 usability_notice("vibe", &usability, &sender)
@@ -674,8 +623,8 @@ mod tests {
             delegator: "dev@example.com",
         };
         let outcome = run_host_turn(spec, |req| {
-            // the choreography hands the agent everything resolved, the
-            // turn's identity included (JAPP-0278-A2)
+            // the choreography hands the agent everything resolved, the turn's
+            // identity included
             assert_eq!(req.level, InteractionLevel::Autonomous);
             assert_eq!(req.prompt_delta.as_deref(), Some("delta"));
             assert_eq!(req.turn_id, "m-1");
@@ -723,8 +672,6 @@ mod tests {
         assert!(outcome.reason.is_empty(), "{}", outcome.reason);
     }
 
-    /// A key the provider rejects ends the run with the sentence that says
-    /// so and the word for it (JOY-02EE-B7).
     #[test]
     fn a_rejected_key_ends_the_run_with_its_reason() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -743,9 +690,9 @@ mod tests {
         assert_eq!(outcome.reason, "key-rejected");
     }
 
-    /// An expired or invalid provider key is not the turn's fault and no
-    /// retry helps (Horst 2026-09-30, Integrate): the notice names the
-    /// provider and who can fix it, never the raw "acp prompt: API error".
+    /// An expired or invalid provider key is not the turn's fault and no retry
+    /// helps: the notice names the provider and who can fix it, never the raw
+    /// "acp prompt: API error".
     #[test]
     fn an_invalid_provider_key_is_named_and_points_at_the_administrator() {
         let raw = "acp chat turn in joyint-project-x: acp prompt: API error from mistral \
@@ -865,15 +812,15 @@ mod tests {
             (chunk.kind.as_str(), chunk.text.as_str()),
             ("turn-chunk", "hi")
         );
-        // every event names its turn, camelCase on the wire (JAPP-0278-A2)
+        // every event names its turn, camelCase on the wire
         let wire = serde_json::to_value(&chunk).expect("json");
         assert_eq!(wire["turnId"], "m-1");
     }
 
     #[test]
     fn the_gate_rides_the_one_wire_shape() {
-        // JOY-028A-DC: the question to the present person travels the
-        // same wire as every other live event, asked and then settled
+        // the question to the present person travels the same wire as every
+        // other live event, asked and then settled
         let mut question = GateQuestion {
             id: 7,
             call: "t1".into(),
@@ -921,9 +868,8 @@ mod tests {
 
     #[test]
     fn a_finished_turn_records_what_it_cost() {
-        // JAPP-016A-E0: the popover lost tokens and cost when the turn
-        // moved out of the engine loop and each host kept only the
-        // activity block.
+        // tokens and cost come from the outcome, not from the activity block
+        // alone
         let out = TurnOutcome {
             reply: "da".into(),
             tool_steps: 2,

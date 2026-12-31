@@ -1,15 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Forge abstraction: create releases on hosting platforms.
-//!
-//! Since JOY-0256-64 the forge knowledge lives in the forge CONNECTORS:
-//! joy-core's registry names them, `claims` decides
-//! whose remote a project is, and the connector's `release` verb does
-//! the actual work (over its own HTTP client since JOY-0298-E4;
-//! a forge without a release backend answers `unsupported` and
-//! publish keeps its tag-only path). Nothing in here parses a forge URL
-//! or shells a forge CLI any more.
+//! Forge abstraction: create releases on hosting platforms. Forge knowledge
+//! lives in the CONNECTORS: joy-core's registry names them, `claims` decides
+//! whose remote a project is, the connector's `release` verb does the work; a
+//! forge without a release backend answers `unsupported` and publish keeps its
+//! tag-only path. Nothing here parses a forge URL or shells a forge CLI.
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -19,7 +15,6 @@ use anyhow::{anyhow, bail, Result};
 use joy_core::forge_plugins::{self, CallContext, ForgePluginSpec, Target};
 use joy_core::vcs;
 
-/// Trait for hosting platform operations.
 pub trait ForgeRelease {
     /// Create a release on the forge. Returns the release URL if available.
     fn create_release(
@@ -49,15 +44,13 @@ impl ForgeRelease for PluginForge {
         let dir = tempfile::tempdir()?;
         let notes_file = dir.path().join("notes.md");
         std::fs::write(&notes_file, notes)?;
-        // The connector's own stderr is captured now, so its
-        // message travels INSIDE the error instead of on a terminal
-        // that may not exist. The state name comes along for the same
-        // reason: missing, outdated, refused and timed out are four
-        // different things to do next.
+        // The connector's stderr is captured so its message travels inside the
+        // error, not to a terminal that may not exist. The state name comes
+        // too: missing, outdated, refused and timed out call for different next
+        // steps.
         let ctx = CallContext::in_project(root);
-        // Which repository the release belongs to. gh used to read this
-        // out of the working directory; the connector's own REST call
-        // has to be told, and the remote is what tells it.
+        // Which repository the release belongs to: the connector's own REST
+        // call has to be told, and the remote is what tells it.
         let target = default_remote_url(root).map(Target::remote);
         let outcome =
             forge_plugins::release(self.spec, target.as_ref(), tag, title, &notes_file, &ctx)
@@ -70,8 +63,8 @@ impl ForgeRelease for PluginForge {
                     )
                 })?;
         if outcome.unsupported {
-            // the plugin's forge has no release backend yet: same
-            // downgrade the lenient project.yaml path always offered
+            // the plugin's forge has no release backend: publish warns and
+            // keeps its tag-only path
             eprintln!(
                 "warning: forge '{}' does not support releases yet",
                 self.spec.id
@@ -107,33 +100,26 @@ impl ForgeRelease for NoForge {
     }
 }
 
-/// The forge values `--forge` and `forge:` accept: the plugin registry's
-/// ids. Whether a forge can RELEASE is the plugin's answer at release
-/// time, not a second list here. Thin alias over joy-core's registry so
-/// the CLI and joy-core's own error help render the same list.
+/// The values `--forge` and `forge:` accept: the plugin registry's ids. Whether
+/// a forge can RELEASE is the plugin's answer at release time. Shared with
+/// joy-core so both render the same list.
 pub fn supported_forges() -> Vec<&'static str> {
     forge_plugins::supported_ids()
 }
 
-/// Outcome of [`resolve`]: the forge to talk to plus a human-readable
-/// note about how the choice was made (auto-detected, override, etc.).
-/// The note is empty when the source is unambiguous (explicit `forge:`
-/// or `--forge` flag).
+/// Outcome of [`resolve`]: the forge plus a note on how it was chosen
+/// (auto-detected, override, ...); empty when the source is explicit (`forge:`
+/// or `--forge`).
 pub struct Resolution {
     pub forge: Box<dyn ForgeRelease>,
     pub note: Option<String>,
 }
 
-/// Resolve which forge to use for a release.
-///
-/// Precedence:
-/// 1. `flag_value` (CLI `--forge`)
-/// 2. `project_forge` (project.yaml `forge:`)
-/// 3. Auto-detect: the registry plugins' `claims` over the git remotes
-///
-/// "none" at any layer means skip the forge release step. When several
-/// plugins claim remotes and stdin is a TTY, the user is prompted; on a
-/// non-TTY this is a hard error so CI fails loudly instead of guessing.
+/// Resolve which forge to use for a release. Precedence: 1. `flag_value`
+/// (`--forge`); 2. `project_forge` (project.yaml `forge:`); 3. auto-detect via
+/// the registry plugins' `claims` over the git remotes. "none" at any layer
+/// skips the release. If several plugins claim remotes: prompt on a TTY, hard
+/// error otherwise so CI fails loudly.
 pub fn resolve(
     root: &Path,
     project_forge: Option<&str>,
@@ -154,12 +140,10 @@ pub fn resolve(
     auto_detect(root)
 }
 
-/// Lenient counterpart to [`from_value`] for values read from
-/// project.yaml. A stale or forward-looking value that names no
-/// registered plugin prints a warning and falls back to NoForge so
-/// `joy release publish` still pushes the tag instead of hard-failing.
-/// The strict path (`from_value`) is used for CLI inputs where
-/// rejecting typos early is the right behaviour.
+/// Lenient counterpart to [`from_value`] for project.yaml values: one that
+/// names no registered plugin prints a warning and falls back to NoForge, so
+/// `joy release publish` still pushes the tag. `from_value` is strict, for CLI
+/// inputs.
 fn from_project_value(value: &str) -> Box<dyn ForgeRelease> {
     if value == "none" {
         return Box::new(NoForge);
@@ -193,9 +177,9 @@ fn from_value(value: &str, source: &str) -> Result<Box<dyn ForgeRelease>> {
 fn auto_detect(root: &Path) -> Result<Resolution> {
     let remotes = vcs::default_vcs().all_remotes(root).unwrap_or_default();
 
-    // One claims round per registry plugin: a plugin that claims any
-    // remote is a candidate. The plugin decides what is "its" URL —
-    // joy never parses a forge URL itself (JOY-0256-64).
+    // One claims round per registry plugin: a plugin that claims any remote is
+    // a candidate. The plugin decides what is "its" URL; joy never parses a
+    // forge URL itself.
     let ctx = CallContext::in_project(root);
     let mut claimed: Vec<(String, &'static ForgePluginSpec)> = Vec::new();
     for spec in forge_plugins::FORGE_PLUGINS {
@@ -219,16 +203,10 @@ fn auto_detect(root: &Path) -> Result<Resolution> {
                     .join(", ");
                 format!("configured remotes: {list}")
             };
-            // The second half of the sentence is the new door:
-            // a host whose connector nobody is signed in to claims
-            // nothing, and "add a remote" is the wrong advice for a
-            // person who has the remote already.
-            //
-            // The host it names is the remote joy really contacts,
-            // `origin` or the first configured one, and not
-            // `remotes[0]`: in a checkout whose first remote is not
-            // `origin` the two are different hosts, and the person was
-            // sent to sign in to the one joy never talks to.
+            // A host whose connector nobody is signed in to claims nothing, and
+            // "add a remote" is wrong advice for someone who has one. The host
+            // named is the remote joy contacts (`origin` or the first
+            // configured), not `remotes[0]`.
             let host = vcs::forge::remote_url(root)
                 .map(|url| vcs::contact::host_of(&vcs::ssh_config::dialled_url(&url)))
                 .unwrap_or_default();

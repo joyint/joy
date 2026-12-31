@@ -1,29 +1,23 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! One authentication gate for every command (operator decision
-//! 2026-09-27, JOY-02B2-65), driven through the real binary.
+//! One authentication gate for every command, driven through the real binary.
 //!
-//! Every command that needs proof behaves the same way on the four
-//! states a person can be in: (1) a live session, nothing is asked;
-//! (2) no session and the passphrase on the call (the global
-//! `--passphrase`), the command runs and the session is made; (3) no
-//! session and a terminal, the passphrase is asked and the session is
-//! made; (4) no session, no passphrase, no terminal, the refusal names
-//! both ways. Under `--user` the passphrase proves the one call and no
-//! session is made. One command of each group is driven: the guard
-//! group (`joy add` in a project with an AI member), the crypt group
-//! (`joy crypt add`, and `joy ls` reading it back), and the member
-//! group (`joy project member add`).
+//! The four states: (1) a live session, nothing is asked; (2) no session and
+//! `--passphrase` on the call, the command runs and the session is made; (3) no
+//! session and a terminal, the passphrase is asked and the session is made; (4)
+//! no session, no passphrase, no terminal, the refusal names both ways. Under
+//! `--user` the passphrase proves the one call and makes no session. One
+//! command per group is driven: guard (`joy add` with an AI member), crypt
+//! (`joy crypt add`, `joy ls`), member (`joy project member add`).
 
 use std::path::PathBuf;
 use std::process::Output;
 
 const PASSPHRASE: &str = "correct horse battery staple";
 
-/// A machine: a checkout, a home with its own state and config
-/// directories, and no git identity from anywhere else (copied from
-/// `identity_call_sites.rs`'s helper of the same name and purpose).
+/// A machine: a checkout and a home with its own state and config directories,
+/// and no git identity from anywhere else.
 struct Machine {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -124,21 +118,18 @@ fn text(output: &Output) -> String {
 }
 
 /// The guard group: `joy add` in a project with an AI member. Signed in,
-/// nothing is asked; signed out with `--passphrase`, the item is created
-/// and the session is made; signed out without, the refusal names both
-/// ways and nothing is created.
+/// nothing is asked; signed out, `--passphrase` creates the item and the
+/// session; without it the refusal names both ways and nothing is created.
 #[test]
 fn a_guarded_write_takes_the_passphrase_and_makes_the_session() {
     let machine = Machine::new();
     machine.a_project_with_an_ai_member();
 
-    // (1) The session `auth init` made: nothing is asked.
     assert!(machine.signed_in());
     let add = machine.joy(&["add", "task", "With a session"]);
     assert!(add.status.success(), "{}", text(&add));
     assert!(!text(&add).contains("Authenticated as"), "{}", text(&add));
 
-    // (4) Signed out, no passphrase, no terminal: the one refusal.
     machine.forget_the_device_state();
     let refused = machine.joy(&["add", "task", "Without anything"]);
     assert!(!refused.status.success(), "{}", text(&refused));
@@ -150,8 +141,6 @@ fn a_guarded_write_takes_the_passphrase_and_makes_the_session() {
     assert_eq!(machine.item_count(), 1, "nothing was created");
     assert!(!machine.signed_in());
 
-    // (2) Signed out, the passphrase on the call: the item is created,
-    // and the session `joy auth` would make is made.
     let with_passphrase = machine.joy(&[
         "add",
         "task",
@@ -178,7 +167,6 @@ fn a_guarded_write_takes_the_passphrase_and_makes_the_session() {
         "nothing asked the second time"
     );
 
-    // A wrong passphrase creates nothing and signs nobody in.
     machine.forget_the_device_state();
     let wrong = machine.joy(&["add", "task", "Wrong", "--passphrase", "not it at all"]);
     assert!(!wrong.status.success(), "{}", text(&wrong));
@@ -234,7 +222,6 @@ fn the_crypt_commands_go_through_the_same_gate() {
     assert!(add.status.success(), "{}", text(&add));
     machine.forget_the_device_state();
 
-    // Signed out, no passphrase, no terminal: the refusal.
     let refused = machine.joy(&["crypt", "add", "LG-0001"]);
     assert!(!refused.status.success(), "{}", text(&refused));
     assert!(
@@ -243,12 +230,10 @@ fn the_crypt_commands_go_through_the_same_gate() {
         text(&refused)
     );
 
-    // With the passphrase: encrypted, and signed in.
     let encrypted = machine.joy(&["crypt", "add", "LG-0001", "--passphrase", PASSPHRASE]);
     assert!(encrypted.status.success(), "{}", text(&encrypted));
     assert!(machine.signed_in(), "the passphrase made the session");
 
-    // The session carries the seed: reading asks nothing.
     let ls = machine.joy(&["ls"]);
     assert!(ls.status.success(), "{}", text(&ls));
     assert!(

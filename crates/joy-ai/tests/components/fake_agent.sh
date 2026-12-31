@@ -1,15 +1,13 @@
 #!/bin/sh
 # Copyright (c) 2026 Joydev GmbH (joydev.com)
 # SPDX-License-Identifier: MIT
-# A stand-in ACP agent for the lane tests: answers the four requests a
-# chat turn sends and writes every session mode it is set to, one per
-# line, into $FAKE_AGENT_LOG. It offers the mode ids Claude Code offers.
-# $FAKE_AGENT_SILENT names one method it never answers (an agent that is
-# alive but silent). A silent session/prompt first streams the text
-# "partial answer" and is answered as cancelled once the cancel arrives;
-# an answered one streams "full answer" first.
-# $FAKE_AGENT_PIDS collects the pid of every start; only the first
-# $FAKE_AGENT_SILENT_STARTS starts (default: all) are silent.
+# A stand-in ACP agent for the lane tests: answers the four requests of a chat
+# turn and writes every session mode it is set to, one per line, into
+# $FAKE_AGENT_LOG. It offers Claude Code's mode ids. $FAKE_AGENT_SILENT names
+# one method it never answers. A silent session/prompt first streams "partial
+# answer" and is answered as cancelled once the cancel arrives; an answered one
+# streams "full answer". $FAKE_AGENT_PIDS collects the pid of every start; only
+# the first $FAKE_AGENT_SILENT_STARTS starts (default: all) are silent.
 pids=${FAKE_AGENT_PIDS:-/dev/null}
 echo $$ >> "$pids"
 if [ -n "$FAKE_AGENT_SILENT_STARTS" ] && [ "$(wc -l < "$pids")" -gt "$FAKE_AGENT_SILENT_STARTS" ]; then

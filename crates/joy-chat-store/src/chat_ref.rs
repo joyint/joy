@@ -1,16 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Chat storage on a dedicated git ref (ADR JAPP-00DC-FC).
+//! Chat storage on a dedicated git ref.
 //!
-//! Chats live on `refs/joy/chats`, NOT on the working branch, so chat
-//! activity never floods the development git log. The ref is a normal git
-//! ref outside `refs/heads/`: it is never checked out, `git log` and a
-//! plain `git pull` ignore it, yet it is versioned and pushed/fetched
-//! explicitly by the sync layer (platform / desktop).
+//! Chats live on `refs/joy/chats`, NOT on the working branch, so chat activity
+//! never floods the development git log. The ref is a normal git ref outside
+//! `refs/heads/`: it is never checked out, `git log` and a plain `git pull`
+//! ignore it, yet it is versioned and pushed/fetched explicitly by the sync
+//! layer (platform / desktop).
 //!
-//! Storage is append-only per message so a merge unions messages by id
-//! (the prerequisite for future encryption): the tree is
+//! Storage is append-only per message so a merge unions messages by id: the
+//! tree is
 //!
 //! ```text
 //! <chat-id>/meta.yaml               # the chat without its messages
@@ -19,10 +19,9 @@
 //!
 //! `meta.yaml` is the [`Chat`] minus its messages: identity, title,
 //! participants, `ai_sessions` (ACP session per AI member), and
-//! `interaction-levels` — the per-delegator level overrides (ADR
-//! JAPP-00F3-E8 as revised by JI-0166-D8), a nested map of AI
-//! participant id to delegating member id to
-//! `proposing | confirmed | autonomous`:
+//! `interaction-levels`, the per-delegator level overrides: a nested map of AI
+//! participant id to delegating member id to `proposing | confirmed |
+//! autonomous`:
 //!
 //! ```text
 //! ai_sessions:
@@ -33,12 +32,12 @@
 //! ```
 //!
 //! Nested YAML maps merge key by key ([`joy_core::merge`]), so concurrent
-//! writes to DIFFERENT delegator entries union cleanly; a concurrent
-//! write to the SAME entry resolves by the chat's `updated` timestamp.
+//! writes to DIFFERENT delegator entries union cleanly; a concurrent write to
+//! the SAME entry resolves by the chat's `updated` timestamp.
 //!
-//! This is the single place that knows the on-disk-in-git shape of a
-//! chat. [`crate::chats`] is the semantic layer on top (visibility,
-//! delete rules, turn logic) and never touches git directly.
+//! This is the single place that knows the on-disk-in-git shape of a chat.
+//! [`crate::chats`] is the semantic layer on top (visibility, delete rules,
+//! turn logic) and never touches git directly.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -49,13 +48,10 @@ use git2::{Commit, ErrorCode, FileMode, ObjectType, Oid, Repository, Signature, 
 use joy_chat::model::chat::{Chat, ChatMessage};
 use joy_core::error::JoyError;
 
-/// The dedicated ref chats live on. Outside `refs/heads/`, so it never
-/// appears in `git log`, `git branch`, or a plain `git pull`.
-///
-/// Declared in the engine and re-exported here, because the engine sets
-/// the tracking ref below itself after a push of this one:
-/// two copies of the name would be two chances to drift, and the
-/// one that drifts is the one nobody reads.
+/// The dedicated ref chats live on. Outside `refs/heads/`, so it never appears
+/// in `git log`, `git branch` or a plain `git pull`. Declared in the engine and
+/// re-exported here, because the engine sets the tracking ref itself after a
+/// push: two copies of the name could drift.
 pub const CHATS_REF: &str = joy_core::vcs::forge::CHATS_REF;
 
 /// The local tracking ref a fetch of [`CHATS_REF`] lands on before the
@@ -63,9 +59,9 @@ pub const CHATS_REF: &str = joy_core::vcs::forge::CHATS_REF;
 /// never leaks state between callers).
 pub const CHATS_TRACKING_REF: &str = joy_core::vcs::forge::CHATS_TRACKING_REF;
 
-/// How often a ref write retries when another writer moved the tip
-/// first (JOY-023B-7E). Contention is short: the loser re-reads the new
-/// tip and folds its work onto it.
+/// How often a ref write retries when another writer moved the tip first.
+/// Contention is short: the loser re-reads the new tip and folds its work onto
+/// it.
 pub(crate) const REF_MOVE_ATTEMPTS: usize = 8;
 
 const META_FILE: &str = "meta.yaml";
@@ -80,14 +76,11 @@ pub(crate) fn open_repo(root: &Path) -> Result<Repository, JoyError> {
     Repository::discover(root).map_err(git)
 }
 
-/// The signature for EVERY chat-ref commit, on every device: a FIXED
-/// neutral identity plus a day-coarsened time (ADR JAPP-002A-30). A chat
-/// must leak nothing to a keyless repo reader, including WHO touched it:
-/// `repo.signature()` stamped each commit with the writer's real
-/// name/email, so `git log --stat refs/joy/chats` mapped a member to an
-/// (opaque) chat regardless of how sealed the tree was. Chat ordering is
-/// by the in-chat data (message `at`, `updated`), never by git
-/// author/time, so a constant identity and coarse time lose nothing.
+/// The signature for EVERY chat-ref commit: a FIXED neutral identity and a
+/// day-coarsened time, so a chat leaks nothing to a keyless repo reader,
+/// including WHO touched it (`repo.signature()` would map a member to an opaque
+/// chat in `git log`). Chat ordering uses in-chat data (message `at`,
+/// `updated`), never git author/time.
 pub(crate) fn signature(_repo: &Repository) -> Result<Signature<'static>, JoyError> {
     let day = (Utc::now().timestamp() / 86_400) * 86_400;
     Signature::new("joy", "joy@localhost", &Time::new(day, 0)).map_err(git)
@@ -113,8 +106,8 @@ pub fn ref_target(root: &Path) -> Result<Option<Oid>, JoyError> {
 }
 
 /// The stable storage id of a message (its own id, or the deterministic
-/// synthetic one for pre-channel messages). Test-only since the legacy
-/// writer left: the sealed store names its entries itself.
+/// synthetic one for pre-channel messages). Test-only: the sealed store names
+/// its entries itself.
 #[cfg(test)]
 fn message_key(m: &ChatMessage) -> String {
     if m.id.is_empty() {
@@ -137,9 +130,9 @@ fn levels_under_their_name(mut meta: serde_yaml_ng::Value) -> serde_yaml_ng::Val
     meta
 }
 
-/// LEGACY READER — the sealing migration's eyes only. Reads the retired
-/// plaintext `meta.yaml` + `messages/` layout so
-/// `migrations::m_2026_07_sealed_chat_layout` can convert it; no product
+/// LEGACY READER, for the sealing migration only: reads the retired plaintext
+/// `meta.yaml` + `messages/` layout so
+/// `migrations::m_2026_07_sealed_chat_layout` can convert it. No product
 /// surface reads this shape. Does NOT normalize.
 fn read_chat_tree(repo: &Repository, chat_tree: &Tree) -> Result<Option<Chat>, JoyError> {
     let Some(meta_entry) = chat_tree.get_name(META_FILE) else {
@@ -169,7 +162,6 @@ fn read_chat_tree(repo: &Repository, chat_tree: &Tree) -> Result<Option<Chat>, J
     Ok(Some(chat))
 }
 
-/// Read a chat by id out of a given root tree, if present.
 fn read_chat_at(repo: &Repository, root_tree: &Tree, id: &str) -> Result<Option<Chat>, JoyError> {
     let Some(entry) = root_tree.get_name(id) else {
         return Ok(None);
@@ -180,52 +172,25 @@ fn read_chat_at(repo: &Repository, root_tree: &Tree, id: &str) -> Result<Option<
     read_chat_tree(repo, &chat_tree)
 }
 
-/// Pack and sweep this store when it is worth it.
+/// Pack and sweep this store when it is worth it. Every chat write is a commit
+/// through libgit2, which never runs the auto-gc the git binary runs, so
+/// without this the project only grows. [`joy_core::vcs::maintenance`] decides
+/// per checkout (loose object estimate, wall clock floor, per-checkout gate).
 ///
-/// Every chat write is a commit, and these go through libgit2, which
-/// never runs the auto-gc the git binary runs after its own commits.
-/// Nothing else packed or pruned either, so a project only ever grew: the
-/// operator's sandbox reached 39 MB of `.git` for 0.7 MiB of actual
-/// content, in 6140 loose objects and not a single pack, 72 percent of
-/// them unreachable (JOY-023C-1E).
+/// The grace window is the one for a checkout joy does not own, on every host:
+/// the rule asks for 24 hours where joy is the sole writer (platform clone,
+/// desktop-only store), but this function also serves a person's own checkout,
+/// where another git may write objects joy cannot see. Once the write path
+/// knows which kind of store it is, it selects `Options::owned_store()`.
 ///
-/// What used to stand here was `git gc --auto` in a child process. That
-/// broke the git2-only rule, it was a hazard next to a shallow checkout
-/// (an externally written commit-graph bypasses the shallow grafts), and
-/// its "every 64th write in this process" counter said nothing about the
-/// store: a CLI run is one process, so it fired on the first write every
-/// time. [`joy_core::vcs::maintenance`] decides per checkout instead, on
-/// the loose object estimate, the wall clock floor and the per-checkout
-/// gate, and the grace window is the one for a checkout joy does not own,
-/// because a person's own git may be writing objects joy cannot see.
-///
-/// The window is the one for a checkout joy does not own, on every host,
-/// and that is a DEVIATION, reported as one.
-/// The rule asks for 24 hours where joy is the sole writer
-/// (the platform's project clone, a desktop only store), and the chat
-/// store cannot tell the two apart from here: the same function serves a
-/// person's own checkout, where another git may be writing objects joy
-/// cannot see, and the platform's clone. The conservative window costs a
-/// store 13 days of garbage it could have freed (the 38.89 MiB of
-/// JOY-023C-1E held longer); the other mistake would cost somebody
-/// else's objects. When the write path learns which kind of store it is
-/// writing (the platform's clone, the desktop's own packaging for
-/// the other), it selects `Options::owned_store()` and nothing else
-/// about this changes.
-///
-/// Best effort throughout: a store that cannot be packed or swept stays
-/// as it is and the next write tries again.
+/// Best effort: a store that cannot be packed or swept stays as it is and the
+/// next write tries again.
 fn maintain_occasionally(repo: &Repository) {
-    // The numbers of the `Outcome` are dropped, deliberately and not for
-    // free: a chat write has nowhere to put them. A run that did nothing
-    // is said in the log, with its reason. The one statement a person
-    // must hear (`core.logAllRefUpdates=always`, which makes the sweep
-    // reclaim nothing for ever) is said by maintenance itself rather
-    // than left for a caller to notice. The counters that go nowhere
-    // here (`skipped_unfreshenable` above all, which is every object an
-    // agent's container wrote as another uid) belong to the maintenance
-    // owner, the platform's sync worker lane, and that lane
-    // does not exist yet.
+    // The `Outcome` numbers are dropped: a chat write has nowhere to put them.
+    // A run that did nothing is logged with its reason; the statement a person
+    // must hear (`core.logAllRefUpdates=always` makes the sweep reclaim
+    // nothing) is said by maintenance itself. Counters that go nowhere here
+    // belong to the platform's sync worker lane.
     match joy_core::vcs::maintenance::maintain_if_due(
         repo,
         &joy_core::vcs::maintenance::Options::foreign_checkout(),
@@ -239,43 +204,31 @@ fn maintain_occasionally(repo: &Repository) {
 }
 
 /// Commit `root_tree` onto `parent` and move the chats ref there, but ONLY
-/// while the ref still points at `parent`. `Ok(None)` means it moved
-/// underneath us and the caller has to redo its work on the new tip
-/// (JOY-023B-7E).
-///
-/// Writing the commit with `repo.commit(Some(CHATS_REF), …)` looks like the
-/// same thing and is not: libgit2 SETS the ref, it does not compare. Two
-/// saves that read one tip then both commit a child of it, the second one
-/// wins, and the first commit is orphaned TOGETHER WITH THE MESSAGES IT
-/// CARRIED — silently. The desktop writes on every message, participant add
-/// and read marker, plus a sync worker, so that race is ordinary traffic:
-/// the operator's sandbox project had 505 of its 761 commits orphaned.
+/// while the ref still points at `parent`; `Ok(None)` means it moved and the
+/// caller redoes its work. libgit2's `repo.commit(Some(CHATS_REF), …)` SETS the
+/// ref without comparing, so of two saves from one tip the second wins and the
+/// first commit is orphaned with its messages.
 pub(crate) fn commit_root(
     repo: &Repository,
     parent: Option<&Commit>,
     root_tree: &Tree,
     message: &str,
 ) -> Result<Option<Oid>, JoyError> {
-    // The swap needs the commit's id, so the object cannot be written
-    // after it, but it can be left unwritten when the ref has ALREADY
-    // moved, and taken back out when the swap loses anyway. The rule asks
-    // for the ordering; the two protections on the discard below are
-    // what makes that safe. Both halves
-    // matter: the losing attempt used to leave its commit and its trees
-    // in the store for ever, and up to eight attempts per write is how
-    // the sandbox got 505 orphans out of 761 commits.
+    // The swap needs the commit's id, so the object is written before it, but
+    // left unwritten when the ref has ALREADY moved and taken back out when the
+    // swap loses anyway (up to eight attempts per write would otherwise leave
+    // commits and trees). The two protections on the discard below make that
+    // safe.
     if !ref_is_where_the_caller_read_it(repo, parent) {
         return Ok(None);
     }
     let sig = signature(repo)?;
     let parents: Vec<&Commit> = parent.into_iter().collect();
-    // No ref name here: the commit object first, the ref move separately
-    // and conditionally. The object is built as a buffer and hashed
-    // BEFORE it is written, because the discard below may only ever
-    // remove an object THIS attempt created: chat commits carry a fixed
-    // signature with a day-coarsened time, so two writers over the same
-    // parent, tree and message produce the byte-identical commit, and
-    // the other writer's copy is not joy's to unlink.
+    // No ref name here: the commit object first, the ref move separately and
+    // conditionally. The object is hashed BEFORE it is written, because the
+    // discard below may only remove an object THIS attempt created (two writers
+    // over the same parent, tree and message produce the byte-identical
+    // commit).
     let buffer = repo
         .commit_create_buffer(&sig, &sig, message, root_tree, &parents)
         .map_err(git)?;
@@ -300,38 +253,29 @@ pub(crate) fn commit_root(
         maintain_occasionally(repo);
         return Ok(Some(oid));
     };
-    // WHY the swap was refused decides what happens to the object
-    // (JOY-02AB-F3). "The ref is not where you read it" (Modified, or
-    // Exists for a ref believed unborn) makes the commit nobody's: the
-    // ref never comes back to this parent, so no writer holding this
-    // parent can publish it, and it is unlinked under the two
-    // protections a deletion outside the sweep carries: this attempt
-    // created the object, and the live history does not reach it. Every
+    // WHY the swap was refused decides what happens to the object. "The ref is
+    // not where you read it" (Modified, or Exists for a ref believed unborn)
+    // makes the commit nobody's: it is unlinked under two protections (this
+    // attempt created the object, the live history does not reach it). Every
     // other answer leaves the ref where it was. Locked above all: another
-    // process sits between its validity check of the SAME object and its
-    // rename (libgit2 checks the target before it takes the ref lock,
-    // and a contender is told Locked at once), and a twin that built the
-    // byte-identical commit may be about to put it on the ref. Unlinking
-    // it then left `refs/joy/chats` naming an object the store no
-    // longer had, four CI nights in a row. The object stays; the sweep
-    // collects it if it really is nobody's.
+    // process sits between its validity check of the SAME object and its rename
+    // (libgit2 checks the target before taking the ref lock, and a contender is
+    // told Locked at once), and a twin that built the byte-identical commit may
+    // be about to put it on the ref. Unlinking it would leave `refs/joy/chats`
+    // naming a missing object, so the object stays and the sweep collects it if
+    // it is nobody's.
     if matches!(refusal.code(), ErrorCode::Modified | ErrorCode::Exists) {
         discard_lost_commit(repo, oid, created_here);
     }
     Ok(None)
 }
 
-/// The write lock of this store's chats ref (JOY-02AB-F3): every writer
-/// on one checkout takes it around read-tip, build, move-ref, so nobody
-/// loses the swap to a neighbour and nobody retries. Twelve people
-/// sending at once used to be twelve processes racing one ref, up to
-/// eight rounds each with no pause, and under load one send in ten gave
-/// up with "try again". Cross-process, through joy's one file lock
-/// ([`joy_core::util::file_lock`]), in the git dir beside the refs it
-/// protects; the swap in [`commit_root`] stays as the safety net for a
-/// writer that did not take it. Never held across a call that takes it
-/// again: [`sync_with_forge`] takes it inside [`reconcile_with_tracking`]
-/// and nowhere else.
+/// The write lock of this store's chats ref: every writer on one checkout takes
+/// it around read-tip, build, move-ref, so nobody loses the swap or retries.
+/// Cross-process via joy's one file lock ([`joy_core::util::file_lock`]), in
+/// the git dir beside the refs; the swap in [`commit_root`] stays as safety net
+/// for a writer that did not take it. Never held across a call that takes it
+/// again: [`sync_with_forge`] takes it inside [`reconcile_with_tracking`] only.
 pub(crate) fn write_lock(
     repo: &Repository,
 ) -> Result<joy_core::util::file_lock::FileLock, JoyError> {
@@ -340,11 +284,10 @@ pub(crate) fn write_lock(
         .map_err(|e| JoyError::Git(format!("the chat store is busy: {e}")))
 }
 
-/// Take a lost commit back out of the store, under both protections.
-/// `created_here` says this attempt wrote the object (another writer's
-/// byte-identical copy is not joy's to remove), and the history query
-/// says the chats ref does not reach it. Answers whether the object was
-/// unlinked.
+/// Take a lost commit back out of the store under both protections:
+/// `created_here` (this attempt wrote the object; another writer's
+/// byte-identical copy is not joy's to remove) and the chats ref does not reach
+/// it. Answers whether the object was unlinked.
 fn discard_lost_commit(repo: &Repository, oid: Oid, created_here: bool) -> bool {
     if !created_here || chats_history_reaches(repo, oid) {
         return false;
@@ -352,12 +295,10 @@ fn discard_lost_commit(repo: &Repository, oid: Oid, created_here: bool) -> bool 
     joy_core::vcs::maintenance::discard_loose_object(repo, oid)
 }
 
-/// Whether `refs/joy/chats` reaches this commit: its tip, or an ancestor
-/// of its tip. Asked immediately before an object is discarded, and
-/// answered conservatively: an error from the graph query reads as "yes,
-/// it is reachable", because the cost of a wrong yes is a dead object the
-/// sweep collects in 14 days and the cost of a wrong no is a chat
-/// history that no longer walks.
+/// Whether `refs/joy/chats` reaches this commit (its tip or an ancestor), asked
+/// immediately before a discard and answered conservatively: a graph query
+/// error reads as "reachable", because a wrong yes leaves a dead object the
+/// sweep collects in 14 days, a wrong no breaks the chat history walk.
 fn chats_history_reaches(repo: &Repository, oid: Oid) -> bool {
     let Ok(tip) = repo.refname_to_id(CHATS_REF) else {
         return false;
@@ -365,11 +306,10 @@ fn chats_history_reaches(repo: &Repository, oid: Oid) -> bool {
     tip == oid || repo.graph_descendant_of(tip, oid).unwrap_or(true)
 }
 
-/// Whether the ref still stands where the caller read it, which is the
-/// precondition the compare-and-swap below enforces a second time. Asked
-/// BEFORE the commit object is written so the ordinary lost race costs no
-/// object at all; the swap still decides, because another writer can
-/// arrive between the two.
+/// Whether the ref still stands where the caller read it, the precondition the
+/// compare-and-swap enforces again. Asked BEFORE the commit object is written
+/// so an ordinary lost race costs no object; the swap still decides, because a
+/// writer can arrive between.
 fn ref_is_where_the_caller_read_it(repo: &Repository, parent: Option<&Commit>) -> bool {
     let current = repo.refname_to_id(CHATS_REF).ok();
     match (parent, current) {
@@ -379,8 +319,8 @@ fn ref_is_where_the_caller_read_it(repo: &Repository, parent: Option<&Commit>) -
     }
 }
 
-/// LEGACY READER — see [`read_chat_tree`]; the migration's tests are the
-/// only callers (the migration itself sweeps via [`load_chats`]).
+/// LEGACY READER: see [`read_chat_tree`]; the migration's tests are the only
+/// callers (the migration itself sweeps via [`load_chats`]).
 #[cfg(test)]
 pub(crate) fn load_chat(root: &Path, id: &str) -> Result<Option<Chat>, JoyError> {
     let repo = open_repo(root)?;
@@ -391,9 +331,9 @@ pub(crate) fn load_chat(root: &Path, id: &str) -> Result<Option<Chat>, JoyError>
     read_chat_at(&repo, &tree, id)
 }
 
-/// LEGACY READER — see [`read_chat_tree`]; the migration and its tests
-/// are the only callers. A sealed chat has no `meta.yaml`, so this
-/// answers exactly the unmigrated set.
+/// LEGACY READER: see [`read_chat_tree`]; the migration and its tests are the
+/// only callers. A sealed chat has no `meta.yaml`, so this answers exactly the
+/// unmigrated set.
 pub(crate) fn load_chats(root: &Path) -> Result<Vec<Chat>, JoyError> {
     let repo = open_repo(root)?;
     let Some(commit) = ref_commit(&repo)? else {
@@ -446,14 +386,14 @@ fn remove_chat_once(repo: &Repository, id: &str) -> Result<bool, JoyError> {
     Ok(moved.is_some())
 }
 
-/// Merge a divergent `refs/joy/chats`: keyless union of every chat's
-/// sealed subtrees, then a merge commit with both sides as parents.
-/// Conflict-free by construction — the entries are content-addressed —
-/// and key-free, so the forge, a seedless peer and the platform all
-/// produce the identical merge. Semantic resolution (title, markers,
-/// levels) happens at read-time event fold, never here. A chat GC'd on
-/// one side but present on the other is kept and re-collected on the
-/// next pass — the deleted_for marks are the source of truth.
+/// Merge a divergent `refs/joy/chats`: keyless union of every chat's sealed
+/// subtrees, then a merge commit with both sides as parents. Conflict-free
+/// (entries are content-addressed) and key-free, so the forge, a seedless peer
+/// and the platform produce the identical merge. Semantic resolution (title,
+/// markers, levels) happens at read-time event fold. A chat GC'd on one side
+/// but present on the other is kept and re-collected next pass: the deleted_for
+/// marks are the truth.
+///
 /// A named subtree of `parent`, if present.
 fn named_tree<'a>(repo: &'a Repository, parent: &Tree<'a>, name: &str) -> Option<Tree<'a>> {
     parent
@@ -462,9 +402,9 @@ fn named_tree<'a>(repo: &'a Repository, parent: &Tree<'a>, name: &str) -> Option
         .and_then(|o| o.peel_to_tree().ok())
 }
 
-/// Whether a `<cid>/` subtree is the sealed layout (keys/ + log/) — the
-/// only layout a merge accepts; the retired plaintext layout is the
-/// sealing migration's business.
+/// Whether a `<cid>/` subtree is the sealed layout (keys/ + log/), the only
+/// layout a merge accepts; the retired plaintext layout is the sealing
+/// migration's business.
 fn subtree_is_new_format(chat_tree: &Tree) -> bool {
     chat_tree.get_name("keys").is_some() || chat_tree.get_name("log").is_some()
 }
@@ -521,47 +461,33 @@ fn union_chat_subtrees(
     tb.write().map_err(git)
 }
 
-// ---- forge sync, composed over the one git engine ----------------------
-//
-// The raw verbs live in joy_core::vcs::forge (JOY-0265-D7); this file owns
-// only the CHAT semantics: what to fetch, when to reconcile, when the
-// forge still needs our commits.
+// The raw verbs live in joy_core::vcs::forge; this file owns only the CHAT
+// semantics: what to fetch, when to reconcile, when the forge still needs our
+// commits.
 
-/// Bidirectional chat sync with the forge: fetch the remote chat ref into
-/// the tracking ref, reconcile (adopt / fast-forward / message-union
-/// merge — ONE decision tree for every venue), then push when the local
-/// ref carries commits the forge still needs. Chats live on this ref,
-/// never the working branch, so `git log`/`git pull` ignore them.
+/// Bidirectional chat sync with the forge: fetch the remote chat ref into the
+/// tracking ref, reconcile (adopt / fast-forward / message-union merge, ONE
+/// decision tree for every venue), then push when the local ref carries commits
+/// the forge still needs. Chats live on this ref, never the working branch.
 ///
-/// A failed contact comes back as [`JoyError::Contact`] and carries the
-/// classifier's verdict with it (JOY-02A3-E4): the state, the
-/// sentence, the detail line and the moment the forge serves again. A
-/// surface therefore names the state and offers its one action instead
-/// of reading prose joy flattened on the way up.
+/// A failed contact comes back as [`JoyError::Contact`] with the classifier's
+/// verdict (state, sentence, detail line, when the forge serves again), so a
+/// surface names the state and offers its one action.
 pub fn sync_with_forge(root: &Path, auth: &joy_core::vcs::forge::Auth) -> Result<(), JoyError> {
-    // Push FIRST (JAPP-01A3-4A): after a write the forge is usually
-    // strictly behind this checkout, so one roundtrip delivers and the
-    // reader's poll sees it a second later. Only a rejected push means
-    // the forge moved meanwhile — then the classic road: fetch,
-    // reconcile (adopt / fast-forward / union), push again. The old
-    // fetch-before-every-push paid a full extra roundtrip on the hot
-    // path of every message.
+    // Push FIRST: after a write the forge is usually strictly behind, so one
+    // roundtrip delivers. Only a rejected push means the forge moved meanwhile;
+    // then fetch, reconcile (adopt / fast-forward / union), push again.
     //
-    // A failed first push is not the verdict and is not lost either:
-    // whatever stopped it stops the fetch below too, and a push the
-    // forge alone refused (a 401 on a repository anyone may read)
-    // comes back from the SECOND push with its state. Only a failure
-    // the road below heals is dropped here, which is what "the forge
-    // moved meanwhile" means.
+    // A failed first push is neither the verdict nor lost: what stopped it
+    // stops the fetch below too, and a push only the forge refused (a 401 on a
+    // repository anyone may read) comes back from the SECOND push with its
+    // state. Only a failure the road below heals is dropped here.
     //
-    // And no push at all when the forge already has what this checkout
-    // has (JP-0169-C8): the tracking ref is where the last fetch or the
-    // last push left the forge's ref, and a local ref that stands there
-    // carries nothing the forge still needs. The push lane of the
-    // platform runs after EVERY write to a project, item writes
-    // included, and pushed the unchanged chat ref each time: three
-    // requests of the forge's budget for nothing, while every read of
-    // the project waited behind it.
+    // No push at all when the forge already has what this checkout has: the
+    // tracking ref is where the last fetch or push left the forge's ref, and a
+    // local ref standing there carries nothing new. The platform's push lane
+    // runs after EVERY write to a project, so an unchanged chat ref would cost
+    // three forge requests each time.
     if in_step_with_tracking(root)? {
         return Ok(());
     }
@@ -577,10 +503,10 @@ pub fn sync_with_forge(root: &Path, auth: &joy_core::vcs::forge::Auth) -> Result
     Ok(())
 }
 
-/// Whether the local chats ref and the tracking ref stand on one
-/// commit: then the forge has what this checkout has, as far as this
-/// checkout can know, and a sync has nothing to send. A checkout with no
-/// chats ref yet is NOT in step: it still has to adopt the forge's.
+/// Whether the local chats ref and the tracking ref stand on one commit: then
+/// the forge has what this checkout has, as far as it can know, and a sync has
+/// nothing to send. A checkout with no chats ref yet is NOT in step: it still
+/// has to adopt the forge's.
 pub fn in_step_with_tracking(root: &Path) -> Result<bool, JoyError> {
     let repo = open_repo(root)?;
     Ok(
@@ -594,11 +520,10 @@ pub fn in_step_with_tracking(root: &Path) -> Result<bool, JoyError> {
     )
 }
 
-/// Whether the local chats ref carries anything the tracking ref does
-/// not: nothing to push when both stand on one commit, or when there is
-/// no local ref at all. A tracking ref the local ref has moved away
-/// from, or none, means the forge may still need something, and only a
-/// contact can tell (JP-0169-C8).
+/// Whether the local chats ref carries anything the tracking ref does not:
+/// nothing to push when both stand on one commit or there is no local ref. A
+/// tracking ref the local ref moved away from, or none, means the forge may
+/// still need something; only a contact can tell.
 pub fn needs_push(root: &Path) -> Result<bool, JoyError> {
     let repo = open_repo(root)?;
     let local = repo.refname_to_id(CHATS_REF).ok();
@@ -610,23 +535,16 @@ pub fn needs_push(root: &Path) -> Result<bool, JoyError> {
     })
 }
 
-/// ONE inbound poll pass (JAPP-01A3-4A / JP-00E6-3D), the same algorithm
-/// on every host: a cheap remote-hash compare, a fetch+reconcile only
-/// when the forge moved, and a healing push when the local ref still
-/// carries commits the forge needs (an earlier offline write). Takes the
-/// engine's per-checkout gate. Returns whether the LOCAL chats ref
-/// moved — the caller announces that however its host does
-/// (fs-notice on the desktop, the chat bus on the platform).
+/// ONE inbound poll pass on every host: a cheap remote-hash compare, a
+/// fetch+reconcile only when the forge moved, and a healing push when the local
+/// ref still carries commits the forge needs (an earlier offline write). Takes
+/// the engine's per-checkout gate. Returns whether the LOCAL chats ref moved;
+/// the caller announces it.
 pub fn poll_once(root: &Path, auth: &joy_core::vcs::forge::Auth) -> Result<bool, JoyError> {
-    // The cheap question first, OUTSIDE the checkout gate. The gate's own
-    // contract (JP-00DB-61) is "every path that MOVES refs takes it;
-    // reads stay lock-free", and a remote-hash compare moves nothing.
-    // Holding it across the forge contact made every local write queue
-    // behind a network round trip: 1.3 s over SSH, once per poll tick,
-    // so a message, a delegation or a level took seconds to land
-    // (JOY-027F-EB). The platform drew the same line on 2026-08-29
-    // (JP-00F5-2A) in its own wrapper; here it is in the shared pass, so
-    // both hosts have it.
+    // The cheap question first, OUTSIDE the checkout gate: the gate's contract
+    // is "every path that MOVES refs takes it; reads stay lock-free", and a
+    // remote-hash compare moves nothing. Holding it across the forge contact
+    // would queue every local write behind a network round trip.
     let before = ref_target(root)?.map(|oid| oid.to_string());
     let remote = remote_hash(root, auth)?;
     if remote != before {
@@ -634,11 +552,10 @@ pub fn poll_once(root: &Path, auth: &joy_core::vcs::forge::Auth) -> Result<bool,
         let gate = joy_core::vcs::forge::checkout_gate(root);
         let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
         if pull_from_forge(root, auth)? {
-            // best effort: delivery heals what an offline write left - but
-            // only when the local ref carries what the forge lacks. After a
-            // plain fast-forward local == remote, and a push then was one
-            // forge contact for nothing: 2.3 s and a throttle slot at
-            // Codeberg, twice per chat opened (JP-00FA-FF, 2026-08-29).
+            // best effort: delivery heals what an offline write left, but only
+            // when the local ref carries what the forge lacks. After a plain
+            // fast-forward local == remote, and a push then is one forge
+            // contact for nothing.
             let local = ref_target(root)?.map(|oid| oid.to_string());
             if local != remote {
                 // best effort, but never silent: the next poll heals
@@ -654,15 +571,11 @@ pub fn poll_once(root: &Path, auth: &joy_core::vcs::forge::Auth) -> Result<bool,
     Ok(after != before)
 }
 
-/// The one log line for a chat contact that failed where no caller can
-/// be told: the detached delivery and the healing push of a poll.
-///
-/// It names the classifier's STATE and never guesses one: the
-/// old line said "(offline?)" for every failure, so a spent login, a
-/// throttle and a real outage all read as a network fault. The detail
-/// line follows, because that is where the operation ("chats push") and
-/// libgit2's own words live; the sentence itself stays the
-/// plain one a person reads.
+/// The one log line for a chat contact that failed where no caller can be told
+/// (the detached delivery and a poll's healing push). It names the classifier's
+/// STATE and never guesses one, so a spent login, a throttle and an outage do
+/// not all read as a network fault. The detail line holds the operation and
+/// libgit2's words.
 fn log_failed_contact(error: &JoyError) {
     let state = error.failure().reason();
     match error.contact().and_then(|c| c.detail.as_deref()) {
@@ -671,19 +584,16 @@ fn log_failed_contact(error: &JoyError) {
     }
 }
 
-/// Roots with a detached delivery in flight; the bool is "go one more
-/// round": a write landing DURING a delivery marks it, and the running
-/// thread loops once more instead of a second one piling onto the same
-/// repository.
+/// Roots with a detached delivery in flight; the bool is "go one more round": a
+/// write landing DURING a delivery marks it and the running thread loops once
+/// more instead of a second thread piling on.
 static DELIVERIES: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, bool>>> =
     std::sync::Mutex::new(None);
 
-/// Deliver the chats ref to the forge — DETACHED and coalescing, the
-/// same mechanics on every host (JAPP-01A3-4A): the caller returns
-/// right after its local commit, the roundtrip runs on its own thread
-/// behind the per-checkout gate, and WHEN a write reaches the forge
-/// stays best effort (JAPP-0126-E2) — a failed round only delays
-/// visibility, the next write or poll heals it.
+/// Deliver the chats ref to the forge, DETACHED and coalescing: the caller
+/// returns right after its local commit, the roundtrip runs on its own thread
+/// behind the per-checkout gate. WHEN a write reaches the forge is best effort:
+/// a failed round only delays visibility, the next write or poll heals it.
 pub fn deliver_detached(root: std::path::PathBuf, auth: joy_core::vcs::forge::Auth) {
     {
         let mut guard = DELIVERIES.lock().unwrap_or_else(|e| e.into_inner());
@@ -753,33 +663,28 @@ impl Drop for DeliveryRelease {
     }
 }
 
-/// Read-side chat refresh: fetch and reconcile, never push. Lets a read
-/// recover the chat ref the working-branch clone left behind, and pick up
-/// chats another writer pushed. Returns whether the local ref now carries
-/// commits the forge still needs (a later [`sync_with_forge`] delivers
-/// them).
+/// Read-side chat refresh: fetch and reconcile, never push. Lets a read recover
+/// the chat ref the working-branch clone left behind and pick up chats another
+/// writer pushed. Returns whether the local ref now carries commits the forge
+/// still needs (a later [`sync_with_forge`] delivers them).
 pub fn pull_from_forge(root: &Path, auth: &joy_core::vcs::forge::Auth) -> Result<bool, JoyError> {
     fetch_from_forge(root, auth)?;
     reconcile_with_tracking(root)
 }
 
-/// The network half of [`pull_from_forge`] on its own: bring the forge's
-/// chat ref into [`CHATS_TRACKING_REF`] and touch nothing else. A host
-/// that serves readers while it syncs runs this WITHOUT the lock those
-/// readers wait on, and takes the lock only for
-/// [`reconcile_with_tracking`] (JP-0115-EC: a forge that does not answer
-/// must not stall reading). Returns what [`fetch_ref`] returns: whether
-/// the forge had the ref at all.
-///
-/// [`fetch_ref`]: joy_core::vcs::forge::fetch_ref
+/// The network half of [`pull_from_forge`]: bring the forge's chat ref into
+/// [`CHATS_TRACKING_REF`] and touch nothing else. A host serving readers runs
+/// this WITHOUT the lock readers wait on and takes it only for
+/// [`reconcile_with_tracking`] (a silent forge must not stall reading). Returns
+/// whether the forge had the ref.
 pub fn fetch_from_forge(root: &Path, auth: &joy_core::vcs::forge::Auth) -> Result<bool, JoyError> {
     joy_core::vcs::forge::fetch_ref(root, auth, CHATS_REF, CHATS_TRACKING_REF)
         .map_err(|e| joy_core::vcs::contact::as_joy_error("chats fetch", e))
 }
 
-/// The oid the FORGE's chat ref points at, without fetching anything
-/// (JP-008B-24: the poll compares hashes and fetches only on a change).
-/// `None` when the forge has no chats yet.
+/// The oid the FORGE's chat ref points at, without fetching anything (the poll
+/// compares hashes and fetches only on a change). `None` when the forge has no
+/// chats yet.
 pub fn remote_hash(
     root: &Path,
     auth: &joy_core::vcs::forge::Auth,
@@ -788,21 +693,17 @@ pub fn remote_hash(
         .map_err(|e| joy_core::vcs::contact::as_joy_error("chats ls-remote", e))
 }
 
-/// Reconcile the local [`CHATS_REF`] with an already-fetched
-/// [`CHATS_TRACKING_REF`] (ADR JAPP-00DC-FC): adopt the remote ref when
-/// none exists locally (a fresh clone carries no custom refs),
-/// fast-forward when behind, or message-union merge (via [`merge_refs`])
-/// when diverged. Pure local ref surgery — the caller owns fetch and
-/// push (each transport plumbs credentials differently). Returns whether
-/// the local ref now carries commits the remote still needs (push it).
-///
-/// This is THE decision tree every sync path runs, via
-/// [`sync_with_forge`] / [`pull_from_forge`] on every venue.
+/// Reconcile the local [`CHATS_REF`] with the fetched [`CHATS_TRACKING_REF`]:
+/// adopt the remote ref when none exists locally, fast-forward when behind,
+/// message-union merge (via [`merge_refs`]) when diverged. Pure local ref
+/// surgery; the caller owns fetch and push. Returns whether the local ref
+/// carries commits the remote still needs. The one decision tree of every sync
+/// path.
 pub fn reconcile_with_tracking(root: &Path) -> Result<bool, JoyError> {
     let repo = open_repo(root)?;
-    // The adopt and the fast-forward below SET the ref: without the
-    // store's write lock a local write landing between the read of
-    // `local` and that set was overwritten without a word.
+    // The adopt and the fast-forward below SET the ref: without the store's
+    // write lock a local write landing between the read of `local` and that set
+    // would be overwritten without a word.
     let _lock = write_lock(&repo)?;
     let local = repo.refname_to_id(CHATS_REF).ok();
     let remote = repo.refname_to_id(CHATS_TRACKING_REF).ok();
@@ -851,31 +752,22 @@ pub fn merge_refs(root: &Path, ours: Oid, theirs: Oid) -> Result<Oid, JoyError> 
         let ours_ct = named_tree(&repo, &ours_tree, id);
         let theirs_ct = named_tree(&repo, &theirs_tree, id);
         let oid = match (&ours_ct, &theirs_ct) {
-            // A chat only one side carries has nothing to unite: it
-            // travels as it is, whatever its layout. A pre-sealing
-            // subtree here is the writer's clone's business - its
-            // migration seals or drops it whenever that clone next runs
-            // `joy update`, which may be never. Refusing the whole merge
-            // over it left every OTHER clone in an endless "not
-            // reachable" retry about a chat it never touched.
+            // A chat only one side carries travels as it is, whatever its
+            // layout. A pre-sealing subtree is the writer's clone's business
+            // (its migration seals or drops it on the next `joy update`, maybe
+            // never); refusing the merge over it would leave every OTHER clone
+            // in an endless "not reachable" retry.
             (Some(only), None) | (None, Some(only)) => only.id(),
-            // Both sides know the chat and both are sealed: union.
             (Some(o), Some(t)) if subtree_is_new_format(o) && subtree_is_new_format(t) => {
                 union_chat_subtrees(&repo, Some(o), Some(t))?
             }
-            // One side sealed, the other still the pre-sealing plaintext
-            // layout (a clone that has not migrated yet, or one that
-            // cannot: a chat nobody can read any more). The sealed side
-            // IS the chat; the plaintext copy is dropped rather than
-            // merged, and the merge does not refuse over it. Operator
-            // 2026-09-02: the desktop's `general` sat sealed against the
-            // platform's unconvertible plaintext copy, endlessly.
-            //
-            // Dropping loses nothing a reader could have had: the
-            // plaintext side is either the same conversation in the old
-            // shape, or unreadable ciphertext. Both remain reachable
-            // through that ref's own history in the clone that wrote
-            // them - every write here commits onto the previous tip.
+            // One side sealed, the other still the pre-sealing plaintext layout
+            // (a clone that has not migrated or cannot): the sealed side IS the
+            // chat; the plaintext copy is dropped and the merge does not
+            // refuse. Nothing a reader could have is lost: the plaintext is the
+            // same conversation in the old shape or unreadable ciphertext, and
+            // both stay reachable through the writing clone's ref history
+            // (every write commits onto the previous tip).
             (Some(o), Some(_)) if subtree_is_new_format(o) => o.id(),
             (Some(_), Some(t)) if subtree_is_new_format(t) => t.id(),
             // Plaintext on both sides has no union to speak of; two
@@ -910,10 +802,9 @@ pub fn merge_refs(root: &Path, ours: Oid, theirs: Oid) -> Result<Oid, JoyError> 
     Ok(oid)
 }
 
-/// TEST-ONLY legacy writer: commits a chat in the retired plaintext
-/// layout (meta.yaml + messages/), the shape the sealing migration
-/// converts. Product code never writes this; the fixtures that exercise
-/// the migration and the merge refusal do.
+/// TEST-ONLY legacy writer: commits a chat in the retired plaintext layout
+/// (meta.yaml + messages/) that the sealing migration converts. Product code
+/// never writes it.
 #[cfg(test)]
 pub(crate) fn save_legacy_chat_for_tests(root: &Path, chat: &Chat) {
     let repo = open_repo(root).unwrap();
@@ -975,8 +866,6 @@ mod tests {
         guard.as_ref().is_some_and(|m| m.contains_key(root))
     }
 
-    /// A panic inside a detached delivery must free the root, else every
-    /// later write to it is swallowed as "a delivery is running".
     #[test]
     fn a_panicking_delivery_frees_its_root() {
         let root = std::path::PathBuf::from("/nonexistent/delivery-panic-root");
@@ -995,8 +884,6 @@ mod tests {
         assert!(!delivery_running(&root), "the root must be free again");
     }
 
-    /// A normal end removed the entry itself; the guard must not remove an
-    /// entry a later write started in the meantime.
     #[test]
     fn a_finished_delivery_leaves_a_newer_one_alone() {
         let root = std::path::PathBuf::from("/nonexistent/delivery-newer-root");
@@ -1016,9 +903,6 @@ mod tests {
         assert!(!delivery_running(&root));
     }
 
-    /// JOY-023B-7E: two writers that read the SAME tip must not overwrite
-    /// each other. The second commit is refused, its caller retries, and
-    /// nothing that was already on the ref disappears.
     #[test]
     fn a_retired_meta_reads_its_modes_as_interaction_levels() {
         let meta: serde_yaml_ng::Value = serde_yaml_ng::from_str(
@@ -1074,18 +958,17 @@ mod tests {
         assert_eq!(repo.refname_to_id(CHATS_REF).unwrap(), third);
     }
 
-    /// JOY-02AB-F3: a writer that loses the swap used to unlink the
-    /// commit it wrote whatever the refusal was. Chat commits are
-    /// byte-identical across writers over the same parent, tree and
-    /// message (fixed signature, day-coarse time), so a TWIN process can
-    /// be publishing that very object while the loser removes it. libgit2 (1.9.7, refs.c:405 then :426) checks
-    /// the target object exists BEFORE it takes the ref lock, and a
-    /// contender finds the lock taken and gets GIT_ELOCKED at once
-    /// (util/filebuf.c lock_file), with the ref still at the old tip.
+    /// A writer that loses the swap leaves the commit alone unless the ref
+    /// moved. Chat commits are byte-identical across writers over the same
+    /// parent, tree and message, so a TWIN process may be publishing that very
+    /// object. libgit2 (1.9.7, refs.c:405 then :426) checks the target object
+    /// exists BEFORE it takes the ref lock, and a contender finds the lock
+    /// taken and gets GIT_ELOCKED at once (util/filebuf.c lock_file), ref still
+    /// at the old tip.
     ///
-    /// The twin's critical section is three syscalls: write "<oid>\n"
-    /// into refs/joy/chats.lock, then rename it over refs/joy/chats.
-    /// Those are emulated by hand here; the loser is the real code.
+    /// The twin's critical section is three syscalls (write "<oid>\n" into
+    /// refs/joy/chats.lock, rename it over refs/joy/chats), emulated by hand;
+    /// the loser is the real code.
     #[test]
     fn a_lost_writer_unlinks_the_commit_its_twin_is_publishing() {
         let dir = repo();
@@ -1106,11 +989,10 @@ mod tests {
             .unwrap();
         let x = Oid::hash_object(ObjectType::Commit, &buf).unwrap();
 
-        // Twin C, mid-write: it has validated X (which the loser B wrote
-        // a moment earlier), taken the lock and filled it. B has not
-        // reached its swap yet. To let B be the CREATOR of X, C's
-        // freshen of X happened in between: modelled by writing X only
-        // through B below, and C's lock holding X's id from then on.
+        // Twin C, mid-write: it has validated X (written by loser B a moment
+        // earlier), taken the lock and filled it; B has not reached its swap.
+        // Modelled by writing X only through B below, with C's lock holding X's
+        // id.
         let lock = dir.path().join(".git/refs/joy/chats.lock");
         std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
         std::fs::write(&lock, format!("{x}\n")).unwrap();
@@ -1123,9 +1005,8 @@ mod tests {
         assert_eq!(code, Some(ErrorCode::Locked));
 
         // Loser B: real code. It writes X (created here) and its swap is
-        // refused by the lock. Before the fix B read the ref (still
-        // `tip`), judged X unreachable and unlinked it; now a refusal
-        // that is not "the ref moved" leaves the object alone.
+        // refused by the lock. A refusal that is not "the ref moved" leaves the
+        // object alone.
         let moved = commit_root(&repo, Some(&base), &empty, msg).unwrap();
         assert!(moved.is_none(), "B lost its swap");
         // On disk, not through this handle's odb: libgit2's object cache
@@ -1142,20 +1023,13 @@ mod tests {
             "B must leave X for the twin that holds the lock"
         );
 
-        // Twin C completes its write: rename lock over the ref.
         std::fs::rename(&lock, dir.path().join(".git/refs/joy/chats")).unwrap();
 
-        // A fresh reader finds the commit the ref names. Before the fix
-        // this was NotFound, class Odb: the error `joy chat show general`
-        // failed on in tests/end-to-end/bats/chat_concurrent_writes.bats.
         let reader = Repository::open(dir.path()).unwrap();
         assert_eq!(reader.refname_to_id(CHATS_REF).unwrap(), x);
         assert!(reader.find_commit(x).is_ok());
     }
 
-    /// The counterpart: a swap refused because the ref MOVED still
-    /// discards the lost commit, or the sandbox grows its 505 orphans
-    /// out of 761 commits again.
     #[test]
     fn a_swap_refused_by_a_moved_ref_still_discards_the_lost_commit() {
         let dir = repo();
@@ -1167,7 +1041,6 @@ mod tests {
             .unwrap()
             .unwrap();
         let base = repo.find_commit(tip).unwrap();
-        // somebody else moves the ref on
         let winner = commit_root(&repo, Some(&base), &empty, "winner [no-item]")
             .unwrap()
             .unwrap();
@@ -1213,7 +1086,6 @@ mod tests {
             .expect("stub commit moves the ref");
     }
 
-    /// The log entry names of a chat on the current ref tip.
     fn log_names(root: &Path, id: &str) -> BTreeSet<String> {
         let repo = open_repo(root).unwrap();
         let commit = ref_commit(&repo).unwrap().unwrap();
@@ -1315,10 +1187,10 @@ mod tests {
 
     #[test]
     fn chat_ref_commits_carry_a_neutral_identity_not_the_writer() {
-        // ADR JAPP-002A-30: a keyless reader of refs/joy/chats must not
-        // learn WHO touched a chat. Even in a repo with a real developer
-        // identity, every chat commit is authored+committed by the fixed
-        // neutral identity with a day-coarsened time.
+        // a keyless reader of refs/joy/chats must not learn WHO touched a chat.
+        // Even in a repo with a real developer identity, every chat commit is
+        // authored+committed by the fixed neutral identity with a day-coarsened
+        // time.
         let dir = repo();
         {
             let r = Repository::open(dir.path()).unwrap();
@@ -1369,12 +1241,10 @@ mod tests {
         assert!(load_chats(dir.path()).unwrap().is_empty());
     }
 
-    /// A pre-sealing chat that only ONE side carries rides through the
-    /// merge untouched: the clone that never wrote it must not sit in an
-    /// endless retry over it, and it cannot fix it either - only the
-    /// writer's own `joy update` seals or drops it, whenever that
-    /// happens. Refusal is reserved for a chat BOTH sides know where one
-    /// of them is still plaintext.
+    /// A pre-sealing chat only ONE side carries rides through the merge
+    /// untouched: the clone that never wrote it cannot fix it (only the
+    /// writer's own `joy update` seals or drops it). Refusal is reserved for a
+    /// chat BOTH sides know where one is still plaintext.
     #[test]
     fn a_one_sided_pre_sealing_chat_travels_through_the_merge() {
         let dir = repo();
@@ -1402,10 +1272,9 @@ mod tests {
         assert_eq!(load_chat(root, "old").unwrap().unwrap().messages.len(), 1);
     }
 
-    /// One side sealed the chat, the other still carries the plaintext
-    /// copy (a clone that has not migrated, or one that cannot): the
-    /// sealed side is the chat, the plaintext copy is dropped, and the
-    /// merge goes through. Either direction.
+    /// One side sealed the chat, the other still carries the plaintext copy (a
+    /// clone that has not migrated or cannot): the sealed side is the chat, the
+    /// plaintext copy is dropped, the merge goes through. Either direction.
     #[test]
     fn a_sealed_side_wins_over_a_pre_sealing_copy() {
         for sealed_is_ours in [true, false] {
@@ -1436,8 +1305,8 @@ mod tests {
             let old = named_tree(&repo, &tree, "old").unwrap();
             assert!(subtree_is_new_format(&old), "sealed side wins");
             assert!(old.get_name(META_FILE).is_none());
-            // the plaintext copy is gone from the merged tree, and the
-            // legacy reader no longer answers for it
+            // the plaintext copy is gone from the merged tree, and the legacy
+            // reader does not answer for it
             assert!(named_tree(&repo, &old, MESSAGES_DIR).is_none());
         }
     }
@@ -1466,11 +1335,9 @@ mod tests {
         );
     }
 
-    /// What the sealing migration relies on when it drops a chat no build
-    /// can read: the id leaves the live ref, its neighbours stay, and a
-    /// second run is a no-op. The migration re-runs on every `joy update`
-    /// of every old project, so "already gone" must be a quiet success,
-    /// never an error.
+    /// What the sealing migration relies on when it drops a chat no build can
+    /// read: the id leaves the live ref, its neighbours stay, and a second run
+    /// is a quiet no-op (the migration re-runs on every `joy update`).
     #[test]
     fn dropping_a_chat_takes_it_off_the_live_ref_and_is_idempotent() {
         let dir = repo();
@@ -1495,8 +1362,6 @@ mod tests {
         assert!(load_chat(root, "old").unwrap().is_none());
     }
 
-    // ---- maintenance of the store ------------------------
-
     /// Loose objects in a store, counted the way the sweep enumerates
     /// them: the two-hex fanout directories under `objects/`.
     fn loose_count(root: &Path) -> usize {
@@ -1511,7 +1376,6 @@ mod tests {
         n
     }
 
-    /// Every byte the object store occupies, loose and packed.
     fn store_bytes(root: &Path) -> u64 {
         fn walk(dir: &Path) -> u64 {
             let Ok(entries) = std::fs::read_dir(dir) else {
@@ -1528,9 +1392,8 @@ mod tests {
         walk(&open_repo(root).unwrap().path().join("objects"))
     }
 
-    /// Put every loose object in the store `age` into the past, which is
-    /// what the operator's store looks like: the garbage there IS old.
-    /// Without this the acceptance case could only be run with a zero
+    /// Put every loose object in the store `age` into the past: the garbage in
+    /// a real store is old. Without this the case could only run with a zero
     /// grace window, which is a configuration joy never ships.
     fn backdate_every_loose_object(root: &Path, age: std::time::Duration) {
         let when = filetime::FileTime::from_system_time(std::time::SystemTime::now() - age);
@@ -1542,10 +1405,10 @@ mod tests {
             }
             for object in std::fs::read_dir(fanout.path()).unwrap().flatten() {
                 let path = object.path();
-                // libgit2 writes a loose object read only. On Windows
-                // that attribute refuses a new mtime with "Access is
-                // denied", so it is lifted for the touch and put back.
-                // Unix touches a read only file it owns without help.
+                // libgit2 writes a loose object read only. On Windows that
+                // attribute refuses a new mtime ("Access is denied"), so it is
+                // lifted for the touch and restored. Unix touches a read only
+                // file it owns directly.
                 #[cfg(windows)]
                 let restore = {
                     let mut permissions = std::fs::metadata(&path).unwrap().permissions();
@@ -1558,7 +1421,7 @@ mod tests {
                     was_read_only.then_some(permissions)
                 };
                 #[allow(deprecated)]
-                // filetime until std::fs::set_times is in every toolchain (JOY-02E2-AF)
+                // filetime until std::fs::set_times is in every toolchain
                 filetime::set_file_mtime(&path, when).unwrap();
                 #[cfg(windows)]
                 if let Some(mut permissions) = restore {
@@ -1569,9 +1432,9 @@ mod tests {
         }
     }
 
-    /// One commit that nothing points at, with its own tree and blob:
-    /// what a compare-and-swap that lost the race used to leave behind on
-    /// every attempt, eight times per write in the worst case.
+    /// One commit that nothing points at, with its own tree and blob: what a
+    /// compare-and-swap that lost the race leaves behind on every attempt,
+    /// eight times per write in the worst case.
     fn lost_write(repo: &Repository, n: usize) {
         let blob = repo.blob(format!("lost write {n}").as_bytes()).unwrap();
         let mut tb = repo.treebuilder(None).unwrap();
@@ -1582,15 +1445,11 @@ mod tests {
             .unwrap();
     }
 
-    /// The sweep on the shape this store actually has: chats on
-    /// `refs/joy/chats`, which gets no reflog, plus the orphans of lost
-    /// races. The orphans go, every chat stays readable, and the store
-    /// shrinks.
-    ///
-    /// The chats here are `save_sealed_stub` fixtures, so "all chats
-    /// intact" is asserted against this crate's own writer shape and not
-    /// against a message written through the CLI. The CLI path is
-    /// asserted where it lives, in tests/end-to-end/bats/chat_store_maintenance.bats.
+    /// The sweep on this store's real shape: chats on `refs/joy/chats` (no
+    /// reflog) plus orphans of lost races. The orphans go, every chat stays
+    /// readable, the store shrinks. The chats are `save_sealed_stub` fixtures;
+    /// the CLI path is asserted in
+    /// tests/end-to-end/bats/chat_store_maintenance.bats.
     #[test]
     fn the_sweep_reclaims_lost_writes_and_every_chat_survives() {
         let dir = repo();
@@ -1604,10 +1463,9 @@ mod tests {
         for n in 0..200 {
             lost_write(&repo, n);
         }
-        // The shipped configuration, not a test-only window: the
-        // orphans are aged past the 14 days the product asks for, the
-        // way the operator's store is aged, and the run is the one joy
-        // performs.
+        // The shipped configuration, not a test-only window: the orphans are
+        // aged past the 14 days the product asks for, and the run is the one
+        // joy performs.
         backdate_every_loose_object(
             dir.path(),
             joy_core::vcs::maintenance::GRACE_FOREIGN_CHECKOUT + std::time::Duration::from_secs(60),
@@ -1626,24 +1484,17 @@ mod tests {
         );
         let after = loose_count(dir.path());
         assert!(after < before / 4, "the store shrinks: {before} -> {after}");
-        // the two acceptance numbers, and what this case does NOT
-        // prove about them: after the sweep this store holds on the
-        // order of forty objects and a hundred kilobytes, so both
-        // assertions pass by a factor of a hundred and neither is a
-        // statement about "a store like the operator's sandbox" (6140
-        // loose objects, 38.89 MiB). Building that store in a unit test
-        // costs minutes for a ratio the two assertions above already
-        // measure, so it is not built here: what carries the criterion
-        // is `removed_unreferenced >= 200` and the shrink below a
-        // quarter, plus the trigger cases in joy-core that exercise the
-        // 6700 threshold itself. The numbers stay as a floor under a
-        // regression that would make the store GROW.
+        // the two acceptance numbers, and what they do NOT prove: after the
+        // sweep the store holds about forty objects and a hundred kilobytes, so
+        // both pass by a factor of a hundred and say nothing about thousands of
+        // loose objects. The criterion is carried by `removed_unreferenced >=
+        // 200`, the shrink below a quarter and joy-core's trigger cases; the
+        // numbers are a floor under a regression that makes the store GROW.
         assert!(after < 6700, "well under git's own loose object threshold");
         assert!(
             store_bytes(dir.path()) < 1_000_000,
             "a store of 20 chats stays below 1 MB"
         );
-        // Every chat is still there, with every one of its events.
         for chat in &chats {
             let names = log_names(dir.path(), chat);
             assert_eq!(names.len(), 10, "{chat} lost events");
@@ -1657,14 +1508,11 @@ mod tests {
         assert_eq!(walk.count(), chats.len(), "one commit per chat, all there");
     }
 
-    /// The discard after a lost swap is the one deletion in the package
-    /// that bypasses the keep set and the grace window, so it carries
-    /// both protections itself: only an object THIS attempt created, and
-    /// only one the live chats history does not reach. The chat store
-    /// signs with a fixed, day-coarsened signature, so two writers over
-    /// the same parent, tree and message really do produce the same
-    /// object id, and unlinking the winner's copy would break the
-    /// revwalk, the push and every read.
+    /// The discard after a lost swap bypasses the keep set and the grace
+    /// window, so it carries both protections itself: only an object THIS
+    /// attempt created, only one the live chats history does not reach (two
+    /// writers over the same parent, tree and message produce the same object
+    /// id; unlinking the winner's copy breaks revwalk, push and reads).
     #[test]
     fn a_lost_commit_is_discarded_only_when_it_is_this_attempt_s_and_unreachable() {
         let dir = repo();
@@ -1697,14 +1545,13 @@ mod tests {
         assert!(!discard_lost_commit(&repo, orphan, false));
         assert!(path_of(orphan).exists());
 
-        // and the case the rule is for
+        // an unreachable commit this attempt created is discarded
         assert!(discard_lost_commit(&repo, orphan, true));
         assert!(!path_of(orphan).exists());
     }
 
-    /// The other half of the root-cause fix: a write that sees the ref
-    /// already moved writes no object at all, so there is nothing for the
-    /// sweep to reclaim later.
+    /// A write that sees the ref already moved writes no object at all, so
+    /// there is nothing for the sweep to reclaim later.
     #[test]
     fn a_refused_write_leaves_no_commit_behind() {
         let dir = repo();
@@ -1736,10 +1583,9 @@ mod tests {
 mod forge_sync_tests {
     use super::*;
 
-    /// A clone of the whole history with nobody watching it: the depth and
-    /// the progress callback a clone grew for the desktop are of no
-    /// use here, because the local transport these tests clone over
-    /// refuses any depth at all.
+    /// A clone of the whole history with nobody watching it: the local
+    /// transport these tests clone over refuses any depth, so no depth and no
+    /// progress callback.
     fn clone_full(
         url: &str,
         auth: &joy_core::vcs::forge::Auth,
@@ -1755,11 +1601,9 @@ mod forge_sync_tests {
         Ok(())
     }
 
-    /// A poll that finds the forge unchanged never touches the checkout
-    /// gate (JOY-027F-EB). The test HOLDS the gate and polls from another
-    /// thread: the old pass took the gate before asking the forge and
-    /// would sit here forever; the pass that asks first comes straight
-    /// back with "nothing moved".
+    /// A poll that finds the forge unchanged never touches the checkout gate:
+    /// the test HOLDS the gate and polls from another thread; a pass taking the
+    /// gate before asking the forge would block forever.
     #[test]
     fn a_quiet_poll_never_takes_the_checkout_gate() {
         let base = std::env::temp_dir().join(format!("jp-chatref-quiet-{}", std::process::id()));
@@ -1793,13 +1637,9 @@ mod forge_sync_tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
-    /// A sync whose chats ref stands where the forge's does contacts
-    /// nobody (JP-0169-C8). The platform's push lane ran a chat sync
-    /// after every write to a project and pushed the unchanged ref each
-    /// time: a round trip the forge queue charged while every read of
-    /// the project waited. Observed here through a forge that is taken
-    /// away: a sync that reaches for it fails, one that does not
-    /// succeeds.
+    /// A sync whose chats ref stands where the forge's does contacts nobody.
+    /// Observed here through a forge that is taken away: a sync that reaches
+    /// for it fails, one that does not succeeds.
     #[test]
     fn a_sync_in_step_with_the_forge_contacts_nobody() {
         let base = std::env::temp_dir().join(format!("jp-chatref-instep-{}", std::process::id()));
@@ -1868,15 +1708,12 @@ mod forge_sync_tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
-    /// Chats sync on their own ref (refs/joy/chats), never the working
-    /// branch: write a chat, sync it, and see the message land on
-    /// refs/joy/chats on the bare forge while the branch stays chat-free.
     #[test]
     fn a_rejected_first_push_falls_back_to_union_and_delivers() {
-        // Push-first (JAPP-01A3-4A): when the forge moved meanwhile, the
-        // optimistic push is rejected and the classic road must still
-        // deliver — fetch, union-reconcile, push. Both writers' messages
-        // end up on the forge, nothing is lost.
+        // Push-first: when the forge moved meanwhile, the optimistic push is
+        // rejected and the classic road must still deliver: fetch,
+        // union-reconcile, push. Both writers' messages end up on the forge,
+        // nothing is lost.
         let base = std::env::temp_dir().join(format!("jp-chatref-race-{}", std::process::id()));
         std::fs::remove_dir_all(&base).ok();
         let forge = base.join("forge.git");
@@ -1981,8 +1818,8 @@ mod forge_sync_tests {
         let seed_repo = git2::Repository::init(&seed).unwrap();
         std::fs::create_dir_all(seed.join(".joy")).unwrap();
         std::fs::write(seed.join(".joy/marker"), "hi").unwrap();
-        // chats are always sealed now: the writing member needs an
-        // identity, and this thread needs its seed
+        // chats are always sealed: the writing member needs an identity, and
+        // this thread needs its seed
         let mut project = joy_core::model::Project::new("T".to_string(), Some("T".to_string()));
         let mut m = joy_core::model::project::Member::person(
             joy_core::model::project::MemberCapabilities::All,
@@ -2024,7 +1861,6 @@ mod forge_sync_tests {
         )
         .expect("clone");
 
-        // write a chat onto refs/joy/chats, then sync just that ref
         let now = chrono::Utc::now();
         let mut chat = crate::chats::open_chat(&checkout, Vec::new(), None, now).unwrap();
         crate::chats::append_message(
@@ -2037,7 +1873,6 @@ mod forge_sync_tests {
         .unwrap();
         sync_with_forge(&checkout, &joy_core::vcs::forge::Auth::token("x")).expect("chats sync");
 
-        // the forge has refs/joy/chats with the message blob
         let forge_repo = git2::Repository::open_bare(&forge).unwrap();
         let chats_tree = forge_repo
             .find_reference(crate::chat_ref::CHATS_REF)
@@ -2072,7 +1907,7 @@ mod forge_sync_tests {
             "the forge holds envelopes, not text"
         );
 
-        // the working branch carries NO chats — they left it
+        // the working branch carries NO chats
         let head_tree = forge_repo
             .find_reference(&format!("refs/heads/{branch}"))
             .unwrap()
@@ -2089,11 +1924,10 @@ mod forge_sync_tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
-    /// A failed chat contact carries the classifier's verdict up to its
-    /// caller (JOY-02A3-E4): the banner reads a STATE and shows the one
-    /// sentence, instead of parsing a string joy flattened on the way.
-    /// The forge here is a path that is no repository, which is the one
-    /// failed contact a test can produce with no network at all.
+    /// A failed chat contact carries the classifier's verdict to its caller:
+    /// the banner reads a STATE and shows the one sentence instead of parsing a
+    /// string. The forge here is a path that is no repository, the one failed
+    /// contact a test can produce without network.
     #[test]
     fn a_failed_chat_sync_carries_the_contact_verdict() {
         let tmp = tempfile::tempdir().unwrap();

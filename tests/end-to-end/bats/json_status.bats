@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy status (start/submit/close/reopen) (JOY-0134-67, ADR-036 §1).
 
 load setup
 
@@ -27,7 +26,6 @@ load setup
     echo "$output" | jq -e '.data.id == "'"$CHILD"'" and .data.to == "closed"' >/dev/null
     echo "$output" | jq -e '.data | has("auto_closed") | not' >/dev/null
 
-    # The parent is exactly what it was: new, not touched, no log entry.
     run joy show "$PARENT" --json
     echo "$output" | jq -e '.data.status == "new"' >/dev/null
     run joy log --item "$PARENT"

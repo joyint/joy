@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy ai init (JOY-0137-42, ADR-036 §1).
 
 load setup
 
@@ -19,7 +18,6 @@ setup_fake_ai_tools() {
 
     run joy ai init --passphrase "$TEST_PASSPHRASE" --json </dev/null
     [ "$status" -eq 0 ]
-    # Must contain exactly one JSON object (envelope)
     last_line=$(echo "$output" | grep -E '^\{' | tail -1)
     echo "$last_line" | jq -e '.version == 1' >/dev/null
     echo "$last_line" | jq -e '.data | has("configured_tools")' >/dev/null

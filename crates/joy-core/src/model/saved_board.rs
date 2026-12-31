@@ -1,26 +1,20 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A saved board as its file holds it, and the rules it keeps (JOY-02E8-AC,
-//! ADR JI-01AA-CE). Reading, writing and finding boards is
-//! [`crate::boards`], as [`crate::milestones`] is for a milestone.
+//! A saved board as its file holds it, and its rules. Reading, writing and
+//! finding boards is [`crate::boards`]. A saved board is a board of step 1 that
+//! a person set up: one file under `.joy/config/boards/`, named by ID and title
+//! slug like item files, holding ID, title, definition (group, groups, pinned
+//! filter, list), member IDs and `everyone`.
 //!
-//! A saved board is a board of step 1 that a person set up: one file
-//! under `.joy/config/boards/`, named by ID and the slug of its title the
-//! way item files are. The file holds the ID, the title, the definition
-//! (group, groups, pinned filter, list), the IDs of the members it
-//! belongs to, and `everyone`.
+//! Read/write rules live here so CLI and platform agree: read by members and,
+//! with `everyone`, by all; written by members; `everyone` set and cleared by a
+//! member who also holds manage.
 //!
-//! Who reads and who writes is decided here, so the CLI and the platform
-//! get the same answer: a board is read by its members and, with
-//! `everyone`, by all; it is written by its members; `everyone` is set
-//! and cleared by a member who also holds the manage capability.
-//!
-//! A member is listed by the member ID of the member file
-//! ([`crate::model::project::Member::file_id`]), never by address, and so
-//! are the members a pinned filter or an assignee board names: the file
-//! holds IDs, [`SavedBoard::to_board`] turns them back into the keys the
-//! items carry.
+//! Members are listed by member-file ID
+//! ([`crate::model::project::Member::file_id`]), never by address, also in a
+//! pinned filter or assignee board; [`SavedBoard::to_board`] turns them back
+//! into the keys items carry.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -79,7 +73,7 @@ pub struct StoredFilter {
     pub created: Option<Span>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<Span>,
-    /// The item's `from` falls in this span (JOY-02E9-C5).
+    /// The item's `from` falls in this span.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Span>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,9 +100,7 @@ pub enum StoredMembers {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MembersKeyword {
-    /// Only items nobody is assigned to.
     Unassigned,
-    /// Only items somebody is assigned to.
     Assigned,
 }
 
@@ -333,7 +325,6 @@ impl StoredFilter {
         parts.join(" ")
     }
 
-    /// True if nothing is pinned.
     pub fn is_empty(&self) -> bool {
         *self == StoredFilter::default()
     }
@@ -382,12 +373,10 @@ impl StoredFilter {
     }
 }
 
-/// A saved board, as its file holds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedBoard {
     pub id: String,
     pub title: String,
-    /// What the groups are formed by.
     pub group: GroupBy,
     /// The groups shown, in order. Empty shows every value of the group.
     /// On an assignee board they are member IDs.
@@ -404,7 +393,6 @@ pub struct SavedBoard {
     /// Shown to all members of the project.
     #[serde(default, skip_serializing_if = "is_false")]
     pub everyone: bool,
-    /// When the board was made, as an item says it.
     pub created: DateTime<Utc>,
     /// By whom: a member ID, like the members.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -435,7 +423,6 @@ impl Viewer {
     }
 }
 
-/// What the caller makes of a new board.
 #[derive(Debug, Clone)]
 pub struct NewBoard {
     pub title: String,
@@ -529,24 +516,20 @@ impl SavedBoard {
         }
     }
 
-    /// True if `by` is one of the members of the board.
     pub fn is_member(&self, by: &Viewer) -> bool {
         by.member_id
             .as_ref()
             .is_some_and(|id| self.members.contains(id))
     }
 
-    /// A board is read by its members and, with `everyone`, by all.
     pub fn can_read(&self, by: &Viewer) -> bool {
         self.everyone || self.is_member(by)
     }
 
-    /// A board is written by its members.
     pub fn can_write(&self, by: &Viewer) -> bool {
         self.is_member(by)
     }
 
-    /// Refuse unless `by` may write the board.
     pub fn ensure_writable(&self, by: &Viewer) -> Result<(), JoyError> {
         if self.can_write(by) {
             Ok(())
@@ -595,7 +578,6 @@ impl SavedBoard {
         Ok(())
     }
 
-    /// Whose the board is, for a list.
     pub fn whose(&self) -> Whose {
         if self.everyone {
             Whose::Everyone
@@ -674,8 +656,6 @@ mod tests {
         assert_eq!(back, b);
     }
 
-    // --- the stored filter -------------------------------------------
-
     #[test]
     fn a_stored_filter_keeps_only_what_is_set() {
         let spec = FilterSpec {
@@ -731,7 +711,6 @@ mod tests {
         assert_eq!(spec_back.until, spec.until);
         assert_eq!(spec_back.members, spec.members);
         assert!(spec_back.blocked && spec_back.jobs);
-        // A board always lets closed and deferred items through.
         assert!(spec_back.all);
     }
 
@@ -768,8 +747,6 @@ mod tests {
         assert_eq!(stored.status, vec![Status::Open]);
         assert_eq!(stored.priority, vec![Priority::High]);
     }
-
-    // --- the board ----------------------------------------------------
 
     #[test]
     fn a_new_board_has_the_caller_as_its_one_member() {
@@ -850,8 +827,6 @@ mod tests {
         assert!(!yaml.contains('@'));
     }
 
-    // --- who reads and who writes -------------------------------------
-
     #[test]
     fn a_board_is_read_by_its_members_and_by_all_when_everyone_is_set() {
         let mut b = board("T-BD-01-AA", "Mine", "m-one");
@@ -861,7 +836,6 @@ mod tests {
         assert!(!b.can_read(&other) && !b.can_write(&other));
         assert!(!b.can_read(&Viewer::default()));
         b.everyone = true;
-        // Everyone reads it, only the members write it.
         assert!(b.can_read(&other));
         assert!(b.can_read(&Viewer::default()));
         assert!(!b.can_write(&other));
@@ -875,7 +849,6 @@ mod tests {
             said(b.set_everyone(true, &viewer("m-one", false))),
             "guard denied: setting or clearing everyone needs the manage capability"
         );
-        // A manager who is no member does not change the board.
         assert_eq!(
             said(b.set_everyone(true, &viewer("m-two", true))),
             "guard denied: you are not a member of this board: only its members change it"
@@ -915,7 +888,6 @@ mod tests {
         assert!(b.share("m-two", &viewer("m-one", false)).unwrap());
         assert!(!b.share("m-two", &viewer("m-one", false)).unwrap());
         assert_eq!(b.whose(), Whose::Shared(2));
-        // The new member is a member now.
         assert_eq!(
             said(b.unshare("m-one", &viewer("m-three", false))),
             "guard denied: you are not a member of this board: only its members change it"
@@ -937,8 +909,6 @@ mod tests {
         );
         assert_eq!(b.members.len(), 1);
     }
-
-    // --- lists and lookups --------------------------------------------
 
     #[test]
     fn the_list_has_the_fixed_boards_first_and_the_boards_the_caller_sees() {
@@ -1006,7 +976,6 @@ mod tests {
             }
             other => panic!("expected several, got {other:?}"),
         }
-        // Another member's board of that name does not count.
         let c = board("T-BD-03-AA", "Sprint", "m-two");
         let all = vec![all[0].clone(), c];
         assert!(matches!(
@@ -1014,8 +983,6 @@ mod tests {
             Found::Saved(_)
         ));
     }
-
-    // --- the files ----------------------------------------------------
 
     #[test]
     fn the_file_is_named_by_id_and_slug_under_config_boards() {
@@ -1089,8 +1056,6 @@ mod tests {
         assert_eq!(load_boards(dir.path()).unwrap().len(), 2);
     }
 
-    // --- the groups a board starts with -------------------------------
-
     fn tagged(id: &str, tags: &[&str], assignees: &[&str]) -> crate::model::item::Item {
         use crate::model::item::{Assignee, Item};
         let mut i = Item::new(
@@ -1134,7 +1099,6 @@ mod tests {
         let start = starting_groups(GroupBy::Tag, "me", &items, &|k| k.into());
         assert_eq!(start.len(), START_GROUPS);
         assert_eq!(start, ["alpha", "beta", "delta", "gamma", "ui"]);
-        // Fewer tags than the limit: all of them.
         let few = vec![tagged("A", &["x"], &[])];
         assert_eq!(
             starting_groups(GroupBy::Tag, "me", &few, &|k| k.into()),
@@ -1158,7 +1122,6 @@ mod tests {
         let start = starting_groups(GroupBy::Assignee, "me", &items, &name);
         assert_eq!(start, ["me", "k-zed", "k-amy", "k-bob", "k-cat"]);
         assert_eq!(start.len(), START_GROUPS);
-        // The caller stands first even with nothing assigned to them.
         let start = starting_groups(GroupBy::Assignee, "me", &[], &name);
         assert_eq!(start, ["me"]);
     }
@@ -1175,13 +1138,10 @@ mod tests {
             said(check_milestones(&b, &known)),
             "T-MS-09-ZZ is not a milestone (use: T-MS-01-AA)"
         );
-        // Tags and assignees nobody has yet are fine.
         let mut tags = board("T-BD-02-AA", "T", "m-one");
         tags.groups = vec!["brand-new".into()];
         assert!(check_milestones(&tags, &known).is_ok());
     }
-
-    // --- the viewer ---------------------------------------------------
 
     #[test]
     fn a_viewer_comes_from_the_project_member() {
@@ -1200,7 +1160,6 @@ mod tests {
         assert_eq!(dev.member_id.as_deref(), Some("m-dev"));
         assert!(!dev.manage);
         assert_eq!(Viewer::of(&project, "who@x.org"), Viewer::default());
-        // The IDs of members come back from names, addresses and IDs.
         assert_eq!(member_id_of(&project, "dev@x.org").unwrap(), "m-dev");
         assert_eq!(member_id_of(&project, "m-dev").unwrap(), "m-dev");
         assert!(member_id_of(&project, "who@x.org").is_err());
@@ -1209,8 +1168,6 @@ mod tests {
             Some("lead@x.org")
         );
     }
-
-    // --- member IDs in the file --------------------------------------
 
     fn team() -> Project {
         use crate::model::project::{Member, MemberCapabilities};
@@ -1242,7 +1199,6 @@ mod tests {
             stored.with_member_keys(&project).to_spec().members,
             MemberFilter::Specific(vec!["dev@x.org".into()])
         );
-        // A name the project does not know is refused, not stored.
         let stranger = StoredFilter::from_spec(&FilterSpec {
             members: MemberFilter::Specific(vec!["who@x.org".into()]),
             ..Default::default()
@@ -1259,7 +1215,6 @@ mod tests {
         assert_eq!(b.groups, ["m-dev", "m-lead"]);
         assert!(!serde_yaml_ng::to_string(&b).unwrap().contains('@'));
         assert_eq!(b.to_board(&project).groups, ["dev@x.org", "lead@x.org"]);
-        // A member who left stays as the ID and matches nothing.
         b.groups.push("m-gone".into());
         assert_eq!(b.to_board(&project).groups[2], "m-gone");
     }
@@ -1282,8 +1237,6 @@ mod tests {
             "{yaml}"
         );
     }
-
-    // --- unpinning ----------------------------------------------------
 
     #[test]
     fn unpinning_takes_back_exactly_what_is_named() {
@@ -1406,7 +1359,6 @@ mod tests {
             stored.describe(&|id| id.into()),
             "--created 2026-11-01.. --updated 14d"
         );
-        // Pinning replaces the span, unpinning removes exactly it.
         let mut pinned = stored.clone();
         pinned.pin(&StoredFilter {
             updated: Some("7d".parse().unwrap()),

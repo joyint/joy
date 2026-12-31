@@ -1,14 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The real `joy-forge` binary, driven the way joy drives it
-//! (JOY-0298-E4).
-//!
-//! Everything here runs the shipped connector as a process, through
-//! joy-core's own runner, against an in process fake forge API. No real
-//! network and no forge CLI is involved, and the PATH is emptied for
-//! the duration so that a curl or a gh on the developer's machine
-//! cannot answer for the connector by accident.
+//! The real `joy-forge` binary, driven the way joy drives it, through
+//! joy-core's runner, against an in process fake forge API. The PATH is emptied
+//! so no curl or gh of the developer's machine can answer.
 
 use std::path::{Path, PathBuf};
 use std::sync::Once;
@@ -16,8 +11,8 @@ use std::sync::Once;
 use joy_core::forge_plugins::{self, CallContext, CallerFacts, Target};
 use joy_forge_fake::{FakeForge, Reply};
 
-// The two cases that read the process list are unix gated (see the
-// module); on Windows the import would be the one unused name.
+// Only the two cases that read the process list use it, and they are unix
+// gated.
 #[cfg(unix)]
 use super::process_list::argv_of;
 
@@ -28,20 +23,17 @@ fn connector() -> std::path::PathBuf {
 
 static SETUP: Once = Once::new();
 
-/// One environment for the whole test binary: an empty PATH (so no
-/// curl and no gh exists), a HOME and an XDG config directory the
-/// connector reads `forges.yaml` from, and the connector's own
-/// directory registered as the plugin directory.
+/// One environment for the whole test binary: an empty PATH (no curl, no gh), a
+/// HOME and XDG config directory the connector reads `forges.yaml` from, and
+/// the connector's directory registered as plugin directory.
 fn setup() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     SETUP.call_once(|| {
         let dir = std::env::temp_dir().join(format!("joy-forge-connector-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("config/joy")).expect("the config directory");
-        // A machine without curl and without gh.
         std::env::set_var("PATH", "");
         std::env::set_var("HOME", &dir);
         std::env::set_var("XDG_CONFIG_HOME", dir.join("config"));
-        // and no forge CLI configuration anywhere
         std::env::remove_var("GH_CONFIG_DIR");
         std::env::remove_var("GLAB_CONFIG_DIR");
         std::env::remove_var("TEA_CONFIG_DIR");
@@ -58,12 +50,9 @@ fn connector_dir() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-/// Point one host at the fake, the way an operator's workstation image
-/// does.
-///
-/// The cases run in parallel and share one environment, so the entry is
-/// APPENDED under a lock and written by rename: a case never sees half
-/// a file, and every case brings a host of its own.
+/// Point one host at the fake. The cases run in parallel and share one
+/// environment, so the entry is APPENDED under a lock and written by rename: a
+/// case never sees half a file, and every case brings a host of its own.
 fn write_forges_yaml(dir: &Path, host: &str, kind: &str, base: &str) {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -81,8 +70,6 @@ fn spec(id: &str) -> &'static forge_plugins::ForgePluginSpec {
     forge_plugins::by_id(id).expect("the registry row")
 }
 
-/// The handshake: the shipped binary answers protocol 2 and
-/// names every forge it carries, and joy finds it beside itself.
 #[test]
 fn the_connector_answers_the_handshake_with_protocol_2() {
     setup();
@@ -99,8 +86,6 @@ fn the_connector_answers_the_handshake_with_protocol_2() {
     );
 }
 
-/// `joy-forge github identity --remote <url>` answers
-/// on a machine without curl. The PATH is empty here, so there is none.
 #[test]
 fn identity_answers_on_a_machine_without_curl() {
     let dir = setup();
@@ -129,9 +114,6 @@ fn identity_answers_on_a_machine_without_curl() {
     assert!(fake.saw("GET", "/user/emails"));
 }
 
-/// An internal host listed in `forges.yaml` is claimed
-/// with no forge CLI installed. The PATH is empty, so gh, glab
-/// and tea do not exist at all.
 #[test]
 fn an_internal_host_in_forges_yaml_is_claimed_without_any_forge_cli() {
     let dir = setup();
@@ -147,7 +129,6 @@ fn an_internal_host_in_forges_yaml_is_claimed_without_any_forge_cli() {
         forge_plugins::claims_full(spec("gitea"), &target, &ctx).expect("the connector answers"),
         "the configured instance is claimed"
     );
-    // and it stays the Gitea operator's host, not everybody's
     assert!(!forge_plugins::claims_full(spec("github"), &target, &ctx).expect("answers"));
     assert!(!forge_plugins::claims_full(
         spec("gitea"),
@@ -157,16 +138,12 @@ fn an_internal_host_in_forges_yaml_is_claimed_without_any_forge_cli() {
     .expect("answers"));
 }
 
-/// The store verb over REST, with the size normalised to bytes.
 #[test]
-fn store_answers_over_rest_and_carries_the_size_in_bytes() {
+fn store_answers_over_rest_in_one_request() {
     let dir = setup();
     let fake = FakeForge::start(|call| {
         if call.path.contains("/contents/.joy/project.yaml") {
             return Reply::text(200, "name: Demo\n");
-        }
-        if call.path == "/repos/acme/demo" {
-            return Reply::json(200, r#"{"size":2,"default_branch":"main"}"#);
         }
         Reply::not_found()
     });
@@ -186,14 +163,13 @@ fn store_answers_over_rest_and_carries_the_size_in_bytes() {
         answer,
         forge_plugins::StoreAnswer::Store {
             project_yaml: "name: Demo\n".into(),
-            size_bytes: Some(2 * 1024),
+            size_bytes: None,
         }
     );
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "one request and no more: {calls:?}");
 }
 
-/// The release verb publishes over REST
-/// through the real binary, on a machine without curl, with the token
-/// handed in the way `joy release publish` hands it in.
 #[test]
 fn a_release_is_published_end_to_end_over_rest() {
     let dir = setup();
@@ -237,12 +213,10 @@ fn a_release_is_published_end_to_end_over_rest() {
     assert!(body["body"].as_str().unwrap().contains("Fixed the thing"));
 }
 
-/// `joy release publish` succeeds on a machine
-/// without curl **with `GH_TOKEN` set**. The caller names no variable
-/// (joy-core has no forge knowledge and therefore no variable name to
-/// pass), the PATH is empty so there is no gh to spawn either, and the
-/// token still reaches the forge in a header: the connector reads the
-/// forge's own variable (the `env` source).
+/// `joy release publish` succeeds without curl with `GH_TOKEN` set. The caller
+/// names no variable (joy-core has no forge knowledge) and no gh exists; the
+/// connector reads the forge's own variable (the `env` source) and sends the
+/// token in a header.
 #[test]
 fn a_release_is_published_with_only_the_forges_own_variable_set() {
     let dir = setup();
@@ -254,9 +228,8 @@ fn a_release_is_published_with_only_the_forges_own_variable_set() {
         ),
         _ => Reply::not_found(),
     });
-    // github.com itself, because the variable a forge's tooling reads
-    // is chosen per host: GH_TOKEN for github.com, the enterprise pair
-    // for anything else.
+    // github.com itself, because the variable a forge's tooling reads is chosen
+    // per host: GH_TOKEN for github.com, the enterprise pair for anything else.
     write_forges_yaml(&dir, "github.com", "github", &fake.base());
     let notes = dir.join("notes-env.md");
     std::fs::write(&notes, "## Changes\n\nFixed the thing\n").expect("the notes file");
@@ -268,8 +241,7 @@ fn a_release_is_published_with_only_the_forges_own_variable_set() {
         "v0.3.0",
         "v0.3.0 - Third",
         &notes,
-        // no CallerFacts at all: exactly what `joy release publish`
-        // builds
+        // No CallerFacts, as `joy release publish` builds it.
         &CallContext::rootless(),
     )
     .expect("the release is published");
@@ -289,14 +261,11 @@ fn a_release_is_published_with_only_the_forges_own_variable_set() {
     std::env::remove_var("GH_TOKEN");
 }
 
-/// `joy release publish` succeeds on a machine with
-/// **neither gh nor curl**, which needs the connector's own credential.
-///
-/// Nothing is in the environment either: the host is an Enterprise
-/// Server, whose variables (`GH_ENTERPRISE_TOKEN`,
-/// `GITHUB_ENTERPRISE_TOKEN`) nothing sets, the PATH is empty, and the
-/// caller names no variable. The only credential on the machine is the
-/// connector's own entry, in the 0600 file.
+/// `joy release publish` succeeds with neither gh nor curl, on the connector's
+/// own credential: the host is an Enterprise Server whose variables
+/// (`GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`) nothing sets, the caller
+/// names none, and the only credential is the connector's own entry in the 0600
+/// file.
 #[test]
 fn a_release_is_published_from_the_connectors_own_credential_alone() {
     let dir = setup();
@@ -319,8 +288,7 @@ fn a_release_is_published_from_the_connectors_own_credential_alone() {
         "v0.4.0",
         "v0.4.0 - Fourth",
         &notes,
-        // no CallerFacts at all: exactly what `joy release publish`
-        // builds
+        // No CallerFacts, as `joy release publish` builds it.
         &CallContext::rootless(),
     )
     .expect("the release is published");
@@ -367,10 +335,10 @@ fn the_token_verb_answers_from_the_connectors_own_entry() {
     assert_eq!(answer.username.as_deref(), Some("x-access-token"));
     assert_eq!(answer.scopes.as_deref(), Some("repo user:email"));
 
-    // The same verb with a direction (the step 4). One login holds
-    // the host, so no probe runs and the answer is the same one; what
-    // this proves is that the shipped binary takes the flag, because a
-    // flag it did not know would be a usage error and no answer at all.
+    // The same verb with a direction (step 4). One login holds the host, so no
+    // probe runs and the answer is the same; this proves the shipped binary
+    // takes the flag, since an unknown flag would be a usage error and no
+    // answer.
     let directed = forge_plugins::token_for(
         spec("github"),
         &Target::host("ghe-token.test"),
@@ -383,18 +351,14 @@ fn the_token_verb_answers_from_the_connectors_own_entry() {
     assert_eq!(directed.chose_by.as_deref(), Some("only"));
 }
 
-/// JOY-02A8-F4, through the SHIPPED binary: a token pasted at a forge
-/// that cannot be reached is answered `offline` with a sentence about
-/// the contact, and it is not stored. The old answer was `no-login`
-/// with "the forge did not accept this token", which reads as a
-/// rejected credential and sends the person to revoke a token that is
-/// perfectly good.
+/// A token pasted at a forge that cannot be reached is answered `offline` with
+/// a sentence about the contact, and is not stored. `no-login` ("the forge did
+/// not accept this token") would read as a rejected credential.
 #[test]
 fn a_pasted_token_at_an_unreachable_forge_is_not_a_refused_token() {
     let dir = setup();
-    // A port nobody listens on and nobody else is given while the case
-    // runs, so the connection is refused at once (JOY-02EB-84: a freed
-    // port went to another case's fake forge, which answered 404).
+    // A port nobody listens on and nobody else is given while the case runs, so
+    // the connection is refused at once.
     let closed = joy_test_env::ClosedPort::new();
     write_forges_yaml(&dir, "ghe-offline.test", "github", &closed.base());
     let resolved = forge_plugins::resolve_plugin(spec("github")).expect("the connector resolves");
@@ -419,9 +383,8 @@ fn a_pasted_token_at_an_unreachable_forge_is_not_a_refused_token() {
         !message.contains("did not accept"),
         "nothing accepted or refused anything: {message}"
     );
-    // and it said it ONCE: the sentence travels in `message`, so the
-    // connector does not also print it on stderr and the person does
-    // not read the same failure twice.
+    // and it said it ONCE: the sentence travels in `message`, so the connector
+    // does not also print it on stderr.
     assert_eq!(noted.note, None, "{:?}", noted.note);
 }
 
@@ -502,13 +465,11 @@ fn no_call_ever_carries_a_token_in_its_argument_list() {
         .spawn()
         .expect("the connector starts");
 
-    // Poll until the argument list is the connector()'s own and complete.
-    // Right after the fork the process list still holds the parent's
-    // argv, and a moment later a half written one, so "not empty" is not
-    // the signal: the last argument joy passes is, and it is read last.
-    // The FIRST word has to be the connector's too: in the middle of the
-    // exec the list can already end in the new arguments while it still
-    // begins with the test binary's own path (seen in CI on 2026-10-02).
+    // Poll until the argument list is the connector's own and complete: right
+    // after the fork it holds the parent's argv, later a half written one. The
+    // last argument joy passes is the signal, and the FIRST word must be the
+    // connector's too, since mid-exec the list can end in the new arguments yet
+    // still begin with the test binary's path.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut seen = String::new();
     while Instant::now() < deadline {
@@ -540,7 +501,6 @@ fn no_call_ever_carries_a_token_in_its_argument_list() {
         !seen.contains(TOKEN),
         "the token must never be in argv: {seen}"
     );
-    // and it did reach the forge, in a header
     let call = fake.calls().into_iter().next().expect("one request");
     assert_eq!(
         call.authorization(),

@@ -1,32 +1,26 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Anonymous-mode member primitives (ADR-042).
+//! Anonymous-mode member primitives: two pure, deterministic functions the
+//! platform (joyint.com) must reproduce bit-for-bit, so their parameters are a
+//! pinned cross-implementation contract.
 //!
-//! Two pure, deterministic functions that the platform (joyint.com) must
-//! reproduce bit-for-bit, so their parameters are pinned here and treated as a
-//! cross-implementation contract:
-//!
-//! * [`opaque_member_id`] derives the at-rest member id (`m-<short>`) from the
-//!   member's Ed25519 verify key. It carries no PII and is recomputable by
-//!   anyone holding the verify key.
+//! * [`opaque_member_id`] derives the at-rest id (`m-<short>`) from the
+//!   member's Ed25519 verify key: PII-free, recomputable by anyone holding the
+//!   key.
 //! * [`email_tag`] derives the non-reversible e-mail verifier stored in
-//!   `project.yaml` under `email_tag`. The platform computes the same value
-//!   over a verified account e-mail to decide project membership, without
-//!   decrypting anything.
+//!   `project.yaml` as `email_tag`; the platform computes it over a verified
+//!   account e-mail to decide membership without decrypting.
 //!
-//! Crypto note: ADR-042's prose says "HMAC-SHA256". The implementation uses
-//! HKDF-SHA256 (whose extract step *is* HMAC-SHA256) because joy-crypt already
-//! exposes it (ADR-039 keeps all primitives in joy-crypt) and it adds domain
-//! separation via a fixed `info`. The verifier property (fast, deterministic,
-//! non-reversible, equality-checkable) is unchanged.
+//! Implemented with HKDF-SHA256 (its extract step is HMAC-SHA256) because
+//! joy-crypt already exposes it and a fixed `info` gives domain separation; the
+//! verifier stays fast, deterministic, non-reversible, equality-checkable.
 
 use sha2::{Digest, Sha256};
 
-/// Fixed HKDF `info` for the e-mail tag. Domain-separates this use of
-/// HKDF-SHA256 from delegation-seed derivation (`b"joy-delegation:..."`).
-/// MUST NOT change, not even with the field's name (`email_match` before
-/// JOY-02DB-09): every tag in every project was derived with it.
+/// Fixed HKDF `info` for the e-mail tag, separating it from delegation-seed
+/// derivation (`b"joy-delegation:..."`). MUST NOT change, not even with the
+/// field's name: every tag in every project was derived with it.
 const EMAIL_TAG_INFO: &[u8] = b"joy-email-match";
 
 /// Length (in base32 chars) of the short part of an opaque member id. 10 chars
@@ -39,7 +33,7 @@ const MEMBER_ID_SHORT_LEN: usize = 10;
 const BASE32_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
 /// Normalize an e-mail for verifier computation: trim surrounding whitespace,
-/// lowercase. Nothing else (no Gmail-dot or plus-address handling), per ADR-042.
+/// lowercase. Nothing else (no Gmail-dot or plus-address handling).
 pub fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
@@ -66,10 +60,9 @@ fn base32_lower_nopad(data: &[u8]) -> String {
 }
 
 /// Derive the opaque, stable member id `m-<short>` from the member's Ed25519
-/// verify key (hex). The short part is the first [`MEMBER_ID_SHORT_LEN`] base32
-/// chars of `SHA-256(verify_key_bytes)`. Deterministic and PII-free.
-///
-/// Returns an error if `verify_key_hex` is not valid hex.
+/// verify key (hex): the first [`MEMBER_ID_SHORT_LEN`] base32 chars of
+/// `SHA-256(verify_key_bytes)`. Deterministic, PII-free. Error if not valid
+/// hex.
 pub fn opaque_member_id(verify_key_hex: &str) -> Result<String, hex::FromHexError> {
     let vk = hex::decode(verify_key_hex.trim())?;
     let digest = Sha256::digest(&vk);
@@ -78,8 +71,8 @@ pub fn opaque_member_id(verify_key_hex: &str) -> Result<String, hex::FromHexErro
 }
 
 /// Domain tag of the file id a member gets when a project from before the
-/// member files is brought over (JI-019D-46). A tag of its own, so the id
-/// is never the one [`opaque_member_id`] derives for the same member.
+/// member files is brought over. A tag of its own, so the id is never the one
+/// [`opaque_member_id`] derives for the same member.
 const MIGRATED_FILE_ID_INFO: &[u8] = b"joy-member-file:";
 
 fn short_id(digest: &[u8]) -> String {
@@ -97,10 +90,9 @@ pub fn new_member_file_id() -> String {
     short_id(&bytes)
 }
 
-/// The file id of a member that existed before the member files, from
-/// the project and the member's key in the old map. Deterministic on
-/// purpose: two people who bring the same project over on two machines
-/// write the same files.
+/// The file id of a member that existed before the member files, from the
+/// project and the member's key in the old map. Deterministic, so two people
+/// bringing the same project over on two machines write the same files.
 pub fn migrated_member_file_id(project_id: &str, member_key: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(MIGRATED_FILE_ID_INFO);
@@ -110,10 +102,9 @@ pub fn migrated_member_file_id(project_id: &str, member_key: &str) -> String {
     short_id(&hasher.finalize())
 }
 
-/// Whether `s` has the shape of an opaque member id: `m-` followed by exactly
-/// [`MEMBER_ID_SHORT_LEN`] base32 (lowercase, no padding) characters. Lets
-/// anonymous-mode ids be accepted wherever an e-mail or an AI member's name is otherwise
-/// expected (e.g. self-assign resolves to the opaque id).
+/// Whether `s` is `m-` followed by exactly [`MEMBER_ID_SHORT_LEN`] lowercase
+/// unpadded base32 characters. Lets opaque ids be accepted wherever an e-mail
+/// or AI name is expected (e.g. self-assign).
 pub fn is_opaque_member_id(s: &str) -> bool {
     match s.strip_prefix("m-") {
         Some(rest) => {
@@ -123,13 +114,10 @@ pub fn is_opaque_member_id(s: &str) -> bool {
     }
 }
 
-/// Compute the non-reversible `email_tag` for `email`, keyed by the
-/// member's project-stable `kdf_nonce` (hex). Hex-encoded 32-byte output.
-///
-/// `email_tag = hex( HKDF-SHA256(ikm = normalize(email), salt = kdf_nonce,
-/// info = "joy-email-match", len = 32) )`.
-///
-/// Returns an error if `kdf_nonce_hex` is not valid hex.
+/// The non-reversible `email_tag` for `email`, keyed by the member's
+/// `kdf_nonce` (hex): hex of 32 bytes, `hex( HKDF-SHA256(ikm =
+/// normalize(email), salt = kdf_nonce, info = "joy-email-match", len = 32) )`.
+/// Error if `kdf_nonce_hex` is not valid hex.
 pub fn email_tag(email: &str, kdf_nonce_hex: &str) -> Result<String, hex::FromHexError> {
     let nonce = hex::decode(kdf_nonce_hex.trim())?;
     let normalized = normalize_email(email);
@@ -141,7 +129,7 @@ pub fn email_tag(email: &str, kdf_nonce_hex: &str) -> Result<String, hex::FromHe
 mod tests {
     use super::*;
 
-    // A valid 32-byte Ed25519 verify key (hex), from the dogfood project.yaml.
+    // A valid 32-byte Ed25519 verify key (hex).
     const VK: &str = "05ae823757c1d3d0db5f2f66c7f55642b2258f15776a6b2f029142bfa9b5f73d";
     const NONCE: &str = "8c1f00000000000000000000000000000000000000000000000000000000e4ab";
 

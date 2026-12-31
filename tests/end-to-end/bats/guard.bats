@@ -1,10 +1,7 @@
 #!/usr/bin/env bats
-# End-to-end tests for Guard (JOY-0086).
-# Tests all guard enforcement scenarios through the CLI.
 
 load setup
 
-# --- Helper: set up a project with lead, developer, and AI agent ---
 setup_team_project() {
     setup_human_auth
     DEV_OTP=$(joy project member add dev@example.com --capabilities "implement,test,create" --passphrase "$TEST_PASSPHRASE" | extract_otp)
@@ -12,10 +9,6 @@ setup_team_project() {
     joy add task "Test item"
     ITEM_ID=$(joy ls 2>/dev/null | grep "Test item" | awk '{print $1}')
 }
-
-# ============================================================
-# Scenario 1: Solo project (no restrictions)
-# ============================================================
 
 @test "solo project: all operations allowed" {
     joy init --name "Solo Test"
@@ -28,10 +21,6 @@ setup_team_project() {
     run joy status "$ITEM_ID" closed
     [ "$status" -eq 0 ]
 }
-
-# ============================================================
-# Scenario 2: AI member blocked from closing items
-# ============================================================
 
 @test "AI member can close items without gate config" {
     setup_team_project
@@ -65,10 +54,6 @@ setup_team_project() {
     [ "$status" -eq 0 ]
 }
 
-# ============================================================
-# Scenario 3: AI member blocked from manage actions
-# ============================================================
-
 @test "AI member cannot add project members" {
     setup_team_project
     setup_ai_session testai
@@ -85,13 +70,8 @@ setup_team_project() {
     [[ "$output" == *"manage"* ]]
 }
 
-# ============================================================
-# Scenario 2b: Configurable gates (JOY-0030)
-# ============================================================
-
 @test "AI blocked by allow_ai gate on review->closed" {
     setup_team_project
-    # Add gate config
     cat >> .joy/project.yaml << 'EOF'
 status_rules:
   review -> closed:
@@ -133,15 +113,11 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-# ============================================================
-# Scenario 3b: Last manager protection (JOY-008C)
-# ============================================================
-
 @test "cannot remove the last member with manage capability" {
     setup_team_project
     # test@example.com is the only member with all (=manage) capabilities.
-    # Self-remove is blocked first; a different manage member would hit
-    # the last-manager guard instead. Either rejection is acceptable here.
+    # Self-remove is blocked first; a different manage member would hit the
+    # last-manager guard instead. Either rejection is acceptable here.
     run joy project member rm test@example.com
     [ "$status" -ne 0 ]
     [[ "$output" == *"last member with manage"* ]] \
@@ -151,14 +127,9 @@ EOF
 @test "can remove a manager when another manager exists" {
     setup_human_auth
     joy project member add backup@example.com --passphrase "$TEST_PASSPHRASE"
-    # Now two members with capabilities: all
     run joy project member rm backup@example.com
     [ "$status" -eq 0 ]
 }
-
-# ============================================================
-# Scenario 4: Developer without manage capability
-# ============================================================
 
 @test "developer without manage cannot add members" {
     setup_team_project
@@ -177,10 +148,6 @@ EOF
     [ "$status" -ne 0 ]
     [[ "$output" == *"delete"* ]]
 }
-
-# ============================================================
-# Scenario 5: Developer can do allowed operations
-# ============================================================
 
 @test "developer with implement can start work" {
     setup_team_project
@@ -206,13 +173,8 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-# ============================================================
-# Scenario 6: Guard events in event log
-# ============================================================
-
 @test "denied action produces guard.denied event in log" {
     setup_team_project
-    # AI trying to manage (always denied) should produce guard.denied event
     setup_ai_session testai
     run joy project set description "AI edit"
     [ "$status" -ne 0 ]
@@ -222,7 +184,7 @@ EOF
 @test "warned action produces guard.warned event in log" {
     setup_team_project
     setup_member_auth dev@example.com "$DEV_PASSPHRASE"
-    # Developer tries to submit for review (needs Review cap, dev lacks it)
+    # Submitting for review needs the Review capability, which dev lacks.
     joy status "$ITEM_ID" in-progress
     act_as dev@example.com "$DEV_PASSPHRASE"
     run joy status "$ITEM_ID" review
@@ -230,32 +192,23 @@ EOF
     log_grep -q "guard.warned"
 }
 
-# ============================================================
-# Scenario 7: Unregistered member
-# ============================================================
-
 @test "unregistered member cannot perform actions" {
     setup_team_project
-    # --user always beats git config, so a stranger typing their own
-    # address is refused the same way whether or not this repository's
-    # git config names anyone (JOY-02AE-1A).
+    # --user always beats git config, so a stranger typing their own address is
+    # refused the same way whether or not this repository's git config names
+    # anyone.
     run joy auth --user stranger@example.com --passphrase "$TEST_PASSPHRASE"
     [ "$status" -ne 0 ]
     [[ "$output" == *"not a registered project member"* ]]
 
-    # And on a machine nobody has named themselves on -- no session, no
-    # git config either, since forget_this_device clears both now -- the
-    # write is refused outright rather than credited to whoever worked
-    # here last.
+    # On a machine nobody has named themselves on (no session, and no git config
+    # either, since forget_this_device clears both) the write is refused
+    # outright rather than credited to whoever worked here last.
     forget_this_device
     run joy comment "$ITEM_ID" "Stranger comment"
     [ "$status" -ne 0 ]
     [[ "$output" == *"not signed in"* ]]
 }
-
-# ============================================================
-# Scenario 8: All write commands are guarded
-# ============================================================
 
 @test "joy add is guarded" {
     setup_team_project
@@ -291,15 +244,10 @@ EOF
 
 @test "joy release create is guarded" {
     setup_team_project
-    # Create a release (needs manage capability, lead has it)
     run joy release create patch
     # May fail for other reasons (no previous version) but NOT for guard
     [[ "$output" != *"guard denied"* ]]
 }
-
-# ============================================================
-# Scenario 9: Shortcuts use guard through status with AI session
-# ============================================================
 
 @test "joy start shortcut is guarded for AI session" {
     setup_team_project
@@ -325,18 +273,14 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-# ============================================================
-# Scenario 10: Auth enforcement when AI members exist (JOY-0094)
-# ============================================================
-
 @test "unauthenticated write blocked when AI members exist" {
     setup_human_auth
     joy project member add testai --passphrase "$TEST_PASSPHRASE"
     joy add task "Auth test"
     ITEM_ID=$(joy ls 2>/dev/null | grep "Auth test" | awk '{print $1}')
-    # Remove human session to become unauthenticated. The auth gate
-    # (JOY-02B2-65) would ask for the passphrase; with no terminal and
-    # none given it refuses, naming both ways.
+    # Remove the human session to become unauthenticated. The auth gate asks for
+    # the passphrase; with no terminal and none given it refuses, naming both
+    # ways.
     joy deauth
     run joy comment "$ITEM_ID" "Should fail"
     [ "$status" -ne 0 ]
@@ -347,7 +291,6 @@ EOF
     setup_human_auth
     joy project member add testai --passphrase "$TEST_PASSPHRASE"
     joy add task "Read test"
-    # Remove human session
     joy deauth
     run joy ls
     [ "$status" -eq 0 ]
@@ -364,13 +307,8 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-# ============================================================
-# The validation case APP-KI-05
-# ============================================================
-
-# An AI whose capabilities do not include the work it is asked to do used
-# to carry on regardless: joy warned and wrote. This is what Roland saw
-# with Vibe. Since JI-019D-46 it is refused, and the item stays as it was.
+# An AI whose capabilities do not include the work it is asked to do is refused,
+# and the item stays as it was.
 @test "an AI without implement is refused when it starts an item" {
     setup_human_auth
     joy project member add testai --capabilities "review,create" --passphrase "$TEST_PASSPHRASE"
@@ -385,8 +323,8 @@ EOF
     log_grep -q "guard.denied"
 }
 
-# What an AI member may do is what a person signed. Capabilities written
-# into its file by hand count for nothing, and take what it had with them.
+# What an AI member may do is what a person signed. Capabilities written into
+# its file by hand count for nothing, and take what it had with them.
 @test "an AI member's capabilities changed by hand leave it with none" {
     setup_human_auth
     joy project member add testai --capabilities "review,create" --passphrase "$TEST_PASSPHRASE"
@@ -396,7 +334,6 @@ EOF
     run joy comment "$ITEM_ID" "this I may write"
     [ "$status" -eq 0 ]
 
-    # the AI gives itself implement
     sed_inplace 's/^- review$/- review\n- implement/' "$(member_file testai)"
     run joy start "$ITEM_ID"
     [ "$status" -ne 0 ]
@@ -405,13 +342,9 @@ EOF
     [ "$status" -ne 0 ]
 }
 
-# ============================================================
-# A status reached through add or edit is a status change (CLI-02)
-# ============================================================
-
 # `joy add --status` and `joy edit --validity/--replaced-by` set a status
-# without `joy status`; they ask the same check, so an AI without the
-# right is refused and nothing is written.
+# without `joy status`; they ask the same check, so an AI without the right is
+# refused and nothing is written.
 setup_ai_without_review() {
     setup_human_auth
     joy project member add testai --capabilities "create,implement" --passphrase "$TEST_PASSPHRASE"

@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# joy project get: wildcard listings + --describe semantic context.
 
 load setup
 
@@ -64,7 +63,6 @@ load setup
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.data.key == "name"' >/dev/null
     echo "$output" | jq -e '.data.value == "Some Name"' >/dev/null
-    # Wildcard-only fields stay absent on the legacy form.
     [ "$(echo "$output" | jq '.data | has("entries")')" = "false" ]
     [ "$(echo "$output" | jq '.data | has("description")')" = "false" ]
 }

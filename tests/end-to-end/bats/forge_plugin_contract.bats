@@ -1,15 +1,11 @@
 #!/usr/bin/env bats
+# The forge-plugin contract: the connector `joy-forge` answers, per forge, three
+# questions on stdout as JSON, and joy-core and the platform ask exactly these.
+# Driven here the way they drive it.
 #
-# The forge-plugin contract (JOY-0252-1A): the connector `joy-forge`
-# answers, per forge, three questions on stdout as JSON, and joy-core and the platform
-# both ask exactly these. Driven here the way they drive it, so a plugin
-# that changes its answers is caught before a host notices.
-#
-# `claims` decides responsibility, `resolve` is PURE (an address alone,
-# no network, no config), `identity` is the only question that may look
-# outward, and there the marked stub is the fake forge API on the
-# loopback interface (JOY-0298-E4: the connector speaks HTTP itself, so
-# there is no curl and no gh in the API path any more).
+# `claims` decides responsibility, `resolve` is PURE (an address alone, no
+# network, no config), `identity` is the only question that may look outward,
+# with the fake forge API on loopback as the stub.
 
 load setup
 load forge_fake
@@ -19,7 +15,6 @@ load forge_fake
     [ "$output" = '{"claims":true}' ]
     run -0 joy-forge github claims --remote https://github.com/example/r.git
     [ "$output" = '{"claims":true}' ]
-    # a lookalike is not the product domain
     run -0 joy-forge github claims --remote git@github.com.evil.example:example/r.git
     [ "$output" = '{"claims":false}' ]
     run -0 joy-forge github claims --remote git@gitlab.com:example/r.git
@@ -30,7 +25,6 @@ load forge_fake
     run -0 joy-forge gitlab claims --remote git@github.com:example/r.git
     [ "$output" = '{"claims":false}' ]
 
-    # a remote with no host at all is nobody's business
     run -0 joy-forge github claims --remote /srv/local/repo.git
     [ "$output" = '{"claims":false}' ]
 }
@@ -52,7 +46,6 @@ load forge_fake
 }
 
 @test "resolve is pure: the address alone decides, and it never vouches" {
-    # GitHub's two forms, current and legacy
     run -0 joy-forge github resolve --email 777+alice-login@users.noreply.github.com
     [[ "$output" == *'"known":true'* ]]
     [[ "$output" == *'"login":"alice-login"'* ]]
@@ -64,12 +57,10 @@ load forge_fake
     [[ "$output" == *'"login":"alice-login"'* ]]
     [[ "$output" == *'"user_id":null'* ]]
 
-    # GitLab writes a dash where GitHub writes a plus
     run -0 joy-forge gitlab resolve --email 4711-alice@users.noreply.gitlab.com
     [[ "$output" == *'"login":"alice"'* ]]
     [[ "$output" == *'"user_id":"4711"'* ]]
 
-    # Gitea's shape carries no id
     run -0 joy-forge gitea resolve --email alice-login@noreply.codeberg.org
     [[ "$output" == *'"login":"alice-login"'* ]]
     [[ "$output" == *'"user_id":null'* ]]
@@ -83,8 +74,6 @@ load forge_fake
 }
 
 @test "identity: the token is named by variable, and the answer carries the addresses" {
-    # The forge boundary is the fake API now: the
-    # connector speaks HTTP itself, so there is no curl to stub.
     start_fake_forge
     point_forge_at_fake github.test github
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
@@ -97,16 +86,16 @@ load forge_fake
     # the token reached the forge in a header, never in a process list
     grep -q "GET /user/emails" "$FAKE_FORGE_DIR/calls"
 
-    # a variable that holds nothing yields an honest empty answer rather
-    # than a guess
+    # a variable that holds nothing yields an honest empty answer rather than a
+    # guess
     run -0 joy-forge github identity --host github.test --login alice-login --token-env NOT_SET_ANYWHERE
     [[ "$output" != *'alice@example.com'* ]]
     stop_fake_forge
 }
 
 @test "version: the connector answers the protocol handshake" {
-    # The question is about the BINARY, so no forge id goes in
-    # front of it, and the answer names every forge the file carries.
+    # The question is about the BINARY, so no forge id goes in front of it, and
+    # the answer names every forge the file carries.
     run -0 joy-forge version
     [[ "$output" == *'"protocol":2'* ]]
     [[ "$output" == *'"github"'* ]]
@@ -115,9 +104,9 @@ load forge_fake
 }
 
 @test "claims: an internal host in forges.yaml is claimed with no forge CLI" {
-    # Until now a self hosted host was claimed only when gh, glab
-    # or tea was signed in to it, which makes the sign in door circular
-    # for an enterprise. An operator's file cuts the circle.
+    # A self hosted host is claimed when gh, glab or tea is signed in to it, or
+    # when an operator's file names it; the file cuts the circle for an
+    # enterprise.
     mkdir -p "$XDG_CONFIG_HOME/joy"
     cat > "$XDG_CONFIG_HOME/joy/forges.yaml" <<'YAML'
 - host: git.internal.test
@@ -135,8 +124,8 @@ YAML
 }
 
 @test "claims: the project's forge override is consulted too" {
-    # The project level `forge:` override wins for that project,
-    # so a connector claims its remotes even where nothing else does.
+    # The project level `forge:` override wins for that project, so a connector
+    # claims its remotes even where nothing else does.
     joy init --name "Override" --acronym OV >/dev/null
     run -0 joy project set forge gitea
     run -0 joy-forge gitea claims --remote https://git.nobody-knows.test/o/r.git

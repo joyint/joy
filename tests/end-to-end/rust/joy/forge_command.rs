@@ -1,21 +1,15 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! `joy forge`, driven as the person and the agent drive it
-//! (JOY-029D-3E).
-//!
-//! Every case runs the shipped `joy` binary as a process against a FAKE
-//! connector: a shell script that answers the protocol 2 verbs, plus a
-//! second one that answers like a binary from before the handshake
-//! existed. No forge is contacted, no forge CLI is on the PATH (it is
-//! emptied for every child), and every child gets a HOME and an XDG
-//! configuration directory of its own, so nothing on the developer's
-//! machine can answer for it and nothing it writes leaves the sandbox.
+//! `joy forge`, driven as the person and the agent drive it. Every case runs
+//! the shipped `joy` binary against a FAKE connector (a shell script answering
+//! the protocol 2 verbs, plus one answering like a binary from before the
+//! handshake). No forge is contacted, the PATH is emptied, and every child gets
+//! its own HOME and XDG configuration directory.
 //!
 //! Unix only: the stubs are shell scripts and the terminal cases need
-//! `openpty`. What they prove is not a unix rule; the host decision
-//! itself is `joy_core::host::HostKind::detect`, which joy-core tests on
-//! every platform.
+//! `openpty`. The host decision is `joy_core::host::HostKind::detect`, tested
+//! on every platform.
 
 #![cfg(unix)]
 
@@ -28,8 +22,8 @@ use serde_json::Value;
 
 use super::process_list;
 
-// The two cases that read the process list are unix gated (see the
-// module); on Windows the import would be the one unused name.
+// Only the two cases that read the process list use it, and they are unix
+// gated.
 #[cfg(unix)]
 use process_list::argv_of;
 
@@ -121,10 +115,9 @@ case "$verb" in
 esac
 "#;
 
-/// A connector from before the handshake existed: its parser rejects
-/// `version` and exits 2 with nothing on stdout, which is the detector.
-/// It still answers the six legacy verbs, `release` among
-/// them.
+/// A connector from before the handshake existed: its parser rejects `version`
+/// and exits 2 with nothing on stdout, which is the detector. It still answers
+/// the six legacy verbs, `release` among them.
 const LEGACY_CONNECTOR: &str = r#"#!/bin/sh
 case "$1" in
   claims) echo '{"claims":true}' ;;
@@ -141,17 +134,10 @@ case "$1" in
 esac
 "#;
 
-/// Write one executable script through a child process, so that THIS
-/// process never holds a write handle on it.
-///
-/// The tests of this binary run in threads and every one of them starts
-/// children. A script written with `std::fs::write` is open for writing
-/// for a moment, and a thread that forks in that moment hands the handle
-/// to its child until that child's `exec`. joy, started right after the
-/// write, then cannot run the script: "Text file busy", which reads as
-/// `plugin_failed` (seen in CI on 2026-09-29). joy runs in a process of
-/// its own here, so the test cannot retry the spawn; it keeps the handle
-/// out of reach instead.
+/// Write an executable script through a child process so THIS process never
+/// holds a write handle on it: a thread forking meanwhile would pass the handle
+/// on, and joy would fail with "Text file busy" (`plugin_failed`), with no
+/// retry possible.
 fn write_script(path: &std::path::Path, body: &str) {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt;
@@ -246,7 +232,6 @@ impl Machine {
     }
 }
 
-/// What a `joy` run said and how it ended.
 struct Answer {
     ok: bool,
     code: Option<i32>,
@@ -277,14 +262,9 @@ impl Answer {
     }
 }
 
-// ---------------------------------------------------------------------
-// A terminal, for the cases that need a person at one
-// ---------------------------------------------------------------------
-
-/// A pty pair: what the case holds, and what the child gets as its
-/// three standard streams. Without one the host kind is `Background`
-/// whatever else is true, and the interactive half is never
-/// entered.
+/// A pty pair: what the case holds, and what the child gets as its three
+/// standard streams. Without one the host kind is `Background` and the
+/// interactive half is never entered.
 struct Terminal {
     person: std::fs::File,
     child: OwnedFd,
@@ -371,17 +351,10 @@ fn wait_with_a_bound(child: &mut std::process::Child) -> bool {
     panic!("joy did not finish: it is waiting for an answer nobody scripted");
 }
 
-// ---------------------------------------------------------------------
-// login
-// ---------------------------------------------------------------------
-
-/// `joy forge login --host
-/// github.com` on a machine with no gh prints a URL and a code and ends
-/// with a stored credential.
-///
-/// It runs on a terminal, because that is what makes this host
-/// `Interactive`; with a pipe the host is `Background` and the
-/// refusal would answer instead, which is the case below.
+/// `joy forge login --host github.com` on a machine with no gh prints a URL and
+/// a code and ends with a stored credential. It runs on a terminal, which makes
+/// the host `Interactive`; on a pipe the host is `Background` and the refusal
+/// answers.
 #[test]
 fn login_on_a_terminal_prints_the_url_and_the_code_and_signs_in() {
     let machine = Machine::new();
@@ -402,10 +375,9 @@ fn login_on_a_terminal_prints_the_url_and_the_code_and_signs_in() {
     );
 }
 
-/// `JOY_SESSION=... joy forge
-/// login --host github.com` refuses IMMEDIATELY with the delegation
-/// sentence. "Immediately" is proved by the connector's own argv log:
-/// no `login` ever reached it.
+/// `JOY_SESSION=... joy forge login --host github.com` refuses IMMEDIATELY with
+/// the delegation sentence: the connector's argv log shows that no `login`
+/// reached it.
 #[test]
 fn login_under_a_delegation_session_refuses_by_name_and_spawns_no_login() {
     let machine = Machine::new();
@@ -439,13 +411,10 @@ fn login_under_a_delegation_session_refuses_by_name_and_spawns_no_login() {
     );
 }
 
-/// `joy forge login
-/// --token-stdin --host codeberg.org < token` stores a validated token,
-/// and `ps` during the run shows no token.
-///
-/// The token path is NOT what is refused: it is the headless door,
-/// written for exactly the machines that have no person at them,
-/// and this case runs with pipes, which is a `Background` host.
+/// `joy forge login --token-stdin --host codeberg.org < token` stores a
+/// validated token, and `ps` during the run shows no token. This is the
+/// headless door and is not refused; the case runs with pipes (a `Background`
+/// host).
 #[test]
 #[cfg(unix)]
 fn a_token_from_stdin_is_stored_and_never_in_the_process_list() {
@@ -461,8 +430,8 @@ fn a_token_from_stdin_is_stored_and_never_in_the_process_list() {
             "--token-stdin",
             "--json",
         ])
-        // The connector holds the token for a second, so the window in
-        // which joy really has the secret is long enough to sample.
+        // The connector holds the token for a second, so the window in which
+        // joy has the secret is long enough to sample.
         .env("JOY_STUB_SLEEP", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -503,10 +472,9 @@ fn a_token_from_stdin_is_stored_and_never_in_the_process_list() {
     );
 }
 
-/// A host with no terminal is refused too, and the sentence is
-/// TRUE for it: a hook or a piped run is not a delegation session, and
-/// telling it that it is sends a person looking for an agent that does
-/// not exist. Both sentences name the headless door.
+/// A host with no terminal is refused too, with a sentence that does not claim
+/// a delegation session (a hook or a piped run is none). Both sentences name
+/// the headless door.
 #[test]
 fn login_without_a_terminal_refuses_without_inventing_a_session() {
     let machine = Machine::new();
@@ -528,9 +496,7 @@ fn login_without_a_terminal_refuses_without_inventing_a_session() {
     assert!(message.contains("no terminal to ask at"), "{message}");
     assert!(!message.contains("delegation session"), "{message}");
     assert!(message.contains("--token-stdin"), "{message}");
-    // The message says what to do, so no second help line is added
-    // under it: "run `joy forge login --host github.test`" is the
-    // command that has just refused.
+    // The message already says what to do, so no help line is added under it.
     assert_eq!(
         answer.data()["action"],
         "",
@@ -572,16 +538,14 @@ fn an_empty_line_is_refused_instead_of_stored() {
     );
 }
 
-/// EVERY answer of this command is one envelope, and that includes the
-/// ways out that have nothing to do with a forge. Before this
-/// case the three below left through `bail!`: stdout stayed empty, and
-/// an agent in `--json` mode got no `state` and no `action` at all.
+/// EVERY answer of this command is one envelope, including the ways out that
+/// have nothing to do with a forge: in `--json` mode an agent always gets
+/// `state` and `action`.
 #[test]
 fn every_refusal_answers_with_one_envelope_in_json_mode() {
     let machine = Machine::new();
     machine.connector("joy-forge", CONNECTOR);
 
-    // 1. an empty line on stdin
     let mut child = machine
         .joy(&[
             "forge",
@@ -615,7 +579,6 @@ fn every_refusal_answers_with_one_envelope_in_json_mode() {
         "{data}"
     );
 
-    // 2. a stdin that was closed before a token arrived
     let mut child = machine
         .joy(&[
             "forge",
@@ -643,7 +606,6 @@ fn every_refusal_answers_with_one_envelope_in_json_mode() {
         "{data}"
     );
 
-    // 3. a logout that was told neither a host nor --all
     let answer = machine.run(&["forge", "logout", "--json"]);
     assert_eq!(answer.code, Some(1), "{}", answer.stderr);
     let data = answer.data();
@@ -697,10 +659,6 @@ fn a_token_the_forge_refuses_exits_one_with_a_state() {
     );
 }
 
-// ---------------------------------------------------------------------
-// status
-// ---------------------------------------------------------------------
-
 /// `joy forge status --json`
 /// lists the host with source, scopes and expiry, and exits 1 when
 /// nothing is signed in.
@@ -714,8 +672,6 @@ fn status_lists_the_host_with_its_source_and_scopes() {
 
     assert!(answer.ok, "{}", answer.stderr);
     let data = answer.data();
-    // The answer says what it is as a whole, not only per host, and a
-    // signed in machine needs no next step.
     assert_eq!(data["state"], "signed-in");
     assert!(data["help"].is_null(), "{data}");
     let host = &data["hosts"][0];
@@ -726,7 +682,6 @@ fn status_lists_the_host_with_its_source_and_scopes() {
     assert_eq!(host["source"], "keychain");
     assert_eq!(host["scopes"], "repo user:email");
     assert!(host["expires_at"].is_null(), "{host}");
-    // and which binary answered, with its path and its protocol
     assert_eq!(host["plugin"]["id"], "github");
     assert_eq!(host["plugin"]["protocol"], 2);
     assert_eq!(
@@ -754,15 +709,13 @@ fn status_exits_one_when_nothing_is_signed_in() {
     let data = answer.data();
     assert_eq!(data["hosts"][0]["state"], "none");
     assert_eq!(data["hosts"][0]["source"], "none");
-    // and the envelope says WHY the exit code is 1 and what to do,
-    // which is the same sentence the human answer prints
     assert_eq!(data["state"], "none");
     assert_eq!(data["help"], "run `joy forge login --host github.test`");
 }
 
-/// A machine that knows no forge host at all: the empty list is an
-/// answer, so it carries the state and the next step rather than being
-/// `{"hosts":[]}` and exit 1 with nothing to read (JOY-02A7-A2).
+/// A machine that knows no forge host at all: the empty list is an answer, so
+/// it carries the state and the next step rather than `{"hosts":[]}` and exit 1
+/// with nothing to read.
 #[test]
 fn status_with_no_host_at_all_still_says_what_to_do() {
     let machine = Machine::new();
@@ -784,10 +737,9 @@ fn status_with_no_host_at_all_still_says_what_to_do() {
     assert_eq!(data["help"], "run `joy forge login --host <host>`");
 }
 
-/// JOY-02A8-F4: a host no connector claims is not a host to sign in to.
-/// The help line used to be `joy forge login --host <that host>` in
-/// every case, which sends a person at a command that refuses them for
-/// exactly the reason the row above already states.
+/// A host no connector claims is not a host to sign in to: the help line does
+/// not send a person to `joy forge login --host <that host>`, which refuses
+/// them for the reason the row above states.
 #[test]
 fn status_for_a_host_nobody_claims_points_at_forges_yaml_and_not_at_a_login() {
     let machine = Machine::new();
@@ -827,10 +779,8 @@ fn status_for_a_host_nobody_claims_points_at_forges_yaml_and_not_at_a_login() {
     );
 }
 
-/// JOY-02A8-F4: what the connector said while it answered reaches the
-/// person. Its stderr used to be read off the pipe and dropped at the
-/// first zero exit, so a keychain that refused and was fallen back from
-/// was invisible on the surface that exists to report exactly that.
+/// What the connector said on stderr while it answered reaches the person, so a
+/// refused keychain that was fallen back from is visible on the status surface.
 #[test]
 fn status_prints_what_the_connector_said_while_it_answered() {
     let machine = Machine::new();
@@ -851,7 +801,6 @@ fn status_prints_what_the_connector_said_while_it_answered() {
         "the sentence reaches the person, on stderr: {}",
         answer.stderr
     );
-    // and a quiet connector produces no empty note line
     let quiet = Answer::of(
         machine
             .joy(&["forge", "status"])
@@ -860,10 +809,6 @@ fn status_prints_what_the_connector_said_while_it_answered() {
     );
     assert!(!quiet.stderr.contains("= note:"), "{}", quiet.stderr);
 }
-
-// ---------------------------------------------------------------------
-// logout
-// ---------------------------------------------------------------------
 
 #[test]
 fn logout_removes_joys_own_credential() {
@@ -922,12 +867,9 @@ fn logout_all_answers_for_every_host_of_the_set() {
     assert_eq!(data["hosts"][0]["removed"], true);
 }
 
-/// Under a delegation session the connector removes nothing and says
-/// why (G2): a delegated process may use the credential this
-/// machine holds and may never sign it out. The CLI prints THAT
-/// sentence and the state word, in both modes. A bare `removed: false`
-/// would leave an agent with nothing to read and a call to retry for
-/// ever.
+/// Under a delegation session the connector removes nothing and says why: a
+/// delegated process may use the credential this machine holds and may never
+/// sign it out. The CLI prints that sentence and the state word, in both modes.
 #[test]
 fn logout_under_a_delegation_session_prints_the_connectors_refusal() {
     let machine = Machine::new();
@@ -998,10 +940,6 @@ fn logout_without_a_host_refuses_instead_of_guessing() {
     assert!(answer.stderr.contains("needs a host"), "{}", answer.stderr);
 }
 
-// ---------------------------------------------------------------------
-// plugins, and the stale binary
-// ---------------------------------------------------------------------
-
 /// `joy forge plugins` is the diagnostic: which file answered, where it
 /// was found, what it speaks, and what is wrong with the picture.
 #[test]
@@ -1042,10 +980,9 @@ fn plugins_names_the_file_that_answers_and_the_stale_one_beside_it() {
     );
 }
 
-/// A protocol 1 `joy-github`
-/// alone on the machine makes `joy forge login` print the binary's path
-/// and the `rm` line, while the legacy `release` verb that binary DOES
-/// answer keeps working.
+/// A protocol 1 `joy-github` alone on the machine makes `joy forge login` print
+/// the binary's path and the `rm` line, while the legacy `release` verb that
+/// binary answers keeps working.
 #[test]
 fn a_protocol_1_connector_refuses_login_with_the_path_and_the_rm_line() {
     let machine = Machine::new();
@@ -1067,8 +1004,6 @@ fn a_protocol_1_connector_refuses_login_with_the_path_and_the_rm_line() {
         "the state decides the next step"
     );
 
-    // And the verb a protocol 1 connector still answers keeps working,
-    // which is what "joy release publish still works" rests on.
     let notes = machine.path().join("notes.md");
     std::fs::write(&notes, "the notes").unwrap();
     joy_core::forge_plugins::set_plugin_dirs(vec![machine.plugins()]);
@@ -1089,19 +1024,10 @@ fn a_protocol_1_connector_refuses_login_with_the_path_and_the_rm_line() {
     );
 }
 
-// ---------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------
-
-/// Everything `ps` would have shown for a running child, sampled for
-/// as long as the case lets it run.
-///
-/// Sampling once is not enough and stopping at the child's own argv is
-/// worse than not sampling at all: that window ENDS before the token
-/// has even been written, so a joy that put the secret in an argv
-/// afterwards would pass. The watcher runs beside the child from the
-/// spawn until the case stops it, which is after the child has read
-/// the token and answered.
+/// Everything `ps` would show for a running child, sampled while the case runs.
+/// One sample, or sampling only up to the child's own argv, is not enough: that
+/// window ends before the token is written. The watcher runs from the spawn
+/// until the child has read the token and answered.
 #[cfg(unix)]
 struct ProcessWatch {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1140,9 +1066,8 @@ impl ProcessWatch {
         self.samples.lock().expect("the samples").clone()
     }
 
-    /// Wait until the child carries its OWN argv: between the fork and
-    /// the exec it still carries the parent's, so a case that asserted
-    /// on the first sample would be asserting about this test binary.
+    /// Wait until the child carries its OWN argv: between fork and exec it
+    /// still carries the parent's.
     fn until_the_child_has_its_own(&self, needle: &str) -> usize {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -1165,11 +1090,10 @@ impl ProcessWatch {
     }
 }
 
-/// A `JOY_SESSION` that names a delegation joy can really load, minted
-/// the way an agent gets one: a project with an AI member, a delegation
-/// token, and the redemption that prints the handle. A leftover or
-/// malformed value would make the process no less interactive than it
-/// already was, so the refusal it proves needs a real one.
+/// A `JOY_SESSION` naming a delegation joy can load, minted as an agent gets
+/// one: a project with an AI member, a delegation token, and the redemption
+/// that prints the handle. A malformed value leaves the process as interactive
+/// as before, so the refusal needs a real one.
 fn a_live_session(machine: &Machine) -> String {
     let root = machine.path().join("home/delegator");
     std::fs::create_dir_all(&root).unwrap();
@@ -1191,9 +1115,9 @@ fn a_live_session(machine: &Machine) -> String {
     let passphrase = "correct horse battery staple";
     let (ok, seen) = joy(&["init", "--name", "Delegator", "--user", "human@example.com"]);
     assert!(ok, "{seen}");
-    // The commands that mint a delegation still read a git identity;
-    // this checkout gets one of its
-    // own, repository local, so the machine under test keeps none.
+    // The commands that mint a delegation still read a git identity; this
+    // checkout gets a repository-local one, so the machine under test keeps
+    // none.
     let repo = git2::Repository::open(&root).unwrap();
     let mut config = repo.config().unwrap();
     config.set_str("user.name", "The Human").unwrap();
@@ -1229,14 +1153,8 @@ fn a_live_session(machine: &Machine) -> String {
         .to_string()
 }
 
-// ---------------------------------------------------------------------
-// What the person sees while a sign in runs (JOY-02A9-48)
-// ---------------------------------------------------------------------
-
-/// A connector whose sign in waits twice and then fails: the shape of
-/// the run that produced this item. The second wait carries the reason,
-/// which is what a poll that is riding out a transport fault
-/// reports.
+/// A connector whose sign in waits twice and then fails. The second wait
+/// carries the reason, as a poll riding out a transport fault reports it.
 const FAILING_LOGIN: &str = r#"#!/bin/sh
 if [ "$1" = "version" ]; then
   echo '{"protocol":2,"plugin":"joy-forge 0.21.0","forges":["github","gitlab","gitea"]}'
@@ -1297,24 +1215,18 @@ case "$verb" in
 esac
 "#;
 
-/// The last thing written on the terminal line that carries `text`:
-/// everything after the carriage return or newline before it. It is
-/// what a person really READS there, which is the whole point of
-/// wiping a progress line before printing over it.
+/// The last thing written on the terminal line that carries `text`: everything
+/// after the carriage return or newline before it, which is what a person reads
+/// there.
 fn line_showing<'a>(seen: &'a str, text: &str) -> &'a str {
     seen.split(['\r', '\n'])
         .find(|part| part.contains(text))
         .unwrap_or_default()
 }
 
-/// JOY-02A9-48, finding 4: after the connector's `error` event the CLI
-/// prints that error and stops.
-///
-/// Two things went wrong in the run that found this, and both are here:
-/// the countdown was left standing on the terminal, so the refusal was
-/// printed INTO "Still waiting, 14 minutes left." and the person read
-/// both at once; and the run had to be waited out rather than ending
-/// when the connector did.
+/// After the connector's `error` event the CLI prints that error and stops: the
+/// countdown is not left standing on the terminal under the refusal, and the
+/// run ends when the connector does.
 #[test]
 fn a_login_that_fails_prints_the_error_and_stops() {
     let machine = Machine::new();
@@ -1333,14 +1245,11 @@ fn a_login_that_fails_prints_the_error_and_stops() {
         seen.contains("= note: state offline"),
         "under the state its code names: {seen}"
     );
-    // The wait was shown while it ran, with the reason the connector
-    // gave for it.
     assert!(seen.contains("Still waiting"), "{seen}");
     assert!(
         seen.contains("Temporary failure in name resolution"),
         "the reason is shown, not swallowed: {seen}"
     );
-    // And it is not standing under the refusal any more.
     let line = line_showing(&seen, "could not be finished");
     assert!(
         !line.contains("Still waiting"),
@@ -1352,10 +1261,8 @@ fn a_login_that_fails_prints_the_error_and_stops() {
     );
 }
 
-/// The other half of finding 4: where joy itself stops the call, the
-/// sentence says which sign in it stopped and how much of the code was
-/// left. "the forge plugin did not answer in time and was stopped"
-/// tells a person standing at the forge's page nothing they can act on.
+/// Where joy itself stops the call, the sentence says which sign in it stopped
+/// and how much of the code was left.
 #[test]
 fn a_login_joy_stopped_names_the_sign_in_and_what_was_left_of_the_code() {
     let machine = Machine::new();
@@ -1370,11 +1277,9 @@ fn a_login_joy_stopped_names_the_sign_in_and_what_was_left_of_the_code() {
         seen.contains("joy stopped the sign in to github.test"),
         "the sentence names the sign in: {seen}"
     );
-    // And what the code had left when joy stopped, which after joy's
-    // own wait on a one second code is nothing. Reporting the last
-    // number the connector wrote would read "the code had 1 second
-    // left" twenty seconds after that second ran out (the review of
-    // JOY-02A9-48).
+    // What the code had left when joy stopped, which after joy's own wait on a
+    // one second code is nothing; the last number the connector wrote would be
+    // stale.
     assert!(
         seen.contains("joy stopped the sign in to github.test before it finished."),
         "the code was long gone, so no number is invented: {seen}"
@@ -1391,9 +1296,9 @@ fn a_login_joy_stopped_names_the_sign_in_and_what_was_left_of_the_code() {
         seen.contains("= help: run `joy forge login --host github.test`"),
         "with the one next step, which is this command's own door: {seen}"
     );
-    // The bound is the code's own life plus the moment the connector
-    // needs to say its last word, and it starts when the code is
-    // issued, not when the process was spawned.
+    // The bound is the code's own life plus the moment the connector needs to
+    // say its last word, and it starts when the code is issued, not when the
+    // process was spawned.
     assert!(
         took < std::time::Duration::from_secs(60),
         "the call is bounded by the code, not by the fifteen minute cap: {took:?}"

@@ -1,14 +1,12 @@
 #!/usr/bin/env bats
-# A project written by a newer joy is named in one sentence, with what to
-# do, before anything of it is read. 0.22 died on a parse error when a
-# shared project was brought over by a newer joy (2026-10-09).
+# A project written by a newer joy is named in one sentence, with what to do,
+# before anything of it is read.
 
 load setup
 
 @test "a project from a newer joy says one sentence: update joy" {
     setup_human_auth
     joy add task "Readable today" >/dev/null
-    # what a later joy will write first
     sed_inplace "s/^format: [0-9]*$/format: 99/" .joy/project.yaml
     grep -q "^format: 99$" .joy/project.yaml
 

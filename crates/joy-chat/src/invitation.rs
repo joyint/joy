@@ -1,36 +1,30 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What is stored of an invitation, and the key it names (JOY-02F0-B6).
+//! What is stored of an invitation, and the key it names.
 //!
-//! A manager invites a person with a one-time password. The member's
-//! `enrollment_verifier`, which the manager signs, keeps
-//! `"<salt_hex>:<hash_hex>:<key_hex>"`: salt and hash are 32 bytes each,
-//! the key is the public identity key of the invitation.
+//! A manager invites a person with a one-time password. The member's signed
+//! `enrollment_verifier` keeps `"<salt_hex>:<hash_hex>:<key_hex>"`: salt and
+//! hash are 32 bytes each, the key is the invitation's public identity key.
 //!
-//! One Argon2id run over the password gives a master value, and two
-//! things come from it under different labels: the hash a redeemer is
-//! checked against, and the seed of a key pair that only someone who
-//! knows the password can rebuild. Every member who seals a team chat
-//! puts a key slot in for the invitation's public key; the invited member
-//! opens that slot with the password and reads the team chats right
-//! after redeeming, without waiting for anybody else to write.
+//! One Argon2id run over the password gives a master value; under different
+//! labels it yields the hash a redeemer is checked against and the seed of a
+//! key pair only the password holder can rebuild. Members who seal a team chat
+//! add a key slot for the invitation's public key, so the invited member opens
+//! it with the password and reads the team chats right after redeeming.
 //!
-//! An invitation from before this has two parts, `"<salt_hex>:<hash_hex>"`
-//! with the hash being the Argon2id output itself. It still redeems; it
-//! names no key, so its member reads a team chat when the next member
-//! saves it, as before.
+//! The older two-part form `"<salt_hex>:<hash_hex>"` (hash = the Argon2id
+//! output) still redeems; it names no key, so its member reads a team chat once
+//! the next member saves it.
 //!
-//! The password stays with the two people who share it. Whoever invites
-//! makes it and stores only the verifier; whoever redeems proves it with
-//! a signature by the invitation's key over the identity they set up
-//! ([`prove`], [`proven`]). Whoever checks a redemption, a platform among
-//! them, sees the verifier and the signature, never the password.
+//! The password never leaves the two people who share it: the inviter stores
+//! only the verifier; the redeemer proves it with a signature by the
+//! invitation's key over the identity they set up ([`prove`], [`proven`]). A
+//! checker, a platform included, sees verifier and signature, never the
+//! password.
 //!
-//! This lives here and not in joy-core because the browser has to do the
-//! same: it makes the password, seals for the key, rebuilds the seed and
-//! proves in WebAssembly, and one implementation is the only way the
-//! sides cannot drift apart.
+//! The browser does the same in WebAssembly, so this lives here and not in
+//! joy-core: one implementation.
 
 use joy_crypt::identity::{Keypair, PublicKey};
 use joy_crypt::kdf::{derive_argon2id, Salt};
@@ -116,8 +110,8 @@ pub fn stored(otp: &str, salt: &Salt) -> Result<String, ChatError> {
     ))
 }
 
-/// Whether the one-time password is the one this invitation was stored
-/// for. An invitation from before the key compares the run itself.
+/// Whether the one-time password is the one this invitation was stored for. An
+/// invitation without a key compares the run itself.
 pub fn verify(otp: &str, stored: &str) -> Result<bool, ChatError> {
     let parts = Stored::parse(stored)?;
     let master = master(otp, &parts.salt)?;
@@ -128,9 +122,9 @@ pub fn verify(otp: &str, stored: &str) -> Result<bool, ChatError> {
     Ok(constant_time_eq(&actual, &parts.hash))
 }
 
-/// The public key of an invitation: what a team chat is sealed for while
-/// the invited member has no key of their own. `None` for an invitation
-/// from before the key, or for a text that is none.
+/// The public key of an invitation: what a team chat is sealed for while the
+/// invited member has no key of their own. `None` for an invitation without a
+/// key, or for a text that is none.
 pub fn key(stored: &str) -> Option<PublicKey> {
     Stored::parse(stored).ok()?.key
 }
@@ -157,7 +151,6 @@ pub fn sealing_key(verify_key: Option<&str>, invitation: Option<&str>) -> Option
     }
 }
 
-/// The parts of a stored invitation.
 struct Stored {
     salt: Salt,
     hash: Vec<u8>,
@@ -224,8 +217,8 @@ mod tests {
         Salt::from_bytes([7u8; 32])
     }
 
-    /// An invitation written before it named a key (salt and the
-    /// Argon2id run itself) still verifies, and names no key.
+    /// An invitation in the older form (salt and the Argon2id run itself) still
+    /// verifies, and names no key.
     #[test]
     fn an_invitation_from_before_the_key_still_verifies() {
         let old = format!(
@@ -239,8 +232,6 @@ mod tests {
         assert!(seed(OTP, &old).is_none());
     }
 
-    /// The key an invitation names is the public half of the pair the
-    /// password rebuilds, and of no other password.
     #[test]
     fn the_password_rebuilds_the_key_the_invitation_names() {
         let stored = stored(OTP, &salt()).unwrap();
@@ -255,8 +246,7 @@ mod tests {
         assert!(super::seed("WRONG-CODE-1234", &stored).is_none());
     }
 
-    /// What is stored does not hand out the seed: the hash and the seed
-    /// come from the master value under different labels.
+    /// The hash and the seed come from the master value under different labels.
     #[test]
     fn the_stored_hash_is_not_the_seed() {
         let stored = stored(OTP, &salt()).unwrap();
@@ -264,8 +254,6 @@ mod tests {
         assert_ne!(hex::encode(seed(OTP, &stored).unwrap()), hash_hex);
     }
 
-    /// A member is sealed for their own key once they hold one, for the
-    /// invitation's key before, and for nothing without either.
     #[test]
     fn a_member_is_sealed_for_their_own_key_first() {
         let stored = stored(OTP, &salt()).unwrap();
@@ -292,25 +280,19 @@ mod tests {
         }
     }
 
-    /// The password is proven without being handed over, for exactly the
-    /// identity it was proven for, and for this invitation only.
     #[test]
     fn a_redemption_is_proven_without_the_password() {
         let stored = stored(OTP, &salt()).unwrap();
         let proof = prove(OTP, &stored, &material("11")).expect("the password proves");
         assert!(!proof.contains(OTP));
         assert!(proven(&stored, &material("11"), &proof));
-        // another identity under the same proof: refused
         assert!(!proven(&stored, &material("22"), &proof));
-        // another invitation of the same person: refused
         let renewed = super::stored(OTP, &Salt::from_bytes([8u8; 32])).unwrap();
         assert!(!proven(&renewed, &material("11"), &proof));
-        // a wrong password proves nothing
         assert!(prove("WRONG-CODE-1234", &stored, &material("11")).is_none());
         assert!(!proven(&stored, &material("11"), "zz"));
     }
 
-    /// An invitation from before the key cannot be proven this way.
     #[test]
     fn an_invitation_without_a_key_proves_nothing() {
         let old = format!(

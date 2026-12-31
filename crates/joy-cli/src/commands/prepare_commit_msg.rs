@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Hidden `prepare-commit-msg` helper (JOY-01B1-FF). Invoked by Git through
-//! the hook written by `joy init`. Pre-fills the commit editor with a subject
-//! that references the right Joy item(s) plus, under an AI delegation, the
-//! commit trailers. End users do not run this directly.
+//! Hidden `prepare-commit-msg` helper, invoked by the hook written by `joy
+//! init`. Pre-fills the commit editor with a subject referencing the right Joy
+//! item(s) plus, under an AI delegation, the commit trailers.
 //!
-//! Git calls the hook as `prepare-commit-msg <file> [source] [sha]`. We only
-//! act for an ordinary commit (no source): for message/template/merge/squash/
-//! commit sources the user already supplied or is amending a message, so we
-//! must not clobber it. The message-building logic itself lives in
-//! `joy_core::commit_msg` and is unit-tested there; this file only gathers the
-//! inputs from git and the project.
+//! Git calls it as `prepare-commit-msg <file> [source] [sha]`. Only an ordinary
+//! commit (no source) is touched; any other source means a message already
+//! exists. Message building is in `joy_core::commit_msg`; this file gathers the
+//! inputs.
 
 use anyhow::{Context, Result};
 use clap::Args;
@@ -32,15 +29,14 @@ pub struct PrepareCommitMsgArgs {
 }
 
 pub fn run(args: PrepareCommitMsgArgs) -> Result<()> {
-    // Only pre-fill for an ordinary commit. Any explicit source means the
-    // user already has a message (or git is amending/merging) -- do not touch.
+    // An explicit source means the message exists already (or git amends or
+    // merges): do not touch it.
     if !args.source.is_empty() {
         return Ok(());
     }
 
     let cwd = std::env::current_dir()?;
     let Some(root) = store::find_project_root(&cwd) else {
-        // Not a Joy project: leave the message untouched.
         return Ok(());
     };
 
@@ -57,7 +53,7 @@ pub fn run(args: PrepareCommitMsgArgs) -> Result<()> {
 
     let staged = joy_core::vcs::staged_paths(&root);
 
-    // Items whose .joy/items/*.yaml file is staged: exact id from filename.
+    // Items whose .joy/items/*.yaml file is staged: exact id from the filename.
     let all_items = items::load_items(&root).unwrap_or_default();
     let mut staged_items: Vec<ItemRef> = Vec::new();
     for path in &staged {
@@ -108,17 +104,15 @@ pub fn run(args: PrepareCommitMsgArgs) -> Result<()> {
 fn item_id_from_staged_path(path: &str) -> Option<String> {
     let rest = path.strip_prefix(".joy/items/")?;
     let name = rest.strip_suffix(".yaml")?;
-    // ID is ACRONYM-XXXX or ACRONYM-XXXX-YY (ADR-027). Take the leading
-    // segments up to the title slug: split on '-' and keep while parts look
-    // like an id (acronym, 4-hex, optional 2-hex).
+    // ID is ACRONYM-XXXX or ACRONYM-XXXX-YY. Take the leading segments up to
+    // the title slug: split on '-' and keep while parts look like an id
+    // (acronym, 4-hex, optional 2-hex).
     let parts: Vec<&str> = name.split('-').collect();
     if parts.len() < 2 {
         return None;
     }
     let is_hex = |s: &str, n: usize| s.len() == n && s.chars().all(|c| c.is_ascii_hexdigit());
-    // acronym + 4-hex
     if parts.len() >= 2 && is_hex(parts[1], 4) {
-        // optional 2-hex third segment
         if parts.len() >= 3 && is_hex(parts[2], 2) {
             return Some(format!("{}-{}-{}", parts[0], parts[1], parts[2]));
         }

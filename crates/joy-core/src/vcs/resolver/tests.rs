@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The rule, read without a forge, an agent or a connector.
-//!
-//! Every fact the resolver decides on is an argument of [`plan_with`],
-//! so the candidate order, the twin trigger and the four
-//! refusals are all decidable here. What needs a real contact
-//! (the tracking ref after a twin push, a rejected ref) lives in the
-//! engine tests beside it.
+//! The rule, read without a forge, an agent or a connector: every fact is an
+//! argument of [`plan_with`]. What needs a real contact lives in the engine
+//! tests.
 
 use super::*;
 
@@ -22,7 +18,6 @@ fn a_token() -> HostToken {
     }
 }
 
-/// A machine whose ssh chain has something to offer.
 fn ssh_ready() -> SshProbe {
     SshProbe {
         candidates: 1,
@@ -31,8 +26,8 @@ fn ssh_ready() -> SshProbe {
     }
 }
 
-/// A machine with no agent and no readable key: the normal state of a
-/// Windows desktop, and trigger (a).
+/// A machine with no agent and no readable key: the normal state of a Windows
+/// desktop, and trigger (a).
 fn ssh_empty() -> SshProbe {
     SshProbe {
         candidates: 0,
@@ -54,8 +49,6 @@ fn no_rule(_: &str) -> Option<String> {
     None
 }
 
-// ---- the candidate order --------------------------------------
-
 #[test]
 fn an_ssh_remote_with_a_working_chain_stays_on_ssh_even_with_a_token() {
     let plan = plan_with(
@@ -72,8 +65,6 @@ fn an_ssh_remote_with_a_working_chain_stays_on_ssh_even_with_a_token() {
         matches!(plan.legs[0].credential, LegCredential::Machine),
         "the ssh candidates come first, whatever tokens exist"
     );
-    // The twin is the SECOND contact, and only after the ssh contact
-    // failed with an authentication class failure.
     assert_eq!(plan.legs.len(), 2);
     assert_eq!(plan.legs[1].way, Way::Twin);
     assert_eq!(plan.legs[1].url, "https://github.com/acme/widgets.git");
@@ -176,10 +167,9 @@ fn signed_in_to_nothing() -> HostFacts {
     }
 }
 
-/// "No anonymous polling": "A poll or a worker tick may not"
-/// contact an https remote with no credential. A `Background` host is
-/// the sync worker and the chat poll, so it stays on the transport it
-/// has a credential for, whatever that is worth.
+/// A `Background` host (the sync worker and the chat poll) stays on the
+/// transport it has a credential for and never contacts an https remote with no
+/// credential.
 #[test]
 fn a_background_operation_with_no_token_anywhere_never_grows_a_twin_leg() {
     let plan = plan_with(
@@ -195,13 +185,9 @@ fn a_background_operation_with_no_token_anywhere_never_grows_a_twin_leg() {
     assert!(plan.why().contains("nobody is signed in to github.com"));
 }
 
-/// The other half of the same sentence: "A person initiated one off
-/// operation (a clone, an explicit 'check now') MAY contact an https
-/// remote with no credential." That is the whole journey of a public
-/// repository whose remote is ssh, on a Windows desktop with no
-/// readable key and nobody signed in: the twin answers and the ssh
-/// chain never could. "Nobody is signed in" is not one of the four
-/// refusals.
+/// A one off operation a person initiated may contact an https remote with no
+/// credential: a public repository whose remote is ssh, on a machine with no
+/// readable key and nobody signed in, is reachable over the twin only.
 #[test]
 fn an_interactive_operation_may_try_the_twin_with_no_token_at_all() {
     let plan = plan_with(
@@ -225,8 +211,6 @@ fn an_interactive_operation_may_try_the_twin_with_no_token_at_all() {
         "and it says why: {}",
         plan.why()
     );
-    // The four refusals still refuse it: a host nobody claims
-    // and no table knows has no twin, signed in or not.
     let unknown = plan_with(
         "git@forge.acme-internal.example:acme/widgets.git",
         &HostFacts::none(),
@@ -237,8 +221,6 @@ fn an_interactive_operation_may_try_the_twin_with_no_token_at_all() {
     );
     assert!(!unknown.uses_twin(), "{unknown:#?}");
 }
-
-// ---- the twin and its refusals --------------------------------
 
 #[test]
 fn the_table_knows_three_hosts_and_the_two_ssh_sub_domains() {
@@ -262,9 +244,9 @@ fn the_table_knows_three_hosts_and_the_two_ssh_sub_domains() {
 
 #[test]
 fn the_bracketed_port_form_is_not_part_of_the_host() {
-    // `[git@host:2222]:owner/repo.git` is the one scp-like shape that
-    // carries a port; read as a plain host:path it would produce the
-    // host `github.com` and the path `2222]:acme/widgets.git`.
+    // `[git@host:2222]:owner/repo.git` is the one scp-like shape that carries a
+    // port; read as a plain host:path it would produce the host `github.com`
+    // and the path `2222]:acme/widgets.git`.
     assert_eq!(
         twin_from_table("[git@github.com:2222]:acme/widgets.git").unwrap(),
         "https://github.com/acme/widgets.git"
@@ -295,9 +277,9 @@ fn a_host_nobody_claims_and_no_table_knows_has_no_twin() {
 
 #[test]
 fn a_connector_that_claims_a_host_without_naming_its_web_base_has_no_twin() {
-    // Only the connector knows where a self hosted instance answers:
-    // it may sit under a nested sub path, or behind a different
-    // SSH_DOMAIN entirely. A claim alone is not an address.
+    // Only the connector knows where a self hosted instance answers: it may sit
+    // under a nested sub path or behind a different SSH_DOMAIN. A claim alone
+    // is not an address.
     let mut notes = Vec::new();
     let leg = twin_leg(
         "git@code.acme.example:acme/widgets.git",
@@ -382,8 +364,6 @@ fn a_push_insteadof_rule_that_matches_the_twin_keeps_the_remote_on_ssh() {
     );
 }
 
-// ---- the insteadOf prediction ---------------------------------
-
 /// A config file with the entries a case needs, read by git2 exactly as
 /// libgit2 reads the person's own.
 fn config_with(text: &str) -> (tempfile::TempDir, git2::Config) {
@@ -450,8 +430,6 @@ fn push_insteadof_is_read_on_a_push_and_not_on_a_fetch() {
     );
 }
 
-// ---- the transport memory -------------------------------------
-
 #[test]
 fn the_memory_is_written_at_0600_and_read_back() {
     with_state_file(|path| {
@@ -489,15 +467,10 @@ fn a_row_older_than_the_ttl_is_not_read() {
     });
 }
 
-/// The facts a row is written under travel into it and come back out
-/// unchanged, which is what the comparison rule 3a reads.
-///
-/// The RULE itself - which row is dropped, and when - lives in
-/// `forge::fresh_memory` and is proven there
-/// (`a_no_ssh_credential_row_is_dropped_when_the_machine_changes_under_it`).
-/// This case only pins the carrier: a `keys` map that did not survive
-/// the round trip would make every comparison unequal and drop every
-/// row, and a row that forgot its agent socket would drop none.
+/// The facts a row was written under survive the round trip. A `keys` map that
+/// did not survive would make every comparison unequal and drop every row; a
+/// lost agent socket would drop none. The drop rule is tested in
+/// `forge::fresh_memory`.
 #[test]
 fn the_facts_a_row_was_written_under_survive_the_round_trip() {
     with_state_file(|_| {
@@ -518,23 +491,17 @@ fn the_facts_a_row_was_written_under_survive_the_round_trip() {
     });
 }
 
-// ---- the token cache ------------------------------------------
-
 #[test]
 fn the_token_ttl_is_the_smaller_of_the_expiry_and_five_minutes() {
-    // No expiry: five minutes.
     assert_eq!(token_ttl(None), Duration::from_secs(300));
-    // Far away: still five minutes.
     let far = chrono::Utc::now() + chrono::Duration::hours(2);
     assert_eq!(token_ttl(Some(&far.to_rfc3339())), Duration::from_secs(300));
-    // Two minutes away: two minutes less the grace of sixty seconds.
     let soon = chrono::Utc::now() + chrono::Duration::seconds(120);
     let ttl = token_ttl(Some(&soon.to_rfc3339()));
     assert!(
         ttl <= Duration::from_secs(60) && ttl >= Duration::from_secs(55),
         "{ttl:?}"
     );
-    // Already spent: nothing is reused.
     let gone = chrono::Utc::now() - chrono::Duration::seconds(10);
     assert_eq!(token_ttl(Some(&gone.to_rfc3339())), Duration::ZERO);
 }
@@ -554,11 +521,8 @@ fn a_connector_user_name_decides_the_shape_and_the_id_is_the_fallback() {
         token_kind("github-enterprise", Some("")),
         Some(ForgeKind::GitHubEnterprise)
     );
-    // Each of the two names is shared by a whole family, so a
-    // name never overrules an id that already names a family of that
-    // shape: the kind travels on into `Auth::ClaimedToken` and into the
-    // remembered `shape`, and a Gitea recorded as GitLab is inherited
-    // by the next reader of the row.
+    // `x-access-token` and `oauth2` are each shared by a whole family, so a
+    // name never overrules an id that already names a family of that shape.
     for gitea in ["gitea", "forgejo", "codeberg"] {
         assert_eq!(token_kind(gitea, Some("oauth2")), Some(ForgeKind::Gitea));
     }
@@ -570,8 +534,6 @@ fn a_connector_user_name_decides_the_shape_and_the_id_is_the_fallback() {
         token_kind("github-enterprise", Some("x-access-token")),
         Some(ForgeKind::GitHubEnterprise)
     );
-    // A connector nobody's table knows still gets the shape its name
-    // asks for.
     assert_eq!(
         token_kind("sourcehut", Some("oauth2")),
         Some(ForgeKind::GitLab)

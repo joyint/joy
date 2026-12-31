@@ -11,9 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::error::JoyError;
 use crate::store;
 
-/// An embedded file that ships with the Joy binary.
 pub struct EmbeddedFile {
-    /// Content (from `include_str!`).
     pub content: &'static str,
     /// Target path relative to `.joy/` (e.g. `hooks/commit-msg`).
     pub target: &'static str,
@@ -21,7 +19,6 @@ pub struct EmbeddedFile {
     pub executable: bool,
 }
 
-/// Status of an installed file compared to the embedded version.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FileStatus {
     UpToDate,
@@ -29,7 +26,6 @@ pub enum FileStatus {
     Missing,
 }
 
-/// Result of a sync operation for one file.
 #[derive(Debug)]
 pub struct SyncAction {
     pub target: &'static str,
@@ -128,7 +124,6 @@ pub fn sync_files(root: &Path, files: &[EmbeddedFile]) -> Result<Vec<SyncAction>
     Ok(actions)
 }
 
-/// Check if all files are up to date (no outdated or missing files).
 pub fn all_up_to_date(root: &Path, files: &[EmbeddedFile]) -> Result<bool, JoyError> {
     let diffs = diff_files(root, files)?;
     Ok(diffs.iter().all(|(_, s)| *s == FileStatus::UpToDate))
@@ -177,7 +172,6 @@ mod tests {
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].action, "created");
 
-        // Second sync should be up to date
         let actions = sync_files(dir.path(), &files).unwrap();
         assert_eq!(actions[0].action, "up to date");
     }
@@ -193,7 +187,6 @@ mod tests {
             executable: false,
         }];
 
-        // Write old content
         let path = dir.path().join(".joy/test");
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("file.txt"), "old content").unwrap();
@@ -204,7 +197,6 @@ mod tests {
         let actions = sync_files(dir.path(), &files).unwrap();
         assert_eq!(actions[0].action, "updated");
 
-        // Verify content was updated
         let content = fs::read_to_string(path.join("file.txt")).unwrap();
         assert_eq!(content, "new content");
     }

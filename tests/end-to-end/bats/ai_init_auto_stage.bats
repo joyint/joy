@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# joy ai init auto-stages every file it writes (JOY-0184-4A).
 
 load setup
 
@@ -8,14 +7,11 @@ load setup
     joy auth init --passphrase "$TEST_PASSPHRASE" >/dev/null
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null
 
-    # Every file joy created or modified must be in the staged set.
-    # Joy-managed paths to check:
-    #   .joy/project.yaml, .joy/config.defaults.yaml
-    #   .gitignore, .gitattributes
-    #   SECURITY.md, CONTRIBUTING.md
-    #   VISION.md, ARCHITECTURE.md
-    #   At least one tool config dir (.claude/, .qwen/, .vibe/, .agents/, AGENTS.md,
-    #     .github/copilot-instructions.md) depending on what was detected.
+    # Every file joy created or modified must be staged: .joy/project.yaml,
+    # .joy/config.defaults.yaml, .gitignore, .gitattributes, SECURITY.md,
+    # CONTRIBUTING.md, VISION.md, ARCHITECTURE.md, and at least one tool config
+    # (.claude/, .qwen/, .vibe/, .agents/, AGENTS.md,
+    # .github/copilot-instructions.md) depending on detection.
     local staged
     staged=$(git diff --name-only --cached)
 
@@ -31,7 +27,6 @@ load setup
         fi
     done
 
-    # No joy-managed file should be in `git ls-files --others`.
     local untracked
     untracked=$(git ls-files --others --exclude-standard)
     local leak=""

@@ -54,14 +54,14 @@ pub fn run(args: CompletionsArgs, cmd: &mut clap::Command) -> Result<()> {
 }
 
 /// Bash dynamic completion that:
-/// 1. Pre-merges tokens that bash split on `:` (default COMP_WORDBREAKS)
-///    so a value with a colon in it looks like one word to clap_complete.
+/// 1. Pre-merges tokens bash split on `:` (default COMP_WORDBREAKS) so a value
+///    with a colon looks like one word to clap_complete.
 /// 2. Calls the clap_complete bash protocol against the joy binary.
-/// 3. Strips the `prefix:` portion from each candidate so bash inserts
-///    only the post-colon suffix (the standard COMP_WORDBREAKS workaround).
+/// 3. Strips the `prefix:` portion from each candidate so bash inserts only the
+///    post-colon suffix.
 ///
-/// zsh and fish do not split on `:` by default so they use the default
-/// dynamic script via `COMPLETE=zsh joy` / `COMPLETE=fish joy`.
+/// zsh and fish do not split on `:` by default and use the default dynamic
+/// script (`COMPLETE=zsh joy` / `COMPLETE=fish joy`).
 const BASH_DYNAMIC_COLON_AWARE: &str = r#"_joy_complete() {
     local IFS=$'\013'
 

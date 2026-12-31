@@ -3,22 +3,17 @@
 
 //! The device local pin and the login memory.
 //!
-//! **Where the pin lives, and why not in `project.yaml`.** That file is
-//! the project's shared, committed file and joy syncs it to the forge,
-//! so a pin there publishes one person's work account to the whole team
-//! and to the forge. The pin lives in the per project app state file
-//! joy-core computes and which the CLI and the app both reach
-//! (`app_state_project_file`), as
-//! `forgeLogin: {"github.com": "scotty-work"}`. The acting member pin
-//! joy-core used to keep in the same object is gone (JOY-02AE-1A); this
-//! reader still leaves every other key in the file alone, on the chance
-//! a future one lands beside it again.
+//! **The pin** is not in `project.yaml`: that file is shared, committed and
+//! synced to the forge, so a pin there would publish one person's work account
+//! to the whole team and the forge. It lives in the per project app state file
+//! (`app_state_project_file`) as `forgeLogin: {"github.com": "scotty-work"}`.
+//! This reader leaves every other key in the file alone.
 //!
-//! **The memory** is the second step of the order: the login that last
-//! reached this remote. It is cached per normalised remote in the
-//! device state and thrown away on a 401, 403 or 404 from that remote
-//! and on logout, because a cache that outlives the access it recorded
-//! is how a person ends up pushing under the wrong account.
+//! **The memory** is the second step of the order: the login that last reached
+//! this remote. It is cached per normalised remote in the device state and
+//! thrown away on a 401, 403 or 404 from that remote and on logout, because a
+//! cache that outlives the access it recorded makes a person push under the
+//! wrong account.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,7 +53,6 @@ pub fn remote_key(remote: &str) -> Option<String> {
     Some(format!("{host}/{}", path.to_ascii_lowercase()))
 }
 
-/// The login the memory recorded for this remote.
 pub fn remembered(state_dir: Option<&Path>, remote: &str) -> Option<String> {
     let key = remote_key(remote)?;
     let path = memory_file(state_dir)?;
@@ -79,8 +73,8 @@ pub fn remember(state_dir: Option<&Path>, remote: &str, login: &str) {
     write_memory(&path, &memory);
 }
 
-/// Throw the memory of this remote away. The rule names the moments: a
-/// 401, a 403 or a 404 from that remote, and logout.
+/// Throw the memory of this remote away: on a 401, 403 or 404 from that remote,
+/// and on logout.
 pub fn forget_remote(state_dir: Option<&Path>, remote: &str) {
     let (Some(key), Some(path)) = (remote_key(remote), memory_file(state_dir)) else {
         return;
@@ -136,8 +130,6 @@ fn write_memory(path: &Path, memory: &BTreeMap<String, String>) {
 mod tests {
     use super::*;
 
-    /// The pin is read out of the object joy-core already keeps, and
-    /// every other key in that object is somebody else's business.
     #[test]
     fn the_pin_is_read_from_the_per_project_app_state_and_not_from_project_yaml() {
         let dir = tempfile::tempdir().unwrap();
@@ -159,8 +151,6 @@ mod tests {
         );
     }
 
-    /// Every wire form of one repository is one key, or the memory
-    /// would record the ssh remote and miss the https twin.
     #[test]
     fn every_wire_form_of_one_repository_shares_one_memory_key() {
         let key = remote_key("git@github.com:joyint/App.git").unwrap();

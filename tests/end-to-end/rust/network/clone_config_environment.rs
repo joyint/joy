@@ -2,26 +2,20 @@
 // SPDX-License-Identifier: MIT
 
 //! A clone decides its proxy only AFTER git's own system config rule is
-//! applied (JOY-028D-46).
+//! applied.
 //!
 //! libgit2 always adds the system-wide gitconfig; git skips it when
-//! `GIT_CONFIG_NOSYSTEM` is true, and the one place that takes the
-//! System level away from libgit2 is `vcs::forge::git_config_environment`.
-//! Every entry into libgit2 goes through it first, and the proxy
-//! decision is an entry like any other: `options_for` opens the default
-//! config to read `remote.<name>.proxy`, `http.<url>.proxy` and
-//! `http.proxy`. A clone is the one verb that reaches libgit2 without
-//! going through `open`, so it is the one that can get this wrong, and
-//! the proxy of a whole contact would then be decided from a file git
-//! itself reads nothing of.
+//! `GIT_CONFIG_NOSYSTEM` is true, and `vcs::forge::git_config_environment` is
+//! the one place that removes the System level from libgit2. Every entry into
+//! libgit2 goes through it, including the proxy decision (`options_for` reads
+//! `remote.<name>.proxy`, `http.<url>.proxy`, `http.proxy`). A clone reaches
+//! libgit2 without `open`, so it could decide the proxy from a file git itself
+//! ignores.
 //!
-//! The proof is a system gitconfig that names a proxy joy REFUSES: a
-//! decision that read it says so by name and dials nothing, so the two
-//! orders are told apart by the sentence and not by a timeout.
-//!
-//! Its own process: it changes the process environment and
-//! libgit2's search path, both process state, and it has to be the
-//! first git action of its process.
+//! The proof is a system gitconfig naming a proxy joy REFUSES: a decision that
+//! read it says so by name and dials nothing, so the orders differ by the
+//! sentence, not a timeout. Its own process: it changes the environment and
+//! libgit2's search path and must be the first git action.
 
 use std::fs;
 
@@ -68,11 +62,9 @@ fn a_clone_reads_no_proxy_from_a_system_config_git_would_not_read() {
             .unwrap();
     }
 
-    // The address is an http one, because a local path takes no proxy
-    // at all and would never reach the decision, and it is a closed
-    // port on the loopback interface, because nothing here may leave
-    // this machine: port 1 answers "connection refused" at once, with
-    // no name to resolve and no network.
+    // An http address, because a local path takes no proxy and would never
+    // reach the decision, on a closed loopback port: port 1 answers "connection
+    // refused" at once, with no name to resolve.
     joy_core::vcs::contact::set_gaps("127.0.0.1=0,default=0");
     let dest = work.path().join("checkout");
     let failure = forge::clone(
@@ -88,8 +80,8 @@ fn a_clone_reads_no_proxy_from_a_system_config_git_would_not_read() {
         !text.contains("SOCKS"),
         "the clone decided its proxy from a system config git reads nothing of: {text}"
     );
-    // and it really got as far as the socket, which is what says the
-    // decision was made and was "no proxy"
+    // and it really got as far as the socket, which says the decision was made
+    // and was "no proxy"
     assert!(
         !text.contains("proxy"),
         "no proxy was configured for this contact at all: {text}"

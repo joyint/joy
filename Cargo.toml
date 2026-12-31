@@ -20,12 +20,9 @@ members = [
 ]
 
 [workspace.package]
-# The one version of every crate this workspace publishes. Cargo.toml
-# is in release.version-files (.joy/project.yaml), so `joy release bump`
-# rewrites this literal, and a crate that inherits it with
-# `version.workspace = true` is bumped even when its own manifest is in
-# no list. That is how crates/joy-process, crates/joy-forge-net and
-# crates/joy-telemetry stay in step with their dependents (JOY-02A4-89).
+# The one version of every published crate. Cargo.toml is in
+# release.version-files, so `joy release bump` rewrites this literal, and crates
+# with `version.workspace = true` follow.
 version = "0.25.8"
 
 [workspace.dependencies]
@@ -50,16 +47,14 @@ joy-crypt = { version = "0", path = "../crypt/crates/joy-crypt" }
 joy-token = { version = "0", path = "../crypt/crates/joy-token" }
 joy-passphrase = { version = "0", path = "../crypt/crates/joy-passphrase" }
 
-# Argon2id runs at its production cost in every build. The hash crates
-# are optimised in the dev profile too, so a test that derives a key
-# takes a fraction of a second and not several.
+# Argon2id runs at its production cost in every build. The hash crates are
+# optimised in the dev profile too, so key derivation in a test stays fast.
 [profile.dev.package.argon2]
 opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
 
-# The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
 lto = "thin"

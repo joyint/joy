@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The saved boards (JOY-02E7-1A, JOY-02E8-AC, ADR JI-01AA-CE), as
-//! [`crate::milestones`] is for the milestones: their files, and the
-//! boards as a host asks for them: the list with its numbers, a board with
-//! its groups formed and named, and the writes `joy board
-//! add|edit|rm|share|unshare`. The platform and the desktop app call these
-//! functions and put the answer on their own wire, so a board is formed,
-//! counted, shared and refused in one place and reads the same on every
-//! host. A host decides only what lies below the interface: the zone and
-//! the clock it reads days in, the guard gate it asks (and the refusal it
-//! turns into its own error), and how a write is committed and synced
-//! afterwards. The board itself, as its file holds it, is
-//! [`crate::model::saved_board`]; the grouping is [`crate::board`].
+//! The saved boards, as [`crate::milestones`] is for milestones: their files,
+//! and the boards as a host asks for them (the list with numbers, a board with
+//! its groups formed, the writes `joy board add|edit|rm|share|unshare`). The
+//! platform and the desktop app call these so a board is formed, counted,
+//! shared and refused in one place. A host decides only the zone and clock for
+//! days, the guard gate it asks, and how a write is committed and synced. The
+//! file model is [`crate::model::saved_board`]; the grouping is
+//! [`crate::board`].
 
 use std::path::Path;
 
@@ -40,10 +36,6 @@ pub const START_GROUPS: usize = 5;
 /// stop. The host supplies it, as only it knows how the caller is named
 /// and how a refusal is recorded.
 pub type Gate<'a> = &'a dyn Fn(&Action, &str) -> Result<(), JoyError>;
-
-// ---------------------------------------------------------------------
-// The caller
-// ---------------------------------------------------------------------
 
 /// The project and who is asking. `member` is the resolved at-rest key of
 /// the caller, None for an account that is no member: it sees what is shown
@@ -83,10 +75,6 @@ pub fn needs_member_ids(project: &Project) -> Result<(), JoyError> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------
-// Filters in words
-// ---------------------------------------------------------------------
-
 /// A filter as a host carries it: every part in the words of the CLI's
 /// options. [`filter_spec`] reads it, [`FilterWords::of_stored`] writes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -117,7 +105,6 @@ impl FilterWords {
             .any(|t| t.trim().eq_ignore_ascii_case("me"))
     }
 
-    /// What a stored filter says, in words.
     pub fn of_stored(filter: &StoredFilter) -> FilterWords {
         use crate::model::saved_board::{MembersKeyword, StoredMembers};
         FilterWords {
@@ -315,10 +302,6 @@ pub fn stored_filter(
         .map_err(JoyError::Other)
 }
 
-// ---------------------------------------------------------------------
-// Reading: the list and a shown board
-// ---------------------------------------------------------------------
-
 /// The items of `board` that pass its pinned filter and the free filter
 /// `free`, with the days read in `tz` on the day of `now`.
 fn visible_items<'a, Tz: TimeZone>(
@@ -365,15 +348,12 @@ pub fn people_who_see(project: &Project, board: &SavedBoard) -> u32 {
     }
 }
 
-/// One line of the list of boards: the entry of [`list`] and the
-/// numbers the board draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub entry: Entry,
     /// How many people see it: the project's people for a board shown to
     /// everyone, the listed ones otherwise, 0 for a fixed board.
     pub members: u32,
-    /// The caller may change the board.
     pub can_change: bool,
     /// How many groups the board draws, and how many items they hold, in
     /// the grouping and the filter of the board's own call.
@@ -489,11 +469,9 @@ pub struct ShownGroup {
 pub struct Shown {
     pub definition: Definition,
     pub groups: Vec<ShownGroup>,
-    /// Whether the board's groups list the closed and deferred items.
     pub lists_closed: bool,
 }
 
-/// How a person reads a group.
 pub fn group_name(
     group_by: GroupBy,
     group: &Group,
@@ -510,8 +488,8 @@ pub fn group_name(
                 .find(|m| m.id == v)
                 .map(|m| m.title.clone())
                 .unwrap_or_else(|| v.to_string()),
-            // a member group names the member through the installed
-            // resolver, never by its ref (ADR-042)
+            // a member group names the member through the installed resolver,
+            // never by its ref
             GroupBy::Assignee => crate::member_ref::resolve_str(v),
             _ => v.to_string(),
         },
@@ -611,10 +589,6 @@ pub fn show<Tz: TimeZone>(
 pub fn is_list(board: &Board) -> bool {
     board.direction == Direction::Below
 }
-
-// ---------------------------------------------------------------------
-// Writes
-// ---------------------------------------------------------------------
 
 fn parse_group(text: &str) -> Result<GroupBy, JoyError> {
     text.parse::<GroupBy>().map_err(JoyError::Other)
@@ -923,7 +897,6 @@ pub fn delete_asking(
     Ok(Some(saved))
 }
 
-/// What a change of a board's members came to.
 #[derive(Debug, Clone)]
 pub struct MembersChanged {
     pub board: SavedBoard,
@@ -983,18 +956,11 @@ pub fn change_members(
     })
 }
 
-// ---------------------------------------------------------------------
-// Lookups and files
-// ---------------------------------------------------------------------
-
-/// The groups a new board starts with when it is given an attribute and
-/// no groups. Status, type, priority, validity and milestone start with
-/// every value, stored as an empty list so new values and milestones
-/// appear by themselves. An assignee board starts with the caller, then
-/// the other members assigned to at least one item, by name; a tag board
-/// with the first tags in use, alphabetically; both up to
-/// [`START_GROUPS`] groups, stored as a list. `name_of` gives the name a
-/// member key is sorted by.
+/// The groups a new board starts with for an attribute and no groups. Status,
+/// type, priority, validity, milestone: every value, stored as an empty list.
+/// Assignee: the caller, then other assigned members by name. Tag: first tags
+/// in use, alphabetically. Both up to [`START_GROUPS`]. `name_of` gives a
+/// member key's sort name.
 pub fn starting_groups(
     group_by: GroupBy,
     caller: &str,
@@ -1033,10 +999,10 @@ pub fn starting_groups(
     }
 }
 
-/// Refuse a milestone group that is no milestone of the project,
-/// naming the ones that can be added. Other attributes are not checked
-/// here: [`SavedBoard::validate`] holds the fixed lists, and a tag or an
-/// assignee no item has yet is allowed.
+/// Refuse a milestone group that is no milestone of the project, naming the
+/// ones that can be added. Other attributes are not checked here:
+/// [`SavedBoard::validate`] holds the fixed lists; unused tags and assignees
+/// are allowed.
 pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), JoyError> {
     if board.group != GroupBy::Milestone {
         return Ok(());
@@ -1054,7 +1020,6 @@ pub fn check_milestones(board: &SavedBoard, known: &[String]) -> Result<(), JoyE
     Ok(())
 }
 
-/// One line of the list of boards the caller sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     /// None for a fixed board: it has no ID.
@@ -1089,7 +1054,6 @@ pub fn list_entries(boards: &[SavedBoard], by: &Viewer) -> Vec<Entry> {
     out
 }
 
-/// The saved boards `by` may read.
 pub fn visible<'a>(boards: &'a [SavedBoard], by: &Viewer) -> Vec<&'a SavedBoard> {
     boards.iter().filter(|b| b.can_read(by)).collect()
 }
@@ -1105,11 +1069,10 @@ pub enum Found<'a> {
     Unknown,
 }
 
-/// Find the board `key` names among the fixed boards and those `by`
-/// reads: a fixed board by its reserved name, a saved board by its ID
-/// (the short form without the two hash characters too), else by title.
-/// A board the caller may not read is not found, so it is not told apart
-/// from one that does not exist.
+/// Find the board `key` names among the fixed boards and those `by` reads: a
+/// fixed board by reserved name, a saved board by ID (the short form without
+/// the two hash characters too), else by title. A board the caller may not read
+/// is not found.
 pub fn find<'a>(boards: &'a [SavedBoard], by: &Viewer, key: &str) -> Found<'a> {
     if let Some(fixed) = Board::fixed(key) {
         return Found::Fixed(Box::new(fixed));
@@ -1199,9 +1162,8 @@ pub fn ids_of(project: &Project, given: &[String]) -> Result<Vec<String>, String
     Ok(out)
 }
 
-/// The keys the items carry for the member IDs `ids`. An ID the project
-/// no longer knows (a member who left) stays as it is and matches
-/// nothing.
+/// The keys the items carry for the member IDs `ids`. An ID the project does
+/// not know (a member who left) stays as it is and matches nothing.
 pub fn keys_of_ids(project: &Project, ids: &[String]) -> Vec<String> {
     ids.iter()
         .map(|id| member_key_of(project, id).unwrap_or_else(|| id.clone()))
@@ -1216,10 +1178,6 @@ pub fn member_key_of(project: &Project, member_id: &str) -> Option<String> {
         .find(|(_, m)| m.file_id.as_deref() == Some(member_id))
         .map(|(key, _)| key.clone())
 }
-
-// ---------------------------------------------------------------------
-// The files
-// ---------------------------------------------------------------------
 
 fn boards_dir(root: &Path) -> std::path::PathBuf {
     store::joy_dir(root).join(store::BOARDS_DIR)
@@ -1301,7 +1259,6 @@ pub fn update_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
     Ok(())
 }
 
-/// Delete the file of the board `id`.
 pub fn delete_board(root: &Path, id: &str) -> Result<(), JoyError> {
     let path = find_board_file(root, id)?;
     let name = path
@@ -1457,9 +1414,7 @@ mod tests {
         let line = line.expect("the saved board is listed");
         assert_eq!((line.groups, line.items, line.members), (2, 2, 1));
         assert!(line.can_change);
-        // the fixed boards are listed first and have no people
         assert!(listed[0].entry.id.is_none() && listed[0].members == 0);
-        // a caller the guard does not let change boards may not change
         let listed = list(&dir, Some(TROI), false, &Utc, now()).unwrap();
         assert!(listed.iter().all(|l| !l.can_change));
     }
@@ -1545,13 +1500,10 @@ mod tests {
             .find(|g| g.value.as_deref() == Some("api"))
             .unwrap();
         assert_eq!((api.open, api.closed, api.name.as_str()), (1, 0, "api"));
-        // the child stands under its parent, who is there as context only
         assert_eq!(api.nodes.len(), 1);
         assert!(api.nodes[0].context && api.nodes[0].id == parent.id);
         assert_eq!(api.nodes[0].children[0].id, child.id);
         assert_eq!(api.context_items.len(), 1);
-        // and a tile shows its children that stand in another group, as
-        // context: the parent's group holds the child greyed
         let ui = shown
             .groups
             .iter()
@@ -1565,7 +1517,6 @@ mod tests {
             "the child is of the api group"
         );
         assert_eq!(ui.context_items[0].id, child.id);
-        // a free filter narrows on top of the pinned one
         let free = FilterWords {
             tag: Some("ui".into()),
             ..Default::default()
@@ -1596,7 +1547,6 @@ mod tests {
         let made = create(&dir, &who(TROI), &open, &new_board("Mine", "status")).unwrap();
         let err = edit(&dir, &who(TROI), &open, &edit_of(&made.id)).unwrap_err();
         assert_eq!(err.to_string(), "nothing to change");
-        // a gate that says no stops the write
         let closed = |_: &Action, _: &str| -> Result<(), JoyError> {
             Err(JoyError::GuardDenied("no".into()))
         };
@@ -1635,10 +1585,8 @@ mod tests {
     #[test]
     fn a_new_board_lists_the_members_it_is_made_with() {
         let dir = project("members");
-        // none named: its creator alone
         let alone = create(&dir, &who(TROI), &open, &new_board("Alone", "status")).unwrap();
         assert_eq!(alone.members.len(), 1);
-        // the list given is the list stored, each once, in the order given
         let mut req = new_board("Together", "status");
         req.members = Some(vec![TROI.into(), RIKER.into(), RIKER.into()]);
         let together = create(&dir, &who(TROI), &open, &req).unwrap();
@@ -1649,12 +1597,10 @@ mod tests {
             stored.iter().find(|b| b.id == together.id).unwrap().members,
             together.members
         );
-        // people only: an AI member is refused, nothing is written
         let before = load_boards(&dir).unwrap().len();
         let mut ai = new_board("With AI", "status");
         ai.members = Some(vec![TROI.into(), "claude".into()]);
         assert!(create(&dir, &who(TROI), &open, &ai).is_err());
-        // a board keeps at least one member
         let mut none = new_board("Nobody", "status");
         none.members = Some(vec![]);
         assert!(create(&dir, &who(TROI), &open, &none).is_err());
@@ -1668,13 +1614,11 @@ mod tests {
         let shared = change_members(&dir, &who(TROI), &open, &made.id, RIKER, true).unwrap();
         assert!(shared.changed);
         assert_eq!(shared.board.members.len(), 2);
-        // a second share changes nothing
         let again = change_members(&dir, &who(TROI), &open, &made.id, RIKER, true).unwrap();
         assert!(!again.changed);
         assert_eq!(again.board.members.len(), 2);
         let left = change_members(&dir, &who(TROI), &open, &made.id, RIKER, false).unwrap();
         assert_eq!(left.board.members.len(), 1);
-        // the last member cannot go
         let err = change_members(&dir, &who(TROI), &open, &made.id, TROI, false).unwrap_err();
         assert!(err.to_string().contains("last member"));
         let gone = delete(&dir, &who(TROI), &open, &made.id).unwrap();
@@ -1717,7 +1661,6 @@ mod tests {
             ..Default::default()
         };
         assert!(filter_spec(&jobs, &project, None).is_err());
-        // what a stored filter says comes back in the same words
         let stored = stored_filter(
             &FilterWords {
                 members: vec!["none".into()],

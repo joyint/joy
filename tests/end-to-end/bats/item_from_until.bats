@@ -1,10 +1,9 @@
 #!/usr/bin/env bats
-# Every item has `from` (earliest start) and `until` (end), a day (no
-# time) or a moment; the job's window is gone (JOY-02E9-C5). A job file
-# from before, with its window, reads as `from` and `until`. Saying either
-# lifts the project's format to 6 in the same write. Nothing is derived:
-# an item without `until` takes nothing from its milestone or its parent.
-# A job's priority and effort are the item's, as on any item.
+# Every item has `from` (earliest start) and `until` (end), a day (no time) or a
+# moment. A job file with the older window reads as `from` and `until`. Saying
+# either lifts the project's format to 6 in the same write. Nothing is derived:
+# an item without `until` takes nothing from its milestone or parent. A job's
+# priority and effort are the item's.
 
 load setup
 
@@ -25,17 +24,14 @@ item_id() {
     joy add task "Dated" --from 2026-12-01 --until 2026-12-24T18:00:00Z
     ID=$(item_id Dated)
     FILE=$(find .joy/items -name "$ID-*.yaml")
-    # a day typed is stored as the day, no time
     grep -q "^from: 2026-12-01$" "$FILE"
     grep -q "^until: 2026-12-24T18:00:00Z" "$FILE"
     run joy show "$ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"From:"*"2026-12-01"* ]]
     [[ "$output" == *"Until:"*"2026-12-24 18:00"* ]]
-    # JSON: a day as the day, a moment as the stored instant
     run joy show "$ID" --json
     echo "$output" | jq -e '.data.from == "2026-12-01" and .data.until == "2026-12-24T18:00:00Z"' >/dev/null
-    # a day typed as until is stored and shown as the day
     joy edit "$ID" --until 2027-01-31
     grep -q "^until: 2027-01-31$" "$FILE"
     ! grep -q "23:59" "$FILE"
@@ -65,8 +61,8 @@ item_id() {
     [ "$status" -ne 0 ]
 }
 
-# The number itself is joy-core's (store.rs) and tested there; here it only
-# has to rise and stay, whatever the next format is.
+# The number itself is joy-core's (store.rs) and tested there; here it only has
+# to rise and stay, whatever the next format is.
 format_number() { sed -n '1s/^format: \([0-9][0-9]*\)$/\1/p' .joy/project.yaml; }
 
 @test "the first item lifts the format, so an older joy names the update it needs" {
@@ -86,14 +82,13 @@ format_number() { sed -n '1s/^format: \([0-9][0-9]*\)$/\1/p' .joy/project.yaml; 
 @test "a job reads its item's until, and a job file with a window reads as from and until" {
     setup_human_auth
     make_job
-    # as a joy before wrote it: the window with not_before and deadline
+    # as an older joy wrote it: the window with not_before and deadline
     lines_after "job:" $'  window:\n    not_before: 2026-12-01T00:00:00Z\n    deadline: 2026-12-24T00:00:00Z' "$JOB_FILE"
     grep -q "deadline: 2026-12-24" "$JOB_FILE"
     run joy show "$JOB_ID"
     [ "$status" -eq 0 ]
     [[ "$output" == *"From:"*"2026-12-01"* ]]
     [[ "$output" == *"Until:"*"2026-12-24"* ]]
-    # written again, the file says from and until at the top
     joy edit "$JOB_ID" --max-tokens 5
     grep -q "^from: 2026-12-01" "$JOB_FILE"
     grep -q "^until: 2026-12-24" "$JOB_FILE"
@@ -196,7 +191,6 @@ format_number() { sed -n '1s/^format: \([0-9][0-9]*\)$/\1/p' .joy/project.yaml; 
     run joy ls --until soon..
     [ "$status" -ne 0 ]
     [[ "$output" == *"yesterday, fri, +3d"* && "$output" == *"duration"* ]]
-    # alone, a word is neither form
     run joy ls --until tomorrow
     [ "$status" -ne 0 ]
     joy board add "Week" --group priority --until ..+1w
@@ -206,8 +200,8 @@ format_number() { sed -n '1s/^format: \([0-9][0-9]*\)$/\1/p' .joy/project.yaml; 
     echo "$output" | jq -e '[.data.groups[].count] | add == 1' >/dev/null
 }
 
-# The From and Until lines of a `joy show` output: what these checks read,
-# so the item's own Created and Updated stamps (today's date) never count.
+# The From and Until lines of a `joy show` output: what these checks read, so
+# the item's own Created and Updated stamps (today's date) never count.
 span_lines() {
     echo "$output" | grep -E '^(From|Until):'
 }
@@ -219,7 +213,6 @@ span_lines() {
     grep -q "^from: 2026-12-01$" "$FILE"
     grep -q "^until: 2026-12-01$" "$FILE"
     ! grep -q "T[0-9][0-9]:" "$FILE"
-    # shown as the day, whatever the zone
     for zone in JST-9 PST8 UTC; do
         TZ=$zone run joy show "$(item_id East)"
         [[ "$output" == *"From:"*"2026-12-01"* && "$output" == *"Until:"*"2026-12-01"* ]]
@@ -229,7 +222,8 @@ span_lines() {
     TZ=PST8 run joy show "$(item_id East)" --json
     echo "$output" | jq -e '.data.until == "2026-12-01"' >/dev/null
     on_windows && skip "Windows keeps the zone in its settings, TZ does not change it"
-    # a moment: 10:30 local, nine hours east, is 01:30 UTC; seen from the west it is the day before
+    # a moment: 10:30 local, nine hours east, is 01:30 UTC; seen from the west
+    # it is the day before
     TZ=JST-9 joy add task "Moment" --until "2026-12-01 10:30"
     FILE=$(find .joy/items -name "*moment.yaml")
     grep -q "^until: 2026-12-01T01:30:00Z" "$FILE"
@@ -271,7 +265,6 @@ span_lines() {
 @test "spans are read on the local day" {
     on_windows && skip "Windows keeps the zone in its settings, TZ does not change it"
     setup_human_auth
-    # created now: its local day in each zone is the one the zone says
     joy add task "Now"
     for zone in JST-9 PST8 UTC; do
         DAY=$(TZ=$zone date +%Y-%m-%d)
@@ -288,14 +281,12 @@ span_lines() {
     joy add task "Points" --until +3d
     FILE=$(find .joy/items -name "$(item_id Points)-*.yaml")
     grep -q "^until: $IN_3_DAYS" "$FILE"
-    # without its sign a number of days is no point
     run joy add task "Bare" --until 3d
     [ "$status" -ne 0 ]
     run joy ls --until=-3d..+1w
     [[ "$output" == *"Points"* ]]
     run joy ls --until 3d..
     [ "$status" -ne 0 ]
-    # a filter on the item's own days takes a span, never a duration alone
     run joy ls --until 3d
     [ "$status" -ne 0 ]
     [[ "$output" == *"--until takes a span FROM..TO"* && "$output" == *"--created and --updated only"* ]]

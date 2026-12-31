@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Read/write for git-native chats under `.joy/chats/` (JOY-01F1).
-//! Mirrors the item store: one YAML per chat, staged into git on save so
-//! the forge stays the source of truth.
+//! Read/write for chats, persisted sealed on the `refs/joy/chats` ref through
+//! [`crate::chat_store`].
 
 use std::path::Path;
 
@@ -14,20 +13,18 @@ use joy_core::error::JoyError;
 use joy_core::member_ref::MemberRef;
 use joy_core::model::config::InteractionLevel;
 
-/// Legacy subdir under `.joy/` where chats lived before they moved to the
-/// dedicated ref (ADR JAPP-00DC-FC). Kept only so the one-time migration
-/// can find and remove the stale working-tree files.
+/// Legacy subdir under `.joy/`; only the migration uses it, to find and remove
+/// stale working-tree files.
 pub const CHATS_DIR: &str = "chats";
 
-/// A fresh, short, file-safe chat id.
 pub fn new_chat_id() -> String {
     // A full 128-bit opaque id (32 hex chars). The tree name is the only
-    // plaintext a chat leaks, so it carries no structure a keyless reader
-    // could read (ADR JAPP-002A-30).
+    // plaintext a chat leaks, so it carries no structure a keyless reader could
+    // read.
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-/// The id prefix chats count under: `<ACRONYM>-CHAT-` (JOY-026B-E7).
+/// The id prefix chats count under: `<ACRONYM>-CHAT-`.
 pub fn joy_id_prefix(root: &Path) -> Result<String, JoyError> {
     Ok(format!("{}-CHAT-", joy_core::store::load_acronym(root)?))
 }
@@ -47,11 +44,9 @@ fn next_joy_id(prefix: &str, taken: &[String], hex_id: &str) -> String {
     format!("{prefix}{:04X}-{suffix}", max.saturating_add(1))
 }
 
-/// Give every chat without a joy id one, in creation order (the first
-/// run after the numbering shipped): returns whether anything changed.
-/// An old General chat (from before team chats existed only when someone
-/// creates one) keeps its name as its address and takes no number: the
-/// dated migration JOY-02F1-A6 rewrites it, nothing does it silently here.
+/// Give every chat without a joy id one, in creation order: returns whether
+/// anything changed. An old General chat keeps its name as its address and
+/// takes no number.
 pub fn assign_joy_ids(root: &Path, chats: &mut [Chat]) -> Result<bool, JoyError> {
     let prefix = joy_id_prefix(root)?;
     let mut taken: Vec<String> = chats.iter().filter_map(|c| c.joy_id.clone()).collect();
@@ -68,33 +63,22 @@ pub fn assign_joy_ids(root: &Path, chats: &mut [Chat]) -> Result<bool, JoyError>
     Ok(changed)
 }
 
-/// Save a chat onto the `refs/joy/chats` ref (never the working branch),
-/// SEALED (ADR JAPP-002A-30): with a custodian seed set, the content key
-/// is ensured, pending messages are sealed and only the at-rest form is
-/// written. Without a custodian, writing an encrypted chat is refused,
-/// and a project that COULD encrypt (any identity on record) never gets
-/// plaintext either: the chat stays ephemeral until someone
-/// authenticates. Only a checkout without a Joy project (bare library
-/// use) or a project without any identity persists as before.
-/// Sealing mutates the CALLER's chat too (crypt header, per-message
-/// envelopes next to the opened fields), so a publisher right after the
-/// save holds the exact sealed form the wire needs.
+/// Save a chat onto `refs/joy/chats` (never the working branch), sealed. Needs
+/// a writer seed and an identity to wrap for; otherwise nothing is persisted
+/// and the call is refused. Sealing mutates the caller's chat too (crypt
+/// header, per-message envelopes), so a publisher holds the sealed form the
+/// wire needs.
 pub fn save_chat(root: &Path, chat: &mut Chat) -> Result<(), JoyError> {
-    // Sealed whole-file storage (ADR JAPP-002A-30): with a custodian seed
-    // and a project that has an identity to wrap for, persist through
-    // [`crate::chat_store`] (opaque keys/log tree; migrates a legacy chat
-    // in place). The in-memory `chat` stays OPENED for the caller.
+    // Persists through [`crate::chat_store`] (opaque keys/log tree; migrates a
+    // legacy chat in place). The in-memory `chat` stays OPENED for the caller.
     if let Some(seed) = crate::writer::seed() {
         if crate::chat_store::can_seal(root, chat) {
             return crate::chat_store::save(root, chat, &seed);
         }
     }
-    // No key, nothing sealed, nothing persisted — ever. A project whose
-    // members have identities waits for the passphrase; a project without
-    // any identity is told to create one first. The plaintext fallback
-    // that used to sit here wrote chats in the clear onto the forge, and
-    // their history stayed readable even after a later migration sealed
-    // the tip (operator, 2026-07-29).
+    // No key, nothing sealed, nothing persisted, ever. A project whose members
+    // have identities waits for the passphrase; a project without any identity
+    // is told to create one first.
     let has_identity = joy_core::store::load_project(root)
         .map(|p| p.members().any(|(_, m)| m.verify_key.is_some()))
         .unwrap_or(false);
@@ -107,10 +91,9 @@ pub fn save_chat(root: &Path, chat: &mut Chat) -> Result<(), JoyError> {
     }))
 }
 
-/// Load one chat by id, opened, from the sealed store — the only chat
-/// storage there is. An unmigrated pre-sealing chat is invisible here
-/// until the chat migration converts it (it runs at every version sync
-/// and platform project load).
+/// Load one chat by id, opened, from the sealed store. An unmigrated
+/// pre-sealing chat is invisible here until the chat migration converts it (it
+/// runs at every version sync and platform project load).
 pub fn load_chat(root: &Path, id: &str) -> Result<Option<Chat>, JoyError> {
     let Some(seed) = crate::writer::seed() else {
         return Ok(None);
@@ -124,9 +107,8 @@ pub fn load_chat(root: &Path, id: &str) -> Result<Option<Chat>, JoyError> {
     }
 }
 
-/// Load every chat, opened, newest-updated first, from the sealed store
-/// — the only chat storage there is (see [`load_chat`] on unmigrated
-/// pre-sealing chats).
+/// Load every chat, opened, newest-updated first, from the sealed store (see
+/// [`load_chat`] on unmigrated pre-sealing chats).
 pub fn load_chats(root: &Path) -> Result<Vec<Chat>, JoyError> {
     let mut out: Vec<Chat> = Vec::new();
     if let Some(seed) = crate::writer::seed() {
@@ -134,7 +116,6 @@ pub fn load_chats(root: &Path) -> Result<Vec<Chat>, JoyError> {
             normalize(&mut chat);
             out.push(chat);
         }
-        // chats from before the numbering get theirs now, once
         if assign_joy_ids(root, &mut out)? {
             for chat in out.iter_mut().filter(|c| c.id != OLD_GENERAL_CHAT_ID) {
                 save_chat(root, chat)?;
@@ -207,9 +188,9 @@ fn append_kind(
     append_kind_with_id(root, chat, author, text, kind, now, None)
 }
 
-/// The channel append (ADR JAPP-00C9): a caller that minted the message
-/// id client-side passes it through, making retries idempotent — an id
-/// already in the chat is a successful no-op returning the stored copy.
+/// The channel append: a caller that minted the message id client-side passes
+/// it through, making retries idempotent. An id already in the chat is a
+/// successful no-op returning the stored copy.
 pub fn append_kind_with_id(
     root: &Path,
     chat: &mut Chat,
@@ -246,8 +227,8 @@ pub fn append_kind_with_id(
 }
 
 /// Persist an AI turn's reply WITH its attribution and cost metadata
-/// (delegated-by, wall time, tool steps): the info icon must survive a
-/// reload like everything else in the chat (ADR JAPP-00C9).
+/// (delegated-by, wall time, tool steps): the info icon must survive a reload
+/// like everything else in the chat.
 #[allow(clippy::too_many_arguments)]
 pub fn append_ai_reply(
     root: &Path,
@@ -276,11 +257,9 @@ pub fn append_ai_reply(
     Ok(enriched)
 }
 
-/// Persist a tool's own answer (JAPP-010D-B0): the frozen result snapshot
-/// of a command. The author stays the initiating member (audit: WHO ran
-/// it); rendering keys on the kind and never shows it as a person's
-/// message. `text` is the plain-text fallback for renderers that do not
-/// understand the payload.
+/// Persist a tool's answer: the frozen result snapshot of a command. The author
+/// stays the initiating member; rendering keys on the kind. `text` is the
+/// plain-text fallback for renderers that do not understand the payload.
 #[allow(clippy::too_many_arguments)]
 pub fn append_tool_result(
     root: &Path,
@@ -312,9 +291,8 @@ pub fn append_tool_result(
 }
 
 /// Every load path funnels through here: pre-channel messages get their
-/// deterministic synthetic id and the timeline is ordered by time (a
-/// merge unions divergent appends; the order must be identical on every
-/// client because seq = position).
+/// deterministic synthetic id and the timeline is ordered by time, identically
+/// on every client because seq = position.
 fn normalize(chat: &mut Chat) {
     for m in &mut chat.messages {
         if m.id.is_empty() {
@@ -325,23 +303,15 @@ fn normalize(chat: &mut Chat) {
         .sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
 }
 
-// ---- lifecycle (JOY-01F6) ------------------------------------------------
-
-/// The fixed id old General chats carry. No General chat is created any
-/// more (JOY-02F0-CE): team chats exist only when someone creates one, and
-/// an old General chat is a team chat in every rule. The id only keeps
-/// it out of the joy-id numbering until the dated migration JOY-02F1-A6.
+/// The fixed id old General chats carry. An old General chat is a team chat in
+/// every rule; the id only keeps it out of the joy-id numbering.
 const OLD_GENERAL_CHAT_ID: &str = "general";
 
-/// PAIRED with the TS display mirror `effectiveParticipants`
-/// (app/packages/tools/chat-client/src/types.ts, JAPP-01A4-6E): the rule
-/// is mirrored there because routing three lines through wasm costs more
-/// than it protects. Change BOTH or neither.
+/// PAIRED with the TS mirror `effectiveParticipants`
+/// (app/packages/tools/chat-client/src/types.ts): change BOTH or neither.
 ///
-/// The chat's effective participants: team chats (and old General
-/// chats) carry an empty list that means "every project member" (a team
-/// chat belongs to the team — new members see it automatically) — resolve it for
-/// display and turn logic. Direct chats list their members explicitly.
+/// Effective participants: team chats (and old General chats) carry an empty
+/// list meaning every project member; direct chats list their members.
 pub fn effective_participants(
     root: &Path,
     chat: &Chat,
@@ -356,10 +326,9 @@ pub fn effective_participants(
     Ok(chat.participants.clone())
 }
 
-/// Whether a member sees this chat in their list: team chats (and old
-/// General chats) are visible to EVERY project member (the team owns them);
-/// direct chats only to their participants. Deleting for yourself hides
-/// any chat until an @mention pulls you back (see
+/// Whether a member sees this chat: team chats (and old General chats) are
+/// visible to every project member, direct chats to their participants.
+/// Deleting for yourself hides any chat until an @mention pulls you back (see
 /// [`readd_mentioned_humans`]).
 pub fn visible_to(chat: &Chat, member: &joy_core::member_ref::MemberRef) -> bool {
     if chat.deleted_for.iter().any(|m| m.id() == member.id()) {
@@ -464,10 +433,9 @@ pub fn add_participant(
     Ok(())
 }
 
-/// Advance `member`'s sealed read watermark to `now` (the "read up to
-/// here" marker held IN the chat, ADR JAPP-002A-30). No-op that skips the
-/// save when the marker would not move forward. Reading is not activity,
-/// so `updated` is untouched and the chat never bumps up the recency list.
+/// Advance `member`'s sealed read watermark to `now`, held in the chat. No-op
+/// when it would not move forward. Reading is not activity: `updated` is
+/// untouched.
 pub fn mark_read(
     root: &Path,
     chat: &mut Chat,
@@ -485,11 +453,10 @@ pub fn mark_read(
     save_chat(root, chat)
 }
 
-/// Rename a chat.
 pub fn rename(root: &Path, chat: &mut Chat, title: impl Into<String>) -> Result<(), JoyError> {
     chat.title = Some(title.into());
-    // `updated` is MESSAGE activity (the recency sort key): renaming must
-    // not push a chat up the list (operator 2026-07-18)
+    // `updated` is MESSAGE activity (the recency sort key): renaming must not
+    // push a chat up the list.
     save_chat(root, chat)
 }
 
@@ -519,9 +486,9 @@ pub fn delete_for_all(
         now,
     )?;
     chat.read_only = true;
-    // the deleter never sees the chat again (operator rule): deleting for
-    // everyone deletes for me too; the OTHERS keep it read-only until
-    // each removed it for themselves
+    // The deleter never sees the chat again: deleting for everyone deletes for
+    // me too; the OTHERS keep it read-only until each removed it for
+    // themselves.
     if !chat.deleted_for.iter().any(|m| m.id() == by.id()) {
         chat.deleted_for.push(by.clone());
     }
@@ -540,8 +507,8 @@ pub fn delete_for_me(
     now: DateTime<Utc>,
 ) -> Result<(), JoyError> {
     if !chat.deleted_for.iter().any(|m| m.id() == member.id()) {
-        // the others learn about it, like "deleted this chat" for
-        // everyone-deletes (operator rule); frozen chats take no writes
+        // The others are notified as for delete-for-all; a frozen chat takes no
+        // writes.
         if !chat.read_only {
             append_notice(
                 root,
@@ -559,12 +526,10 @@ pub fn delete_for_me(
     Ok(())
 }
 
-/// Garbage collection: once every HUMAN of the chat's EFFECTIVE
-/// membership deleted it for themselves, the file leaves the repo. The
-/// effective view matters — a team chat's empty participant list means
-/// the whole project (the raw list made all() vacuously true and the
-/// FIRST delete-for-me removed the file for everyone). An unreadable
-/// project only skips the check (conservative: the file stays).
+/// Garbage collection: once every human of the chat's effective membership
+/// deleted it for themselves, the file leaves the repo. A team chat's empty
+/// participant list means the whole project. An unreadable project skips the
+/// check.
 fn collect_if_everyone_deleted(root: &Path, chat: &Chat) {
     let Ok(members) = effective_participants(root, chat) else {
         return;
@@ -582,19 +547,10 @@ fn collect_if_everyone_deleted(root: &Path, chat: &Chat) {
     }
 }
 
-/// Set (`Some`) or clear (`None`) the interaction level that
-/// `delegator`'s turns of `agent` run under in this chat (ADR
-/// JAPP-00F3-E8 as revised by JI-0166-D8 §5). The override is the
-/// delegator's PRIVATE working-style preference — it binds only their
-/// own turns, so no notice is posted and `updated` does not move (the
-/// rail must not resort and nothing becomes unread over someone else's
-/// setting; JOY-0229-B3). Governance transparency lives at the turn
-/// itself: every AI reply carries its effective level in the header.
-///
-/// Refused on a frozen (delete-for-all) chat, like [`append_message`]:
-/// a level change is chat CONFIGURATION and a dead chat takes no
-/// configuration. Setting the value that is already stored is a
-/// successful no-op without a write.
+/// Set (`Some`) or clear (`None`) the interaction level of `delegator`'s turns
+/// of `agent` in this chat. A private preference of the delegator: no notice,
+/// `updated` does not move. Refused on a frozen chat, like [`append_message`].
+/// Setting the stored value is a no-op without a write.
 pub fn set_interaction_level(
     root: &Path,
     chat: &mut Chat,
@@ -652,10 +608,9 @@ mod tests {
         format!("2026-07-04T00:00:{sec:02}Z").parse().unwrap()
     }
 
-    /// A tempdir that is a real joy PROJECT with identities, plus the
-    /// writer seed installed for this thread. Chats are always sealed
-    /// (there is no plaintext persistence any more), so even the rule
-    /// tests write through the sealed store and need members with keys.
+    /// A tempdir that is a real joy PROJECT with identities, plus the writer
+    /// seed installed for this thread. Chats are always sealed, so even the
+    /// rule tests write through the sealed store and need members with keys.
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");
         joy_core::init::init(joy_core::init::InitOptions {
@@ -736,7 +691,7 @@ mod tests {
         let normalize = |mut c: Chat| {
             c.participants.sort_by(|a, b| a.id().cmp(b.id()));
             c.updated = ts(0);
-            // the load numbers a chat that has no joy id yet (JOY-026B-E7)
+            // The load numbers a chat that has no joy id yet.
             c.joy_id = None;
             c
         };
@@ -752,12 +707,11 @@ mod tests {
 
     #[test]
     fn an_old_general_chat_is_a_team_chat_in_every_rule() {
-        // No General chat is created any more (JOY-02F0-CE): a new
-        // project has no chat at all.
+        // A new project has no chat at all.
         let dir = repo();
         assert!(load_chats(dir.path()).unwrap().is_empty());
-        // An old one, as an earlier joy wrote it, still reads and is
-        // renamed, left and deleted like any team chat.
+        // An old General chat still reads and is renamed, left and deleted like
+        // any team chat.
         let mut old = Chat::new(OLD_GENERAL_CHAT_ID, Vec::new(), ts(0));
         old.kind = ChatKind::General;
         old.title = Some("General".into());
@@ -771,7 +725,7 @@ mod tests {
         assert!(!visible_to(&g, &horst));
         delete_for_all(dir.path(), &mut g, &horst, ts(3)).unwrap();
         assert!(g.read_only);
-        // it takes no number until the dated migration (JOY-02F1-A6)
+        // It takes no number.
         let all = load_chats(dir.path()).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].title.as_deref(), Some("Lounge"));
@@ -790,7 +744,6 @@ mod tests {
         delete_for_me(dir.path(), &mut team, &geordi, ts(1)).unwrap();
         assert!(visible_to(&team, &horst));
         assert!(!visible_to(&team, &geordi));
-        // a direct chat is participants-only
         let direct = {
             let mut c = open_chat(dir.path(), vec![horst.clone()], None, ts(2)).unwrap();
             c.kind = ChatKind::Direct;
@@ -806,8 +759,8 @@ mod tests {
         let dir = repo();
         std::fs::create_dir_all(dir.path().join(".joy")).unwrap();
         let mut project = joy_core::model::Project::new("T".to_string(), Some("T".to_string()));
-        // exactly these members, WITH identities: chats are always sealed
-        // now, and the GC rule under test counts the effective humans
+        // Exactly these members, WITH identities: chats are always sealed, and
+        // the GC rule under test counts the effective humans.
         for (member, seed_byte) in [
             ("horst@example.com", 5u8),
             ("geordi@example.org", 6u8),
@@ -840,10 +793,8 @@ mod tests {
         let horst = MemberRef::new("horst@example.com");
         let geordi = MemberRef::new("geordi@example.org");
 
-        // a TEAM chat (empty list = everyone)
         let mut team = open_chat(dir.path(), Vec::new(), Some("Warp".into()), ts(0)).unwrap();
 
-        // delete for me posts the "left" notice and hides only me
         delete_for_me(dir.path(), &mut team, &geordi, ts(1)).unwrap();
         assert!(team
             .messages
@@ -851,11 +802,9 @@ mod tests {
             .any(|m| m.text.contains("left this chat")));
         assert!(!visible_to(&team, &geordi));
         assert!(visible_to(&team, &horst));
-        // the file survives: horst has not deleted yet (the raw empty
-        // participant list once made the FIRST delete remove the file)
+        // The file survives: the other member has not deleted yet.
         assert!(load_chat(dir.path(), &team.id).unwrap().is_some());
 
-        // delete for everyone: freezes AND vanishes for the deleter
         delete_for_all(dir.path(), &mut team, &horst, ts(2)).unwrap();
         assert!(team.read_only);
         assert!(!visible_to(&team, &horst));
@@ -864,8 +813,8 @@ mod tests {
             .iter()
             .any(|m| m.text.contains("deleted this chat")));
 
-        // geordi already deleted for himself; horst is marked by the
-        // for-all: every human done -> the file is gone
+        // One member deleted for himself, the for-all marks the other:
+        // every human done -> the file is gone
         delete_for_me(dir.path(), &mut team, &horst, ts(3)).unwrap();
         assert!(load_chat(dir.path(), &team.id).unwrap().is_none());
     }
@@ -932,7 +881,6 @@ mod tests {
         chat.created_by = Some(horst.clone());
         save_chat(dir.path(), &mut chat).unwrap();
 
-        // leave posts the notice and drops the member
         leave(dir.path(), &mut chat, &geordi, ts(1)).unwrap();
         assert_eq!(chat.participants.len(), 1);
         assert!(matches!(
@@ -941,12 +889,10 @@ mod tests {
         ));
         assert!(chat.messages.last().unwrap().text.contains("left"));
 
-        // re-add restores membership with a notice
         add_participant(dir.path(), &mut chat, geordi.clone(), &horst, ts(2)).unwrap();
         assert_eq!(chat.participants.len(), 2);
         assert!(chat.messages.last().unwrap().text.contains("was added"));
 
-        // delete-for-all freezes it: member messages refuse, notices work
         delete_for_all(dir.path(), &mut chat, &horst, ts(3)).unwrap();
         assert!(chat.read_only);
         assert!(append_message(dir.path(), &mut chat, horst.clone(), "hi", ts(4)).is_err());
@@ -959,7 +905,6 @@ mod tests {
         )
         .is_err());
 
-        // per-member local delete; file is GCed when everyone did
         delete_for_me(dir.path(), &mut chat, &horst, ts(5)).unwrap();
         assert!(load_chat(dir.path(), &chat.id).unwrap().is_some());
         delete_for_me(dir.path(), &mut chat, &geordi, ts(6)).unwrap();
@@ -986,12 +931,10 @@ mod tests {
             chat.interaction_level_override("claude", "horst@example.com"),
             Some(InteractionLevel::Confirmed)
         );
-        // A private preference: NO notice, no message, no updated bump
-        // (JOY-0229-B3 / JI-0166-D8 §5 revision).
+        // A private preference: NO notice, no message, no updated bump.
         assert!(chat.messages.is_empty());
         assert_eq!(chat.updated, ts(0));
 
-        // setting the SAME value again stays a no-op
         set_interaction_level(
             dir.path(),
             &mut chat,
@@ -1002,24 +945,21 @@ mod tests {
         .unwrap();
         assert!(chat.messages.is_empty());
 
-        // the override round-trips through the ref (participants come back
-        // as a set, see the roundtrip test)
+        // The override round-trips through the ref (participants come back as a
+        // set, see the roundtrip test).
         let loaded = load_chat(dir.path(), &chat.id).unwrap().unwrap();
         let normalize = |mut c: Chat| {
             c.participants.sort_by(|a, b| a.id().cmp(b.id()));
-            // the load numbers a chat that has no joy id yet (JOY-026B-E7)
+            // The load numbers a chat that has no joy id yet.
             c.joy_id = None;
             c
         };
         assert_eq!(normalize(loaded.clone()), normalize(chat.clone()));
 
-        // clearing removes the entry and prunes the empty inner map,
-        // still without a message
         set_interaction_level(dir.path(), &mut chat, &claude, &horst, None).unwrap();
         assert!(chat.interaction_levels.is_empty());
         assert!(chat.messages.is_empty());
 
-        // clearing what is not stored is a silent no-op
         set_interaction_level(dir.path(), &mut chat, &claude, &horst, None).unwrap();
         assert!(chat.messages.is_empty());
     }
@@ -1054,7 +994,6 @@ mod tests {
             Some(InteractionLevel::Proposing),
         )
         .unwrap();
-        // clearing one delegator's override leaves the other's intact
         set_interaction_level(dir.path(), &mut chat, &claude, &horst, None).unwrap();
         assert_eq!(
             chat.interaction_level_override("claude", "horst@example.com"),
@@ -1065,7 +1004,6 @@ mod tests {
             Some(InteractionLevel::Proposing)
         );
 
-        // a frozen (delete-for-all) chat takes no level changes
         delete_for_all(dir.path(), &mut chat, &horst, ts(4)).unwrap();
         let denied = set_interaction_level(
             dir.path(),
@@ -1087,8 +1025,6 @@ mod tests {
         let loaded = load_chat(dir.path(), &chat.id).unwrap().unwrap();
         assert_eq!(loaded.title.as_deref(), Some("Sprint 13"));
         assert_eq!(loaded.subtitle.as_deref(), Some("countdown"));
-        // renaming is NOT activity: the recency sort key stays put
-        // (operator 2026-07-18)
         assert_eq!(loaded.updated, ts(0));
     }
 }
@@ -1102,10 +1038,9 @@ mod channel_tests {
         Utc.with_ymd_and_hms(2026, 7, 5, 3, 0, 0).unwrap()
     }
 
-    /// A tempdir that is a real joy PROJECT with identities, plus the
-    /// writer seed installed for this thread. Chats are always sealed
-    /// (there is no plaintext persistence any more), so even the rule
-    /// tests write through the sealed store and need members with keys.
+    /// A tempdir that is a real joy PROJECT with identities, plus the writer
+    /// seed installed for this thread. Chats are always sealed, so even the
+    /// rule tests write through the sealed store and need members with keys.
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");
         joy_core::init::init(joy_core::init::InitOptions {
@@ -1211,14 +1146,13 @@ mod channel_tests {
         let chat = load_chat(dir.path(), &chat.id).unwrap().unwrap();
         assert_eq!(chat.messages[0].text, "first");
         assert!(chat.messages[0].id.starts_with("legacy-"));
-        // deterministic: a second load derives the SAME ids
         let chat2 = load_chat(dir.path(), &chat.id).unwrap().unwrap();
         assert_eq!(chat.messages[0].id, chat2.messages[0].id);
     }
 
     #[test]
     fn divergent_appends_merge_without_duplicates() {
-        // the joy-yaml driver unions messages by id — simulate the merge
+        // The joy-yaml driver unions messages by id: simulate the merge.
         let base = "id: c\ntitle: T\ncreated_by: a@x\ncreated: 2026-07-05T02:00:00Z\nupdated: 2026-07-05T02:00:00Z\nparticipants:\n- a@x\nmessages:\n- id: m1\n  at: 2026-07-05T02:00:01Z\n  author: a@x\n  text: hello\n";
         let ours = "id: c\ntitle: T\ncreated_by: a@x\ncreated: 2026-07-05T02:00:00Z\nupdated: 2026-07-05T02:00:02Z\nparticipants:\n- a@x\nmessages:\n- id: m1\n  at: 2026-07-05T02:00:01Z\n  author: a@x\n  text: hello\n- id: m2\n  at: 2026-07-05T02:00:02Z\n  author: a@x\n  text: ours\n";
         let theirs = "id: c\ntitle: T\ncreated_by: a@x\ncreated: 2026-07-05T02:00:00Z\nupdated: 2026-07-05T02:00:03Z\nparticipants:\n- a@x\nmessages:\n- id: m1\n  at: 2026-07-05T02:00:01Z\n  author: a@x\n  text: hello\n- id: m3\n  at: 2026-07-05T02:00:03Z\n  author: b@x\n  text: theirs\n";
@@ -1264,7 +1198,6 @@ mod joy_id_tests {
         ];
         let next = next_joy_id("MPS-CHAT-", &taken, "f3cc2ba56e76a9606e946b2d71696cfd");
         assert!(next.starts_with("MPS-CHAT-0008-"), "{next}");
-        // the same opaque id always yields the same suffix; another id another one
         let again = next_joy_id("MPS-CHAT-", &[], "2902d005c323929221263104f8aac38a");
         assert_eq!(again, first);
         assert_ne!(next[14..], first[14..]);

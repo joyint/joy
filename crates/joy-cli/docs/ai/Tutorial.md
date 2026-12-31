@@ -141,8 +141,8 @@ Run writes yourself. Put `--session` at the end of every write:
 
 ```
 joy add task "Investigate failing test" --session <session_env>
-joy start JOY-0042-AB --session <session_env>
-joy comment JOY-0042-AB "Plan: ..." --session <session_env>
+joy start CB-0042-AB --session <session_env>
+joy comment CB-0042-AB "Plan: ..." --session <session_env>
 ```
 
 AI tools start a fresh shell for each command. The `--session` flag is the only reliable way to pass the session.
@@ -171,7 +171,7 @@ Other errors:
 Expired              # ask the operator for a fresh token
 Wrong project        # token is from another project; ask for one here, or use -w <path>
 Bad signature        # token is corrupted; ask for a new one
-encrypted, no access # an old token without crypt scope; ask the operator for a fresh `joy auth token add <YOUR-ID>` (tokens carry the crypt scope since JI-0175-B0)
+encrypted, no access # an old token without crypt scope; ask the operator for a fresh `joy auth token add <YOUR-ID>` (new tokens carry the crypt scope)
 ```
 
 Most joy commands accept `--json` for structured output. Use it to extract specific fields; the human-readable default works well for general reading.
@@ -286,9 +286,9 @@ Effort, both numeric and t-shirt size accepted: `1=xxs`, `2=xs`, `3=s`, `4=m`, `
 
 ## Jobs
 
-A `job` is an assignment of work over a scope of items, executed by its assignee (an AI member or a human) once a human approves it. Jobs use the normal six statuses and verbs; they live in `.joy/jobs/` with IDs like `JOY-JOB-0001-A3` and never appear in default views.
+A `job` is an assignment of work over a scope of items, executed by its assignee (an AI member or a human) once a human approves it. Jobs use the normal six statuses and verbs; they live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and never appear in default views.
 
-- Create: `joy add job "Title" JOY-0001,JOY-0002` — the comma-separated scope is a third positional that only jobs accept and require. A container reference (epic) means its subtree.
+- Create: `joy add job "Title" CB-0001,CB-0002` — the comma-separated scope is a third positional that only jobs accept and require. A container reference (epic) means its subtree.
 - List: `joy board show jobs` (open jobs), `joy board show jobs -a` (including closed).
 - `joy show <JOB-ID>` shows scope, budget, feedback, and the recorded activity (its `From` and `Until` are the item's); `joy show <ITEM-ID>` shows which jobs an item belongs to.
 - Edit: `joy edit <JOB-ID> --scope +ID,-ID`, `--max-cost`, `--max-tokens`, `--feedback awaited|received|none`; the job's start and end are the item's `--from` and `--until` (a day, a word like `tomorrow`, or a moment with a time; a day is kept as the day, a moment is read in local time and stored in UTC, `none` removes), the same on every item. For a job `until` is the hard limit; on any other item both are plain dates, and nothing sets or derives them for you. The `feedback` field is the job's dialog axis, orthogonal to status like `validity` on decisions: to ask the operator a question mid-job, post it as a normal comment and run `joy edit <JOB-ID> --feedback awaited`; the operator answers with a comment plus `--feedback received`; absent means no dialog is open.
@@ -302,7 +302,7 @@ A `job` is an assignment of work over a scope of items, executed by its assignee
 
 Conventional Commits: `type(scope): short imperative description`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `rework`.
 
-The subject line must reference at least one Joy item, e.g. `[JOY-0042-AB]`. Multiple references are allowed: `[JOY-0042-AB] [JOY-0043-CD]`. `[no-item]` is the explicit escape for infrastructure commits with no logical backlog item, for example release version bumps, regenerated artefacts, or CI workflow setup. If unsure, create an item.
+The subject line must reference at least one Joy item, e.g. `[CB-0042-AB]`. Multiple references are allowed: `[CB-0042-AB] [CB-0043-CD]`. `[no-item]` is the explicit escape for infrastructure commits with no logical backlog item, for example release version bumps, regenerated artefacts, or CI workflow setup. If unsure, create an item.
 
 For an AI-delegated commit, end the commit message with this trailer:
 

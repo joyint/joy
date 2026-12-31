@@ -1,8 +1,8 @@
 [package]
 name = "joy-telemetry"
-# Inherited from [workspace.package]: this manifest is in no
-# release.version-files list, the workspace manifest is, so the
-# bump reaches this crate through it (JOY-02A4-89).
+# Inherited from [workspace.package]: the workspace manifest is in
+# release.version-files, this one is not, so the bump reaches this crate through
+# it.
 version.workspace = true
 edition = "2021"
 license = "MIT"
@@ -10,16 +10,15 @@ description = "The telemetry core of joy's Rust components: OTel-shaped records 
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 
-# Not a cargo-dist App: only joy-cli is. Why every
-# publishable crate beside it carries this key is written once, in the
-# "Check the release shape" step of .github/workflows/release.yml, which
-# is also what fails when a crate loses it.
+# Only joy-cli is a cargo-dist App; every other publishable crate carries this
+# key (checked in the "Check the release shape" step of
+# .github/workflows/release.yml).
 [package.metadata.dist]
 dist = false
 
 [dependencies]
-# The version pin is inherited too, so a bump cannot leave it
-# asking crates.io for a joy-core that no longer exists there.
+# The version pin is inherited too, so a bump cannot leave it asking crates.io
+# for a joy-core version that does not exist.
 joy-core = { workspace = true }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
@@ -30,8 +29,7 @@ chrono = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-# What a test never inherits from the person's shell and session, said
-# once (JOY-02BB-C7). Path only, so a publish drops it.
+# Path only, so a publish drops it.
 joy-test-env = { path = "../joy-test-env" }
 
 [target.'cfg(unix)'.dev-dependencies]

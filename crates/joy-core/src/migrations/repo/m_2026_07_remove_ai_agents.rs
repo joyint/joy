@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-07 legacy AI agent config cleanup.
-//!
-//! An AI member's execution config (adapter, model, interaction default)
-//! lives on the project.yaml member now (JI-0164); the parallel
-//! `.joy/ai/agents/<member>.yaml` store is retired. This reconcile deletes
-//! a leftover `.joy/ai/agents/` directory and, when `.joy/ai/` is empty
-//! afterwards, that directory too. Job records under `.joy/ai/jobs/` are
-//! handled by the sibling `m_2026_07_remove_ai_jobs` migration.
-//!
-//! One-shot, filesystem-aware, idempotent: a repo without `.joy/ai/agents`
-//! is a no-op. Remove this module and its entry in `repo::apply` /
+//! Legacy AI agent config cleanup: an AI member's execution config lives on its
+//! project.yaml member, so a leftover `.joy/ai/agents/` is deleted, and
+//! `.joy/ai/` too when empty. `.joy/ai/jobs/` is the sibling
+//! `m_2026_07_remove_ai_jobs`. One-shot, filesystem-aware, idempotent (no
+//! `.joy/ai/agents` is a no-op). Remove with its entry in `repo::apply` /
 //! `repo::pending` after the deprecation window.
 
 use std::path::Path;

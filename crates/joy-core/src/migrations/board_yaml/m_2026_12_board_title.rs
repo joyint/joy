@@ -3,10 +3,8 @@
 
 //! A saved board is named by its `title`.
 //!
-//! Up to 2026-12 a board file said `name`; since then it says `title`,
-//! the word a milestone and an item use (JOY-02EB-5B). A board file from
-//! before reads here as if it said `title`, and the file says so when the
-//! board is next saved.
+//! A board file that says `name` reads here as if it said `title`, and the file
+//! says so when the board is next saved.
 //!
 //! This is the only place that knows the old word.
 
@@ -16,8 +14,8 @@ pub fn migrate(mut value: Value) -> (Value, bool) {
     let moved = (|| {
         let map = value.as_mapping_mut()?;
         let name = map.remove("name")?;
-        // a file that says both (two branches merged by plain git) keeps
-        // what it says under the word of today
+        // a file that says both (two branches merged by plain git) keeps what
+        // it says under `title`
         if !map.contains_key("title") {
             map.insert("title".into(), name);
         }

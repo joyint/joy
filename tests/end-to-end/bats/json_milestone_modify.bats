@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy milestone add/edit/rm/link/unlink (JOY-0136-D2, ADR-036 §1).
 
 load setup
 

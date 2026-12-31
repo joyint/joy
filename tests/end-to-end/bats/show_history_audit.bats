@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# joy show: item attribute history footer + per-comment edit list (JOY-018F-A4).
 
 load setup
 
@@ -11,9 +10,7 @@ load setup
 
     run joy show "$id"
     [ "$status" -eq 0 ]
-    # Created line is its own line, with `by`.
     echo "$output" | grep -E "^Created: [0-9-]+ [0-9:]+ by test@example\.com$"
-    # Fresh items have no attribute updates yet: no Updated line in the footer.
     ! echo "$output" | grep -E "^Updated: "
 }
 
@@ -45,7 +42,6 @@ load setup
 
     run joy show "$id"
     [ "$status" -eq 0 ]
-    # No attribute mutations happened, so no Updated entries should be in the footer.
     ! echo "$output" | grep -E "^Updated: "
 }
 
@@ -56,7 +52,6 @@ load setup
     id=$(joy ls --type task --json | jq -r '.data.items[0].id')
     joy comment "$id" "original body" >/dev/null
 
-    # Edit as a different identity.
     DEV_OTP=$(joy project member add dev@example.com --passphrase "$TEST_PASSPHRASE" | extract_otp)
     setup_member_auth "dev@example.com" "$DEV_PASSPHRASE"
     act_as dev@example.com "$DEV_PASSPHRASE"
@@ -65,12 +60,9 @@ load setup
 
     run joy show "$id"
     [ "$status" -eq 0 ]
-    # Comment header still shows the original author (test@example.com).
     [[ "$output" == *"[1] "*"by test@example.com"* ]]
-    # The new body replaces the old one.
     [[ "$output" == *"edited body"* ]]
     [[ "$output" != *"original body"* ]]
-    # An indented `Updated:` line names the editor (dev@example.com).
     echo "$output" | grep -E "^  Updated: [0-9-]+ [0-9:]+ by dev@example\.com$"
 }
 
@@ -92,9 +84,8 @@ updated_by: bob@example.com
 description: legacy fixture
 YAML
 
-    # The strict schema backfills `history: []` on read (item_yaml
-    # migration): the footer shows real audit entries or nothing — a
-    # fabricated single Updated line was the retired fallback.
+    # The strict schema backfills `history: []` on read: the footer shows real
+    # audit entries or nothing.
     run joy show TP-0099
     [ "$status" -eq 0 ]
     echo "$output" | grep -E "^Created: 2026-01-01 [0-9:]+ by alice@example\.com$"

@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# Verify the cross-cutting --json infrastructure introduced by
-# JOY-00C9-5F (ADR-036 §1). Per-command JSON shapes are tested by
-# the subcommand-specific subtasks.
+# The cross-cutting --json infrastructure. Per-command JSON shapes are tested in
+# the per-command files.
 
 load setup
 
@@ -22,8 +21,8 @@ load setup
     joy add task "First"
     out_pre=$(joy --json show "$(joy ls 2>/dev/null | grep First | awk '{print $1}')" 2>&1 || true)
     out_post=$(joy show --json "$(joy ls 2>/dev/null | grep First | awk '{print $1}')" 2>&1 || true)
-    # Both forms must exit successfully even if individual subcommands
-    # have not yet adopted JSON output.
+    # Both forms must exit successfully even for a subcommand without JSON
+    # output.
     [ "${#out_pre}" -ge 0 ]
     [ "${#out_post}" -ge 0 ]
 }

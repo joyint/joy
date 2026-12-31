@@ -18,10 +18,8 @@ use std::process::Stdio;
 
 use termimad::MadSkin;
 
-/// Detect terminal width. Checks the COLUMNS environment variable first
-/// (standard override, respected by git and friends, and makes tests
-/// deterministic) before falling back to the OS-reported terminal size
-/// and finally to 80 columns.
+/// Terminal width: the COLUMNS environment variable first (makes tests
+/// deterministic), then the OS-reported size, then 80.
 pub fn terminal_width() -> usize {
     if let Some(w) = std::env::var("COLUMNS")
         .ok()
@@ -36,14 +34,10 @@ pub fn terminal_width() -> usize {
     80
 }
 
-/// Render tutorial-style markdown, either through the interactive
-/// chapter menu (TTY + `interactive`) or as a single rendered document.
-///
-/// `use_pager` controls the non-interactive rendering: `true` follows the
-/// human-tutorial default (pager when stdout is a TTY, plain otherwise);
-/// `false` always prints plain text. AI-facing tutorials pass `false` so
-/// tool runners that wire stdio through a PTY still get clean output
-/// without a `less` instance taking over.
+/// Render tutorial markdown through the interactive chapter menu (TTY +
+/// `interactive`) or as one document. `use_pager`: `true` pages on a TTY and
+/// prints plain otherwise; `false` always prints plain (AI-facing tutorials, so
+/// PTY-wired tool runners get clean output).
 pub fn run_markdown(markdown: &str, interactive: bool, use_pager: bool) -> io::Result<()> {
     if interactive && std::io::stdout().is_terminal() {
         return run_interactive(markdown);
@@ -51,19 +45,15 @@ pub fn run_markdown(markdown: &str, interactive: bool, use_pager: bool) -> io::R
     print_full(markdown, use_pager)
 }
 
-/// Render any markdown string for display in the terminal. Picks a
-/// styled skin when stdout is a TTY and an unstyled one otherwise, so
-/// piped output stays free of ANSI escapes. Shared with markdown-capable
-/// output paths such as `joy show` (item descriptions, comment bodies).
+/// Render markdown for the terminal: styled when stdout is a TTY, unstyled
+/// otherwise so piped output has no ANSI escapes.
 pub fn render_markdown(markdown: &str) -> String {
     render_markdown_with_width(markdown, terminal_width())
 }
 
-/// Render markdown wrapped to `width` columns rather than the full
-/// terminal. Useful when the caller will prefix each rendered line with
-/// an indent: caller passes `terminal_width - indent_width` so the
-/// indent + line stays within the terminal and termimad's wrapping does
-/// not produce overflowing lines that bleed back to column zero.
+/// Render markdown wrapped to `width` columns. A caller that indents each line
+/// passes `terminal_width - indent_width` so wrapped lines stay inside the
+/// terminal.
 pub fn render_markdown_with_width(markdown: &str, width: usize) -> String {
     let is_tty = std::io::stdout().is_terminal();
     let skin = if is_tty {
@@ -79,11 +69,8 @@ fn print_full(markdown: &str, use_pager: bool) -> io::Result<()> {
     let is_tty = std::io::stdout().is_terminal();
     let output = render_markdown(markdown);
 
-    // Pager only when explicitly requested AND a human is reading.
-    // When stdout is piped or captured, or when the caller opted out
-    // of the pager, dump the rendered text directly so callers get a
-    // clean byte stream without `less` trying to seize a non-existent
-    // TTY.
+    // Pager only when requested AND a human is reading: on piped or captured
+    // stdout, or without the pager flag, print the text directly.
     if !use_pager || !is_tty {
         print!("{output}");
         return Ok(());
@@ -121,8 +108,6 @@ fn print_full(markdown: &str, use_pager: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Parsed tutorial structure: ordered list of top-level chapters, each
-/// chapter carries its body slice plus an ordered list of subsections.
 struct Chapter {
     title: String,
     body: String,
@@ -140,11 +125,9 @@ fn document_title(markdown: &str) -> Option<&str> {
     markdown.lines().find_map(|line| line.strip_prefix("# "))
 }
 
-/// Walk the Markdown line by line, collecting `## Chapter` blocks and
-/// the `### Subsection` blocks nested inside. The body of each chapter
-/// is every line up to the next heading of the same or higher level.
-/// Subsection bodies stop at the next `##` or `###`. The leading `#`
-/// document title is skipped (chapters cover all useful content).
+/// Collect `## Chapter` blocks and the `### Subsection` blocks inside them. A
+/// chapter body runs to the next heading of the same or higher level, a
+/// subsection body to the next `##` or `###`. The leading `#` title is skipped.
 fn parse_chapters(markdown: &str) -> Vec<Chapter> {
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut current_chapter: Option<Chapter> = None;
@@ -180,7 +163,6 @@ fn parse_chapters(markdown: &str) -> Vec<Chapter> {
                 });
             }
         } else if line.starts_with("# ") {
-            // Document title - skip.
             continue;
         } else if let Some(sub) = current_subsection.as_mut() {
             push_line_to(&mut sub.body, line);
@@ -201,7 +183,6 @@ fn parse_chapters(markdown: &str) -> Vec<Chapter> {
 fn run_interactive(markdown: &str) -> io::Result<()> {
     let chapters = parse_chapters(markdown);
     if chapters.is_empty() {
-        // Defensive: if parsing ever fails, fall back to the dump path.
         return print_full(markdown, true);
     }
     let title = document_title(markdown).unwrap_or("Tutorial");
@@ -255,8 +236,6 @@ fn render_then_pause(markdown: &str) -> io::Result<()> {
     print_full(markdown, true)
 }
 
-/// Map an inquire prompt error into an `io::Error` so this module can
-/// stay free of the `anyhow` dependency.
 fn to_io(e: inquire::InquireError) -> io::Error {
     io::Error::other(e)
 }

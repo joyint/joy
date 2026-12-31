@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# joy auth --passphrase-stdin: read the passphrase from a single stdin
-# line (JOY-018E-21). Pattern matches `gh auth login --with-token` and
-# `docker login --password-stdin`.
+# joy auth --passphrase-stdin reads the passphrase from a single stdin line,
+# like `gh auth login --with-token` and `docker login --password-stdin`.
 
 load setup
 
@@ -41,29 +40,26 @@ load setup
     joy project member add stdin --passphrase "$TEST_PASSPHRASE" >/dev/null
     run --separate-stderr bash -c "echo '$TEST_PASSPHRASE' | joy auth token add stdin --passphrase-stdin"
     [ "$status" -eq 0 ]
-    # stdout is exactly the bare token; the redeem hint is on stderr.
     [[ "$output" == \"joy_t_*\" ]]
 }
 
 @test "--passphrase-stdin strips the trailing newline correctly" {
     joy init --name "T" >/dev/null
-    # `printf` without a newline still works because EOF on stdin
-    # closes the line read.
+    # `printf` without a newline still works because EOF on stdin closes the
+    # line read.
     run bash -c "printf '%s' '$TEST_PASSPHRASE' | joy auth init --passphrase-stdin"
     [ "$status" -eq 0 ]
 }
 
 @test "joy project member add accepts --passphrase-stdin" {
-    # Sessions are TTY-bound on purpose (identity::check_session): a
-    # session minted in one terminal must not be usable from another
-    # terminal or from an unattended subprocess. So this test cannot
-    # mix `setup_human_auth` (TTY stdin) with `echo X | joy …` (pipe
-    # stdin) -- the pipe call would correctly be refused.
+    # Sessions are TTY-bound on purpose (identity::check_session): a session
+    # minted in one terminal is unusable from another terminal or an unattended
+    # subprocess. So this test cannot mix `setup_human_auth` (TTY stdin) with
+    # `echo X | joy ...` (pipe stdin): the pipe call would be refused.
     #
-    # A realistic `--passphrase-stdin` scenario is a GUI / CI /
-    # orchestration pipeline where *every* joy invocation reads from
-    # a pipe. Wrap auth init and the member add in the same pipe
-    # context so the two `current_tty()` values match (both None).
+    # The realistic scenario is a GUI / CI pipeline where every joy invocation
+    # reads from a pipe, so auth init and the member add share one pipe context
+    # and the two `current_tty()` values match (both None).
     run bash -c "
         joy init --name 'Test Project' >/dev/null
         echo '$TEST_PASSPHRASE' | joy auth init --passphrase-stdin >/dev/null

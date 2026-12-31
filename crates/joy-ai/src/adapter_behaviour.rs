@@ -1,31 +1,22 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! What a tool does DIFFERENTLY from the protocol, and how the lane turns
-//! it back into the one record (Horst 2026-09-10).
+//! What a tool does DIFFERENTLY from the protocol, and how the lane turns it
+//! into the one record.
 //!
-//! The registry (`crate::adapters`) is data: one row per tool and no
-//! behaviour. That held until the plan. A plan-mode turn's plan reaches
-//! the room differently per tool, read from the sources:
+//! A plan-mode turn's plan reaches the room differently per tool:
 //!
-//! - vibe (mistral-vibe 2.19.1) writes the plan to a file under its home
-//!   (`plans/<time>-<slug>.md`) through `write_file`/`edit` on an
-//!   allowlist, so no permission request ever shows it, and sends no ACP
-//!   plan update. Over ACP it has no exit_plan_mode; its reminder tells
-//!   the model to present the plan in prose, which the model may or may
-//!   not do (on integration it put the plan into its reasoning instead).
-//!   Its replies may carry its own control tags (`<vibe_warning>`,
-//!   `<vibe_stop_event>`, …), which its own TUI strips before showing.
-//! - Claude (claude-agent-acp 0.76) hands the plan text over in the
-//!   `ExitPlanMode` tool call: title "Approve Plan", kind `switch_mode`,
-//!   the plan as the call's text content and under `plan` in its raw
-//!   input. Its todo list is rendered as ACP `plan` updates.
-//! - The protocol itself: `plan` updates carrying entries with a status.
+//! - vibe writes it to a file under its home (`plans/<time>-<slug>.md`) through
+//!   `write_file`/`edit` on an allowlist, so no permission request shows it,
+//!   and sends no ACP plan update. Its replies may carry control tags
+//!   (`<vibe_warning>`, `<vibe_stop_event>`, …) that its own TUI strips.
+//! - Claude hands the plan over in the `ExitPlanMode` tool call: title "Approve
+//!   Plan", kind `switch_mode`, the plan as text content and under `plan` in
+//!   its raw input. Its todo list arrives as ACP `plan` updates.
+//! - The protocol: `plan` updates carrying entries with a status.
 //!
-//! Only code per tool can normalise that; a table cannot read a file. So
-//! there is ONE behaviour per tool, holding nothing but its deviations,
-//! and the lane applies it once when a turn ends. Everything else stays
-//! the shared lane, on both hosts, for every adapter.
+//! Only per-tool code can normalise that, so there is ONE behaviour per tool
+//! holding only its deviations, applied once by the lane when a turn ends.
 
 use std::path::Path;
 
@@ -127,18 +118,9 @@ fn input_object(call: &KnownCall) -> Option<serde_json::Value> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The protocol: no deviations.
-// ---------------------------------------------------------------------------
-
-/// A tool that does what the protocol says and nothing else.
 pub struct Protocol;
 
 impl ToolBehaviour for Protocol {}
-
-// ---------------------------------------------------------------------------
-// Claude: the plan rides the ExitPlanMode call.
-// ---------------------------------------------------------------------------
 
 /// claude-agent-acp: the plan is the content of the "Approve Plan" call
 /// (kind `switch_mode`), also under `plan` in its raw input. The todo
@@ -177,17 +159,11 @@ fn claude_plan_of(call: &KnownCall) -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// vibe: the plan is a file, the reply may carry control tags.
-// ---------------------------------------------------------------------------
-
 /// mistral-vibe: the plan lives in `<VIBE_HOME>/plans/<time>-<slug>.md`,
-/// written and edited through the tool calls the lane already records.
-/// The file is the source of truth (edits change it in place); the host
-/// reads it at the path the tool named, which resolves unchanged here
-/// (the platform mounts the state dir path-identically, the desktop runs
-/// the tool on its own disk). A file the host cannot read falls back to
-/// the last whole write the tool made.
+/// written through the tool calls the lane records. The file is the truth; the
+/// host reads it at the path the tool named (the platform mounts the state dir
+/// path-identically, the desktop runs the tool on its own disk), else uses the
+/// tool's last whole write.
 pub struct Vibe;
 
 /// The tags vibe wraps its own messages in (`vibe/core/utils/tags.py`,
@@ -250,21 +226,19 @@ fn is_plan_file(file: &str) -> bool {
 /// The most a plan file may hold; a longer one is not a plan.
 const PLAN_FILE_LIMIT: u64 = 1024 * 1024;
 
-/// Read `file` as text only when it is a regular file that really lies
-/// inside `dir`: it is opened once, without following a symlink as the
-/// last component, and every decision is made on the OPENED handle (a
-/// regular file, one name only, at most [`PLAN_FILE_LIMIT`] bytes, its
-/// real path inside `dir`), so nothing can be swapped between the check
-/// and the read. Anything else reads as nothing. The agent names the
-/// path and may stay alive in the container, so the host never trusts it
-/// to stay home.
+/// Read `file` as text only when it is a regular file that really lies inside
+/// `dir`: opened once, without following a symlink as the last component, and
+/// every decision made on the OPENED handle (regular file, one name, at most
+/// [`PLAN_FILE_LIMIT`] bytes, real path inside `dir`), so nothing can be
+/// swapped between check and read. Anything else reads as nothing: the agent
+/// names the path and may stay alive in the container, so the host never trusts
+/// it.
 ///
-/// `dir` must already be in its canonical form. The mount behind it is
-/// the agent's to write (the whole chat-state or job workspace), so the
-/// agent could replace the directory itself with a symlink, and
-/// canonicalising it here would follow that link out. The host sets a
-/// canonical path (the platform canonicalises its data directory at
-/// start), so a `dir` that differs from its canonical form is refused.
+/// `dir` must already be canonical: the mount behind it is the agent's to
+/// write, so the agent could replace the directory with a symlink, and
+/// canonicalising here would follow it out. A `dir` that differs from its
+/// canonical form is refused (the platform canonicalises its data directory at
+/// start).
 fn read_inside(dir: &Path, file: &Path) -> Option<String> {
     use std::io::Read;
     let base = home_base(dir)?;
@@ -297,13 +271,11 @@ fn home_base(dir: &Path) -> Option<std::path::PathBuf> {
     (std::fs::canonicalize(dir).ok()?.as_path() == dir).then(|| dir.to_path_buf())
 }
 
-/// Windows canonicalises to a verbatim path (`\\?\C:\...`, long names)
-/// that never equals the path as given, so the form cannot be compared.
-/// Instead no component of `dir` below its root may be a link, and the
-/// base is the canonical form, which the file's canonical path is then
-/// compared with. `is_symlink` covers symlinks and junctions as std
-/// reports them; it does not cover every other kind of reparse point
-/// (for example a mounted volume folder or a cloud placeholder).
+/// Windows canonicalises to a verbatim path (`\\?\C:\...`) that never equals
+/// the path as given, so forms cannot be compared. Instead no component of
+/// `dir` below its root may be a link, and the file's canonical path is
+/// compared with the canonical base. `is_symlink` covers symlinks and
+/// junctions, not every reparse point.
 #[cfg(not(unix))]
 fn home_base(dir: &Path) -> Option<std::path::PathBuf> {
     for part in dir.ancestors().filter(|a| a.file_name().is_some()) {
@@ -411,7 +383,6 @@ fn strip_vibe_tags(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A collected turn with these calls announced in this order.
     fn turn_with(calls: Vec<KnownCall>) -> Collected {
         let mut state = Collected::default();
         for (at, call) in calls.into_iter().enumerate() {
@@ -624,7 +595,6 @@ mod tests {
         assert!(is_plan_file("/home/x/.vibe/plans/1-slug.md"));
     }
 
-    /// A turn in which vibe wrote `file` (completed) with `content`.
     fn vibe_wrote(file: &Path, content: &str) -> Collected {
         turn_with(vec![KnownCall {
             title: Some("Writing plan".into()),

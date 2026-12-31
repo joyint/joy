@@ -5,10 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # The nightly run: the end-to-end tests (jobs end-to-end and
-  # end-to-end-install) and the host key pins (job host-key-pins). The
-  # three public forges rotate keys, and a pin that nothing checks again
-  # is a pin that is right until the day it is not.
+  # The nightly run: the end-to-end jobs (end-to-end, end-to-end-install) and
+  # the host key pins (host-key-pins).
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
@@ -24,29 +22,21 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-Dwarnings"
 
-# Read-only access is enough: this workflow does not push, comment,
-# or create releases. Tightens the default GITHUB_TOKEN scope.
+# Read-only: this workflow does not push, comment or create releases.
 permissions:
   contents: read
 
-# joy-core depends on joy-crypt via a path dependency
-# (`../crypt/crates/joy-crypt`) plus a version constraint so that
-# `cargo publish` resolves the version from crates.io while local
-# builds use the sibling checkout. The standalone joy CI therefore
-# also clones joyint/crypt into a sibling directory before running
-# any cargo command. On GitHub both repos are public and no PAT is
-# needed; on a private mirror (e.g. the internal Gitea) the sibling
-# is private too, so the checkout uses the ORG_READ_TOKEN org secret
-# when present and falls back to the default token otherwise.
+# joy-core depends on joy-crypt by path (`../crypt/crates/joy-crypt`) plus a
+# version for `cargo publish`, so CI clones joyint/crypt as a sibling before any
+# cargo command. It uses the ORG_READ_TOKEN secret when present (private
+# mirror), else the default token.
 
 jobs:
   fmt:
     name: Format
     runs-on: ubuntu-latest
-    # The nightly schedule is for the end-to-end tests and the pins.
-    # Every job of the per-push gate needs this one, and a skipped job
-    # skips what needs it, so this single condition keeps the gate off
-    # the nightly run.
+    # Skipped on the nightly schedule. Every job of the per-push gate needs this
+    # one, and a skipped job skips what needs it.
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
@@ -85,26 +75,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: joy
-          # Persist the dependency/target cache even when the job fails, so
-          # iterating on a red build does not recompile every dependency from
-          # scratch on the next run (matters most for the slow windows leg).
           cache-on-failure: true
       - uses: extractions/setup-just@v3
       - run: just lint
         working-directory: joy
-      # The interactive gate: the sign in verbs may be
-      # compiled into joy-cli and the desktop and into nothing else. The
-      # half that reads the manifests runs here; the half that reads the
-      # platform's own `cargo tree` runs in the platform's pipeline,
-      # where that repository is checked out. The recipe says which half
-      # it did.
+      # Sign-in verbs may be compiled into joy-cli and the desktop only. This
+      # half reads the manifests; the platform's pipeline runs the `cargo tree`
+      # half. The recipe says which half it did.
       - run: just guard-interactive
         working-directory: joy
 
-  # The unit and component tests (CONTRIBUTING.md, Testing). Linux runs
-  # `just test`, the two with the coverage summary; Windows runs them
-  # without it. Each case runs under cargo-nextest in a process of its
-  # own.
+  # The unit and component tests. Linux runs `just test`, the two with the
+  # coverage summary; Windows runs them without it. Each case runs under
+  # cargo-nextest in a process of its own.
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -129,13 +112,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: joy
-          # Persist the cache even when the job fails, so iterating on a
-          # red build does not recompile every dependency from scratch
-          # (matters most for the slow windows leg).
           cache-on-failure: true
       # joy-core's identity resolution reads git user.email as the local
       # fallback identity; GitHub-hosted runners have none configured, so set
-      # one (dev machines and the self-hosted runner image already have it).
+      # one.
       - name: Configure a git identity for the tests
         run: |
           git config --global user.email "ci@joyint.dev"
@@ -147,19 +127,17 @@ jobs:
       - if: runner.os == 'Linux'
         run: just test
         working-directory: joy
-      # --no-fail-fast: every case runs even when an earlier one fails,
-      # so one run shows every platform-specific failure (JOY-01A4-5B).
+      # --no-fail-fast: every case runs even when an earlier one fails, so one
+      # run shows every platform-specific failure.
       - if: runner.os == 'Windows'
         run: |
           just test-units --no-fail-fast
           just test-components --no-fail-fast
         working-directory: joy
 
-  # The unit and component tests on every system joy ships for: nightly
-  # and on demand. A push tests Linux and Windows (job test).
-  # macOS is the Intel runner here and in the end-to-end jobs: GitHub's
-  # arm64 pool left jobs without a runner until it cancelled them, as it
-  # did with the builds (dist-workspace.toml).
+  # The unit and component tests on every system joy ships for: nightly and on
+  # demand. A push tests Linux and Windows (job test). macOS is the Intel runner
+  # here and in the end-to-end jobs.
   test-nightly:
     name: Test (nightly, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -198,13 +176,10 @@ jobs:
         run: just test-components --no-fail-fast
         working-directory: joy
 
-  # The Codeberg pin build step, run again: every
-  # recorded blob is checked against the key the host really serves and
-  # against the fingerprint its forge publishes (`just
-  # check-host-key-pins`). It runs nightly and on demand, never on a
-  # pull request, because it talks to three forges over the network and
-  # their outage is nobody's merge to block. A red run means a forge
-  # rotated a key or a pin was edited by hand; both need a person.
+  # Checks every recorded blob against the key the host serves and the
+  # fingerprint its forge publishes (`just check-host-key-pins`). Nightly and on
+  # demand, never on a pull request (needs the network). Red means a forge
+  # rotated a key or a pin was edited by hand.
   host-key-pins:
     name: Host key pins
     runs-on: ubuntu-latest

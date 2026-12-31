@@ -1,15 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Installs the per-command member resolver (ADR-042).
-//!
-//! Called once at dispatch. In open mode it installs a pass-through resolver;
-//! in anonymous mode it decrypts `members.yaml` (so every output can resolve an
-//! opaque id to a name/e-mail) using, in order, the members-zone key cached in
-//! the active session (joy-core's `member_ref::resolver_for`, the construction
-//! every host shares, JOY-02C3-85), then `JOY_PASSPHRASE`. When neither is available the
-//! resolver is "locked": output requests authentication rather than leaking an
-//! id (fail-safe). All resolution then flows through `joy_core::member_ref`.
+//! Installs the per-command member resolver, once at dispatch. Open mode:
+//! pass-through. Anonymous mode: decrypts `members.yaml` so outputs resolve
+//! opaque ids to name/e-mail, using the session's cached members-zone key
+//! (`member_ref::resolver_for`), then `JOY_PASSPHRASE`. With neither, the
+//! resolver is "locked": output requests authentication instead of leaking an
+//! id.
 
 use joy_core::auth;
 use joy_core::member_ref::{install, MemberResolver};
@@ -18,7 +15,6 @@ use joy_core::model::project::Project;
 use joy_core::store;
 use joy_crypt::zone::{unwrap_for_member, ZoneKey};
 
-/// Build and install the member resolver for the current command.
 pub fn install_member_resolver() {
     let resolver = build().unwrap_or_else(MemberResolver::open);
     install(resolver);
@@ -27,9 +23,9 @@ pub fn install_member_resolver() {
 fn build() -> Option<MemberResolver> {
     let cwd = std::env::current_dir().ok()?;
     let root = store::find_project_root(&cwd)?;
-    // The one construction every host shares (JOY-02C3-85): privacy mode,
-    // then the session's members-zone key. What the CLI adds is the
-    // passphrase on the command line, which no other host has.
+    // The one construction every host shares: privacy mode, then the session's
+    // members-zone key. What the CLI adds is the passphrase on the command
+    // line, which no other host has.
     let resolver = joy_core::member_ref::resolver_for(&root);
     if !resolver.locked() {
         return Some(resolver);

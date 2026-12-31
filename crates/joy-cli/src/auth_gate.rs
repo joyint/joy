@@ -1,33 +1,21 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The one place a command proves who is acting (operator decision
-//! 2026-09-27, JOY-02B2-65).
+//! The one place a command proves who is acting. Every command goes through
+//! [`unlock`] or [`enforce`]:
 //!
-//! Before it, three mechanisms sat side by side: the guard refused a
-//! write with "run `joy auth`" and offered no way to type the passphrase
-//! there; the crypt, member and AI commands asked for their own
-//! `--passphrase` and left no session behind, and asked even when a
-//! session stood; only the chat commands read the seed a session
-//! carries. Every command now goes through [`unlock`] or [`enforce`],
-//! and they all answer the same way:
-//!
-//! 1. A passphrase GIVEN to the call (the global `--passphrase`,
-//!    `--passphrase-stdin` or `JOY_PASSPHRASE`) is checked, session or
-//!    not: a wrong one is refused, never quietly ignored.
+//! 1. A given passphrase (global `--passphrase`, `--passphrase-stdin` or
+//!    `JOY_PASSPHRASE`) is checked, session or not: a wrong one is refused.
 //! 2. Otherwise a live session of this terminal for the acting member
-//!    carries the identity seed (`chat_seed`, JOY-0269-BC): nothing is
-//!    asked.
-//! 3. Otherwise the passphrase is asked at the terminal. A correct
-//!    passphrase (given or typed) makes the session `joy auth` would
-//!    make, so the next command asks nothing; except under `--user`,
-//!    which names a member for one call and remembers nothing.
-//! 4. Nothing to ask with (no terminal, no flag): the typed refusal
-//!    that names both ways.
+//!    carries the identity seed: nothing is asked.
+//! 3. Otherwise the passphrase is asked at the terminal. A correct one
+//!    makes the session `joy auth` would make; under `--user`, which names
+//!    a member for one call, nothing is remembered.
+//! 4. No terminal and no flag: the typed refusal naming both ways.
 //!
-//! An AI never comes through here with a passphrase: its identity is
-//! its delegation session (`JOY_SESSION`), and a command that needs the
-//! HUMAN behind it (an attestation, a zone) asks for the operator, whom
+//! An AI never comes through here with a passphrase: its identity is its
+//! delegation session (`JOY_SESSION`); a command that needs the HUMAN behind it
+//! (an attestation, a zone) asks for the operator, whom
 //! [`joy_core::identity::acting_human_key`] names.
 
 use std::path::Path;
@@ -38,11 +26,10 @@ use joy_core::context::Context;
 use joy_core::guard::Action;
 use joy_core::model::project::Project;
 
-/// What this call was given to prove itself with, held in this
-/// process's memory and nowhere else (JOY-02FE-EF). It used to ride in
-/// this process's own environment as `JOY_PASSPHRASE`, and every child
-/// joy started (a forge plugin, `gh`, `curl`, a credential helper, the
-/// editor) inherited it from there.
+/// What this call was given to prove itself with, held in this process's memory
+/// only. Never put into the process environment as `JOY_PASSPHRASE`: every
+/// child joy starts (forge plugin, `gh`, `curl`, credential helper, editor)
+/// would inherit it.
 struct Given {
     passphrase: Option<zeroize::Zeroizing<String>>,
     stdin: bool,
@@ -83,7 +70,6 @@ pub fn passphrase_flag() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// The global `--passphrase-stdin`.
 pub fn passphrase_from_stdin() -> bool {
     given().stdin
 }
@@ -125,12 +111,11 @@ pub fn unlock(root: &Path, project: &Project, member_key: &str) -> Result<Unlock
         );
     }
 
-    // 2. The session of this terminal, if it is this member's and still
-    //    carries the seed the login cached, and no passphrase was given
-    //    (a given one is checked below, whatever the session says).
-    //    `resolve_identity` did the validating (signature, terminal,
-    //    expiry); a `--user` on this call answers unauthenticated there,
-    //    so a named member always proves themselves below.
+    // 2. The session of this terminal, if it is this member's and carries the
+    //    seed the login cached, and no passphrase was given (a given one is
+    //    checked below). `resolve_identity` validated it (signature, terminal,
+    //    expiry); a `--user` answers unauthenticated there, so a named member
+    //    always proves themselves below.
     let session = session_seed(root, project, member_key).and_then(|seed| {
         let keypair = IdentityKeypair::from_seed(&seed);
         let expected = member.verify_key.as_deref().unwrap_or_default();
@@ -149,9 +134,9 @@ pub fn unlock(root: &Path, project: &Project, member_key: &str) -> Result<Unlock
     // 1 and 3. The passphrase: flag, stdin, environment, or the terminal.
     let passphrase = crate::commands::auth::read_passphrase("Passphrase: ")?;
     if joy_core::identity::named_user().is_some() || session.is_some() {
-        // One call as this member, nothing remembered (operator,
-        // 2026-09-27), or a session that already stands and a given
-        // passphrase that only had to be right: unwrap and go.
+        // One call as this member, nothing remembered, or a session that
+        // already stands and a given passphrase that only had to be right:
+        // unwrap and go.
         let unlocked = joy_core::auth::unlock_identity(member, &passphrase)?;
         return Ok(Unlocked {
             member_key: member_key.to_string(),
@@ -193,11 +178,10 @@ pub(crate) fn session_seed(root: &Path, project: &Project, member_key: &str) -> 
     bytes.try_into().ok()
 }
 
-/// Check and enforce a guard action the way [`Context::enforce`] does,
-/// but ask for the passphrase first where the guard would otherwise
-/// refuse for want of proof. A correct passphrase makes the session (or,
-/// under `--user`, proves this one call), and the identity in `ctx` is
-/// authenticated from here on.
+/// Check and enforce a guard action like [`Context::enforce`], but ask for the
+/// passphrase first where the guard would refuse for want of proof. A correct
+/// passphrase makes the session (under `--user`, proves this one call); `ctx`
+/// is authenticated afterwards.
 pub fn enforce(ctx: &mut Context, action: &Action, target: &str) -> Result<()> {
     if ctx.guard().needs_authentication(action, &ctx.identity) {
         let member = ctx.identity.member.id().to_string();

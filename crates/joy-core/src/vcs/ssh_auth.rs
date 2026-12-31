@@ -3,22 +3,15 @@
 
 //! The ssh credential chain.
 //!
-//! libgit2 offers ssh credentials one after another and re-enters the
-//! credentials callback while the answer is `GIT_EAUTH`, so several
-//! candidates cost ONE contact. What it does not do is tell anybody
-//! apart: "there is no agent", "the agent holds no identity" and "the
-//! agent was refused" all arrive as `GIT_EAUTH` with "error
-//! authenticating" (ssh_libssh2.c:236-290). joy therefore looks at the
-//! agent itself, before the contact, so that each of the three has its
-//! own sentence.
+//! libgit2 re-enters the credentials callback while the answer is `GIT_EAUTH`,
+//! so several candidates cost ONE contact. "No agent", "agent holds no
+//! identity" and "agent refused" all arrive as `GIT_EAUTH`
+//! (ssh_libssh2.c:236-290), so joy probes the agent before the contact.
 //!
-//! Key files are checked before they are handed over, and that check is
-//! not cosmetic: a key file libssh2 cannot read is `LIBSSH2_ERROR_FILE`,
-//! which libgit2 turns into -1 and which ends the WHOLE operation
-//! instead of moving on to the next candidate (ssh_libssh2.c:366-380).
-//! One passphrase-protected key in `~/.ssh` would otherwise stop every
-//! fetch, and on Windows every modern key would, because WinCNG reads
-//! no `openssh-key-v1` file at all (wincng.c:887-942).
+//! Key files are checked before they are handed over: an unreadable key is
+//! `LIBSSH2_ERROR_FILE`, which libgit2 turns into -1 and which ends the WHOLE
+//! operation instead of moving on (ssh_libssh2.c:366-380). On Windows WinCNG
+//! reads no `openssh-key-v1` file (wincng.c:887-942).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -35,26 +28,29 @@ const AGENT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_IDENTITIES: u8 = 11;
 const IDENTITIES_ANSWER: u8 = 12;
 
-/// What the agent probe found. Three states, three sentences.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Agent {
     /// No agent: nothing points at one.
     Missing,
     /// Something points at an agent that does not answer.
-    Unreachable { socket: String, detail: String },
-    /// An agent, with no identity in it.
-    Empty { socket: String },
-    /// An agent with identities to offer.
-    Ready { socket: String, identities: u32 },
+    Unreachable {
+        socket: String,
+        detail: String,
+    },
+    Empty {
+        socket: String,
+    },
+    Ready {
+        socket: String,
+        identities: u32,
+    },
 }
 
 impl Agent {
-    /// Whether it is worth offering the agent to libgit2 at all.
     pub fn usable(&self) -> bool {
         matches!(self, Agent::Ready { .. })
     }
 
-    /// What a person is told about this agent and `host`.
     pub fn sentence(&self, host: &str) -> String {
         match self {
             Agent::Missing => format!(
@@ -85,17 +81,10 @@ pub fn probe_agent() -> Agent {
     bounded_probe(socket)
 }
 
-/// The probe with [`AGENT_TIMEOUT`] around the whole of it, because on
-/// Windows nothing inside it has a bound of its own.
-///
-/// A unix domain socket takes `set_read_timeout` and
-/// `set_write_timeout`, so the probe there is bounded where it blocks
-/// ([`connect`]). A Windows agent is a named pipe, which opens and reads
-/// like a file, and `std::fs::File` has no timeout at all: a pipe whose
-/// server accepted the open and then never answers held the probe for
-/// ever, inside libgit2's credentials callback, and with it the whole
-/// contact (JOY-02A7-A2 finding 4). `super::bound` gives it the bound
-/// the file API does not.
+/// The probe bounded by [`AGENT_TIMEOUT`]. A unix socket takes read and write
+/// timeouts ([`connect`]). A Windows agent is a named pipe opened like a file,
+/// which has none: a pipe that accepts the open and never answers would hang
+/// the credentials callback. `super::bound` supplies the bound.
 #[cfg(windows)]
 fn bounded_probe(socket: String) -> Agent {
     let named = socket.clone();
@@ -177,15 +166,12 @@ pub enum KeyFormat {
     Pkcs1Rsa,
     /// Another classic PEM key (DSA, EC).
     ClassicPem,
-    /// PKCS#8, plain or encrypted.
     Pkcs8,
     /// PuTTY's own format, which no backend joy links reads.
     Putty,
-    /// Something else, or not a key at all.
     Unknown,
 }
 
-/// A key file joy looked at before offering it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyFile {
     pub path: PathBuf,
@@ -193,8 +179,7 @@ pub struct KeyFile {
     pub encrypted: bool,
 }
 
-/// Read the header of a key file. Only the first few hundred bytes are
-/// needed, but a key file is small enough to read whole.
+/// Read the header of a key file (the whole file is read).
 pub fn examine(path: &Path) -> std::io::Result<KeyFile> {
     let text = std::fs::read_to_string(path)?;
     Ok(examine_text(path, &text))
@@ -270,7 +255,6 @@ fn openssh_is_encrypted(text: &str) -> bool {
 pub enum SshCandidate {
     /// The agent, which joy has already found to hold identities.
     Agent,
-    /// A key file joy has read the header of.
     Key {
         path: PathBuf,
         /// The matching `.pub`, when there is one. libssh2 can derive
@@ -285,25 +269,22 @@ pub enum SshCandidate {
 /// user name, and what to say about everything that was left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshChain {
-    /// The user name, decided ONCE. libgit2 re-enters the callback with
-    /// the same user name it was first given (ssh_libssh2.c:865); a
-    /// chain that changes it mid-flight authenticates as somebody else
-    /// halfway through.
+    /// The user name, decided ONCE: libgit2 re-enters the callback with the
+    /// first user name (ssh_libssh2.c:865), so a chain that changed it would
+    /// authenticate as somebody else.
     pub user: String,
     pub candidates: Vec<SshCandidate>,
     /// Why a candidate is not in the list, in the person's words.
     pub notes: Vec<String>,
-    /// The agent is in the chain although joy's own probe found none:
-    /// the Windows carve out below. Nothing is known about what it
-    /// holds, so a refusal of it may not be reported as "the agent's
-    /// identities were refused" (JOY-02A7-A2 finding 6).
+    /// The agent is in the chain although joy's own probe found none: the
+    /// Windows carve out below. Nothing is known about what it holds, so a
+    /// refusal of it may not be reported as "the agent's identities were
+    /// refused".
     pub agent_blind: bool,
 }
 
-/// Build the chain for `host`.
-///
-/// `windows` is a parameter and not a `cfg!`, so that the rule which
-/// only bites on Windows is testable everywhere.
+/// Build the chain for `host`. `windows` is a parameter, not a `cfg!`, so the
+/// Windows only rule is testable everywhere.
 pub fn chain_for(
     host: &str,
     url_user: Option<&str>,
@@ -312,25 +293,20 @@ pub fn chain_for(
     agent: &Agent,
     windows: bool,
 ) -> SshChain {
-    // The URL's user wins over the config's, which is ssh's own order:
-    // `ssh user@host` is `-l user`, and a command line option beats a
-    // `User` line in the config ("command-line options ... then
-    // ~/.ssh/config", ssh(1)). The other way round, a person with
-    // `Host github.com / User theirname` would authenticate every
-    // `git@github.com:` remote as `theirname`.
+    // The URL's user wins over the config's (ssh's order: `ssh user@host` is
+    // `-l user`, beating a `User` line), otherwise `Host github.com / User x`
+    // would authenticate every `git@github.com:` remote as `x`.
     let user = url_user
         .map(str::to_string)
         .or_else(|| settings.user.clone())
         .unwrap_or_else(|| "git".to_string());
     let mut candidates = Vec::new();
     let mut notes = Vec::new();
-    // On Windows the agent is offered even when joy's own probe found
-    // nothing: neither the OpenSSH agent service (a named pipe) nor
-    // Pageant (a window message) sets `SSH_AUTH_SOCK`, and libssh2
-    // reaches both through its own win32 backend, which takes no
-    // socket path at all. Leaving the agent out there would empty the
-    // whole chain on the very machines where the key file step is
-    // empty too, because WinCNG reads no openssh-key-v1 file.
+    // On Windows the agent is offered even when joy's probe found none: neither
+    // the OpenSSH agent service (named pipe) nor Pageant (window message) sets
+    // `SSH_AUTH_SOCK`, and libssh2 reaches both itself. Leaving it out would
+    // empty the chain where the key file step is empty too (WinCNG reads no
+    // openssh-key-v1 file).
     let mut agent_blind = false;
     if agent.usable() {
         candidates.push(SshCandidate::Agent);
@@ -354,10 +330,9 @@ pub fn chain_for(
     for path in identity_files {
         if !path.is_file() {
             if named {
-                // Reported by name, not silently. A typo in the
-                // config would otherwise produce "no usable credential
-                // for <host>" with no mention of the key that was asked
-                // for.
+                // Reported by name, not silently: a typo in the config would
+                // otherwise produce "no usable credential for <host>" with no
+                // mention of the key that was asked for.
                 notes.push(format!(
                     "key {}: your ssh config names this file for {host} and it is not there",
                     path.display()
@@ -390,11 +365,9 @@ pub fn chain_for(
 pub fn candidate_for(key: &KeyFile, kind: HostKind, windows: bool) -> Result<SshCandidate, String> {
     let path = key.path.display();
     if windows && key.format != KeyFormat::Pkcs1Rsa {
-        // On Windows libssh2 reads keys through WinCNG, which loads a
-        // classic PEM RSA key and nothing else: it does not read an
-        // openssh-key-v1 file at all (wincng.c:887-942). Named, never
-        // silent, because on Windows this is the normal state of every
-        // key ssh-keygen has written since 2017.
+        // On Windows libssh2 reads keys through WinCNG, which loads only
+        // classic PEM RSA keys, not `openssh-key-v1` (wincng.c:887-942). Named,
+        // never silent: it is every key ssh-keygen has written since 2017.
         return Err(match key.format {
             KeyFormat::OpenSshV1 => format!(
                 "key {path}: this key file is in the OpenSSH format, which joy cannot read on Windows"
@@ -421,15 +394,12 @@ pub fn candidate_for(key: &KeyFile, kind: HostKind, windows: bool) -> Result<Ssh
     if key.encrypted {
         match ask_passphrase(&key.path, kind) {
             Some(secret) => passphrase = Some(secret),
-            // The exact words for a host that cannot ask.
             None => return Err(format!("key {path}: passphrase needed, skipped")),
         }
     }
     let public = {
-        // ssh APPENDS `.pub` to the whole file name. `with_extension`
-        // would replace one, so a key file called `work.key` would be
-        // given `work.pub`, which is either absent or somebody else's
-        // public key.
+        // ssh APPENDS `.pub` to the whole file name; `with_extension` would
+        // turn `work.key` into `work.pub`.
         let candidate = key.path.file_name().map(|name| {
             let mut name = name.to_os_string();
             name.push(".pub");
@@ -444,12 +414,10 @@ pub fn candidate_for(key: &KeyFile, kind: HostKind, windows: bool) -> Result<Ssh
     })
 }
 
-/// The key files joy would consider for a host: the ones the config
-/// NAMES, or ssh's own defaults when it names none. This is the list
-/// [`chain_for`] walks, and the list the transport memory of design
-/// The rule watches: a `no-ssh-credential` entry is dropped as soon as one
-/// of these files changes, which needs their names before any of them
-/// is a candidate.
+/// The key files joy would consider for a host: the ones the config NAMES, else
+/// ssh's defaults. [`chain_for`] walks this list and the transport memory
+/// watches it (`no-ssh-credential` is dropped when one changes), so the names
+/// are needed before any is a candidate.
 pub fn identity_files(settings: &HostSettings) -> Vec<PathBuf> {
     if settings.identity_files.is_empty() {
         default_identity_files()
@@ -458,10 +426,8 @@ pub fn identity_files(settings: &HostSettings) -> Vec<PathBuf> {
     }
 }
 
-/// ssh's own default identity files, in ssh's own order: the order
-/// `ssh` adds them in when the config names none (readconf.c /
-/// ssh.c's `add_identity_file` calls), which is RSA first and DSA
-/// last, not the newest key type first.
+/// ssh's default identity files in ssh's own order (readconf.c / ssh.c
+/// `add_identity_file`): RSA first, DSA last.
 fn default_identity_files() -> Vec<PathBuf> {
     let Some(home) = home_ssh_dir() else {
         return Vec::new();
@@ -488,20 +454,15 @@ fn home_ssh_dir() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".ssh"))
 }
 
-// ---- the passphrase question ------------------------------------------
-
 type Ask = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
 static PROMPT: Mutex<Option<Ask>> = Mutex::new(None);
 static ANSWERS: Mutex<Option<std::collections::HashMap<PathBuf, Option<String>>>> =
     Mutex::new(None);
 
-/// Install the question joy asks when a key file needs a passphrase.
-///
-/// The host installs it, and only a host where a person is sitting
-/// does: joy-core has no terminal and no window of its own. A host that
-/// installs none, and every `Background` and `Delegated` host whatever
-/// it installed, skips the key by name instead.
+/// Install the question asked when a key file needs a passphrase. Only a host
+/// with a person at it installs one; a host that installs none, and every
+/// `Background` and `Delegated` host, skips the key by name.
 pub fn set_passphrase_prompt(ask: impl Fn(&Path) -> Option<String> + Send + Sync + 'static) {
     *PROMPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(ask));
 }
@@ -552,7 +513,6 @@ mod tests {
         path
     }
 
-    /// An `openssh-key-v1` blob whose cipher field says `cipher`.
     fn openssh_key(cipher: &str) -> String {
         use base64ct::Encoding;
         let mut blob = b"openssh-key-v1\0".to_vec();
@@ -682,16 +642,12 @@ mod tests {
             note,
             "key C:\\Users\\p\\.ssh\\id_ed25519: this key file is in the OpenSSH format, which joy cannot read on Windows"
         );
-        // The same key is offered everywhere else.
         assert!(candidate_for(&key, HostKind::Interactive, false).is_ok());
-        // And the classic PKCS#1 key is the one that still works there.
         let classic = examine_text(
             Path::new("C:\\Users\\p\\.ssh\\id_rsa"),
             "-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----\n",
         );
         assert!(candidate_for(&classic, HostKind::Interactive, true).is_ok());
-        // Every other format is named too, rather than offered to a
-        // backend that cannot read it.
         let ec = examine_text(
             Path::new("C:\\Users\\p\\.ssh\\id_ecdsa"),
             "-----BEGIN EC PRIVATE KEY-----\nMIIB\n-----END EC PRIVATE KEY-----\n",
@@ -725,8 +681,6 @@ mod tests {
             }
         }
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
-        // A quiet host never reaches the question, however it is
-        // installed.
         assert!(candidate_for(&key, HostKind::Background, false).is_err());
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
         clear_passphrase_prompt();
@@ -756,8 +710,6 @@ mod tests {
             },
             false,
         );
-        // The URL's user wins over the config's, the way `ssh -l` wins
-        // over a `User` line, and it is decided once.
         assert_eq!(chain.user, "fromurl");
         assert_eq!(chain.candidates.len(), 2);
         assert_eq!(chain.candidates[0], SshCandidate::Agent);
@@ -769,8 +721,6 @@ mod tests {
                 passphrase: None
             }
         );
-        // The locked key is named, and so is the one the config asked
-        // for that is not there.
         assert_eq!(chain.notes.len(), 2);
         assert!(chain.notes[0].contains("passphrase needed, skipped"));
         assert!(chain.notes[0].contains(&locked.display().to_string()));
@@ -781,7 +731,6 @@ mod tests {
         );
         assert!(chain.notes[1].contains("absent"), "{}", chain.notes[1]);
 
-        // With no user in the URL the config's `User` is what is left.
         let from_config = chain_for(
             "git.example.com",
             None,

@@ -3,16 +3,13 @@
 
 //! Where a sealed chat LIVES: git blobs, trees, and the chats ref.
 //!
-//! Split out of `joy-chat` (JAPP-0135-FD). The other half describes what a
-//! chat is and can open and seal one; this half knows nothing about keys
-//! and everything about storage. The cut is the reason the app can run the
-//! chat itself in the browser while the git work stays where a git
-//! repository is: on the desktop, on the server, in the CLI.
+//! The other half, `joy-chat`, describes what a chat is and can open and seal
+//! one; this half knows nothing about keys and everything about storage.
 
 #![deny(clippy::all)]
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
+// Nothing of the developer's shell and session reaches the unit tests of this
+// crate.
 #[cfg(test)]
 joy_test_env::isolate!();
 

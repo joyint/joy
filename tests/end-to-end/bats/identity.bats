@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# End-to-end tests for identity resolution (JOY-0066 epic).
 
 load setup
 
@@ -9,7 +8,6 @@ load setup
     ITEM_ID=$(joy ls 2>/dev/null | grep "Test item" | awk '{print $1}')
     setup_ai_session testai
     joy comment "$ITEM_ID" "AI comment"
-    # Check comment author in item YAML
     grep -q "author: testai" .joy/items/*.yaml
 }
 
@@ -19,7 +17,6 @@ load setup
     ITEM_ID=$(joy ls 2>/dev/null | grep "Log test" | awk '{print $1}')
     setup_ai_session testai
     joy comment "$ITEM_ID" "Delegated action"
-    # Event log should contain delegated-by
     log_grep -q "testai delegated-by:test@example.com"
 }
 
@@ -36,17 +33,15 @@ load setup
     setup_human_auth
     joy add task "Reject test"
     ITEM_ID=$(joy ls 2>/dev/null | grep "Reject test" | awk '{print $1}')
-    # --user always beats git config (JOY-02AE-1A), so
-    # somebody the project does not know is turned away here regardless
-    # of what this repository's git config says.
+    # --user always beats git config, so somebody the project does not know is
+    # turned away regardless of what this repository's git config says.
     run joy auth --user nobody@invalid.com --passphrase "$TEST_PASSPHRASE"
     [ "$status" -ne 0 ]
     [[ "$output" == *"not a registered project member"* ]]
 
-    # On a machine that nobody has named themselves on -- forget_this_device
-    # clears both the session state and this checkout's own git config --
-    # the write is refused too, instead of being credited to the last
-    # person here.
+    # On a machine nobody has named themselves on (forget_this_device clears the
+    # session state and this checkout's git config) the write is refused too,
+    # instead of being credited to the last person here.
     forget_this_device
     run joy comment "$ITEM_ID" "Should fail"
     [ "$status" -ne 0 ]
@@ -56,8 +51,7 @@ load setup
 @test "AI member blocked from manage actions" {
     setup_human_auth
     joy project member add testai --passphrase "$TEST_PASSPHRASE"
-    # AI trying to add a member (requires manage capability)
-    # Guard blocks AI from manage even with capabilities: all
+    # Guard blocks an AI from manage even with capabilities: all
     setup_ai_session testai
     run joy project member add someone@example.com --passphrase "$TEST_PASSPHRASE"
     [ "$status" -ne 0 ]
@@ -69,7 +63,6 @@ load setup
     setup_ai_session testai
     run joy add task "Created by AI"
     [ "$status" -eq 0 ]
-    # Event log should show AI as creator with delegated-by
     log_grep -q "testai delegated-by:test@example.com"
 }
 
@@ -92,7 +85,6 @@ load setup
     setup_ai_session testai
     run joy assign "$ITEM_ID"
     [ "$status" -eq 0 ]
-    # AI should be assigned
     grep -q "member: testai" .joy/items/*.yaml
 }
 
@@ -110,7 +102,6 @@ load setup
     setup_human_auth
     joy project member add testai --passphrase "$TEST_PASSPHRASE"
     joy add task "Read-only test"
-    # joy ls is read-only, should not warn
     run joy ls
     [ "$status" -eq 0 ]
     [[ "$output" != *"AI members"* ]]
@@ -125,10 +116,6 @@ load setup
     [ "$status" -eq 0 ]
     [[ "$output" != *"AI members"* ]]
 }
-
-# ============================================================
-# JOY_SESSION-based identity (replaces TTY-based lookup)
-# ============================================================
 
 @test "AI session works via JOY_SESSION after eval" {
     setup_human_auth
@@ -146,13 +133,10 @@ load setup
     joy project member add testai --passphrase "$TEST_PASSPHRASE"
     joy add task "No session test"
     ITEM_ID=$(joy ls 2>/dev/null | grep "No session" | awk '{print $1}')
-    # Authenticate AI but do NOT set JOY_SESSION
     AI_TOKEN=$(joy auth token add testai --passphrase "$TEST_PASSPHRASE" \
         | tr -d '"')
     joy auth --token "$AI_TOKEN" >/dev/null 2>&1
-    # Without JOY_SESSION, falls back to human session (not AI)
     joy comment "$ITEM_ID" "As human"
-    # Comment should be attributed to human, not AI
     ! grep -q "author: testai" .joy/items/*.yaml
 }
 
@@ -162,16 +146,13 @@ load setup
     joy project member add vibe --passphrase "$TEST_PASSPHRASE"
     joy add task "Impersonation test"
     ITEM_ID=$(joy ls 2>/dev/null | grep "Impersonation" | awk '{print $1}')
-    # Authenticate Claude
     CLAUDE_TOKEN=$(joy auth token add claude --passphrase "$TEST_PASSPHRASE" \
         | tr -d '"')
     eval $(joy auth --token "$CLAUDE_TOKEN")
     CLAUDE_SESSION="$JOY_SESSION"
-    # Authenticate Vibe
     VIBE_TOKEN=$(joy auth token add vibe --passphrase "$TEST_PASSPHRASE" \
         | tr -d '"')
     eval $(joy auth --token "$VIBE_TOKEN")
-    # Use Claude's session -- should be attributed to Claude, not Vibe
     JOY_SESSION="$CLAUDE_SESSION" joy comment "$ITEM_ID" "From Claude session"
     grep -q "author: claude" .joy/items/*.yaml
 }
@@ -182,14 +163,13 @@ load setup
     joy add task "Expiry test"
     ITEM_ID=$(joy ls 2>/dev/null | grep "Expiry test" | awk '{print $1}')
     setup_ai_session testai
-    # Expire the session by patching the file
     SESSION_FILE=$(find "$XDG_STATE_HOME/joy/sessions" -name "*.json" -newer .joy/project.yaml | head -1)
     if [ -n "$SESSION_FILE" ]; then
         sed_inplace 's/"expires": *"[^"]*"/"expires": "2020-01-01T00:00:00Z"/' "$SESSION_FILE"
-        # An expired session authenticates nobody: not the AI, and not
-        # the person who signed in on this machine either. A process that
-        # carries JOY_SESSION never falls back to a human session, so the
-        # write is refused and the AI is told why.
+        # An expired session authenticates nobody: not the AI, and not the
+        # person who signed in on this machine either. A process that carries
+        # JOY_SESSION never falls back to a human session, so the write is
+        # refused and the AI is told why.
         run joy comment "$ITEM_ID" "Should not be AI"
         [ "$status" -ne 0 ]
         [[ "$output" == *"JOY_SESSION is no longer valid"* ]]
@@ -197,22 +177,16 @@ load setup
     fi
 }
 
-# ============================================================
-# TTY isolation for human sessions
-# ============================================================
-
 @test "human session with TTY not usable from different context" {
-    # Windows binds a session only in Windows Terminal (JOY-031C-6C)
     if on_windows; then skip "a session is bound to no console on Windows (JOY-031C-6C)"; fi
     setup_human_auth
     joy project member add testai --passphrase "$TEST_PASSPHRASE"
     joy add task "TTY isolation test"
     ITEM_ID=$(joy ls 2>/dev/null | grep "TTY isolation" | awk '{print $1}')
-    # Re-authenticate human inside a PTY (session gets a real TTY)
     pty_run "joy auth --passphrase '$TEST_PASSPHRASE'"
-    # Outside the PTY, human session TTY does not match -> unauthenticated,
-    # and with no terminal and no passphrase the auth gate refuses
-    # (JOY-02B2-65), naming both ways.
+    # Outside the PTY the human session TTY does not match, so the caller is
+    # unauthenticated; with no terminal and no passphrase the auth gate refuses,
+    # naming both ways.
     run joy comment "$ITEM_ID" "Should fail"
     [ "$status" -ne 0 ]
     [[ "$output" == *"run \`joy auth\`"* ]]

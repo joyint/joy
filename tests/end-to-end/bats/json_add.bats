@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy add (JOY-012F-5D, ADR-036 §1).
 
 load setup
 

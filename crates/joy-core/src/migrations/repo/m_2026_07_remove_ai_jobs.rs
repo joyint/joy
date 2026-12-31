@@ -1,18 +1,11 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-07 legacy AI job record cleanup (JOY-0207-DC).
-//!
-//! Jobs became first-class items in `.joy/jobs/` (JOY-01FE-37); the
-//! parallel `.joy/ai/jobs/<id>.yaml` record model is retired. This
-//! reconcile deletes a leftover `.joy/ai/jobs/` directory and, when
-//! `.joy/ai/` is empty afterwards, that directory too. The legacy
-//! `.joy/ai/agents/` store is removed by the sibling
-//! `m_2026_07_remove_ai_agents` migration.
-//!
-//! One-shot, filesystem-aware, idempotent: a repo without `.joy/ai/jobs`
-//! is a no-op. Remove this module and its entry in `repo::apply` /
-//! `repo::pending` after the deprecation window.
+//! Legacy AI job record cleanup: jobs are items in `.joy/jobs/`, so a leftover
+//! `.joy/ai/jobs/` is deleted, and `.joy/ai/` too when empty. `.joy/ai/agents/`
+//! is the sibling `m_2026_07_remove_ai_agents`. One-shot, filesystem-aware,
+//! idempotent (no `.joy/ai/jobs` is a no-op). Remove with its entry in
+//! `repo::apply` / `repo::pending` after the deprecation window.
 
 use std::path::Path;
 

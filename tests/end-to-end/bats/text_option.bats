@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
-# A text option without its value opens the editor (JOY-031B-7C):
-# `joy edit IT-0001 --description`. With its value the option is what it
-# was. Without a terminal the missing value is the error it was.
+# A text option without its value opens the editor: `joy edit IT-0001
+# --description`. With its value the option sets it directly. Without a terminal
+# the missing value is an error.
 
 load setup
 
-# An editor that runs the given shell lines on the file it is handed ($1),
-# and leaves a mark that it was started.
+# An editor that runs the given shell lines on the file it is handed ($1), and
+# leaves a mark that it was started.
 editor_doing() {
     {
         printf '#!/bin/sh\n'

@@ -1,39 +1,28 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Schema migrations for joy-managed YAML files.
+//! Schema migrations for joy-managed YAML files. Each is a pure transform on
+//! `serde_yaml_ng::Value` in its own date-prefixed module, applied on read; the
+//! migrated form persists with the artifact's next regular write (project.yaml
+//! at the next `joy auth update`, an item when next saved), never as a mass
+//! rewrite. Removing one after its window is deleting the module file and its
+//! entry in the area's `apply`.
 //!
-//! Each migration is a pure transform on `serde_yaml_ng::Value`, isolated
-//! in its own module under a date-prefixed filename. Migrations are
-//! applied on read; the migrated form persists with the artifact's next
-//! regular write — project.yaml at the next `joy auth update` (ADR-035),
-//! an item when it is next saved — never as a mass rewrite.
+//! Groups:
+//! - [`project_yaml`], [`item_yaml`], [`board_yaml`]: pure on-read transforms
+//!   of the parsed YAML.
+//! - [`repo`]: filesystem-aware one-shot reconciles at sync time.
+//! - [`ai_member_name`]: how an AI member's name is read, in every file, chat,
+//!   token and typed word.
+//! - [`m_2026_10_member_files`]: members from project.yaml into files; needs a
+//!   person's key, so not applied on read or sync.
+//! - [`m_2026_10_member_identity`]: member files of joy 0.23 into format 4
+//!   (`type`, `identity`); run right after the one before in the same update.
 //!
-//! Removing a migration after its deprecation window is a one-step
-//! operation: delete the module file and the corresponding entry from
-//! the area-specific `apply` function. No cross-cutting changes needed.
-//!
-//! Migrations are grouped by kind so the mechanisms stay separate:
-//! - [`project_yaml`]: pure on-read transforms of the parsed YAML value.
-//! - [`item_yaml`]: the same discipline for item files.
-//! - [`board_yaml`]: and for saved board files.
-//! - [`repo`]: filesystem-aware, one-shot reconciles run at sync time.
-//! - [`ai_member_name`]: how the name of an AI member is read, in every
-//!   file, chat, token and typed word alike.
-//! - [`m_2026_10_member_files`]: the members from project.yaml into files
-//!   of their own (JI-019D-46). The one migration that needs a person's
-//!   key, so it is not applied on read or at sync time.
-//! - [`m_2026_10_member_identity`]: the member files of joy 0.23 into
-//!   format 4, `type` and `identity` (JOY-02DB-09). Asked like the one
-//!   before, and run right after it in the same update.
-//!
-//! A migration that a person has to say yes to (it changes what an older
-//! joy can read, and it is signed with their key) is reached only
-//! through [`waiting`], [`update_with`], [`prepare_update`] and
-//! [`finish_update`] below, with the words every
-//! host shows for it: no command, server or app names its module. When
-//! no project from before is left, removing it is deleting its module
-//! and its lines in those functions.
+//! A migration a person must say yes to (it changes what an older joy can read
+//! and is signed with their key) is reached only through [`waiting`],
+//! [`update_with`], [`prepare_update`] and [`finish_update`], with the words
+//! every host shows; no command, server or app names its module.
 
 use std::path::Path;
 
@@ -98,13 +87,11 @@ pub fn waiting(root: &Path) -> Option<Waiting> {
     None
 }
 
-/// Update the project at `root`, signed by the person `signer_key` with
-/// `keypair`, because they said yes. `Ok(false)`: nothing waited, or the
-/// one who asked is not a person of this project with that key.
-///
-/// A project with its members still in project.yaml goes into member
-/// files of format 4 in one step; one of joy 0.23 has its files
-/// rewritten. Either way it is one update, and the host commits it once.
+/// Update the project at `root`, signed by `signer_key` with `keypair`, because
+/// they said yes. `Ok(false)`: nothing waited, or the asker is not a person of
+/// this project with that key. Members in project.yaml go into format 4 member
+/// files in one step; joy 0.23 files are rewritten. Either way one update,
+/// committed once by the host.
 pub fn update_with(
     root: &Path,
     signer_key: &str,

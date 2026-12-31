@@ -1,21 +1,16 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Cryptographic identity for Joy's Trust Model.
-//!
-//! Auth provides passphrase-derived Ed25519 identity keys using Argon2id
-//! for key derivation. This is the Trustship pillar of AI Governance:
-//! it answers "who is this?" with cryptographic proof rather than
-//! self-declaration.
+//! Cryptographic identity for Joy's Trust Model: passphrase-derived Ed25519
+//! identity keys using Argon2id.
 //!
 //! Key hierarchy:
 //! ```text
 //! Passphrase + Salt --[Argon2id]--> DerivedKey --[Ed25519]--> Keypair
 //! ```
 //!
-//! Cryptographic primitives (KDF, AEAD, Ed25519, key wrapping) live in
-//! the `joy-crypt` crate (ADR-039 §"Crate boundary and dependency
-//! direction"). This module owns the identity application layer:
+//! Cryptographic primitives (KDF, AEAD, Ed25519, key wrapping) live in the
+//! `joy-crypt` crate. This module owns the identity application layer:
 //! sessions, tokens, OTPs, attestations, and the project.yaml schema.
 
 pub mod attestation;
@@ -32,9 +27,7 @@ pub mod session;
 pub mod token;
 pub mod vouch;
 
-// Re-export joy-crypt primitives under joy-domain names. Callers within
-// joy-core/auth and joy-cli use these names; the underlying
-// implementation lives in joy-crypt (ADR-039).
+// Re-exports of joy-crypt primitives under joy-domain names.
 pub use joy_crypt::identity::{Keypair as IdentityKeypair, PublicKey};
 pub use joy_crypt::kdf::{generate_salt, DerivedKey, Salt};
 
@@ -47,16 +40,16 @@ pub fn derive_key(passphrase: &str, salt: &Salt) -> Result<DerivedKey, joy_crypt
 
 use crate::error::JoyError;
 
-/// Whether a passphrase may be set at all (JI-01A5-93): only an empty
-/// one is refused. Its strength is shown while it is typed, by
-/// `joy_passphrase::strength`, and never enforced.
+/// Whether a passphrase may be set at all: only an empty one is refused. Its
+/// strength is shown while it is typed, by `joy_passphrase::strength`, and
+/// never enforced.
 pub fn accept_passphrase(passphrase: &str) -> Result<(), JoyError> {
     joy_passphrase::accept(passphrase).map_err(|_| JoyError::PassphraseEmpty)
 }
 
-/// What a NEW passphrase must be (JOY-02CD-14): accepted at all, and not
-/// the current one. The CLI asks this before its confirmation prompt,
-/// [`change_passphrase`] asks it for the desktop.
+/// What a new passphrase must be: accepted at all, and not the current one. The
+/// CLI asks this before its confirmation prompt, [`change_passphrase`] asks it
+/// for the desktop.
 pub fn check_new_passphrase(current: &str, new: &str) -> Result<(), JoyError> {
     accept_passphrase(new)?;
     if new == current {
@@ -65,11 +58,10 @@ pub fn check_new_passphrase(current: &str, new: &str) -> Result<(), JoyError> {
     Ok(())
 }
 
-/// Change a member's passphrase (JOY-02CD-14): the current one opens the
-/// seed, the same seed is wrapped under the new one with the same
-/// `kdf_nonce`; the recovery wrap and the verify key stay. The caller
-/// saves the project. A member without a seed wrap (the legacy schema)
-/// is refused here; `joy auth passphrase` migrates such an entry first.
+/// Rewrap the same seed under the new passphrase with the same `kdf_nonce`;
+/// recovery wrap and verify key stay. The caller saves the project. Legacy
+/// members (no seed wrap) are refused; `joy auth passphrase` migrates them
+/// first.
 pub fn change_passphrase(
     project: &mut crate::model::Project,
     member_key: &str,
@@ -104,25 +96,17 @@ pub fn change_passphrase(
     Ok(())
 }
 
-/// Result of unlocking a member's identity from a passphrase.
 pub struct UnlockedIdentity {
     pub keypair: IdentityKeypair,
-    /// The 32-byte Ed25519 seed underlying the keypair. Under ADR-039
-    /// this value is stable across passphrase rotation; on legacy
-    /// projects (no seed_wrap_*) it equals the Argon2id-derived KEK.
+    /// The 32-byte Ed25519 seed underlying the keypair. Stable across
+    /// passphrase rotation; on legacy projects (no seed_wrap_*) it equals the
+    /// Argon2id-derived KEK.
     pub seed: [u8; 32],
 }
 
-/// Verify a passphrase against a member entry and return the resulting
-/// `IdentityKeypair` and seed. Handles both the wrapped-seed model
-/// (ADR-039) and the legacy model where the Argon2id-derived key is the
-/// Ed25519 seed.
-///
-/// Does **not** perform lazy migration; that is `auth_with_passphrase`'s
-/// responsibility on the human-facing `joy auth` path. Other commands
-/// that need the acting human's keypair (`joy ai init`, `joy auth
-/// reset`, `joy auth token add`, `joy ai rotate`) call this helper and
-/// let the next `joy auth` migrate.
+/// Verify a passphrase against a member entry; returns keypair and seed for the
+/// wrapped-seed and the legacy model (the Argon2id key is the Ed25519 seed). No
+/// lazy migration: that is `auth_with_passphrase`'s job on the `joy auth` path.
 pub fn unlock_identity(
     member: &crate::model::project::Member,
     passphrase: &str,
@@ -206,7 +190,6 @@ mod tests {
                 .as_deref(),
             Some(keypair.public_key().to_hex().as_str())
         );
-        // a wrong current passphrase changes nothing
         assert!(change_passphrase(&mut project, "a@b.c", "old one", "third").is_err());
         assert!(unwrap_seed_with_passphrase(&wrap, "new one", &salt).is_ok());
     }

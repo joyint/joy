@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# Verify that joy milestone link with a short-form milestone ID is
-# normalized to the full form at load time, so joy roadmap shows the
-# correct bucket title and milestone filters work.
+# A short-form milestone ID given to `joy milestone link` is normalized to the
+# full form at load time, so joy roadmap shows the correct bucket title and
+# milestone filters work.
 
 load setup
 

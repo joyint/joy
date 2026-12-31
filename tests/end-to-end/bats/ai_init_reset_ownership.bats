@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# JOY-00D1-3C: joy ai init must not skip configuration just because a
-# user-shared instruction file already exists, and joy ai reset must
-# not delete user-owned files in shared tool directories.
+# `joy ai init` must not skip configuration just because a user-shared
+# instruction file already exists, and `joy ai reset` must not delete user-owned
+# files in shared tool directories.
 
 load setup
 
@@ -14,8 +14,6 @@ setup_fake_ai_tools() {
     done
     PATH="$BIN_DIR:$PATH"
 }
-
-# --- Detection: pre-existing shared instruction file does not block setup ---
 
 @test "joy ai init configures Claude even when .claude/CLAUDE.md already exists" {
     setup_human_auth
@@ -56,14 +54,11 @@ setup_fake_ai_tools() {
     grep -q "<!-- joy:start -->" .github/copilot-instructions.md
 }
 
-# --- Reset: user-owned files in shared dirs survive ---
-
 @test "joy ai reset --tool claude preserves user-owned files in .claude/" {
     setup_human_auth
     setup_fake_ai_tools
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null
 
-    # User-owned file in .claude/ that joy did not create.
     echo "user keybindings" > .claude/my-keybindings.json
 
     joy ai reset --tool claude --force 2>/dev/null

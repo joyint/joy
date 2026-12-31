@@ -3,12 +3,8 @@
 
 use anyhow::{anyhow, Result};
 
-/// Parse an effort value from a string.
-///
-/// Accepts:
-/// - "none" -> Ok(None)
-/// - "1".."7" -> Ok(Some(1..=7))
-/// - T-shirt sizes (case-insensitive): xxs=1, xs=2, s=3, m=4, l=5, xl=6, xxl=7
+/// Parse an effort: "none" -> Ok(None); "1".."7" -> Some(1..=7); T-shirt sizes,
+/// case-insensitive: xxs=1, xs=2, s=3, m=4, l=5, xl=6, xxl=7.
 pub fn parse_effort(s: &str) -> Result<Option<u8>> {
     let trimmed = s.trim();
     if trimmed.eq_ignore_ascii_case("none") {

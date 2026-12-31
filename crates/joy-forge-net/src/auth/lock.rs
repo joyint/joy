@@ -1,52 +1,42 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The refresh lock.
+//! The refresh lock: no two processes refresh one rotating refresh token at
+//! once. The connector is the only process that touches joy's own entry, so the
+//! lock lives here and every `token`, `login`, `token-store` and `logout` call
+//! that may write takes it.
 //!
-//! Two refreshes of one rotating refresh token at once killed Codeberg
-//! tokens for an hour on 2026-08-29, and ten thousand attempts against
-//! one dead GitHub refresh token got a whole OAuth app throttled on
-//! 2026-09-07. Both are the same shape: several processes, one entry,
-//! no lock. Because the rule makes the connector the only process that
-//! touches joy's own entry, the lock lives here and is taken by every
-//! `token`, `login`, `token-store` and `logout` call that may write.
+//! The primitive is `joy_core::util::file_lock`, joy's one cross process
+//! advisory whole file lock.
 //!
-//! The primitive is joy's one cross process advisory whole file lock,
-//! `joy_core::util::file_lock`. Nothing else carries a lock
-//! dependency of its own.
-//!
-//! The protocol, in the order the rule writes it:
+//! The protocol:
 //!
 //! 1. open or create the lock file;
 //! 2. take the exclusive lock with a bounded wait (50 ms backoff, 10 s);
 //! 3. re read the entry;
-//! 4. refresh only if it still carries the same access token
-//!    fingerprint and is still expired against a 60 s skew;
+//! 4. refresh only if it still carries the same access token fingerprint and is
+//!    still expired against a 60 s skew;
 //! 5. write, release by dropping the handle, never unlink the file.
 //!
-//! On a timeout the caller does NOT refresh: it re reads once, uses the
-//! entry if it is now valid, and otherwise answers `busy`. "Refresh
-//! anyway" is the failure this module exists to prevent.
+//! On a timeout the caller does NOT refresh: it re reads once, uses the entry
+//! if it is now valid, and otherwise answers `busy`.
 //!
-//! One more rule, from flock's own manual: "If a process holding a lock
-//! on a file forks and the child explicitly unlocks the file, the
-//! parent will lose its lock". The connector therefore reads gh, glab
-//! and tea answers BEFORE it takes the lock and never spawns them while
-//! holding it.
+//! From flock's manual: "If a process holding a lock on a file forks and the
+//! child explicitly unlocks the file, the parent will lose its lock". The
+//! connector therefore reads gh, glab and tea answers BEFORE it takes the lock
+//! and never spawns them while holding it.
 
 use std::path::PathBuf;
 
 use joy_core::util::file_lock::{self, FileLock, LockError};
 
-/// Why a lock attempt gave nothing.
 #[derive(Debug)]
 pub enum Busy {
     /// Somebody else held it for the whole wait.
     Held,
-    /// The lock could not be taken at all (a filesystem without
-    /// locking, an unwritable state directory). The rule: degrade to "do
-    /// not refresh, use the entry as it stands, report busy", never to
-    /// "refresh anyway".
+    /// The lock could not be taken at all (a filesystem without locking, an
+    /// unwritable state directory). The caller degrades to "do not refresh, use
+    /// the entry as it stands, report busy", never to "refresh anyway".
     Unavailable(String),
 }
 
@@ -60,11 +50,9 @@ impl std::fmt::Display for Busy {
 }
 
 /// The lock file of one host and login: `forge-<first 16 hex of
-/// SHA256(host|login)>.lock` under the person's app state directory.
-///
-/// Not under the configuration directory, because joy's config base is
-/// `%APPDATA%` on Windows, which roams: a lock that travels to another
-/// machine locks nothing there and is a lie here.
+/// SHA256(host|login)>.lock` under the app state directory. Not under the
+/// configuration directory: `%APPDATA%` roams on Windows, and a lock that
+/// travels to another machine locks nothing there.
 pub fn lock_path(
     state_dir: Option<&std::path::Path>,
     host: &str,
@@ -83,9 +71,8 @@ pub fn lock_path(
     )
 }
 
-/// Take the refresh lock for one host and login, waiting at most the
-/// 10 s. `state_dir` is the person's app state directory, or
-/// the one a test named.
+/// Take the refresh lock for one host and login, waiting at most 10 s.
+/// `state_dir` is the app state directory, or the one a test named.
 pub fn take(
     state_dir: Option<&std::path::Path>,
     host: &str,
@@ -119,9 +106,6 @@ pub fn busy_answer() -> serde_json::Value {
 mod tests {
     use super::*;
 
-    /// The name is a fingerprint of host and login, so two logins on
-    /// one host do not serialise against each other and no host name
-    /// ever reaches a file system as itself.
     #[test]
     fn the_lock_file_is_named_by_the_digest_of_host_and_login() {
         let Some(a) = lock_path(None, "codeberg.org", Some("scotty")) else {
@@ -139,16 +123,14 @@ mod tests {
         assert!(a.parent().unwrap().ends_with("locks"));
     }
 
-    /// The whole point: the second taker does not refresh. It waits,
-    /// gives up and says busy.
     #[test]
     fn a_second_taker_is_told_busy_and_never_told_to_refresh_anyway() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("locks").join("one.lock");
         let held = take_at(&path).expect("the first lock");
         let path_two = path.clone();
-        // A short wait, because the point is the ANSWER and not the ten
-        // seconds: `file_lock::exclusive` proves the bound itself.
+        // Short wait: the test checks the answer, and `file_lock::exclusive`
+        // proves the bound itself.
         let refused =
             joy_core::util::file_lock::exclusive(&path_two, std::time::Duration::from_millis(120));
         assert!(matches!(refused, Err(LockError::Busy { .. })));

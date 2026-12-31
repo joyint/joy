@@ -10,10 +10,9 @@ use joy_core::guard::Action;
 use joy_core::model::item::Capability;
 use joy_core::model::project::{CapabilityConfig, Member, MemberCapabilities, PrivacyMode};
 use joy_core::model::Project;
-// The get/set core (key catalogue, value tree, per-key write rules and
-// YAML pruning) lives in joy-core::project_meta so the desktop app and
-// the platform server share it; this file keeps the CLI-only pieces
-// (clap args, editor flows, printing, privacy switch, member flows).
+// The get/set core (key catalogue, value tree, write rules, YAML pruning) lives
+// in joy-core::project_meta, shared with the desktop app and platform; this
+// file keeps the CLI-only parts.
 use joy_core::project_meta::{
     current_scalar_value, is_list_key, project_value_tree, scalar_str, set_value,
     value_as_optional_string, wildcard_prefix, LIST_KEYS, PROJECT_KEYS,
@@ -276,7 +275,6 @@ pub fn run(args: ProjectArgs) -> Result<()> {
         None => {}
     }
 
-    // Legacy flag-based editing
     let is_edit = args.name.is_some() || args.description.is_some() || args.language.is_some();
 
     if is_edit {
@@ -313,8 +311,6 @@ pub fn run(args: ProjectArgs) -> Result<()> {
 fn get_value(root: &std::path::Path, project: &Project, key: &str, describe: bool) -> Result<()> {
     let tree = project_value_tree(root, project);
 
-    // Wildcard form: `docs.*` lists every leaf under that prefix.
-    // Mirrors `joy config get <prefix>.*` (JOY-0187-D0).
     if let Some(prefix) = wildcard_prefix(key) {
         return get_wildcard(&tree, key, prefix, describe);
     }
@@ -447,12 +443,9 @@ fn get_wildcard(tree: &serde_json::Value, key: &str, prefix: &str, describe: boo
     Ok(())
 }
 
-/// Render `joy project get` for a list-typed key. Text form is one
-/// entry per line (exit 1 if the list is empty so tooling can detect
-/// the unset state, mirroring scalar-key behaviour). JSON form is a
-/// `{key, value}` payload where `value` is the array (or null when
-/// empty / unset, matching the existing API contract for other
-/// optional keys).
+/// Renders `joy project get` for a list key: text is one entry per line (exit 1
+/// if empty, so tooling detects unset); JSON is `{key, value}` with `value` the
+/// array, or null when empty/unset.
 fn get_list_value(root: &std::path::Path, key: &str, describe: bool) -> Result<()> {
     let entries = version_files_get(root)?;
 
@@ -503,10 +496,9 @@ fn get_list_value(root: &std::path::Path, key: &str, describe: bool) -> Result<(
     Ok(())
 }
 
-/// Dispatch a `joy project set` invocation. Handles scalar keys via the
-/// existing set_value() path and list keys (`release.version-files`)
-/// via the dedicated version-files helpers that operate on raw YAML so
-/// mapping-form entries round-trip cleanly.
+/// Dispatch `joy project set`: scalar keys via set_value(), list keys
+/// (`release.version-files`) via the version-files helpers working on raw YAML
+/// so mapping-form entries round-trip.
 fn set_command(ctx: &Context, project: &mut Project, args: SetArgs) -> Result<()> {
     let key = &args.key;
 
@@ -570,11 +562,10 @@ fn set_command(ctx: &Context, project: &mut Project, args: SetArgs) -> Result<()
     Ok(())
 }
 
-/// Handle `joy project set privacy <none|open|anonymous>`. Switching to or from
-/// `anonymous` is an atomic working-tree migration (ADR-042) that needs the
-/// operator's unlocked seed; the manage capability is already enforced by the
-/// caller. `open`/`none` on a project that is not anonymous is a plain field
-/// normalization.
+/// `joy project set privacy <none|open|anonymous>`. Switching to or from
+/// `anonymous` is an atomic working-tree migration needing the operator's
+/// unlocked seed; the caller enforces `manage`. `open`/`none` on a
+/// non-anonymous project only normalizes the field.
 fn set_privacy(ctx: &Context, project: &mut Project, args: &SetArgs) -> Result<()> {
     let target = args.value.as_deref().map(str::trim).unwrap_or_default();
     let want_anon = match target {
@@ -589,14 +580,12 @@ fn set_privacy(ctx: &Context, project: &mut Project, args: &SetArgs) -> Result<(
         return Ok(());
     }
     if !want_anon && !is_anon {
-        // Plain field normalization, no migration.
         set_value(project, "privacy", target)?;
         store::save_project(&ctx.root, project)?;
         println!("privacy = {target}");
         return Ok(());
     }
 
-    // A real switch: unlock the acting member's seed (auth), then migrate.
     let unlocked = crate::auth_gate::unlock_acting(&ctx.root, project)?;
 
     let renamed = if want_anon {
@@ -605,13 +594,10 @@ fn set_privacy(ctx: &Context, project: &mut Project, args: &SetArgs) -> Result<(
         joy_core::privacy::switch_to_open(&ctx.root, project, &unlocked.seed)?
     };
 
-    // The migration rekeys every human member, but git config (or the
-    // forge account) still names the person by their real address, which
-    // `member_key_for_email` resolves in either mode (open: the address
-    // itself; anonymous: the opaque id whose `email_tag` verifies
-    // against it, ADR-042). With the device pin gone (JOY-02AE-1A) there
-    // is no stale key to repair here any more: the next command re-reads
-    // git config and finds the migrated key on its own.
+    // The migration rekeys every human member, but git config (or the forge
+    // account) still names the person by real address, which
+    // `member_key_for_email` resolves in either mode (anonymous: via the
+    // `email_tag`), so the next command finds the migrated key.
 
     // The migration rewrote project.yaml, members.yaml, items and logs.
     joy_core::git_ops::auto_git_add(&ctx.root, &[store::JOY_DIR]);
@@ -643,7 +629,6 @@ fn set_list_key(
 ) -> Result<()> {
     assert!(is_list_key(key));
 
-    // When no value and no flag, fall through to the editor.
     if value.is_none() && add_path.is_none() && rm_path.is_none() {
         return editor_list_value(ctx, key, editor_flag);
     }
@@ -696,15 +681,12 @@ fn set_list_key(
 enum EditorOutcome {
     /// User saved a new value (possibly an empty string to clear).
     Apply(String),
-    /// User saved the editor buffer unchanged.
     NoOp,
 }
 
-/// Open $EDITOR for a scalar key. Initial buffer is the current
-/// value (or empty when unset). The user's saved buffer is taken
-/// as-is (trimmed); per-key validation runs downstream when the
-/// returned value is fed into set_value(). Returns NoOp when the
-/// buffer comes back unchanged.
+/// Opens $EDITOR on the current value (empty when unset). The saved buffer is
+/// trimmed and taken as is; per-key validation runs in set_value(). NoOp when
+/// unchanged.
 fn editor_scalar_value(
     project: &Project,
     key: &str,
@@ -720,13 +702,10 @@ fn editor_scalar_value(
     Ok(EditorOutcome::Apply(new_value))
 }
 
-/// Open $EDITOR for a list-typed key. Initial buffer is a short
-/// `#`-prefixed header explaining the format, followed by the
-/// current entries one per line. On save, `#`-comment lines and
-/// blank lines are stripped; the remaining lines are the new list.
-/// Same NoOp / clear / apply semantics as the scalar path; on Apply
-/// the list goes through version_files_set() (no per-entry
-/// validation today beyond non-empty).
+/// Opens $EDITOR on a list key: a `#` header explaining the format, then one
+/// entry per line; `#` lines and blank lines are stripped on save. NoOp / clear
+/// / apply as for scalars; Apply goes through version_files_set() with no
+/// validation beyond non-empty.
 fn editor_list_value(ctx: &Context, key: &str, editor_flag: Option<&str>) -> Result<()> {
     let current = version_files_get(&ctx.root)?;
     let initial = list_editor_buffer(key, &current);
@@ -764,8 +743,6 @@ fn editor_list_value(ctx: &Context, key: &str, editor_flag: Option<&str>) -> Res
     Ok(())
 }
 
-/// Render the editor buffer for a list-typed key: a header with the
-/// stripping rules, followed by one entry per line.
 fn list_editor_buffer(key: &str, entries: &[String]) -> String {
     let mut buf = String::new();
     buf.push_str(&format!("# joy project set {key}\n"));
@@ -800,8 +777,7 @@ fn show_project(project: &Project, root: &std::path::Path) {
         .unwrap_or("(unset)");
     println!("{}", color::key_value("Description:", description, w));
     println!("{}", color::key_value("Language:", &project.language, w));
-    // Privacy mode (ADR-042). Always shown so the active mode is visible at a
-    // glance; `open` is the effective default when unset.
+    // Always shown; `open` is the effective default when unset.
     println!(
         "{}",
         color::key_value("Privacy:", &project.privacy_mode().to_string(), w)
@@ -818,9 +794,8 @@ fn show_project(project: &Project, root: &std::path::Path) {
         )
     );
 
-    // Docs paths. Always rendered with their effective (defaulted)
-    // values so operators see at a glance which files the project is
-    // wired to, matching what `joy project get docs.*` reports.
+    // Docs paths, always rendered with their effective (defaulted) values,
+    // matching `joy project get docs.*`.
     println!("\n{}:", color::label("Docs"));
     let docs_w = 16;
     println!(
@@ -849,13 +824,12 @@ fn show_project(project: &Project, root: &std::path::Path) {
         print_member_blocks(project, root);
     }
 
-    // Workflow visualization with gates
     show_workflow(root);
 
     println!("{}", color::label(&"-".repeat(color::terminal_width())));
 
-    // An AI member has more to it than the table says: its one level,
-    // and what the reader allows it for themselves
+    // An AI member has more to it than the table says: its one level, and what
+    // the reader allows it for themselves.
     if project
         .member_values()
         .any(|m| m.kind == joy_core::model::project::MemberKind::Ai)
@@ -959,15 +933,14 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
             if crate::output::is_json() {
                 // The members map is keyed by the at-rest id; resolve the keys
                 // for output so --json never exposes a raw opaque id, identical
-                // to the terminal (ADR-042). Value fields resolve via their own
-                // MemberRef serialization.
+                // to the terminal. Value fields resolve via their own MemberRef
+                // serialization.
                 let resolved: std::collections::BTreeMap<String, &Member> = project
                     .members()
                     .map(|(id, m)| (joy_core::member_ref::resolve_str(id), m))
                     .collect();
                 return crate::output::emit(resolved);
             }
-            // List members
             if !project.has_members() {
                 println!("No members configured.");
             } else {
@@ -975,13 +948,10 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
             }
         }
         Some(MemberCommand::Show(a)) => {
-            // `a.id` is a user-supplied identifier. It may be an at-rest map key
-            // (an AI member's name, or the opaque `m-...` id a user reads from
-            // project.yaml in anonymous mode, or a cleartext e-mail in open mode
-            // where the key *is* the e-mail) or a human e-mail in anonymous mode.
-            // Try the key space first (preserves the original by-key lookup, incl.
-            // the opaque-id case the no-raw-id test exercises), then fall back to
-            // resolving an e-mail. (ADR-042)
+            // `a.id` is a user-supplied identifier: an at-rest key (AI name,
+            // opaque `m-...` id, or the e-mail in open mode) or a human e-mail
+            // in anonymous mode. Try the key space first, then resolve an
+            // e-mail.
             let member = project
                 .member_by_key(&a.id)
                 .or_else(|| project.member_by_email(&a.id))
@@ -993,8 +963,8 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 .unwrap_or_else(|| a.id.clone());
             let is_ai = project.is_ai(&key);
             // What an AI member may do has three sides: what the project
-            // allows, what the person looking allows it themselves, and
-            // what comes out for them (JI-019D-46).
+            // allows, what the person looking allows it themselves, and what
+            // comes out for them.
             let viewer = joy_core::identity::acting_human_key(&ctx.root).ok();
             let may = (is_ai && joy_core::auth::grants::applies(project))
                 .then(|| joy_core::auth::grants::view(project, &key, viewer.as_deref()));
@@ -1125,12 +1095,11 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
             if project.has_member_key(&id) {
                 bail!("member {} already exists", id);
             }
-            // In anonymous mode a human member must be onboarded through the OTP
-            // enrollment flow (opaque id + members.yaml entry + zone-key wrap),
-            // not added by e-mail key, which would write cleartext PII into
-            // project.yaml. Until that flow lands, refuse rather than leak; the
-            // documented path is to add the member in open mode and switch back.
-            // AI members carry no PII and keep their readable id, so they are fine.
+            // In anonymous mode a human member must be enrolled through the OTP
+            // flow (opaque id, members.yaml entry, zone-key wrap); adding by
+            // e-mail key would write PII into project.yaml, so it is refused.
+            // Add the member in open mode and switch back. AI members carry no
+            // PII.
             if project.privacy_mode() == PrivacyMode::Anonymous
                 && !joy_core::model::project::is_ai_member(&id)
             {
@@ -1165,20 +1134,20 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
             let level = a.level.as_deref().map(parse_level).transpose()?;
 
             // Authenticate the acting manage member by passphrase. Their
-            // identity key will sign the attestation placed on the new
-            // member's entry (JOY-00FC-1D).
+            // identity key signs the attestation placed on the new member's
+            // entry.
             let attester_key = joy_core::identity::acting_human_key(&ctx.root)?;
 
-            // One unlock serves the attestation and, with `--with-token`,
-            // the delegation token too (JOY-0185-66): the gate answers
-            // from the session or asks once.
+            // One unlock serves the attestation and, with `--with-token`, the
+            // delegation token too: the gate answers from the session or asks
+            // once.
             let attester = crate::auth_gate::unlock(&ctx.root, project, &attester_key)?;
             let attester_kp = &attester.keypair;
 
             // AI members do not enrol via passphrase; they get a delegation
-            // token issued by an existing operator (`joy auth token add`).
-            // Skip the OTP machinery for them so the on-screen instructions
-            // do not point at the wrong flow (JOY-016F-16).
+            // token issued by an existing operator (`joy auth token add`). The
+            // OTP machinery is skipped for them so the on-screen instructions
+            // do not point at the wrong flow.
 
             let (otp_opt, otp_hash_opt) = if is_ai {
                 (None, None)
@@ -1188,8 +1157,8 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 (Some(otp), Some(otp_hash))
             };
 
-            // The acting manager signs for the new entry (JOY-00FC-1D);
-            // what exactly is signed is joy-core's to say.
+            // The acting manager signs for the new entry; what exactly is
+            // signed is joy-core's to say.
             let mut new_member = Member::of_kind(
                 if is_ai {
                     joy_core::model::project::MemberKind::Ai
@@ -1225,12 +1194,10 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
 
             store::save_project(&ctx.root, project)?;
 
-            // The invitation names a key, and the team chats are sealed
-            // for it now, by the one member who is certainly here and
-            // holds their keys: the invited member then reads them right
-            // after redeeming (JOY-02F0-B6). The member is added either
-            // way: a chat store that cannot be written is said, and they
-            // read the chats once somebody writes in them.
+            // The invitation names a key and the team chats are sealed for it
+            // now, by this member who holds their keys, so the invited member
+            // reads them after redeeming. The member is added even if the chat
+            // store cannot be written; the failure is reported.
             if !is_ai {
                 if let Err(e) =
                     joy_chat_store::chat_store::seal_for_current_members(&ctx.root, &attester.seed)
@@ -1241,9 +1208,8 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 }
             }
 
-            // Optional immediate token issuance for AI members
-            // (JOY-0185-66): the same unlocked operator signs it, so
-            // nothing is asked a second time.
+            // Optional immediate token issuance for AI members: the same
+            // unlocked operator signs it, so nothing is asked a second time.
             let token_result: Option<(String, i64)> = if is_ai && a.with_token {
                 Some(crate::commands::auth::create_delegation_token(
                     &ctx.root, &attester, &id, None,
@@ -1324,9 +1290,8 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 );
             }
 
-            // The member as the project knows it: an AI member's name,
-            // an opaque id, or an address resolved
-            // through the privacy layer (ADR-042).
+            // The member as the project knows it: an AI member's name, an
+            // opaque id, or an address resolved through the privacy layer.
             let key = project
                 .member_key(&a.id)
                 .or_else(|| joy_core::privacy::member_key_for_email(project, &a.id))
@@ -1348,11 +1313,10 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
             let (adding, removing) = (parse_all(&a.add_capability)?, parse_all(&a.rm_capability)?);
 
             if is_ai && !a.project {
-                // What I allow this AI member myself, within what the
-                // project allows it: signed with my own key, and nobody
-                // needs to hold manage for it (JI-019D-46).
-                // A project whose data is from an older joy has no place
-                // for them yet: asked here, and on a yes it is updated.
+                // What I allow this AI member myself, within the project's
+                // limit: signed with my own key, no `manage` needed. A project
+                // with data from an older joy is asked here and updated on a
+                // yes.
                 let grant_said = !matches!(named, NamedCapabilities::Unsaid)
                     || !a.add_capability.is_empty()
                     || !a.rm_capability.is_empty()
@@ -1514,10 +1478,10 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 crate::output::emit(EditPayload { member: &key })?;
             } else {
                 println!("Updated member {}", color::user(&a.id));
-                // A token names what the AI member may do for the person
-                // who issued it, so one issued before this change is
-                // refused from now on: say how to get it working again
-                // instead of leaving that to the first refusal.
+                // A token names what the AI member may do for the person who
+                // issued it, so a token issued before a level change is
+                // refused: say how to get it working again instead of leaving
+                // that to the first refusal.
                 if is_ai && !a.project {
                     let name = key.as_str();
                     println!(
@@ -1535,8 +1499,8 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
         Some(MemberCommand::Rm(a)) => {
             crate::auth_gate::enforce(ctx, &Action::ManageProject, "project")?;
 
-            // JOY-00FE-F6: self-remove is blocked and directs the user to
-            // another manage member.
+            // Self-remove is blocked and directs the user to another manage
+            // member.
             let acting_key = joy_core::identity::acting_human_key(&ctx.root)?;
             if a.id == acting_key {
                 let others: Vec<&String> = project
@@ -1570,9 +1534,9 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 );
             }
 
-            // JOY-00FF-93: collect members whose attester is the one being
-            // removed; they need to be re-attested by the acting manage
-            // member so the attestation chain stays intact.
+            // Collect members whose attester is the one being removed; they
+            // need to be re-attested by the acting manage member so the
+            // attestation chain stays intact.
             let removed_id = a.id.clone();
             let orphans = joy_core::auth::vouch::signed_by(project, &removed_id);
 
@@ -1673,10 +1637,8 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
     Ok(())
 }
 
-/// Default capability set for newly added members. Excludes `manage` and
-/// `delete`: those must be granted explicitly via `--capabilities`, so a
-/// forgotten flag cannot silently hand over project administration or
-/// destructive rights (principle of least privilege).
+/// Default capabilities for new members. `manage` and `delete` are excluded and
+/// must be granted explicitly with `--capabilities` (least privilege).
 fn default_member_capabilities() -> MemberCapabilities {
     let mut map = std::collections::BTreeMap::new();
     for cap in [
@@ -1695,13 +1657,10 @@ fn default_member_capabilities() -> MemberCapabilities {
     MemberCapabilities::Specific(map)
 }
 
-/// The acting member's identity keypair, through the auth gate: the
-/// session of this terminal, else the passphrase (which then makes the
-/// session). Used to sign attestations on `joy project member add`.
-///
-/// `member_key` is an at-rest member map key, the shape
-/// [`joy_core::identity::acting_human_key`] answers with, so an anonymous
-/// project (ADR-042) needs no second lookup path.
+/// The acting member's identity keypair through the auth gate: this terminal's
+/// session, else the passphrase (which then makes the session). Signs
+/// attestations on `joy project member add`. `member_key` is an at-rest map
+/// key.
 pub(crate) fn derive_acting_keypair(
     root: &std::path::Path,
     project: &Project,
@@ -1710,8 +1669,8 @@ pub(crate) fn derive_acting_keypair(
     Ok(crate::auth_gate::unlock(root, project, member_key)?.keypair)
 }
 
-/// The members in their own blocks (JI-01A7-0F): persons, AI members
-/// and platforms, each under its word, an empty block not shown.
+/// The members in their own blocks: persons, AI members and platforms, each
+/// under its word, an empty block not shown.
 fn print_member_blocks(project: &Project, root: &std::path::Path) {
     use joy_core::model::project::MemberKind;
     let mut first = true;
@@ -1761,7 +1720,6 @@ fn print_members_table(
 
     let use_emoji = color::use_emoji();
 
-    // Resolve auth status for each member
     let project_id = joy_core::auth::session::project_id(root).unwrap_or_default();
     let auth_statuses: Vec<(&str, String)> = members
         .iter()
@@ -1779,9 +1737,9 @@ fn print_members_table(
         .unwrap_or(4)
         .max(4);
 
-    // Resolve each member id to its display value (ADR-042): name/e-mail in
-    // anonymous mode, the key itself in open mode. Column width is sized on the
-    // resolved value so the table never lays out around a raw opaque id.
+    // Resolve each member id to its display value: name/e-mail in anonymous
+    // mode, the key itself in open mode. Column width is sized on the resolved
+    // value so the table never lays out around a raw opaque id.
     let display_names: Vec<String> = members
         .iter()
         .map(|(id, _)| joy_core::member_ref::resolve_str(id))
@@ -1815,7 +1773,6 @@ fn print_members_table(
         (w_member_compact.min(max_member).max(8), false)
     };
 
-    // Header
     print!(
         "  {}",
         color::inactive(&format!("{:<w$}", "Member", w = w_member))
@@ -1826,12 +1783,10 @@ fn print_members_table(
             print!(" {}", color::inactive(&format!("{:<3}", hdr)));
         }
     } else {
-        // chmod-style header
         print!(" {}", color::inactive("Caps"));
     }
     println!();
 
-    // Rows
     for (((_id, member), (_, auth)), display_name) in members
         .iter()
         .copied()
@@ -1863,17 +1818,15 @@ fn print_members_table(
                 }
             }
         } else {
-            // chmod-style: cpditrw/camd
             print!(" {}", caps_chmod(member, cap_headers));
         }
         println!();
     }
 }
 
-/// Render capabilities in chmod-style: `cpditrw/camd`
-/// Work caps: conceive(c) plan(p) design(d) implement(i) test(t) review(r) write/doc(w)
-/// Mgmt caps: create(c) assign(a) manage(m) delete(d)
-/// Missing caps shown as `-`. `all` renders as colored "all".
+/// Render capabilities chmod-style, `cpditrw/camd`: work caps conceive, plan,
+/// design, implement, test, review, write/doc; mgmt caps create, assign,
+/// manage, delete. Missing caps are `-`; `all` renders as colored "all".
 fn caps_chmod(
     member: &Member,
     _cap_headers: &[(&str, joy_core::model::item::Capability)],
@@ -1884,7 +1837,6 @@ fn caps_chmod(
         return color::warning("all");
     }
 
-    // Single-char labels for each capability in order
     let chars: &[(char, &Capability)] = &[
         ('c', &Capability::Conceive),
         ('p', &Capability::Plan),
@@ -1918,7 +1870,6 @@ fn caps_chmod(
         .map(|(ch, cap)| if has(cap) { *ch } else { '-' })
         .collect();
 
-    // Color the management part if any management caps are present
     let has_mgmt = mgmt.chars().any(|c| c != '-');
     if has_mgmt {
         format!("{}/{}", work, color::warning(&mgmt))
@@ -1927,7 +1878,6 @@ fn caps_chmod(
     }
 }
 
-/// Show the workflow visualization with gate markers.
 fn show_workflow(root: &std::path::Path) {
     let guard = joy_core::guard::Guard::load(root).ok();
     let empty_gates = std::collections::BTreeMap::new();
@@ -1936,7 +1886,6 @@ fn show_workflow(root: &std::path::Path) {
 
     println!("\n{}:", color::label("Workflow"));
 
-    // Gate marker for a transition
     let gate_marker = |from: &str, to: &str| -> bool {
         let key = format!("{from} -> {to}");
         gates.get(&key).map(|g| !g.allow_ai).unwrap_or(false)
@@ -1957,7 +1906,6 @@ fn show_workflow(root: &std::path::Path) {
     let term_width = color::terminal_width();
 
     if term_width >= 72 {
-        // Wide: horizontal flow
         let a1 = gated_arrow("new", "open");
         let a2 = gated_arrow("open", "in-progress");
         let a3 = gated_arrow("in-progress", "review");
@@ -1970,7 +1918,6 @@ fn show_workflow(root: &std::path::Path) {
         println!("   │                                  │");
         println!("   └──> deferred <────────────────────┘");
     } else {
-        // Narrow: vertical
         let arr = |from: &str, to: &str| -> String {
             if gate_marker(from, to) {
                 if use_emoji {
@@ -1991,7 +1938,6 @@ fn show_workflow(root: &std::path::Path) {
         println!("  └──> deferred");
     }
 
-    // Gate list
     if gates.is_empty() {
         println!("\n  {}", color::inactive("Gates: none configured"));
     } else {
@@ -2015,7 +1961,6 @@ fn show_workflow(root: &std::path::Path) {
 
 /// Display width of a string (accounts for Unicode and ANSI escapes).
 fn display_width(s: &str) -> usize {
-    // Strip ANSI escape codes before measuring
     let stripped = s
         .replace("\x1b[33m", "")
         .replace("\x1b[0m", "")
@@ -2023,7 +1968,6 @@ fn display_width(s: &str) -> usize {
     unicode_width::UnicodeWidthStr::width(stripped.as_str())
 }
 
-/// Pad a string to a target display width with spaces.
 fn pad_right(s: &str, target: usize) -> String {
     let w = display_width(s);
     if w >= target {
@@ -2033,7 +1977,6 @@ fn pad_right(s: &str, target: usize) -> String {
     }
 }
 
-/// Determine auth status string for a member.
 fn member_auth_status(
     id: &str,
     member: &Member,
@@ -2043,9 +1986,8 @@ fn member_auth_status(
 ) -> String {
     let is_ai = all_members.is_ai(id);
 
-    // For humans: has passphrase key?
-    // For AI: a human registered an ai_delegations entry, which is the
-    // one and only channel now (JI-0174 family).
+    // For humans: has passphrase key? For AI: a human registered an
+    // ai_delegations entry, which is the only channel.
     let has_delegation = is_ai
         && all_members
             .member_values()
@@ -2056,19 +1998,15 @@ fn member_auth_status(
         member.verify_key.is_some()
     };
 
-    // Session check: must mirror what resolve_identity (joy-core) actually
-    // accepts at runtime. A check mark that the runtime would reject is
-    // exactly the divergence JOY-00F4-CF closes -- the display and the
-    // auth behaviour must agree.
+    // Session check: must mirror what resolve_identity (joy-core) accepts at
+    // runtime, so the check mark and the auth behaviour agree.
     let has_session = if !has_auth {
         false
     } else if is_ai {
-        // AI sessions (ADR-033): a session file alone is not enough; the
-        // caller must hold the matching ephemeral private key in
-        // JOY_SESSION. Otherwise sessions are "present on disk but not
-        // usable from this shell". The env sid names the session file
-        // directly (one file per session, JOY-01E1-E7), so the check is a
-        // straight lookup of the env-referenced session.
+        // AI sessions: a session file alone is not enough; the caller must hold
+        // the matching private key in JOY_SESSION, else it is on disk but
+        // unusable from this shell. The env sid names the session file, so this
+        // is a direct lookup.
         let current_delegation_keys: Vec<&str> = all_members
             .member_values()
             .filter_map(|m| m.delegation_to(id))
@@ -2106,12 +2044,11 @@ fn member_auth_status(
                 {
                     return None;
                 }
-                // Mirrors what resolve_identity accepts at runtime
-                // (JOY-00F4-CF): a session is live while the delegation
-                // it was redeemed from is live.
+                // Mirrors what resolve_identity accepts at runtime: a session
+                // is live while the delegation it was redeemed from is live.
                 match &sess.claims.delegation_key {
                     Some(tk) if current_delegation_keys.contains(&tk.as_str()) => Some(()),
-                    // Delegation rotated — the session is no longer trusted.
+                    // Delegation rotated: the session is not trusted.
                     _ => None,
                 }?;
                 Some(())

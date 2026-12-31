@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# joy show: description and comments render markdown (JOY-018A-C2).
 
 load setup
 
@@ -14,7 +13,6 @@ load setup
     id=$(joy ls --type task --json | jq -r '.data.items[0].id')
     run joy show "$id"
     [ "$status" -eq 0 ]
-    # Content survives: words from the markdown source must appear.
     [[ "$output" == *"Bold"* ]]
     [[ "$output" == *"text"* ]]
     [[ "$output" == *"code"* ]]

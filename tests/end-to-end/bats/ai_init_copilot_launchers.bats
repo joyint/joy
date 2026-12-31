@@ -1,25 +1,20 @@
 #!/usr/bin/env bats
-# GitHub ships ONE Copilot CLI under two commands, and `joy ai init` must
-# DETECT it under either: `copilot` from npm, or `gh copilot` through the
-# GitHub CLI. What it must NOT count is a bare `gh` — that binary sits on
-# virtually every CI runner and dev machine and says nothing about whether
-# Copilot is installed behind it.
+# One Copilot CLI ships under two commands and `joy ai init` must detect either:
+# `copilot` (npm) or `gh copilot`. A bare `gh` does not count: it is nearly
+# everywhere and says nothing about Copilot.
 #
-# Every test here drives AUTO-DETECTION (no `--tool`, which deliberately
-# bypasses it) and runs on a PATH holding only the shims it asks for, so a
-# real copilot or gh on the developer's machine cannot decide the outcome.
-# The gh shim mimics the real one where detection turns on it: it answers
-# `copilot -- --version` only when Copilot sits behind it.
+# Tests drive AUTO-DETECTION (no `--tool`) on a PATH holding only the shims they
+# ask for; the gh shim answers `copilot -- --version` only when Copilot sits
+# behind it.
 
 load setup
 
-# PATH = the shims, the joy binary, and the system basics joy shells out
-# to (`which`, git). Nothing else.
+# PATH = the shims, the joy binary, and the system basics joy shells out to
+# (`which`, git). Nothing else.
 isolated_path() {
     BIN_DIR="$TEST_DIR/fake-bin"
     mkdir -p "$BIN_DIR"
     PATH="$BIN_DIR:$(dirname "$(command -v joy)"):/usr/bin:/bin"
-    # no tool of any kind unless a test installs one
     run which copilot
     [ "$status" -ne 0 ]
 }
@@ -30,7 +25,7 @@ fake_copilot() {
 }
 
 # $1 = with-copilot: Copilot answers behind gh. Otherwise gh is there and
-# Copilot is not, which is the trap this whole file exists for.
+# Copilot is not.
 fake_gh() {
     if [ "$1" = "with-copilot" ]; then
         cat > "$BIN_DIR/gh" <<'SH'
@@ -49,12 +44,9 @@ SH
     make_program "$BIN_DIR/gh"
 }
 
-# </dev/null accepts every prompt's default, as in ai.bats.
-#
-# The editor signal is always stated, never inherited: run this suite
-# inside a real VS Code terminal and an inherited TERM_PROGRAM would make
-# every "no Copilot here" test detect one. $EDITOR_SIGNAL is what each
-# test decides.
+# </dev/null accepts every prompt's default. The editor signal is always stated,
+# never inherited: an inherited TERM_PROGRAM from a VS Code terminal would make
+# every "no Copilot here" test detect one.
 init_and_detect() {
     TERM_PROGRAM="${EDITOR_SIGNAL:-none}" joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null || true
 }
@@ -105,11 +97,9 @@ init_and_detect() {
     ! members_grep -q "copilot"
 }
 
-# Copilot is not only a CLI. An editor of the VS Code family has Copilot
-# Chat built in and reads the very files this tool writes, so somebody who
-# never installed a binary is still a Copilot user. They used to be told
-# to register a member by hand; now `joy ai init` offers it where the
-# instructions actually apply.
+# An editor of the VS Code family has Copilot Chat built in and reads the files
+# this tool writes, so somebody who never installed a binary is still a Copilot
+# user; `joy ai init` offers it there.
 @test "ai init offers Copilot in a VS Code family terminal with no CLI at all" {
     setup_human_auth
     isolated_path
@@ -122,8 +112,6 @@ init_and_detect() {
     members_grep -q "copilot"
 }
 
-# The same run outside such an editor finds nothing: the signal is what
-# makes the difference, not a tool that was there all along.
 @test "no editor and no CLI means no Copilot" {
     setup_human_auth
     isolated_path
@@ -135,9 +123,8 @@ init_and_detect() {
 }
 
 # The probe must not be mistaken for consent: the real `gh` downloads the
-# Copilot CLI unasked, about 166 MB, when it believes it runs in CI. Joy
-# is asking a question there, not accepting an offer, so it strips those
-# variables first. This shim records it if any of them survives.
+# Copilot CLI unasked (about 166 MB) when it believes it runs in CI. Joy strips
+# those variables first; this shim records it if any of them survives.
 @test "the gh probe never runs in CI mode" {
     setup_human_auth
     isolated_path
@@ -158,21 +145,17 @@ SH
     init_and_detect
 
     [ ! -f "$PROBE_MARKER" ]
-    # and the honest answer survives the stripping: Copilot IS here
     members_grep -q "copilot"
 }
 
-# Copilot reads skills now, so joy writes one instead of the `/joy` prompt
-# file it used to write. The prompt file only ever worked in VS Code's
-# Local agent: the Copilot CLI never read it, and GitHub has deprecated it
-# (JOY-02AD-69). A project set up by an older joy must be carried over,
-# not left with both.
+# Joy writes a skill, not the `/joy` prompt file, which worked only in VS Code's
+# Local agent and which GitHub deprecated. A project set up by an older joy must
+# be carried over, not left with both.
 @test "an older copilot setup is migrated from the prompt file to the skill" {
     setup_human_auth
     isolated_path
     fake_copilot
 
-    # what an older joy left behind
     mkdir -p .github/prompts
     cat > .github/prompts/joy.prompt.md <<'OLD'
 # Joy product management assistant
@@ -181,11 +164,8 @@ OLD
 
     [ -f .github/skills/joy/SKILL.md ]
     [ -f .github/skills/joy/setup.md ]
-    # the leftover is gone, so it cannot answer for the skill
     [ ! -f .github/prompts/joy.prompt.md ]
-    # the skill announces itself the way Copilot expects
     grep -q "^name: joy$" .github/skills/joy/SKILL.md
-    # and the instructions now point at the skill, not at bare commands
     grep -q "/joy" .github/copilot-instructions.md
 }
 
@@ -198,6 +178,5 @@ OLD
 
     [ -f .github/skills/joy/SKILL.md ]
     [ ! -e .github/prompts ]
-    # the same skill the other tools get, under Copilot's own folder
     grep -q "^name: joy$" .github/skills/joy/SKILL.md
 }

@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# An AI member is known by its name (JI-019D-46), and nothing joy writes
-# or prints carries its legacy form. These are the only CLI tests that
-# spell the legacy form out.
+# An AI member is known by its name, and nothing joy writes or prints carries
+# its legacy form. These are the only CLI tests that spell the legacy form out.
 
 load setup
 
@@ -24,10 +23,6 @@ load setup
     grep -q "ask ai:helper@joy about this" .joy/items/"$ITEM_ID"-*.yaml
 }
 
-# ---------------------------------------------------------------
-# joy ai add: one AI member, ready to work, with one passphrase
-# ---------------------------------------------------------------
-
 @test "joy ai add registers the member, sets its tool up and prints its token" {
     setup_human_auth
     run joy ai add claude --passphrase "$TEST_PASSPHRASE"
@@ -37,10 +32,8 @@ load setup
     [[ "$output" == *"Claude Code is set up in this checkout."* ]]
     grep -q "^adapter: claude" "$(member_file claude)"
     [ -f .claude/CLAUDE.md ]
-    # the tool starts in the mode the member's level means
     grep -q '"defaultMode": "bypassPermissions"' .claude/settings.json
 
-    # the printed token redeems, and the AI acts
     TOKEN=$(printf '%s\n' "$output" | grep -o 'joy_t_[A-Za-z0-9+/=]*' | head -1)
     eval "$(joy auth --token "$TOKEN")"
     run joy add task "Written by the new member"
@@ -80,16 +73,13 @@ load setup
     run joy assign "$id" helper
     [ "$status" -eq 0 ]
 
-    # a name nobody carries is no AI member, and the answer says so
     run joy assign "$id" stranger
     [ "$status" -ne 0 ]
     [[ "$output" == *"this project has no AI member named stranger"* ]]
 
-    # a person is named by an address and need not be a member yet
     run joy assign "$id" someone@example.com
     [ "$status" -eq 0 ]
 
-    # taking an assignment away asks nothing of the name
     run joy assign "$id" helper --unassign
     [ "$status" -eq 0 ]
 }

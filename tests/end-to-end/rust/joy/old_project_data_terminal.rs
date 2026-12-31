@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A project whose data is from an older joy, at a terminal: the
-//! question at the bottom, `[Y/n]`, and what a yes and a no do, for
-//! `joy update` and for the one command that needs the update (`joy
-//! project member edit <ai>` of a person for themselves). The fixture is
-//! `tests/end-to-end/fixtures/members/open`, a project in joy 0.22's format. The
-//! harness is `auth_gate_terminal.rs`'s.
+//! A project whose data is from an older joy, at a terminal: the `[Y/n]`
+//! question at the bottom and what a yes and a no do, for `joy update` and for
+//! the one command that needs the update (`joy project member edit <ai>` of a
+//! person for themselves). The fixture is
+//! `tests/end-to-end/fixtures/members/open` (joy 0.22's format); the harness is
+//! `auth_gate_terminal.rs`'s.
 
 #![cfg(unix)]
 
@@ -94,10 +94,10 @@ fn joy_on_a_terminal(root: &Path, home: &Path, args: &[&str], answers: &str) -> 
     let [stdin, stdout, stderr] = terminal.stdio();
     let mut command = base_command(root, home, args);
     command.stdin(stdin).stdout(stdout).stderr(stderr);
-    // The passphrase prompt reads `/dev/tty`, not stdin, so the pty has
-    // to be the child's CONTROLLING terminal: a new session, and the
-    // terminal on its stdin claimed as that session's own.
-    // SAFETY: both calls are async-signal-safe and only touch the child.
+    // The passphrase prompt reads `/dev/tty`, not stdin, so the pty has to be
+    // the child's CONTROLLING terminal: a new session with the stdin terminal
+    // as its own. SAFETY: both calls are async-signal-safe and only touch the
+    // child.
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(|| {

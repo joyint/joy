@@ -1,28 +1,22 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Who stands behind a member entry, and how that is checked.
+//! Who stands behind a member entry, and how that is checked. A signature by a
+//! person with the manage capability says who put an entry there. What is
+//! signed depends on the project:
 //!
-//! A member entry is something a person with the manage capability put
-//! there, and a signature says so. What exactly is signed depends on how
-//! the project keeps its members (JI-019D-46):
+//! * Without member files: an **attestation** over the member's address,
+//!   capabilities and invitation, re-signed on every change
+//!   ([`super::attestation`]).
+//! * With member files: a person carries an **origin** (who invited them),
+//!   signed once. An AI member carries the signature under its capabilities and
+//!   level, the **project maximum**, re-signed on change; it has no origin. A
+//!   platform member carries the signature under its domain, public key and
+//!   capabilities, re-signed on change, so nobody swaps the key its job tokens
+//!   are sealed for.
 //!
-//! * In a project from before the member files, an **attestation** over
-//!   the member's address, capabilities and invitation, re-signed on
-//!   every change ([`super::attestation`]).
-//! * With member files, a person carries an **origin**: who invited them,
-//!   signed once and never again, whatever they may do later. An AI
-//!   member carries the signature under its capabilities and level, the
-//!   **project maximum**, re-signed whenever those change. An AI member
-//!   has no origin: a person's delegation is what brings it in. A
-//!   platform member carries the signature under its domain, its public
-//!   key and its capabilities (JI-01A7-0F), re-signed whenever those
-//!   change: the key is what a job's token is sealed for, so nobody
-//!   swaps it unseen.
-//!
-//! Every host signs through [`sign`] (or [`payload`] and [`apply`] when
-//! the key is somewhere else, as in a browser) and never builds what is
-//! signed itself.
+//! Hosts sign through [`sign`] (or [`payload`] and [`apply`] when the key is
+//! elsewhere, as in a browser).
 
 use chrono::Utc;
 
@@ -35,20 +29,17 @@ use crate::model::project::{
 };
 use joy_model::InteractionLevel;
 
-/// The level a new AI member's project maximum starts at, and the one a
-/// member from before the member files is brought over with.
+/// The level a new AI member's project maximum starts at, and the one a member
+/// is brought over to member files with.
 pub const DEFAULT_AI_LEVEL: InteractionLevel = InteractionLevel::Autonomous;
 
 /// The scope word of a project maximum in the signed text; a person's
 /// own grant carries their member id there.
 pub const PROJECT_SCOPE: &str = "project";
 
-/// Why a member entry is being signed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Occasion {
-    /// The member is being added.
     New,
-    /// What the member may do has changed.
     Changed,
     /// Whoever had signed for this member leaves the project, and the
     /// one removing them signs in their place.
@@ -102,7 +93,6 @@ pub fn capability_list(capabilities: &MemberCapabilities) -> Vec<Capability> {
     }
 }
 
-/// The level of an AI member's project maximum.
 pub fn maximum_level(member: &Member) -> InteractionLevel {
     member.interaction_level.unwrap_or(DEFAULT_AI_LEVEL)
 }
@@ -126,12 +116,9 @@ fn origin_bytes(project: &Project, address: &str, invitation: Option<&str>) -> V
     .into_bytes()
 }
 
-/// What the signer signs for `member` on this occasion, or `None` when
-/// there is nothing to sign: a person's capabilities changing leaves
-/// their origin as it is.
-///
-/// `member_id` is what the signature names the member by: an AI member's
-/// name, a person's address.
+/// What the signer signs for `member` on this occasion, or `None` when there is
+/// nothing to sign: a person's capability change leaves their origin as it is.
+/// `member_id` is an AI member's name or a person's address.
 pub fn payload(
     project: &Project,
     member_id: &str,
@@ -287,13 +274,9 @@ fn check(key: &PublicKey, bytes: &[u8], signature_hex: &str) -> bool {
         .is_some_and(|sig| key.verify(bytes, &sig).is_ok())
 }
 
-/// Whether a person may sign in, as far as their origin goes (member
-/// files only; a project from before checks the attestation instead).
-///
-/// A signed origin has to verify against its signer's key. An origin
-/// without a signature belongs to someone who was in the project before
-/// the member files and is taken as given. No origin at all is the
-/// founder, and only one person can be that.
+/// Whether a person may sign in as far as their origin goes (member files
+/// only). A signed origin must verify against its signer's key; an unsigned one
+/// is taken as given; no origin is the founder, only one allowed.
 pub fn verify_origin(
     project: &Project,
     address: &str,
@@ -331,13 +314,9 @@ pub fn verify_origin(
     Ok(())
 }
 
-/// The public key of the platform member `domain`, once a person stands
-/// behind the entry as it is: its domain, this key and its capabilities
-/// (JI-01A7-0F). The reason comes back in words a refusal can say.
-///
-/// The key is what a job's token is sealed for and what the platform
-/// proves itself with, so an entry nobody signed, or one changed after
-/// it was signed, is no platform at all.
+/// The public key of the platform member `domain`, once a person stands behind
+/// the entry as it is (domain, key, capabilities). An entry nobody signed, or
+/// changed after signing, is no platform. The reason comes back as text.
 pub fn verify_platform(
     project: &Project,
     domain: &str,
@@ -380,15 +359,9 @@ pub fn verify_platform(
         .ok_or_else(|| format!("the platform {domain} has no public key"))
 }
 
-/// Whether the project maximum of the AI member `name` is what a person
-/// signed. The reason comes back in words a refusal can say.
-///
-/// What is checked is that a person stands behind it and no AI member:
-/// the signer is a member with a key, and not an AI. That the person may
-/// manage the project is asked of them when they write the maximum
-/// (every host does, before it signs); here it is not, because the
-/// person who brings a project from before the member files over signs
-/// the maxima as they were, whoever they are (JI-019D-46).
+/// Whether the project maximum of the AI member `name` is what a person signed:
+/// the signer is a member with a key and not an AI. Whether they may manage is
+/// asked when writing the maximum, not here. The reason comes back as text.
 pub fn verify_maximum(project: &Project, name: &str, member: &Member) -> Result<(), String> {
     let Some(granted) = &member.granted else {
         return Err(format!(
@@ -463,8 +436,6 @@ mod tests {
         assert_eq!(origin.invitation.as_deref(), Some("otp-hash"));
         assert!(second.attestation.is_none() && second.granted.is_none());
 
-        // the invitation is redeemed and the capabilities change: the
-        // origin still verifies, untouched
         second.enrollment_verifier = None;
         second.set_capabilities(MemberCapabilities::All);
         sign(
@@ -546,7 +517,6 @@ mod tests {
         project.register_member("claude", claude.clone()).unwrap();
         verify_maximum(&project, "claude", &claude).unwrap();
 
-        // one more capability, written without a signature
         let mut more = claude.clone();
         more.set_capabilities(caps(&[
             Capability::Plan,
@@ -556,12 +526,10 @@ mod tests {
         let why = verify_maximum(&project, "claude", &more).unwrap_err();
         assert!(why.contains("changed without a signature"), "{why}");
 
-        // a lower level, the same
         let mut lower = claude.clone();
         lower.interaction_level = Some(InteractionLevel::Proposing);
         assert!(verify_maximum(&project, "claude", &lower).is_err());
 
-        // signed again after the change: good
         sign(
             &project,
             "founder@example.com",
@@ -586,8 +554,8 @@ mod tests {
             .unwrap_err()
             .contains("nobody has signed"));
 
-        // any person's signature stands: whether they may manage was
-        // asked when they wrote it
+        // any person's signature stands: whether they may manage was asked when
+        // they wrote it
         sign(
             &project,
             "dev@example.com",
@@ -598,7 +566,6 @@ mod tests {
         );
         verify_maximum(&project, "claude", &claude).unwrap();
 
-        // signed with the AI's own name as the signer
         let mut selfmade = Member::ai(caps(&[Capability::Plan]));
         sign(
             &project,
@@ -612,7 +579,6 @@ mod tests {
             .unwrap_err()
             .contains("signs for nobody"));
 
-        // signed by somebody who is not in the project
         let mut foreign = Member::ai(caps(&[Capability::Plan]));
         sign(
             &project,

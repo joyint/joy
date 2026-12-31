@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-04 rename of auth schema field names per ADR-035.
+//! Rename of auth schema field names.
 //!
 //! Field-level renames applied to each member entry in `project.yaml`:
 //!
@@ -17,14 +17,12 @@
 //! | --------------- | -------------------- |
 //! | delegation_key  | delegation_verifier  |
 //!
-//! `AttestationSignedFields.otp_hash` is intentionally **not** migrated.
-//! Its serde key is pinned to the historical name in code so the
-//! canonical bytes signed by existing attestations remain bit-identical
-//! and signatures stay valid (per ADR-035).
+//! `AttestationSignedFields.otp_hash` is intentionally **not** migrated: its
+//! serde key is pinned to the historical name so the canonical bytes signed by
+//! existing attestations stay bit-identical and signatures stay valid.
 //!
-//! Scheduled for removal in v0.13. After removal, the read path will no
-//! longer accept the legacy field names; users must run `joy auth update`
-//! against v0.12 first.
+//! Scheduled for removal in v0.13: the read path then rejects the legacy names;
+//! run `joy auth update` with v0.12 first.
 
 use serde_yaml_ng::{Mapping, Value};
 
@@ -34,10 +32,8 @@ const MEMBER_FIELD_RENAMES: &[(&str, &str)] = &[
     ("otp_hash", "enrollment_verifier"),
 ];
 
-/// Rename auth schema fields in-place on the given parsed YAML.
-///
-/// Returns the (possibly transformed) value plus a flag indicating
-/// whether any rename was performed.
+/// Rename auth schema fields in place on the parsed YAML; returns the value and
+/// whether any rename happened.
 pub fn migrate(value: Value) -> (Value, bool) {
     let Value::Mapping(mut root) = value else {
         return (value, false);

@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The command line's part of joy-core's migrations (ADR JOY-0244-9E):
-//! only what a migration needs of a terminal. Which migration waits for
-//! a person, and what it does, is joy-core's
-//! (`joy_core::migrations::waiting`); here is the question at the bottom
-//! of the output and the passphrase after a yes. Nothing here is dated:
-//! when no migration waits, [`offer`] has nothing to ask.
+//! The CLI part of joy-core's migrations: only what a migration needs of a
+//! terminal. Which migration waits, and what it does, is joy-core's
+//! (`joy_core::migrations::waiting`); here are the question at the end of the
+//! output and the passphrase after a yes.
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 
-/// What [`offer`] came to.
 pub enum Outcome {
     /// The project's data is from this joy.
     NothingWaits,
@@ -23,12 +20,10 @@ pub enum Outcome {
     NobodyToAsk,
 }
 
-/// Ask whether the project's data from an older joy is to be updated,
-/// as the last line on stderr in light orange, and on a yes (an empty
-/// line is one) update it with the key of the person here: their session,
-/// or the passphrase they are asked for next. ONLY a command that needs
-/// the update calls this, and `joy update` (JOY-02CC-C1): it changes what
-/// an older joy can read, so a person says yes to it every time.
+/// Asks whether the project's data from an older joy is to be updated, as the
+/// last stderr line; on yes (empty line counts) updates it with the person's
+/// key (session or passphrase prompt). Called only by a command that needs the
+/// update and by `joy update`: a person confirms every time.
 pub fn offer(root: &Path) -> Outcome {
     let Some(waiting) = joy_core::migrations::waiting(root) else {
         return Outcome::NothingWaits;
@@ -76,10 +71,10 @@ pub fn offer(root: &Path) -> Outcome {
     }
 }
 
-/// For a command that `what` needs the update for ("Your own model for
-/// claude"): ask, and `Ok(true)` when the project was updated and is to
-/// be read again. `Ok(false)`: nothing waited. Otherwise the command
-/// stops with the sentence that says what needs the update.
+/// For a command that needs the update for `what` ("Your own model for
+/// claude"): asks; `Ok(true)` when updated and to be re-read, `Ok(false)` when
+/// nothing waited. Otherwise the command stops with the sentence naming what
+/// needs the update.
 pub fn needed_for(root: &Path, what: &str) -> anyhow::Result<bool> {
     let needs = joy_core::migrations::needs_an_update(what);
     match offer(root) {

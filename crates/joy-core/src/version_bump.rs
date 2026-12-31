@@ -1,24 +1,14 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Pattern-based version bumping across configured files.
+//! Pattern-based version bumping across configured files. In each file of
+//! `release.version-files` every quoted occurrence of the current version
+//! (`"X.Y.Z"`) is replaced, which covers the package version and internal pins
+//! without parsing TOML/JSON/YAML. Exception: in a `Cargo.toml` a dependency
+//! without a `path` is somebody else's crate and keeps its requirement.
 //!
-//! Each file listed in `release.version-files` is processed with a
-//! simple text substitution: every quoted occurrence of the current
-//! version (`"X.Y.Z"`) is replaced by the new one. This captures both
-//! the primary package version and any internal dependency pins that
-//! use the same version string, without parsing the file as
-//! TOML/JSON/YAML. The one exception is a `Cargo.toml`: a dependency
-//! without a `path` is somebody else's crate, and its requirement stays
-//! as it is even when it carries the same number (JOY-031A-06).
-//!
-//! Lockfiles, changelogs, and other derived state are not joy's
-//! concern -- the project orchestrates those between `joy release
-//! bump` and `joy release record` in its own release script.
-//!
-//! Lives in joy-core (moved from joy-cli) so the desktop app and the
-//! platform server, which link joy-core as a library, run the exact
-//! same bump logic as the CLI instead of re-implementing it.
+//! Lockfiles, changelogs and other derived state are the project's own release
+//! script's concern, between `joy release bump` and `joy release record`.
 
 use std::fs;
 use std::ops::Range;
@@ -33,7 +23,6 @@ pub struct VersionFile {
     pub path: String,
 }
 
-/// Result of a single file bump.
 #[derive(Debug)]
 pub struct BumpResult {
     pub path: PathBuf,
@@ -67,10 +56,9 @@ pub fn bump_all(
     Ok(results)
 }
 
-/// The files one `release.version-files` entry names, which may be a
-/// glob. Public because the commit that records a release has to stage
-/// exactly the files the bump patched and nothing else, and that
-/// is this list.
+/// The files one `release.version-files` entry names, which may be a glob.
+/// Public because the commit that records a release stages exactly the files
+/// the bump patched.
 pub fn expand(root: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
     expand_glob(root, pattern)
 }
@@ -112,11 +100,9 @@ fn expand_glob(root: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
 }
 
 /// Replace every quoted occurrence of `old_version` with `new_version`
-/// in the file. Matches `"X.Y.Z"` (double quotes) and `'X.Y.Z'`
-/// (single quotes) so TOML, JSON, and YAML string literals all land.
-/// Unquoted occurrences (comments, plain YAML scalars) are left alone
-/// to avoid catching unrelated mentions of the version string, and so
-/// are the requirements on foreign crates in a `Cargo.toml`.
+/// (`"X.Y.Z"` or `'X.Y.Z'`, so TOML, JSON and YAML literals land). Unquoted
+/// occurrences (comments, plain YAML scalars) and requirements on foreign
+/// crates in a `Cargo.toml` are left alone.
 pub fn bump_file(path: &Path, old_version: &str, new_version: &str) -> Result<BumpResult> {
     let content =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
@@ -171,12 +157,14 @@ fn push_bumped(out: &mut String, part: &str, old: &str, new: &str) -> usize {
 /// over one or more lines, and a whole `[dependencies.name]` table.
 fn foreign_requirements(content: &str) -> Vec<Range<usize>> {
     enum Table {
-        /// Not about dependencies.
         Other,
         /// `[dependencies]` and its kind: one entry after the other.
         Entries,
         /// `[dependencies.name]`: the table is the entry.
-        Entry { start: usize, own: bool },
+        Entry {
+            start: usize,
+            own: bool,
+        },
     }
     let mut foreign = Vec::new();
     let mut table = Table::Other;
@@ -234,8 +222,8 @@ fn foreign_requirements(content: &str) -> Vec<Range<usize>> {
                 let Some((key, _)) = bare.split_once('=') else {
                     continue;
                 };
-                // `name.version = "1.0"` says nothing about a path on its
-                // own line; it stays the way it always was.
+                // A dotted key such as `name.version = "1.0"` says nothing
+                // about a path on its own line.
                 if key.contains('.') {
                     continue;
                 }
@@ -281,7 +269,6 @@ fn without_strings_and_comment(line: &str) -> String {
     bare
 }
 
-/// Whether the key `path` is set in `bare`.
 fn names_a_path(bare: &str) -> bool {
     bare.split(['{', ',']).any(|field| {
         field
@@ -308,12 +295,10 @@ fn header_segments(line: &str) -> Vec<String> {
     segments
 }
 
-/// Best-effort detection of the version string currently written in
-/// the file. Tries the line-anchored package-version patterns first
-/// (TOML `version = "X.Y.Z"`, JSON `"version": "X.Y.Z"`), then falls
-/// back to the first quoted SemVer-shaped literal anywhere in the
-/// content. Returns `None` when nothing plausible is found; callers
-/// can use this for diagnostic output without depending on accuracy.
+/// Best-effort detection of the version in the file: line-anchored
+/// package-version patterns first (TOML `version = "X.Y.Z"`, JSON `"version":
+/// "X.Y.Z"`), then the first quoted SemVer-shaped literal. `None` when nothing
+/// plausible is found.
 pub fn detect_version(path: &Path) -> Option<String> {
     let content = fs::read_to_string(path).ok()?;
 
@@ -327,14 +312,12 @@ pub fn detect_version(path: &Path) -> Option<String> {
 
 fn parse_package_version_line(line: &str) -> Option<String> {
     let l = line.trim();
-    // TOML-style: version = "X.Y.Z"
     if let Some(rest) = l.strip_prefix("version") {
         let rest = rest.trim_start();
         if let Some(after_eq) = rest.strip_prefix('=') {
             return read_quoted_semver(after_eq.trim_start());
         }
     }
-    // JSON-style: "version": "X.Y.Z"
     if let Some(rest) = l.strip_prefix("\"version\"") {
         let rest = rest.trim_start();
         if let Some(after_colon) = rest.strip_prefix(':') {
@@ -468,8 +451,6 @@ mod tests {
         (result.replacements, fs::read_to_string(&path).unwrap())
     }
 
-    /// JOY-031A-06: toml_edit carried joy's own number and was raised
-    /// with it, release after release.
     #[test]
     fn a_foreign_crate_with_the_same_version_stays() {
         let (replacements, content) = bumped(

@@ -1,31 +1,23 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! 2026-12: `updated` and `updated_by` leave the item files (JOY-02FF-73).
+//! `updated` and `updated_by` leave the item files; joy derives both from the
+//! event log. Where an older file's `updated` is newer than the log's newest
+//! event for the item, it first becomes one `item.updated` event (one flush
+//! file per UTC day, written from file content alone, so two lines of
+//! development write the same bytes and merge without conflict). Then both
+//! fields go out of every plaintext item and job file; an encrypted file is
+//! left for its next save.
 //!
-//! joy derives both from the event log when it loads an item. An item
-//! file of joy before holds them; where its `updated` is newer than the
-//! newest event the log has about the item (a change made before the log
-//! named it), that value would be lost, so it becomes one `item.updated`
-//! event first: one flush file per UTC day of such values, written from
-//! the files' content alone, so two lines of development that run this
-//! migration write the same bytes and merge without a conflict. Then the
-//! two fields go out of every plaintext item and job file. An encrypted
-//! file is left for its next save, which writes it without them.
+//! The project `format` is lifted first (`store::FORMAT_ITEM_UPDATED`), so an
+//! older joy names the update it needs instead of failing on "missing field
+//! `updated`"; projects converted by joy 0.25.0 to 0.25.5 get the number here
+//! too. A project still waiting for the person's update (member files) is left
+//! as it is, because that update is where the person agrees that everyone needs
+//! a newer joy.
 //!
-//! The project's `format` is lifted first (`store::FORMAT_ITEM_UPDATED`),
-//! so an older joy names the update it needs instead of stopping on
-//! "missing field `updated`". joy 0.25.0 to 0.25.5 took the fields out
-//! without it; a project from them gets the number here too.
-//!
-//! A project that still waits for the person's update (member files,
-//! JOY-02CC-C1) is left as it is: that update is where the person agrees
-//! that everyone needs a newer joy, and nothing changes what an older
-//! joy reads before it.
-//!
-//! One-shot, filesystem-aware, idempotent. Remove this module and its
-//! entries in `repo::apply` / `repo::pending` after the deprecation
-//! window.
+//! One-shot, filesystem-aware, idempotent. Remove with its entries in
+//! `repo::apply` / `repo::pending` after the deprecation window.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -230,8 +222,6 @@ mod tests {
             let t = fs::read_to_string(entry.unwrap().path()).unwrap();
             assert!(!t.contains("updated"), "{t}");
         }
-        // nothing is lost: the derived values are the ones the files held
-        // or the log's newer ones
         let after: Vec<_> = crate::items::load_items(dir.path())
             .unwrap()
             .into_iter()
@@ -244,12 +234,9 @@ mod tests {
         assert!(crate::event_log::files::verify(dir.path())
             .unwrap()
             .is_empty());
-        // a second run finds nothing to do
         assert!(migrate(dir.path()).unwrap().is_empty());
     }
 
-    /// An older joy meets the number before it meets a file it cannot
-    /// read, also in a project joy 0.25.0 to 0.25.5 converted without it.
     #[test]
     fn the_project_says_the_format_its_items_need() {
         for updated in ["updated: 2026-06-01T09:30:00Z\n", ""] {

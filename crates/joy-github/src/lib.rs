@@ -1,22 +1,18 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! joy-github: the GitHub forge connector (JOY-0254-3C, epic
-//! JOY-0251-AA), a LIBRARY since JOY-0298-E4.
-//!
-//! One binary carries every forge, so the GitHub knowledge is
-//! linked into `joy-forge` instead of shipping as a process of its own.
+//! joy-github: the GitHub forge connector, a LIBRARY linked into `joy-forge`.
 //!
 //! Facts, in order of authority:
-//! - handed-in caller facts (`--login/--user-id`, a multi-account
-//!   host's session) win over anything discovered locally;
+//! - handed-in caller facts (`--login/--user-id`, a multi-account host's
+//!   session) win over anything discovered locally;
 //! - gh's config names the signed-in login, offline;
-//! - the instance's own REST API lists the account's verified
-//!   addresses (best effort: without the user:email scope the list
-//!   stays empty and the answer still names the login).
+//! - the instance's own REST API lists the account's verified addresses (best
+//!   effort: without the user:email scope the list stays empty and the answer
+//!   still names the login).
 
-// Nothing of the developer's shell and session reaches the unit tests
-// of this crate (JOY-02BB-C7).
+// Nothing of the developer's shell and session reaches the unit tests of this
+// crate.
 #[cfg(test)]
 joy_test_env::isolate!();
 
@@ -30,10 +26,8 @@ use joy_forge_net::forge::{
 };
 use serde_json::Value;
 
-/// The GitHub forge, as the dispatcher sees it.
 pub struct GitHub;
 
-/// The one instance the binaries hand to the dispatcher.
 pub const FORGE: GitHub = GitHub;
 
 impl Forge for GitHub {
@@ -82,9 +76,8 @@ impl Forge for GitHub {
         github::release_answer(target, request, ctx)
     }
 
-    /// One set covers every verb group on GitHub, so `--for`
-    /// changes nothing here: there is no read
-    /// only private scope on GitHub.
+    /// One set covers every verb group on GitHub, so `--for` changes nothing:
+    /// there is no read only private scope.
     fn scopes(&self, _purpose: Purpose) -> &'static str {
         github::SCOPES
     }

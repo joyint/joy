@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! Random quotes and jokes for CLI output.
-//!
-//! Quotes are loaded from YAML files at compile time via `include_str!`.
-//! Categories: tech, science, humor.
+//! Random quotes and jokes for CLI output, loaded from YAML at compile time via
+//! `include_str!`. Categories: tech, science, humor.
 
 use serde::Deserialize;
 
@@ -33,10 +31,8 @@ struct FortuneEntry {
     author: Option<String>,
 }
 
-/// Return a random fortune string, or None based on probability.
-///
-/// - `category`: which collection to pick from (None = All)
-/// - `probability`: chance of returning a fortune (0.0 to 1.0)
+/// Return a random fortune, or None by probability. `category`: collection to
+/// pick from (None = all); `probability`: chance of returning one, 0.0 to 1.0.
 pub fn fortune(category: Option<&Category>, probability: f32) -> Option<String> {
     if probability <= 0.0 {
         return None;
@@ -61,9 +57,8 @@ pub fn fortune(category: Option<&Category>, probability: f32) -> Option<String> 
     Some(format_entry(entry))
 }
 
-/// The line a fortune prints as: the sentence, and its author in
-/// parentheses after it, the classic way to attribute a quotation
-/// (JOY-0277-F2).
+/// The line a fortune prints as: the sentence, and its author in parentheses
+/// after it.
 fn format_entry(entry: &FortuneEntry) -> String {
     match &entry.author {
         Some(author) => format!("{} ({})", entry.text, author),
@@ -91,14 +86,12 @@ fn parse_entries(yaml: &str) -> Vec<FortuneEntry> {
         .unwrap_or_default()
 }
 
-/// Simple pseudo-random f32 in [0, 1) using system time as seed.
-/// No external dependency needed for this use case.
+/// Pseudo-random f32 in [0, 1), seeded from system time.
 fn simple_random_f32() -> f32 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .subsec_nanos();
-    // xorshift-like mixing
     let mut x = nanos;
     x ^= x << 13;
     x ^= x >> 17;
@@ -106,7 +99,7 @@ fn simple_random_f32() -> f32 {
     (x as f32) / (u32::MAX as f32)
 }
 
-/// Simple pseudo-random usize in [0, max) using system time as seed.
+/// Pseudo-random usize in [0, max), seeded from system time.
 fn simple_random_usize(max: usize) -> usize {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

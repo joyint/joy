@@ -44,10 +44,9 @@ pub struct InitArgs {
 
 pub fn run(args: InitArgs) -> Result<()> {
     let root = std::env::current_dir()?;
-    // The host kind was decided once, at the entry point; this
-    // command only reads it. A person at a terminal may be asked for the
-    // founding address; a hook, a pipe, a --json run and a delegated
-    // agent are refused by name instead.
+    // The host kind is decided at the entry point; this command only reads it.
+    // A person at a terminal may be asked for the founding address; a hook, a
+    // pipe, a --json run and a delegated agent are refused by name.
     let host = joy_core::host::process_host();
     let options = InitOptions {
         name: args.name,
@@ -62,9 +61,8 @@ pub fn run(args: InitArgs) -> Result<()> {
     };
 
     // Anonymous mode is chosen by the --anonymous flag or, interactively, by a
-    // Y/n prompt (the concept keeps both paths). The prompt is skipped for
-    // --json and non-interactive runs (CI, tests), which must stay open unless
-    // the flag is given.
+    // Y/n prompt. The prompt is skipped for --json and non-interactive runs
+    // (CI, tests), which stay open unless the flag is given.
     let want_anonymous = args.anonymous
         || (!crate::output::is_json()
             && crate::prompt::is_interactive()
@@ -74,10 +72,9 @@ pub fn run(args: InitArgs) -> Result<()> {
             )
             .unwrap_or(false));
 
-    // For an anonymous start, acquire (and validate) the founder passphrase
-    // BEFORE scaffolding. A failure here (no passphrase, no TTY, mismatch)
-    // must leave nothing on disk -- otherwise init::init would have already
-    // written an e-mail-keyed, open project.
+    // For an anonymous start, acquire and validate the founder passphrase
+    // BEFORE scaffolding. A failure (no passphrase, no TTY, mismatch) must
+    // leave nothing on disk, or an e-mail-keyed open project would be written.
     let anon_passphrase = if want_anonymous {
         Some(acquire_founder_passphrase()?)
     } else {
@@ -94,12 +91,9 @@ pub fn run(args: InitArgs) -> Result<()> {
                 println!("Initialized new Git repository.");
             }
             println!("Commit-msg hook installed.");
-            // Render SECURITY.md so a fresh `joy update --check` is
-            // clean immediately after init (otherwise the auth section
-            // would report SECURITY.md as stale). project.yaml is just
-            // created at the current schema, so no migration is needed.
-            // Stage with the rest of joy's writes (JOY-0184-4A) so the
-            // first commit picks it up alongside .joy/* and templates.
+            // Render SECURITY.md so a fresh `joy update --check` is clean.
+            // project.yaml is at the current schema, so no migration is needed.
+            // Staged with joy's other writes for the first commit.
             if matches!(
                 joy_core::security_md::render(&root.join("SECURITY.md")),
                 Ok(true)
@@ -107,21 +101,17 @@ pub fn run(args: InitArgs) -> Result<()> {
                 joy_core::git_ops::auto_git_add(&root, &["SECURITY.md"]);
             }
 
-            // Anonymous onboarding (ADR-042). Done BEFORE the init auto-commit
-            // below so the first committed project.yaml is already anonymous and
-            // the git e-mail is never written to a committed file. run_init
-            // establishes the founder identity, rekeys to the opaque id, writes
-            // the encrypted members.yaml and stages the anonymized files.
+            // Anonymous onboarding runs BEFORE the init auto-commit so the
+            // first committed project.yaml is already anonymous and the git
+            // e-mail is never committed. run_init establishes the founder,
+            // rekeys to the opaque id, writes the encrypted members.yaml and
+            // stages the anonymized files.
             if let Some(ref pass) = anon_passphrase {
                 println!();
-                // Pass the pre-acquired passphrase as the flag so run_init runs
-                // non-interactively and does not prompt a second time.
-                // The founder init just registered, not git config: an
-                // anonymous project may be founded on a machine that has
-                // no git identity at all.
-                // The pre-acquired passphrase takes the place of the
-                // global flag for the rest of this run, so run_init runs
-                // non-interactively and does not prompt a second time.
+                // The pre-acquired passphrase replaces the global flag for this
+                // run, so run_init does not prompt again. The founder is the
+                // one init just registered, not git config: an anonymous
+                // project may be founded without a git identity.
                 crate::auth_gate::give_passphrase(pass.clone());
                 crate::commands::auth::run_init(Some(&result.founder), true, true)?;
             }
@@ -154,14 +144,9 @@ pub fn run(args: InitArgs) -> Result<()> {
             } else {
                 println!("  Commit-msg hook ... installed");
             }
-            // Self-heal a member-less project: an older Joy could init a project
-            // before a git identity was set, leaving no founder and no way to
-            // bootstrap one (`joy project member add` attests with the caller's
-            // key). Register the founder now that an identity is available
-            // (JOY-01CA-AF).
-            // The repair path asks the same question the fresh one does:
-            // a person at a terminal is asked for the address
-            // instead of being sent to `git config`.
+            // Self-heal a member-less project (no founder, so `joy project
+            // member add` has no key to attest with): register the founder now
+            // that an identity exists, asking for the address at a terminal.
             let mut ask = host
                 .may_ask()
                 .then(|| Box::new(init::TerminalAsk::stdio()) as Box<dyn init::AskFounderAddress>);
@@ -187,10 +172,9 @@ pub fn run(args: InitArgs) -> Result<()> {
     Ok(())
 }
 
-/// Acquire and validate the founder passphrase for `joy init --anonymous`,
-/// before any project files are written. Honors the global `--passphrase`
-/// and `--passphrase-stdin` (`JOY_PASSPHRASE`), then an interactive
-/// prompt with confirmation.
+/// Acquire and validate the founder passphrase for `joy init --anonymous`
+/// before any file is written: the global `--passphrase` / `--passphrase-stdin`
+/// (`JOY_PASSPHRASE`), else an interactive prompt with confirmation.
 fn acquire_founder_passphrase() -> Result<String> {
     let interactive = !crate::auth_gate::passphrase_given();
     if interactive {

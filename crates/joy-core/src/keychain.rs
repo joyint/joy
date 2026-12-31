@@ -1,33 +1,23 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The one door to the operating system's credential store
-//! (JOY-02DB-25): the macOS keychain, the Windows credential manager,
-//! on Linux the Secret Service with the kernel keyutils store as its
-//! cache.
+//! The one door to the OS credential store: macOS keychain, Windows credential
+//! manager, on Linux the Secret Service with the kernel keyutils store as
+//! cache. Nothing else talks to the keyring crate. The callers are the
+//! connector's token store (`joy-forge-net`, `auth::store`) and in the desktop
+//! app the remembered seed (`crypt_ops`) and the platform claim and session
+//! bearer (`platform_ops`); each handles a machine without a store, which the
+//! door answers as [`Error::Unavailable`].
 //!
-//! Nothing else in joy, the connector or the app talks to the keyring
-//! crate. Three callers used to, each with its own `keyring::Entry`:
-//! the connector's token store (`joy-forge-net`, `auth::store`), and in
-//! the desktop app the remembered seed (`crypt_ops`) and the platform
-//! claim and session bearer (`platform_ops`). Each of them knows what
-//! to do on a machine without a store, which the door answers as
-//! [`Error::Unavailable`].
+//! An entry is addressed by service and user alone (`keyring::Entry::new`,
+//! never `new_with_target`) and every call builds a NEW entry, so the answer is
+//! what the store holds, never what one entry object remembers.
 //!
-//! An entry is addressed by service and user and nothing else, through
-//! `keyring::Entry::new` and never `new_with_target`, and every call
-//! builds a NEW entry: what this door answers is what the store holds,
-//! never what one entry object happens to remember.
-//!
-//! What a store that does not answer at all costs (a Secret Service
-//! waiting on an unlock prompt nobody can see) is the caller's to bound,
-//! because the caller knows how long it may wait: the connector bounds
-//! every call (`joy-forge-net`, `auth::store`, `KEYRING_BOUND`).
-//!
-//! Behind the `keychain` feature, so a build that keeps no secret of a
-//! person's (the platform) carries no keyring at all. Which store
-//! backends that feature asks for, and why `keychain-vendored` exists
-//! beside it, is said in this crate's Cargo.toml.
+//! A store that does not answer at all (a Secret Service waiting on an unlock
+//! prompt nobody sees) is the caller's to bound; the connector does
+//! (`KEYRING_BOUND`). Behind the `keychain` feature, so the platform carries no
+//! keyring; the backends and `keychain-vendored` are explained in this crate's
+//! Cargo.toml.
 
 /// Why the store gave no secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +51,6 @@ impl From<keyring::Error> for Error {
     }
 }
 
-/// The secret stored under `service` and `user`.
 pub fn get(service: &str, user: &str) -> Result<String, Error> {
     through(service, user, |entry| entry.get_password())
 }
@@ -91,10 +80,8 @@ fn through<T>(
 mod tests {
     use super::*;
 
-    /// A test binary meets a machine without a credential store:
-    /// `joy_test_env::isolate!` puts a store in front of keyring that
-    /// answers every call as unavailable, and every caller then takes
-    /// its fallback.
+    /// `joy_test_env::isolate!` puts a store that answers every call as
+    /// unavailable in front of keyring, so every caller takes its fallback.
     #[test]
     fn the_test_binary_meets_a_machine_without_a_store() {
         let unavailable = |answer: Result<(), Error>| matches!(answer, Err(Error::Unavailable(_)));
@@ -103,10 +90,9 @@ mod tests {
         assert!(unavailable(delete("joy-core-test", "probe")));
     }
 
-    /// The door reaches the store and hands its answers on. The
-    /// store here is keyring's in memory mock, which keeps a secret
-    /// inside the one entry it was written through: a write succeeds,
-    /// and a read or a removal through a new entry finds nothing.
+    /// The door hands on the store's answers. The store here is keyring's
+    /// in-memory mock, which keeps a secret inside the one entry it was written
+    /// through: a read or removal through a new entry finds nothing.
     #[test]
     fn an_open_door_asks_the_store_through_a_new_entry_every_time() {
         keyring::set_default_credential_builder(keyring::mock::default_credential_builder());

@@ -3,31 +3,26 @@
 
 //! The two sign in doors, and the refresh behind them.
 //!
-//! There is no single door, because the three forge families do not
-//! offer one:
-//!
-//! - **GitHub** has the device authorization grant. `POST
+//! - **GitHub**: the device authorization grant. `POST
 //!   https://github.com/login/device/code`, then poll `POST
 //!   https://github.com/login/oauth/access_token` with
-//!   `grant_type=urn:ietf:params:oauth:grant-type:device_code` and no
-//!   client secret. `interval`, `slow_down` (plus 5 s), `expired_token`,
-//!   `access_denied` and `device_flow_disabled` are all honoured.
-//! - **GitLab** has the device grant from 17.3. `POST
+//!   `grant_type=urn:ietf:params:oauth:grant-type:device_code` and no client
+//!   secret. `interval`, `slow_down` (plus 5 s), `expired_token`,
+//!   `access_denied` and `device_flow_disabled` are honoured.
+//! - **GitLab**: the device grant from 17.3. `POST
 //!   {base}/oauth/authorize_device`, poll `POST {base}/oauth/token`.
-//!   gitlab.com's OIDC discovery does not advertise the device
-//!   endpoint, so the path is written down rather than discovered.
-//! - **Gitea, Forgejo and Codeberg** have no device grant in any
-//!   released version, so the door is the authorization code flow with
-//!   PKCE S256 on a loopback listener. The redirect URI is registered
-//!   as exactly `http://127.0.0.1`, with no port and no path, and bound
-//!   to an ephemeral port at runtime.
+//!   gitlab.com's OIDC discovery does not advertise the device endpoint, so the
+//!   path is written down rather than discovered.
+//! - **Gitea, Forgejo and Codeberg**: no device grant in any released version,
+//!   so the door is the authorization code flow with PKCE S256 on a loopback
+//!   listener. The redirect URI is registered as exactly `http://127.0.0.1`,
+//!   with no port and no path, and bound to an ephemeral port at runtime.
 //!
-//! Two rules bind every path here. The connector **never opens a
-//! browser**: it says where the person must go and the host decides
-//! (the desktop opens it, the CLI prints it, a delegated session is
-//! refused before the verb starts). And a token is **never printed**:
-//! it goes into the entry, and the answer names the login, not the
-//! secret.
+//! Two rules bind every path. The connector **never opens a browser**: it says
+//! where the person must go and the host decides (the desktop opens it, the CLI
+//! prints it, a delegated session is refused before the verb starts). A token
+//! is **never printed**: it goes into the entry, and the answer names the
+//! login, not the secret.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -37,7 +32,6 @@ use serde_json::{json, Value};
 
 use crate::http::{Answer, Http, HttpError};
 
-/// Which door a forge offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     /// The device authorization grant (GitHub, GitLab).
@@ -47,10 +41,9 @@ pub enum Flow {
     Pkce,
 }
 
-/// The OAuth application one host signs in through. Every field can
-/// come from `forges.yaml`, because an Enterprise Server or a
-/// self hosted GitLab registers its own application and joy must carry
-/// no instance in its code.
+/// The OAuth application one host signs in through. Every field can come from
+/// `forges.yaml`: an Enterprise Server or a self hosted GitLab registers its
+/// own application.
 #[derive(Debug, Clone)]
 pub struct OAuth {
     pub client_id: String,
@@ -60,51 +53,43 @@ pub struct OAuth {
     /// PKCE: where the person authorises.
     pub auth_endpoint: String,
     pub token_endpoint: String,
-    /// The set this login asks for, from `--for` and the rule.
+    /// The scope set this login asks for, from `--for`.
     pub scopes: String,
 }
 
-/// The public OAuth clients joy registers per public forge.
-///
-/// **These are placeholders.** They are marked so on purpose and in one
-/// place: OAuth client ids are configuration, and the real ones
-/// exist only once the operator has registered the public clients with
-/// the three forges. Until then a person signs in with
-/// `joy forge login --token-stdin`, or an operator puts a `client_id`
-/// for the host into `forges.yaml`, and `login` says exactly that
-/// instead of sending a request nobody can answer.
+/// The public OAuth clients joy registers per public forge. A client id that
+/// still starts with the placeholder marker is unregistered: a person signs in
+/// with `joy forge login --token-stdin`, or an operator puts a `client_id` for
+/// the host into `forges.yaml`, and `login` says so instead of sending a
+/// request nobody can answer.
 pub mod clients {
     /// The marker every unregistered client id carries.
     pub const PLACEHOLDER: &str = "REPLACE-ME";
 
-    /// The public client "Joyint Desktop" the operator registered on
-    /// github.com on 2026-09-18 (owner: the joyint organisation): device
-    /// flow enabled, redirect `http://127.0.0.1`, token expiry off, so no
-    /// refresh token exists. A client id is public by
-    /// design; the client secret GitHub generates is never used.
+    /// The public client "Joyint Desktop" on github.com: device flow enabled,
+    /// redirect `http://127.0.0.1`, token expiry off, so no refresh token
+    /// exists. A client id is public by design; the client secret GitHub
+    /// generates is never used.
     pub const GITHUB_COM: &str = "Ov23liNJt50pUmo28YPy";
 
-    /// The public application the operator registered on gitlab.com on
-    /// 2026-09-18: Confidential off, redirect `http://127.0.0.1`, scopes
-    /// registered as the union `api write_repository` so a device request
-    /// may narrow. A GitLab application id is public
-    /// by design.
+    /// The public application on gitlab.com: Confidential off, redirect
+    /// `http://127.0.0.1`, scopes registered as the union `api
+    /// write_repository` so a device request may narrow. A GitLab application
+    /// id is public by design.
     pub const GITLAB_COM: &str = "299407d616bd7e050092e60b512a5e8e6c2d35bde91ae612f8e68e9b0dcef1dc";
 
-    /// The public application "Joyint Desktop" registered on codeberg.org
-    /// on 2026-09-18 through the Gitea API (owner joydev-horst): redirect
-    /// exactly `http://127.0.0.1`, confidential off. No secret is
-    /// used; a client id is public by design.
+    /// The public application "Joyint Desktop" on codeberg.org: redirect
+    /// exactly `http://127.0.0.1`, confidential off. No secret is used; a
+    /// client id is public by design.
     pub const CODEBERG_ORG: &str = "9cf771c7-6d91-459b-8947-05d45ec3637b";
 
-    /// Whether this id is still one of the three above.
     pub fn is_placeholder(client_id: &str) -> bool {
         client_id.starts_with(PLACEHOLDER)
     }
 }
 
-/// The sentence a person reads when the client id is still a
-/// placeholder. It names both ways out, because both work today.
+/// The sentence a person reads when the client id is a placeholder. It names
+/// both ways out: `--token-stdin` and a `client_id` in `forges.yaml`.
 pub fn unregistered_sentence(host: &str) -> String {
     format!(
         "joy has no registered OAuth client for {host} yet. \
@@ -113,7 +98,6 @@ pub fn unregistered_sentence(host: &str) -> String {
     )
 }
 
-/// What the forge answered when it granted the token.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Grant {
     pub access_token: String,
@@ -124,9 +108,8 @@ pub struct Grant {
     pub scope: Option<String>,
 }
 
-/// Rule 1 of this module's parent: both tokens print as their
-/// fingerprint. A `Poll` carries a `Grant`, and `Poll` is what a failed
-/// assertion or a stray `{:?}` prints.
+/// Both tokens print as their fingerprint: a `Poll` carries a `Grant` and is
+/// what a failed assertion or a stray `{:?}` prints.
 impl std::fmt::Debug for Grant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Grant")
@@ -150,7 +133,6 @@ impl Grant {
     }
 }
 
-/// What one poll of the token endpoint said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Poll {
     /// `authorization_pending`: the person has not finished yet.
@@ -166,7 +148,6 @@ pub enum Poll {
     },
 }
 
-/// What a device grant started.
 #[derive(Clone, PartialEq, Eq)]
 pub struct DeviceStart {
     pub device_code: String,
@@ -177,9 +158,9 @@ pub struct DeviceStart {
     pub interval: i64,
 }
 
-/// The device code is the credential the poll spends, so it prints as
-/// its fingerprint like every other secret here. The USER code is the
-/// one the person reads aloud, and it prints as itself.
+/// The device code is the credential the poll spends, so it prints as its
+/// fingerprint. The USER code is the one the person reads aloud, and it prints
+/// as itself.
 impl std::fmt::Debug for DeviceStart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DeviceStart")
@@ -217,25 +198,18 @@ impl Events for Vec<Value> {
     }
 }
 
-/// How long the connector waits between two polls, and what the time
-/// is. Real time in a shipped connector; no time at all in a test,
-/// which is the only way to prove a five second `slow_down` without
-/// spending five seconds.
+/// The sleep between two polls, and the current time. Real time in a shipped
+/// connector, none in a test.
 ///
-/// [`Clock::now`] is what makes the countdown honest. Counting
-/// the code's life in whole intervals assumes every poll is free, and a
-/// poll that waits fifteen seconds for a name that does not resolve is
-/// not: the connector then reported "870 seconds left" while the code
-/// had four minutes, and the host above it stopped the call for a
-/// timeout the person could not see coming (JOY-02A9-48).
+/// [`Clock::now`] keeps the countdown honest: counting the code's life in whole
+/// intervals assumes every poll is free, which a poll that waits for a name
+/// that does not resolve is not.
 pub trait Clock {
     fn sleep(&self, how_long: Duration);
 
-    /// The moment this clock is at.
     fn now(&self) -> Instant;
 }
 
-/// The clock a connector runs on.
 pub struct RealClock;
 
 impl Clock for RealClock {
@@ -248,7 +222,6 @@ impl Clock for RealClock {
     }
 }
 
-/// Ask the forge to start a device grant.
 pub fn start_device(http: &Http, oauth: &OAuth) -> Result<DeviceStart, Poll> {
     let body = form(&[("client_id", &oauth.client_id), ("scope", &oauth.scopes)]);
     let answer = http
@@ -286,7 +259,6 @@ pub fn start_device(http: &Http, oauth: &OAuth) -> Result<DeviceStart, Poll> {
     })
 }
 
-/// One poll of the token endpoint for a device grant.
 pub fn poll_device(http: &Http, oauth: &OAuth, device_code: &str) -> Poll {
     let body = form(&[
         ("client_id", &oauth.client_id),
@@ -296,8 +268,8 @@ pub fn poll_device(http: &Http, oauth: &OAuth, device_code: &str) -> Poll {
     token_request(http, &oauth.token_endpoint, body)
 }
 
-/// Exchange an authorization code for a token, with the PKCE verifier
-/// in place of the client secret joy does not have.
+/// Exchange an authorization code for a token, with the PKCE verifier in place
+/// of a client secret.
 pub fn exchange_code(
     http: &Http,
     oauth: &OAuth,
@@ -315,9 +287,9 @@ pub fn exchange_code(
     token_request(http, &oauth.token_endpoint, body)
 }
 
-/// Spend a refresh token. Rotation safe by construction: the caller
-/// writes the WHOLE answer back, so a forge that rotates the refresh
-/// token (Forgejo does, on every use) does not leave a stale one behind.
+/// Spend a refresh token. The caller writes the WHOLE answer back, so a forge
+/// that rotates the refresh token (Forgejo does, on every use) leaves no stale
+/// one behind.
 pub fn refresh(http: &Http, token_endpoint: &str, client_id: &str, refresh_token: &str) -> Poll {
     let body = form(&[
         ("client_id", client_id),
@@ -410,9 +382,8 @@ fn number(json: &Value, key: &str) -> Option<i64> {
         .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
 }
 
-/// `application/x-www-form-urlencoded`, which is what RFC 6749 asks
-/// for. Every value is escaped, so a scope string with a colon in it
-/// (`user:email`) survives.
+/// `application/x-www-form-urlencoded` (RFC 6749). Every value is escaped, so a
+/// scope string with a colon in it (`user:email`) survives.
 pub fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
@@ -427,8 +398,6 @@ pub fn form(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-// -- PKCE on a loopback listener ---------------------------------------
-
 /// One PKCE attempt: the verifier stays here, the challenge goes to the
 /// forge, and the listener waits for the one redirect that carries the
 /// code.
@@ -441,10 +410,9 @@ pub struct Pkce {
 }
 
 impl Pkce {
-    /// Bind the loopback listener on an ephemeral port and draw a
-    /// verifier. `127.0.0.1` and never `localhost`: the registered
-    /// redirect URI is the literal address, and a name could resolve to
-    /// something else on a machine with a creative hosts file.
+    /// Bind the loopback listener on an ephemeral port and draw a verifier.
+    /// `127.0.0.1` and never `localhost`: the registered redirect URI is the
+    /// literal address, and a name could resolve to something else.
     pub fn start() -> std::io::Result<Pkce> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
@@ -460,9 +428,9 @@ impl Pkce {
         })
     }
 
-    /// The redirect URI this attempt hands the forge. The registration
-    /// carries `http://127.0.0.1` with no port; RFC 8252 lets the port
-    /// be chosen at runtime, and this is that port.
+    /// The redirect URI this attempt hands the forge. The registration carries
+    /// `http://127.0.0.1` with no port; RFC 8252 lets the port be chosen at
+    /// runtime, and this is that port.
     pub fn redirect_uri(&self) -> String {
         format!("http://127.0.0.1:{}", self.addr.port())
     }
@@ -493,9 +461,8 @@ impl Pkce {
         &self.state
     }
 
-    /// Wait for the one redirect. `tick` is called about once a second
-    /// with the seconds left, which is where the `waiting` events of
-    /// The rule come from.
+    /// Wait for the one redirect. `tick` is called about once a second with the
+    /// seconds left, which feeds the `waiting` events.
     pub fn wait(&self, total: Duration, mut tick: impl FnMut(i64)) -> Result<String, Poll> {
         let started = Instant::now();
         let mut last_tick = Instant::now();
@@ -551,8 +518,6 @@ impl Pkce {
             .and_then(|path| path.split_once('?').map(|(_, query)| query.to_string()))
             .unwrap_or_default();
         let result = self.code_of(&query);
-        // The person sees a page either way: a browser left on a failed
-        // connection is the one part of this flow they cannot fix.
         answer_browser(stream, result.is_ok());
         result
     }
@@ -664,7 +629,6 @@ fn decode_component(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The `verification` event.
 pub fn verification_event(
     host: &str,
     url: &str,
@@ -684,13 +648,10 @@ pub fn verification_event(
     })
 }
 
-/// The `waiting` event, with the reason where the wait has one.
-///
-/// A transient transport failure during a device poll is a wait and not
-/// an end: the code is still good, the person is still on the forge's
-/// page, and the poll is tried again (JOY-02A9-48). The reason
-/// says what is being waited out, so a host can show it instead of
-/// leaving a person to guess.
+/// The `waiting` event, with the reason where the wait has one. A transient
+/// transport failure during a device poll is a wait and not an end: the code is
+/// still good and the poll is tried again. The reason says what is being waited
+/// out.
 pub fn waiting_event(seconds_left: i64, reason: Option<&str>) -> Value {
     let mut event = json!({
         "event": "waiting",
@@ -710,18 +671,12 @@ pub fn is_transport_failure(poll: &Poll) -> bool {
     matches!(poll, Poll::Failed { code, .. } if code == "network")
 }
 
-/// Whether the FORGE named THIS refresh token refused, as against a
-/// failure on joy's own side or the wire's (R3, operator rule
-/// 2026-09-30): `invalid_grant`, `bad_refresh_token`, and
-/// `unauthorized_client` for a refresh token already spent are the
-/// three words R3 names, and only those turn into the person's turn to
-/// sign in again. A code the RFC keeps for the client's OWN setup
-/// (`invalid_client`, `invalid_request`, `unsupported_grant_type`,
-/// `invalid_scope`) is a joy-side or forge-config fault, not a verdict
-/// on the person's refresh token, so it falls through to the same
-/// "our own failure" branch `network` and `unsupported` already take:
-/// sign-in again would only ask the person to fix something they did
-/// not break.
+/// Whether the FORGE named THIS refresh token refused: `invalid_grant`,
+/// `bad_refresh_token`, or `unauthorized_client` for a spent refresh token.
+/// Only these mean the person must sign in again. Codes for the client's OWN
+/// setup (`invalid_client`, `invalid_request`, `unsupported_grant_type`,
+/// `invalid_scope`) are a joy or forge config fault and take the same branch as
+/// `network` and `unsupported`.
 pub fn is_named_refusal(poll: &Poll) -> bool {
     matches!(
         poll,
@@ -740,7 +695,6 @@ pub fn failed_code(poll: &Poll) -> Option<&str> {
     }
 }
 
-/// The `error` event.
 pub fn error_event(code: &str, message: &str) -> Value {
     json!({ "event": "error", "code": code, "message": message })
 }
@@ -749,8 +703,8 @@ pub fn error_event(code: &str, message: &str) -> Value {
 mod tests {
     use super::*;
 
-    /// RFC 7636's own test vector, so the challenge is right and not
-    /// merely consistent with itself.
+    /// RFC 7636's own test vector: checks the challenge against the spec, not
+    /// against itself.
     #[test]
     fn the_s256_challenge_is_the_one_rfc_7636_writes_down() {
         assert_eq!(
@@ -779,12 +733,6 @@ mod tests {
         );
     }
 
-    /// R3 names three words as a refusal of the refresh token itself:
-    /// `invalid_grant`, `bad_refresh_token`, `unauthorized_client`. A
-    /// code the RFC keeps for the client's OWN setup is joy's fault or
-    /// the forge's config, never the person's turn to sign in again,
-    /// so it reads the same as `network` and `unsupported`: not a
-    /// named refusal.
     #[test]
     fn only_r3s_three_words_are_a_named_refusal() {
         let failed = |code: &str| Poll::Failed {
@@ -822,7 +770,6 @@ mod tests {
         assert!(sentence.contains("forges.yaml"));
     }
 
-    /// the list, each mapped to the event code a host renders.
     #[test]
     fn every_named_oauth_error_becomes_its_own_poll_answer() {
         assert_eq!(
@@ -861,8 +808,6 @@ mod tests {
         assert!(matches!(denied, Err(Poll::Failed { ref code, .. }) if code == "access_denied"));
     }
 
-    /// The registered redirect is `http://127.0.0.1` with no port; the
-    /// runtime one adds the ephemeral port and nothing else.
     #[test]
     fn the_authorize_url_carries_the_challenge_the_state_and_the_loopback_port() {
         let pkce = Pkce::start().unwrap();
@@ -882,7 +827,6 @@ mod tests {
         assert!(url.contains("scope=read%3Auser%20write%3Arepository"));
         assert!(url.contains(&crate::url::encode_segment(&pkce.redirect_uri())));
         assert!(pkce.redirect_uri().starts_with("http://127.0.0.1:"));
-        // the verifier itself never travels to the authorize endpoint
         assert!(!url.contains(pkce.verifier()));
     }
 

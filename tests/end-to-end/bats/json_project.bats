@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# JSON output for joy project (read paths) (JOY-012A-4D, ADR-036 §1).
 
 load setup
 
