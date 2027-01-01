@@ -28,6 +28,7 @@ mod output;
 mod passphrase_meter;
 mod plugins;
 mod prompt;
+mod takeover;
 mod update_registry;
 
 use std::io::IsTerminal;
@@ -670,6 +671,7 @@ pub fn cli_main() -> anyhow::Result<()> {
     }
     if !machine_invoked {
         plugins::say_unfit();
+        takeover::run();
     }
     plugins::register();
 

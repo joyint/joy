@@ -30,7 +30,8 @@
 use serde::Serialize;
 
 use joy_core::error::JoyError;
-use joy_core::vcs::contact;
+use joy_core::plugins::remote::{self, Asking};
+use joy_core::vcs::contact::{self, Failure};
 
 use crate::output;
 
@@ -70,7 +71,7 @@ impl Refusal {
                 .unwrap_or_else(|| failure.sentence(host)),
             action: contact
                 .and_then(|c| c.action.clone())
-                .or_else(|| crate::commands::forge::action_line(failure, host)),
+                .or_else(|| action_line(failure, host)),
             detail: contact.and_then(|c| c.detail.clone()),
         }
     }
@@ -120,6 +121,30 @@ impl Refusal {
     }
 }
 
+/// What every "sign in" text of this CLI ends with: the command of the plugin
+/// that handles the host.
+pub fn sign_in_line(host: &str, asking: &Asking) -> String {
+    let host = host.trim();
+    let plugins = match host {
+        "" => Vec::new(),
+        host => remote::handling(&format!("https://{host}"), asking),
+    };
+    match plugins.first() {
+        Some(plugin) => format!("run `joy {} login --server {host}`", plugin.id()),
+        None => "`joy plugins` lists the plugins that sign you in".to_string(),
+    }
+}
+
+/// The help line for a failed contact, `None` for a state nobody can act on.
+fn action_line(failure: Failure, host: &str) -> Option<String> {
+    match failure {
+        Failure::NeedsSignIn | Failure::ScopeMissing | Failure::NeedsSso => {
+            Some(sign_in_line(host, &Asking::rootless()))
+        }
+        other => other.guidance().map(str::to_string),
+    }
+}
+
 /// The forge host of this checkout: the remote joy really contacts,
 /// `origin` or else the first one. Empty when there is none, and
 /// the sentences then name no host rather than the wrong one.
@@ -132,7 +157,7 @@ pub fn host_of_checkout(root: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use joy_core::vcs::contact::{ContactError, Failure};
+    use joy_core::vcs::contact::ContactError;
 
     fn contact_error(failure: Failure, message: &str, detail: Option<&str>) -> JoyError {
         JoyError::Contact(Box::new(ContactError {
@@ -158,7 +183,7 @@ mod tests {
         assert_eq!(refusal.message, "Sign in to GitHub to sync.");
         assert_eq!(
             refusal.action.as_deref(),
-            Some("run `joy forge login --host github.com`")
+            Some("`joy plugins` lists the plugins that sign you in")
         );
         assert_eq!(
             refusal.detail.as_deref(),
