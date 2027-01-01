@@ -34,7 +34,12 @@ impl Forge for GitHub {
     const DISPLAY: &'static str = "GitHub";
     const README: &'static str = include_str!("../README.md");
     const HOSTS: &'static [&'static str] = &["github.com", "*.github.com"];
-    const ENV: &'static [&'static str] = &["GH_TOKEN", "GITHUB_TOKEN"];
+    const ENV: &'static [&'static str] = &[
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ];
     const COMMANDS: &'static [&'static str] = &[LIST, TOKEN];
     const TOOL: &'static str = "gh";
     const USERNAME: &'static str = "x-access-token";
@@ -49,6 +54,14 @@ impl Forge for GitHub {
         token: "/login/oauth/access_token",
         device: Some("/login/device/code"),
     };
+
+    fn env(host: &str) -> &'static [&'static str] {
+        let (public, enterprise) = Self::ENV.split_at(2);
+        match Self::knows(host) {
+            true => public,
+            false => enterprise,
+        }
+    }
 
     fn knows(host: &str) -> bool {
         host == "github.com" || host.ends_with(".github.com")
@@ -142,12 +155,12 @@ impl Forge for GitHub {
         Ok((!token.is_empty()).then(|| token.to_string()))
     }
 
-    fn tool_sign_out(login: &Login) -> String {
-        format!(
+    fn tool_sign_out(login: &Login) -> Option<String> {
+        Some(format!(
             "gh auth logout --hostname {} --user {}",
             login.host(),
             login.login
-        )
+        ))
     }
 
     fn user(api: &Api) -> Answer<Who> {
@@ -414,6 +427,15 @@ export_forge!(GitHub);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_variable_counts_only_for_its_own_kind_of_server() {
+        assert_eq!(GitHub::env("github.com"), ["GH_TOKEN", "GITHUB_TOKEN"]);
+        assert_eq!(
+            GitHub::env("ghe.example.com"),
+            ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+        );
+    }
 
     #[test]
     fn only_github_itself_is_known_by_its_name() {

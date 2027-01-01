@@ -95,8 +95,8 @@ impl Forge for GitLab {
         ask_helper(HELPER, login)
     }
 
-    fn tool_sign_out(login: &Login) -> String {
-        format!("glab auth logout --hostname {}", login.host())
+    fn tool_sign_out(login: &Login) -> Option<String> {
+        Some(format!("glab auth logout --hostname {}", login.host()))
     }
 
     fn user(api: &Api) -> Answer<Who> {

@@ -208,13 +208,18 @@ fn held_elsewhere<F: Forge>(site: &Site, account: Option<&str>) -> String {
         |login: &Login| account.is_none_or(|account| login.login.eq_ignore_ascii_case(account));
     let tool = tools::logins_at::<F>(site).into_iter().find(wanted);
     match (tool, tools::from_env::<F>(site)) {
-        (Some(login), _) => format!(
-            "{} holds the sign-in of {} to {}; `{}` ends it.",
-            F::TOOL,
-            login.login,
-            site.name,
-            F::tool_sign_out(&login)
-        ),
+        (Some(login), _) => {
+            let holds = format!(
+                "{} holds the sign-in of {} to {}",
+                F::TOOL,
+                login.login,
+                site.name
+            );
+            match F::tool_sign_out(&login) {
+                Some(command) => format!("{holds}; `{command}` ends it."),
+                None => format!("{holds} and ends it."),
+            }
+        }
         (None, Some((name, _))) if account.is_none() => {
             format!("The variable {name} holds the sign-in to {}.", site.name)
         }

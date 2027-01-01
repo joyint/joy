@@ -50,9 +50,9 @@ pub fn accounts<F: Forge>(server: &str) -> Answer<Vec<Account>> {
     let Target { site, .. } = Target::of::<F>(server)?;
     let mut found: Vec<Account> = Vec::new();
     for kept in accounts::kept(&site.address) {
-        match kept.id.is_empty() {
-            false => found.push(bare(&kept.id, &kept.login, kept.name)),
-            true => found.extend(asked_who::<F>(&site, Holder::Own(kept)).ok()),
+        match kept.is_known() {
+            true => found.push(bare(&kept.id, &kept.login, kept.name)),
+            false => found.extend(asked_who::<F>(&site, Holder::Own(kept)).ok()),
         }
     }
     for login in tools::logins_at::<F>(&site) {

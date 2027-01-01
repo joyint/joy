@@ -16,7 +16,8 @@ const LOCK_MS: u32 = 5_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
-    /// Never changes, unlike `login`. Empty until the server was asked.
+    /// Never changes, unlike `login`. Until the server was asked it is empty or
+    /// the login.
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -37,6 +38,10 @@ pub struct Kept {
 impl Kept {
     pub fn is(&self, account: &str) -> bool {
         self.id == account || self.login.eq_ignore_ascii_case(account)
+    }
+
+    pub fn is_known(&self) -> bool {
+        !self.id.is_empty() && self.id != self.login
     }
 }
 
@@ -89,15 +94,20 @@ fn list(address: &str, accounts: &[Kept]) -> Result<(), Error> {
 pub fn update(address: &str, id: &str, change: impl FnOnce(&mut Kept)) -> Result<(), Error> {
     locked(address, || {
         let mut accounts = kept(address);
+        let slot = slot(&accounts, id).map(str::to_string);
         let Some(account) = accounts.iter_mut().find(|account| account.id == id) else {
             return Ok(());
         };
         let before = account.clone();
         change(account);
-        match *account == before {
-            true => Ok(()),
-            false => list(address, &accounts),
+        let after = account.clone();
+        if after == before {
+            return Ok(());
         }
+        if slot.is_some() && after.id != before.id {
+            move_tokens(address, slot.as_deref(), Some(&after.id))?;
+        }
+        list(address, &accounts)
     })
 }
 
@@ -157,6 +167,16 @@ fn move_tokens(address: &str, from: Option<&str>, to: Option<&str>) -> Result<()
 pub fn sign_in(address: &str, account: Kept, tokens: &Tokens) -> Result<(), Error> {
     locked(address, || {
         let mut accounts = listed(address);
+        if let Some(at) = accounts
+            .iter()
+            .position(|known| !known.is_known() && known.is(&account.login))
+        {
+            if at > 0 {
+                let old = accounts[at].id.clone();
+                move_tokens(address, Some(&old), Some(&account.id))?;
+            }
+            accounts[at].id.clone_from(&account.id);
+        }
         if let Some(first) = accounts.first().filter(|first| first.id != account.id) {
             if first.id.is_empty() {
                 accounts.remove(0);
@@ -229,6 +249,8 @@ mod tests {
         let anna = account("1", "Anna");
         assert!(anna.is("1") && anna.is("anna"));
         assert!(!anna.is("2"));
+        assert!(anna.is_known());
+        assert!(!account("anna", "anna").is_known() && !account("", "anna").is_known());
     }
 
     #[test]

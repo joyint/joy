@@ -17,6 +17,8 @@ pub struct Login {
     /// The server's web address.
     pub address: String,
     pub login: String,
+    /// What the other tool calls the sign-in, where it has a name for it.
+    pub name: Option<String>,
 }
 
 impl Login {
@@ -28,7 +30,13 @@ impl Login {
         Some(Login {
             address: server_address(server)?,
             login: login.to_string(),
+            name: None,
         })
+    }
+
+    pub fn named(mut self, name: Option<String>) -> Login {
+        self.name = name.filter(|name| !name.is_empty());
+        self
     }
 
     /// The server as the other tool names it.
@@ -55,7 +63,8 @@ pub fn from_env<F: Forge>(site: &Site) -> Option<(&'static str, String)> {
     if !site.listed {
         return None;
     }
-    F::ENV.iter().find_map(|name| {
+    let host = Place::parse(&site.address)?.host;
+    F::env(&host).iter().find_map(|name| {
         let token = std::env::var(name).ok()?;
         let token = token.trim();
         (!token.is_empty()).then(|| (*name, token.to_string()))

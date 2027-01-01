@@ -106,8 +106,12 @@ impl Forge for Gitea {
         ask_helper(HELPER, login)
     }
 
-    fn tool_sign_out(login: &Login) -> String {
-        format!("tea logins delete {}", login.login)
+    fn tool_sign_out(login: &Login) -> Option<String> {
+        let name = login.name.as_deref()?;
+        Some(match name.contains(char::is_whitespace) {
+            true => format!("tea logins delete \"{name}\""),
+            false => format!("tea logins delete {name}"),
+        })
     }
 
     fn user(api: &Api) -> Answer<Who> {
@@ -282,7 +286,10 @@ fn tea_logins(answer: &str) -> Vec<Login> {
     };
     logins
         .iter()
-        .filter_map(|login| Login::new(&find(login, "url")?, &find(login, "user")?))
+        .filter_map(|login| {
+            let found = Login::new(&find(login, "url")?, &find(login, "user")?)?;
+            Some(found.named(find(login, "name")))
+        })
         .collect()
 }
 
@@ -328,6 +335,10 @@ mod tests {
                 ("https://codeberg.org".into(), "anna2".into()),
             ]
         );
+        let sign_out = |answer: &str| Gitea::tool_sign_out(&tea_logins(answer)[0]);
+        assert_eq!(sign_out(answer).as_deref(), Some("tea logins delete work"));
+        let unnamed = r#"[{"url":"https://git.example.com","user":"anna"}]"#;
+        assert_eq!(sign_out(unnamed), None);
         assert!(tea_logins("no logins").is_empty());
     }
 

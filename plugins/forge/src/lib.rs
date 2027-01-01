@@ -40,7 +40,7 @@ use tools::Login;
 pub use joy_plugin_sdk;
 
 /// The account behind a token.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Who {
     /// Without its addresses.
     pub account: Account,
@@ -91,6 +91,12 @@ pub trait Forge: 'static {
     const KNOWN: &'static [Known];
     const PATHS: Paths;
 
+    /// Those of [`Forge::ENV`] that are meant for the server on `host`, in the
+    /// order they count.
+    fn env(_host: &str) -> &'static [&'static str] {
+        Self::ENV
+    }
+
     /// Whether the host is this kind of server by its name alone.
     fn knows(host: &str) -> bool;
 
@@ -119,8 +125,8 @@ pub trait Forge: 'static {
 
     fn tool_token(login: &Login) -> Result<Option<String>, Error>;
 
-    /// The other tool's own command to sign out.
-    fn tool_sign_out(login: &Login) -> String;
+    /// The other tool's own command to sign out, where its list says enough.
+    fn tool_sign_out(login: &Login) -> Option<String>;
 
     fn user(api: &Api) -> Answer<Who>;
 
@@ -362,8 +368,8 @@ pub(crate) mod testing {
             Ok(None)
         }
 
-        fn tool_sign_out(_: &Login) -> String {
-            String::new()
+        fn tool_sign_out(_: &Login) -> Option<String> {
+            None
         }
 
         fn user(_: &Api) -> Answer<Who> {
