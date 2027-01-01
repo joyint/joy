@@ -3,7 +3,6 @@
 
 //! Embedded file sync: hash-based diff and install for files shipped inside the Joy binary.
 
-use std::fs;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -109,8 +108,8 @@ pub fn sync_files(root: &Path, files: &[EmbeddedFile]) -> Result<Vec<SyncAction>
         #[cfg(unix)]
         if file.executable {
             use std::os::unix::fs::PermissionsExt;
-            let perms = fs::Permissions::from_mode(0o755);
-            store_fs::open(&installed_path, fs::OpenOptions::new().read(true))
+            let perms = std::fs::Permissions::from_mode(0o755);
+            store_fs::open(&installed_path, std::fs::OpenOptions::new().read(true))
                 .and_then(|file| file.set_permissions(perms))
                 .map_err(|e| JoyError::WriteFile {
                     path: installed_path,
@@ -135,6 +134,7 @@ pub fn all_up_to_date(root: &Path, files: &[EmbeddedFile]) -> Result<bool, JoyEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::tempdir;
 
     fn setup_project(dir: &Path) {
