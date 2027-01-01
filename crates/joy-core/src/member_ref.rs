@@ -123,8 +123,8 @@ pub struct MemberView {
 }
 
 /// The members of `project` as `resolver` lets the viewer see them, in
-/// the project's order. A platform member is listed with the platforms
-/// and not here.
+/// the project's order. A platform member is listed with the platforms, a
+/// plugin with the plugins, and not here.
 pub fn views(
     project: &crate::model::project::Project,
     resolver: &MemberResolver,
@@ -132,7 +132,7 @@ pub fn views(
     use crate::model::project::MemberKind;
     project
         .members()
-        .filter(|(_, member)| member.kind != MemberKind::Platform)
+        .filter(|(_, member)| matches!(member.kind, MemberKind::Person | MemberKind::Ai))
         .map(|(key, member)| {
             let person = member.kind == MemberKind::Person;
             let info = (person && resolver.anonymous)
@@ -204,6 +204,9 @@ mod tests {
         platform.kind = MemberKind::Platform;
         project
             .register_member("app.example.com", platform)
+            .unwrap();
+        project
+            .register_member("msplanner", crate::auth::plugin::new_member())
             .unwrap();
         project
     }

@@ -10,7 +10,7 @@
 use crate::auth::session::{self, SessionToken};
 use crate::auth::{token, IdentityKeypair, PublicKey};
 use crate::error::JoyError;
-use crate::model::project::Project;
+use crate::model::project::{AiDelegationEntry, Project};
 
 /// Everything a caller needs to persist the session and hand its handle to a
 /// joy CLI.
@@ -29,15 +29,24 @@ pub struct RedeemedSession {
     pub delegated_by: String,
 }
 
-/// Validate `token_str` against `project` and build an AI session: dual
-/// signature, expiry, project, AI-member registration, ephemeral keypair. A
-/// `crypt` token's delegation key travels in `JOY_SESSION`. Touches neither
-/// disk nor the event log.
-pub fn redeem_ai_session(
-    project: &Project,
+/// A delegation token that holds against the project as it stands.
+pub(super) struct Checked<'a> {
+    pub token: token::DelegationToken,
+    pub claims: token::DelegationClaims,
+    /// The delegator's entry the token was issued under.
+    pub entry: &'a AiDelegationEntry,
+    /// The member the token is for, by its key in the project.
+    pub member: String,
+}
+
+/// Validate `token_str` against `project`: the delegator a member with a key,
+/// their delegation standing, both signatures, project and expiry, and the
+/// member it is for registered.
+pub(super) fn check<'a>(
+    project: &'a Project,
     project_id: &str,
     token_str: &str,
-) -> Result<RedeemedSession, JoyError> {
+) -> Result<Checked<'a>, JoyError> {
     let delegation = token::decode_token(token_str)?;
 
     // `delegated_by` is the raw git e-mail or the at-rest member key (the app's
@@ -76,12 +85,40 @@ pub fn redeem_ai_session(
     // The member the token is for. Its signatures are checked over the claims
     // as they stand, so a token that names the legacy form of an AI member ends
     // here.
-    let ai_member = project.member_key(&claims.ai_member).ok_or_else(|| {
+    let member = project.member_key(&claims.ai_member).ok_or_else(|| {
         JoyError::AuthFailed(format!(
             "AI member {} is not registered in this project",
             claims.ai_member
         ))
     })?;
+    Ok(Checked {
+        token: delegation,
+        claims,
+        entry: delegation_entry,
+        member,
+    })
+}
+
+/// Validate `token_str` against `project` and build an AI session: dual
+/// signature, expiry, project, AI-member registration, ephemeral keypair. A
+/// `crypt` token's delegation key travels in `JOY_SESSION`. Touches neither
+/// disk nor the event log.
+pub fn redeem_ai_session(
+    project: &Project,
+    project_id: &str,
+    token_str: &str,
+) -> Result<RedeemedSession, JoyError> {
+    let Checked {
+        token: delegation,
+        claims,
+        entry: delegation_entry,
+        member: ai_member,
+    } = check(project, project_id, token_str)?;
+    if !project.is_ai(&ai_member) {
+        return Err(JoyError::AuthFailed(format!(
+            "{ai_member} is not an AI member, so there is no session for it"
+        )));
+    }
 
     // Ephemeral per-session keypair: its private half rides only in JOY_SESSION
     // and proves possession; its public half is recorded in the claims.
@@ -119,7 +156,7 @@ pub fn redeem_ai_session(
 
     // Record the delegating human in the signed claims. Bound the session to
     // the token expiry.
-    let delegated_by_at_rest = crate::privacy::delegated_by_at_rest(project, human);
+    let delegated_by_at_rest = crate::privacy::delegated_by_at_rest(project, &claims.delegated_by);
     let token_obj = session::create_session_for_ai(
         &ephemeral_keypair,
         &ai_member,
@@ -150,7 +187,7 @@ pub fn redeem_ai_session(
 mod tests {
     use super::*;
     use crate::auth::token::{create_token, encode_token, TokenIssueParams, TokenSigningKeys};
-    use crate::model::project::{AiDelegationEntry, Member, MemberCapabilities};
+    use crate::model::project::{Member, MemberCapabilities};
 
     const AI: &str = "claude";
     const HUMAN: &str = "human@example.com";

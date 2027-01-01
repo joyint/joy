@@ -13,7 +13,8 @@
 //!   level, the **project maximum**, re-signed on change; it has no origin. A
 //!   platform member carries the signature under its domain, public key and
 //!   capabilities, re-signed on change, so nobody swaps the key its job tokens
-//!   are sealed for.
+//!   are sealed for. A plugin member carries the signature under its id and
+//!   capabilities.
 //!
 //! Hosts sign through [`sign`] (or [`payload`] and [`apply`] when the key is
 //! elsewhere, as in a browser).
@@ -51,12 +52,14 @@ enum Form {
     Origin,
     Maximum,
     Platform,
+    Plugin,
 }
 
 fn form(project: &Project, member_id: &str, member: &Member) -> Form {
     match project.member_layout() {
         MemberLayout::InProject => Form::Attestation,
         MemberLayout::Files if member.kind == MemberKind::Platform => Form::Platform,
+        MemberLayout::Files if member.kind == MemberKind::Plugin => Form::Plugin,
         MemberLayout::Files if project.is_ai(member_id) => Form::Maximum,
         MemberLayout::Files => Form::Origin,
     }
@@ -66,16 +69,30 @@ fn form(project: &Project, member_id: &str, member: &Member) -> Form {
 /// its public key, its capabilities in their fixed order, and the
 /// project.
 fn platform_text(project: &Project, domain: &str, member: &Member) -> String {
-    let caps: Vec<String> = capability_list(&member.capabilities)
-        .iter()
-        .map(|c| c.to_string())
-        .collect();
     format!(
         "platform|{domain}|{}|{}|{}",
         member.verify_key.as_deref().unwrap_or_default(),
-        caps.join(","),
+        capability_words(member),
         session::project_id_of(project)
     )
+}
+
+/// The text the signature under a plugin member covers: its id, its
+/// capabilities in their fixed order, and the project.
+fn plugin_text(project: &Project, id: &str, member: &Member) -> String {
+    format!(
+        "plugin|{id}|{}|{}",
+        capability_words(member),
+        session::project_id_of(project)
+    )
+}
+
+fn capability_words(member: &Member) -> String {
+    capability_list(&member.capabilities)
+        .iter()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The capabilities of a member as a list, in their fixed order.
@@ -127,6 +144,7 @@ pub fn payload(
 ) -> Option<Vec<u8>> {
     match form(project, member_id, member) {
         Form::Platform => Some(platform_text(project, member_id, member).into_bytes()),
+        Form::Plugin => Some(plugin_text(project, member_id, member).into_bytes()),
         Form::Attestation => Some(
             attestation::signed_fields_for(
                 member_id,
@@ -163,7 +181,7 @@ pub fn apply(
 ) {
     let signature = hex::encode(signature);
     match form(project, member_id, member) {
-        Form::Platform => {
+        Form::Platform | Form::Plugin => {
             member.granted = Some(Granted {
                 by: signer.into(),
                 at: Utc::now(),
@@ -325,38 +343,64 @@ pub fn verify_platform(
     if member.kind != MemberKind::Platform {
         return Err(format!("{domain} is not a platform member"));
     }
-    let Some(granted) = &member.granted else {
-        return Err(format!("nobody has signed for the platform {domain}"));
-    };
-    let signer = granted.by.id();
-    if project.kind_of(signer) != MemberKind::Person {
-        return Err(format!(
-            "the platform {domain} is signed for by {signer}, and only a person signs for a platform"
-        ));
-    }
-    let signer_key = project
-        .member_by_key(signer)
-        .ok_or_else(|| {
-            format!("the platform {domain} is signed for by someone who is not a member")
-        })?
-        .verify_key
-        .as_deref()
-        .and_then(|hex| PublicKey::from_hex(hex).ok())
-        .ok_or_else(|| format!("the platform {domain} is signed for by a member without a key"))?;
-    if !check(
-        &signer_key,
-        platform_text(project, domain, member).as_bytes(),
-        &granted.signature,
-    ) {
-        return Err(format!(
-            "the platform {domain} was changed without a signature for it"
-        ));
-    }
+    signed_by_a_person(
+        project,
+        &format!("the platform {domain}"),
+        "a platform",
+        member,
+        &platform_text(project, domain, member),
+    )?;
     member
         .verify_key
         .as_deref()
         .and_then(|hex| PublicKey::from_hex(hex).ok())
         .ok_or_else(|| format!("the platform {domain} has no public key"))
+}
+
+/// Whether a person stands behind the plugin member `id` as it is (id and
+/// capabilities). The reason comes back as text.
+pub fn verify_plugin(project: &Project, id: &str, member: &Member) -> Result<(), String> {
+    if member.kind != MemberKind::Plugin {
+        return Err(format!("{id} is not a plugin member"));
+    }
+    signed_by_a_person(
+        project,
+        &format!("the plugin {id}"),
+        "a plugin",
+        member,
+        &plugin_text(project, id, member),
+    )
+}
+
+/// Whether the signature a platform or plugin member carries is a person's,
+/// over `text`. `who` and `what` name the member and its kind in the refusal.
+fn signed_by_a_person(
+    project: &Project,
+    who: &str,
+    what: &str,
+    member: &Member,
+    text: &str,
+) -> Result<(), String> {
+    let Some(granted) = &member.granted else {
+        return Err(format!("nobody has signed for {who}"));
+    };
+    let signer = granted.by.id();
+    if project.kind_of(signer) != MemberKind::Person {
+        return Err(format!(
+            "{who} is signed for by {signer}, and only a person signs for {what}"
+        ));
+    }
+    let signer_key = project
+        .member_by_key(signer)
+        .ok_or_else(|| format!("{who} is signed for by someone who is not a member"))?
+        .verify_key
+        .as_deref()
+        .and_then(|hex| PublicKey::from_hex(hex).ok())
+        .ok_or_else(|| format!("{who} is signed for by a member without a key"))?;
+    if !check(&signer_key, text.as_bytes(), &granted.signature) {
+        return Err(format!("{who} was changed without a signature for it"));
+    }
+    Ok(())
 }
 
 /// Whether the project maximum of the AI member `name` is what a person signed:

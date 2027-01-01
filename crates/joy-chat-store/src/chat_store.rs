@@ -38,19 +38,19 @@ fn from_chat(e: joy_chat::ChatError) -> JoyError {
         other => JoyError::Other(other.to_string()),
     }
 }
-use joy_core::model::project::Project;
+use joy_core::model::project::{MemberKind, Project};
 
 fn git(e: git2::Error) -> JoyError {
     JoyError::Git(e.to_string())
 }
 
 /// The members a chat can be sealed for: everybody with a key who reads chats.
-/// A platform member has a key but reads no chat, so it is excluded. Who among
+/// A platform or plugin member reads no chat, so it is excluded. Who among
 /// them a given chat is for is the rule of [`sealed::recipients`].
 fn sealing_members(project: &Project) -> Vec<sealed::Member> {
     project
         .members()
-        .filter(|(_, m)| m.kind != joy_core::model::project::MemberKind::Platform)
+        .filter(|(_, m)| matches!(m.kind, MemberKind::Person | MemberKind::Ai))
         .filter_map(|(id, m)| {
             // An invited member has no key of their own yet. Their invitation
             // names one that only the holder of the one-time password can

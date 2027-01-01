@@ -222,6 +222,9 @@ pub enum MemberKind {
     /// A platform instance that runs jobs. Read and written; nothing is
     /// assigned or delegated to one.
     Platform,
+    /// A plugin that creates and changes items, named by the plugin's id. Acts
+    /// on behalf of a person who delegated to it; nothing is assigned to one.
+    Plugin,
 }
 
 /// The members map of a project.yaml of format 1 with every member's kind set
@@ -251,7 +254,14 @@ impl MemberKind {
             MemberKind::Person => "person",
             MemberKind::Ai => "ai",
             MemberKind::Platform => "platform",
+            MemberKind::Plugin => "plugin",
         }
+    }
+
+    /// Whether a member of this kind writes only on behalf of a person who
+    /// delegated to it.
+    pub fn acts_for_a_person(self) -> bool {
+        matches!(self, MemberKind::Ai | MemberKind::Plugin)
     }
 }
 
@@ -839,6 +849,7 @@ impl Project {
                 MemberKind::Platform => Err(format!(
                     "{key} is a platform member: no work is assigned to one yet"
                 )),
+                MemberKind::Plugin => Err(format!("{key} is a plugin: no work is assigned to one")),
                 MemberKind::Person | MemberKind::Ai => Ok(key),
             };
         }
@@ -901,6 +912,12 @@ impl Project {
         self.kind_of(key) == MemberKind::Ai
     }
 
+    /// Whether the member files say what each member is, which a member that is
+    /// neither a person nor an AI member needs.
+    pub fn members_say_their_type(&self) -> bool {
+        self.layout == MemberLayout::Files && self.file_shape == MemberFileShape::Identity
+    }
+
     pub fn has_member_key(&self, key: &str) -> bool {
         self.member_key(key).is_some()
     }
@@ -947,6 +964,11 @@ impl Project {
         if member.kind == MemberKind::Ai && member.has_capability(&Capability::Manage) {
             return Err(JoyError::Other(
                 "an AI member never holds the manage capability: name what it may do".into(),
+            ));
+        }
+        if member.kind == MemberKind::Plugin && member.has_capability(&Capability::Manage) {
+            return Err(JoyError::Other(
+                "a plugin never holds the manage capability".into(),
             ));
         }
         let mut member = member;
