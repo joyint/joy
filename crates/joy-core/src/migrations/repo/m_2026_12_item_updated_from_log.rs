@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use super::Reconciled;
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 
 const KEY: &str = "items: updated, updated_by";
 const MOVED: &str = "read from the log from now on";
@@ -38,7 +39,7 @@ fn format_behind(root: &Path) -> bool {
     crate::migrations::waiting(root).is_none()
         && store::item_format_missing(root)
         && [store::ITEMS_DIR, store::JOBS_DIR].iter().any(|sub| {
-            std::fs::read_dir(store::joy_dir(root).join(sub)).is_ok_and(|entries| {
+            store_fs::read_dir(store::joy_dir(root).join(sub)).is_ok_and(|entries| {
                 entries
                     .flatten()
                     .any(|e| e.path().extension().is_some_and(|x| x == "yaml"))
@@ -54,7 +55,7 @@ fn holding(root: &Path) -> Vec<(PathBuf, serde_yaml_ng::Value)> {
     }
     for sub in [store::ITEMS_DIR, store::JOBS_DIR] {
         let dir = store::joy_dir(root).join(sub);
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = store_fs::read_dir(&dir) else {
             continue;
         };
         let mut paths: Vec<PathBuf> = entries
@@ -64,7 +65,7 @@ fn holding(root: &Path) -> Vec<(PathBuf, serde_yaml_ng::Value)> {
             .collect();
         paths.sort();
         for path in paths {
-            let Ok(bytes) = std::fs::read(&path) else {
+            let Ok(bytes) = store_fs::read(&path) else {
                 continue;
             };
             if crate::merge::is_joycrypt_blob(&bytes) {
@@ -161,7 +162,7 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
     }
     for (path, value) in files {
         let text = crate::items::item_file_text(value)?;
-        std::fs::write(&path, text).map_err(|e| JoyError::WriteFile {
+        store_fs::write(&path, text).map_err(|e| JoyError::WriteFile {
             path: path.clone(),
             source: e,
         })?;

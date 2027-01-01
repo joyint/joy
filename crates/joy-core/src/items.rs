@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::error::JoyError;
 use crate::model::item::{item_filename, Item, ItemType};
 use crate::store;
+use crate::store_fs;
 
 /// Whether an ID names a job item (`<ACRONYM>-JOB-xxxx[-YY]`). The ID shape
 /// routes deterministically between `.joy/items/` and `.joy/jobs/`; no lookup
@@ -147,7 +148,7 @@ fn item_from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Item, JoyError> {
 fn read_item_bytes(path: &Path) -> Result<Vec<u8>, JoyError> {
     #[cfg(test)]
     read_count::bump();
-    std::fs::read(path).map_err(|e| JoyError::ReadFile {
+    store_fs::read(path).map_err(|e| JoyError::ReadFile {
         path: path.to_path_buf(),
         source: e,
     })
@@ -453,7 +454,7 @@ pub fn log_followed<T: std::fmt::Display>(
 pub fn save_item(root: &Path, item: &Item) -> Result<(), JoyError> {
     let dir = dir_for_type(root, &item.item_type);
     let filename = item_filename(&item.id, &item.title);
-    let path = dir.join(&filename);
+    let path = store_fs::below(&dir, &filename);
     // An item with `from` or `until` is read wrong by an older joy, which drops
     // them at its next write. The project says so first, in the same write, so
     // an older joy meets the format number before the field.
@@ -607,7 +608,7 @@ struct ScannedFile {
 
 fn scan_dir(root: &Path, sub: &str) -> Result<Vec<ScannedFile>, JoyError> {
     let items_dir = store::joy_dir(root).join(sub);
-    let entries = match std::fs::read_dir(&items_dir) {
+    let entries = match store_fs::read_dir(&items_dir) {
         Ok(entries) => entries,
         // No such directory is a project without items of this kind.
         Err(_) if !items_dir.is_dir() => return Ok(Vec::new()),
@@ -653,7 +654,7 @@ fn scan_dir(root: &Path, sub: &str) -> Result<Vec<ScannedFile>, JoyError> {
 /// Whether a directory entry is a file, the way `Path::is_file` answers
 /// (a link to a file counts). The listing already carries the type on
 /// the filesystems joy meets, so only a link costs a further access.
-fn is_regular_file(entry: &std::fs::DirEntry, path: &Path) -> bool {
+fn is_regular_file(entry: &store_fs::DirEntry, path: &Path) -> bool {
     match entry.file_type() {
         Ok(kind) if kind.is_file() => true,
         Ok(kind) if kind.is_dir() => false,
@@ -731,7 +732,7 @@ fn parse_plaintext_crypt_zone(bytes: &[u8]) -> Option<String> {
 /// Atomic write: temp file in the same directory, fsync, rename.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), JoyError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
+    store_fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
         path: parent.to_path_buf(),
         source: e,
     })?;
@@ -740,11 +741,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), JoyError> {
         path.file_name().and_then(|s| s.to_str()).unwrap_or("item"),
         std::process::id()
     ));
-    std::fs::write(&tmp, bytes).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&tmp, bytes).map_err(|e| JoyError::WriteFile {
         path: tmp.clone(),
         source: e,
     })?;
-    std::fs::rename(&tmp, path).map_err(|e| JoyError::WriteFile {
+    store_fs::rename(&tmp, path).map_err(|e| JoyError::WriteFile {
         path: path.to_path_buf(),
         source: e,
     })?;
@@ -767,7 +768,7 @@ pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyErr
 
     let mut max_num: u16 = 0;
 
-    let entries = std::fs::read_dir(&items_dir).map_err(|e| JoyError::ReadFile {
+    let entries = store_fs::read_dir(&items_dir).map_err(|e| JoyError::ReadFile {
         path: items_dir.clone(),
         source: e,
     })?;
@@ -801,7 +802,7 @@ pub fn next_job_id(root: &Path, acronym: &str, title: &str) -> Result<String, Jo
         return Ok(format!("{prefix}-0001-{suffix}"));
     }
     let mut max_num: u16 = 0;
-    let entries = std::fs::read_dir(&jobs_dir).map_err(|e| JoyError::ReadFile {
+    let entries = store_fs::read_dir(&jobs_dir).map_err(|e| JoyError::ReadFile {
         path: jobs_dir.clone(),
         source: e,
     })?;
@@ -857,7 +858,7 @@ fn item_dir_names(
         return Err(JoyError::ItemNotFound(id.to_string()));
     }
 
-    let names = std::fs::read_dir(&items_dir)
+    let names = store_fs::read_dir(&items_dir)
         .map_err(|e| JoyError::ReadFile {
             path: items_dir.clone(),
             source: e,
@@ -1095,7 +1096,7 @@ pub fn delete_item(root: &Path, id: &str) -> Result<Item, JoyError> {
         .unwrap_or(&path)
         .to_string_lossy()
         .to_string();
-    std::fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
+    store_fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
     crate::git_ops::auto_git_add(root, &[&rel]);
     Ok(item)
 }
@@ -1181,9 +1182,12 @@ pub fn update_item(root: &Path, item: &Item) -> Result<(), JoyError> {
     let old_path = find_item_file(root, &item.id)?;
     // Write new file first to avoid data loss if write fails
     save_item(root, item)?;
-    let new_path = dir_for_type(root, &item.item_type).join(item_filename(&item.id, &item.title));
+    let new_path = store_fs::below(
+        &dir_for_type(root, &item.item_type),
+        &item_filename(&item.id, &item.title),
+    );
     if old_path != new_path {
-        let _ = std::fs::remove_file(&old_path);
+        let _ = store_fs::remove_file(&old_path);
         let old_rel = old_path
             .strip_prefix(root)
             .unwrap_or(&old_path)

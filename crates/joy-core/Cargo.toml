@@ -142,6 +142,10 @@ ts = ["dep:ts-rs", "joy-model/ts"]
 # trust is unaffected: SecureTransport on Apple, openssl-probe's system CA
 # bundle elsewhere. Inert on Windows (WinHTTP / WinCNG).
 forge-net = ["git2/https", "git2/ssh", "git2/vendored-openssl"]
+# Links among the files joy keeps in a project are refused instead of followed
+# (`store_fs`). Hardening for a host that serves several repositories; off by
+# default.
+confined-store = []
 # The three connector verbs that need a person at the machine (`login`,
 # `logout`, token paste). OFF by default so a build that must never sign in does
 # not carry them: `forge_plugins::interactive` compiles only with it, and the

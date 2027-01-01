@@ -13,6 +13,7 @@ default:
 # Tests are described in CONTRIBUTING.md (Testing); every run goes through
 # cargo-nextest. joy-ai/acp: the ACP lane exists only with that feature, which
 # no workspace member enables (platform and desktop do), so it is enabled here.
+# joy-core/confined-store: the unit tests run with it, the component tests without.
 
 # The unit tests: the #[cfg(test)] modules in src/ (a filter narrows the run)
 [positional-arguments]
@@ -29,7 +30,7 @@ _test-units:
     #!/usr/bin/env bash
     set -euo pipefail
     IFS=$'\037' read -ra args <<< "${JOYINT_TEST_ARGS:-}"
-    cargo nextest run --workspace --lib --bins --features joy-ai/acp ${args[@]+"${args[@]}"}
+    cargo nextest run --workspace --lib --bins --features joy-ai/acp,joy-core/confined-store ${args[@]+"${args[@]}"}
 
 # The component tests: crates/*/tests/components (a filter narrows the run)
 [positional-arguments]
@@ -54,7 +55,7 @@ test: (_once "_test" "./" "" "" "--lock-only")
 [private]
 _test:
     cargo llvm-cov clean --workspace
-    cargo llvm-cov nextest --no-report --workspace --lib --bins --features joy-ai/acp
+    cargo llvm-cov nextest --no-report --workspace --lib --bins --features joy-ai/acp,joy-core/confined-store
     cargo llvm-cov nextest --no-report --workspace --test components --features joy-ai/acp
     cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|forge-fake)/'
 

@@ -23,6 +23,7 @@ use crate::model::item::Capability;
 use crate::model::project::{
     AiDelegationEntry, Granted, Member, MemberCapabilities, MemberFileShape, MemberKind, Origin,
 };
+use crate::store_fs;
 use joy_model::InteractionLevel;
 
 pub const MEMBERS_DIR: &str = "members";
@@ -106,7 +107,7 @@ pub fn members_dir(root: &Path) -> PathBuf {
 }
 
 fn file_path(root: &Path, id: &str) -> PathBuf {
-    members_dir(root).join(format!("{id}.yaml"))
+    store_fs::below(&members_dir(root), &format!("{id}.yaml"))
 }
 
 fn to_file(key: &str, member: &Member, updated: DateTime<Utc>) -> MemberFile {
@@ -234,7 +235,7 @@ pub(crate) fn write(
     shape: MemberFileShape,
 ) -> Result<Vec<String>, JoyError> {
     let dir = members_dir(root);
-    std::fs::create_dir_all(&dir).map_err(|e| JoyError::WriteFile {
+    store_fs::create_dir_all(&dir).map_err(|e| JoyError::WriteFile {
         path: dir.clone(),
         source: e,
     })?;
@@ -266,7 +267,7 @@ pub(crate) fn write(
         ids.push(id);
     }
     ids.sort();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    if let Ok(entries) = store_fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             let stem = path
@@ -275,7 +276,7 @@ pub(crate) fn write(
                 .unwrap_or_default();
             let is_member_file = path.extension().is_some_and(|e| e == "yaml");
             if is_member_file && !ids.iter().any(|id| id == stem) {
-                std::fs::remove_file(&path).map_err(|e| JoyError::WriteFile {
+                store_fs::remove_file(&path).map_err(|e| JoyError::WriteFile {
                     path: path.clone(),
                     source: e,
                 })?;

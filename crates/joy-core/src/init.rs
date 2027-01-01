@@ -9,6 +9,7 @@ use crate::error::JoyError;
 use crate::host::HostKind;
 use crate::model::project::{derive_acronym, Project};
 use crate::store;
+use crate::store_fs;
 use crate::vcs::{default_vcs, Vcs};
 
 pub const HOOK_FILES: &[EmbeddedFile] = &[
@@ -269,7 +270,7 @@ pub fn init(options: InitOptions) -> Result<InitResult, JoyError> {
     ];
     for dir in &dirs {
         let path = joy_dir.join(dir);
-        std::fs::create_dir_all(&path).map_err(|e| JoyError::CreateDir {
+        store_fs::create_dir_all(&path).map_err(|e| JoyError::CreateDir {
             path: path.clone(),
             source: e,
         })?;
@@ -491,12 +492,12 @@ pub fn record_chained_hooks(root: &Path, previous: &str) -> Result<Option<String
     }
     let path = store::joy_dir(root).join(CHAINED_PATH_FILE);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
+        store_fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
             path: parent.to_path_buf(),
             source: e,
         })?;
     }
-    std::fs::write(&path, format!("{previous}\n")).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&path, format!("{previous}\n")).map_err(|e| JoyError::WriteFile {
         path: path.clone(),
         source: e,
     })?;
@@ -613,7 +614,7 @@ pub fn expected_gitignore_entries(root: &Path) -> Option<Vec<(&'static str, &'st
 
 /// Whether the managed block carries the entry of any AI tool.
 fn block_has_tool_entry(root: &Path) -> bool {
-    let Ok(content) = std::fs::read_to_string(root.join(".gitignore")) else {
+    let Ok(content) = store_fs::read_to_string(root.join(".gitignore")) else {
         return false;
     };
     let Some((_, rest)) = content.split_once(GITIGNORE_BLOCK_START) else {
@@ -645,7 +646,7 @@ pub fn update_gitignore_block(root: &Path, entries: &[(&str, &str)]) -> Result<(
 
     let content = if gitignore_path.is_file() {
         let existing =
-            std::fs::read_to_string(&gitignore_path).map_err(|e| JoyError::ReadFile {
+            store_fs::read_to_string(&gitignore_path).map_err(|e| JoyError::ReadFile {
                 path: gitignore_path.clone(),
                 source: e,
             })?;
@@ -671,14 +672,14 @@ pub fn update_gitignore_block(root: &Path, entries: &[(&str, &str)]) -> Result<(
 
     // Idempotency: skip write + auto-stage when content already matches.
     if gitignore_path.is_file() {
-        if let Ok(existing) = std::fs::read_to_string(&gitignore_path) {
+        if let Ok(existing) = store_fs::read_to_string(&gitignore_path) {
             if existing == content {
                 return Ok(());
             }
         }
     }
 
-    std::fs::write(&gitignore_path, &content).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&gitignore_path, &content).map_err(|e| JoyError::WriteFile {
         path: gitignore_path,
         source: e,
     })?;
@@ -738,7 +739,7 @@ pub fn update_gitattributes_block(root: &Path, lines: &[&str]) -> Result<(), Joy
     );
 
     let content = if path.is_file() {
-        let existing = std::fs::read_to_string(&path).map_err(|e| JoyError::ReadFile {
+        let existing = store_fs::read_to_string(&path).map_err(|e| JoyError::ReadFile {
             path: path.clone(),
             source: e,
         })?;
@@ -769,14 +770,14 @@ pub fn update_gitattributes_block(root: &Path, lines: &[&str]) -> Result<(), Joy
     // The lazy-activation hook (called on every joy invocation) relies on
     // this short-circuit to stay cheap and to not dirty the working tree.
     if path.is_file() {
-        if let Ok(existing) = std::fs::read_to_string(&path) {
+        if let Ok(existing) = store_fs::read_to_string(&path) {
             if existing == content {
                 return Ok(());
             }
         }
     }
 
-    std::fs::write(&path, &content).map_err(|e| JoyError::WriteFile { path, source: e })?;
+    store_fs::write(&path, &content).map_err(|e| JoyError::WriteFile { path, source: e })?;
     crate::git_ops::auto_git_add(root, &[".gitattributes"]);
     Ok(())
 }

@@ -13,6 +13,7 @@ use std::path::Path;
 
 use super::Reconciled;
 use crate::error::JoyError;
+use crate::store_fs;
 
 const FILES: &[&str] = &[
     ".joy/ai/instructions.md",
@@ -38,9 +39,9 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
     for rel in FILES {
         let path = root.join(rel);
         let removed = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
+            store_fs::remove_dir_all(&path)
         } else if path.exists() {
-            std::fs::remove_file(&path)
+            store_fs::remove_file(&path)
         } else {
             continue;
         };
@@ -54,11 +55,11 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
         return Ok(out);
     }
     let ai_dir = root.join(".joy/ai");
-    let ai_empty = std::fs::read_dir(&ai_dir)
+    let ai_empty = store_fs::read_dir(&ai_dir)
         .map(|mut d| d.next().is_none())
         .unwrap_or(false);
     if ai_empty {
-        let _ = std::fs::remove_dir(&ai_dir);
+        let _ = store_fs::remove_dir(&ai_dir);
     }
     let staged: Vec<&str> = out.iter().map(|r| r.key).collect();
     crate::git_ops::auto_git_add(root, &staged);

@@ -12,6 +12,7 @@ use std::path::Path;
 use super::Reconciled;
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 
 const KEY: &str = ".joy/ai/jobs";
 const TO: &str = "removed (jobs are items in .joy/jobs/)";
@@ -32,16 +33,16 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
     if !jobs_dir.is_dir() {
         return Ok(Vec::new());
     }
-    std::fs::remove_dir_all(&jobs_dir).map_err(|e| JoyError::WriteFile {
+    store_fs::remove_dir_all(&jobs_dir).map_err(|e| JoyError::WriteFile {
         path: jobs_dir.clone(),
         source: e,
     })?;
     let ai_dir = store::joy_dir(root).join(store::AI_DIR);
-    let ai_empty = std::fs::read_dir(&ai_dir)
+    let ai_empty = store_fs::read_dir(&ai_dir)
         .map(|mut d| d.next().is_none())
         .unwrap_or(false);
     if ai_empty {
-        let _ = std::fs::remove_dir(&ai_dir);
+        let _ = store_fs::remove_dir(&ai_dir);
     }
     // Stage the deletions so the next commit records the cleanup.
     let rel_jobs = format!("{}/{}", store::JOY_DIR, store::AI_JOBS_DIR);

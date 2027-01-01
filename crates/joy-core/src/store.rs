@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::error::JoyError;
+use crate::store_fs;
 
 pub const JOY_DIR: &str = ".joy";
 pub const CONFIG_FILE: &str = "config.yaml";
@@ -55,7 +56,7 @@ pub fn find_project_root(start: &Path) -> Option<PathBuf> {
 
 pub fn write_yaml<T: Serialize>(path: &Path, value: &T) -> Result<(), JoyError> {
     let yaml = serde_yaml_ng::to_string(value)?;
-    std::fs::write(path, yaml).map_err(|e| JoyError::WriteFile {
+    store_fs::write(path, yaml).map_err(|e| JoyError::WriteFile {
         path: path.to_path_buf(),
         source: e,
     })
@@ -70,7 +71,7 @@ pub fn write_yaml_preserve<T: Serialize>(path: &Path, value: &T) -> Result<(), J
     let new_value: Value = serde_yaml_ng::to_value(value)?;
 
     let merged = if path.is_file() {
-        let existing_str = std::fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+        let existing_str = store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
             path: path.to_path_buf(),
             source: e,
         })?;
@@ -97,7 +98,7 @@ pub fn write_yaml_preserve<T: Serialize>(path: &Path, value: &T) -> Result<(), J
     };
 
     let yaml = serde_yaml_ng::to_string(&merged)?;
-    std::fs::write(path, yaml).map_err(|e| JoyError::WriteFile {
+    store_fs::write(path, yaml).map_err(|e| JoyError::WriteFile {
         path: path.to_path_buf(),
         source: e,
     })
@@ -323,7 +324,7 @@ fn deep_merge(base: &mut serde_json::Value, overlay: &serde_json::Value) {
 
 /// Read a YAML file as a serde_json::Value, returning None if the file does not exist.
 fn read_yaml_value(path: &Path) -> Option<serde_json::Value> {
-    let content = std::fs::read_to_string(path).ok()?;
+    let content = store_fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_yaml_ng::from_str(&content).ok()?;
     // Empty YAML files deserialize as null -- treat them as absent
     if value.is_null() {
@@ -420,7 +421,7 @@ pub fn load_config_value() -> serde_json::Value {
 }
 
 pub fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, JoyError> {
-    let bytes = std::fs::read(path).map_err(|e| JoyError::ReadFile {
+    let bytes = store_fs::read(path).map_err(|e| JoyError::ReadFile {
         path: path.to_path_buf(),
         source: e,
     })?;
@@ -456,7 +457,7 @@ pub(crate) fn yaml_from_bytes<T: DeserializeOwned>(
 pub fn read_project(
     project_path: &Path,
 ) -> Result<crate::model::project::Project, crate::error::JoyError> {
-    let content = std::fs::read_to_string(project_path).map_err(|e| JoyError::ReadFile {
+    let content = store_fs::read_to_string(project_path).map_err(|e| JoyError::ReadFile {
         path: project_path.to_path_buf(),
         source: e,
     })?;
@@ -541,7 +542,7 @@ fn put_format_first(value: &mut serde_yaml_ng::Value, format: u32) {
 /// a project cannot say 6 until `joy update`. `what` is the asking feature, as
 /// in [`crate::migrations::needs_an_update`].
 pub fn ensure_member_files_current(root: &Path, what: &str) -> Result<(), crate::error::JoyError> {
-    let Ok(text) = std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE)) else {
+    let Ok(text) = store_fs::read_to_string(joy_dir(root).join(PROJECT_FILE)) else {
         return Ok(());
     };
     let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text) else {
@@ -563,7 +564,7 @@ pub fn ensure_member_files_current(root: &Path, what: &str) -> Result<(), crate:
 pub fn raise_format(root: &Path, needed: u32) -> Result<(), crate::error::JoyError> {
     let project_path = joy_dir(root).join(PROJECT_FILE);
     // No project file: nothing to mark.
-    let Ok(text) = std::fs::read_to_string(&project_path) else {
+    let Ok(text) = store_fs::read_to_string(&project_path) else {
         return Ok(());
     };
     let mut value: serde_yaml_ng::Value =
@@ -576,7 +577,7 @@ pub fn raise_format(root: &Path, needed: u32) -> Result<(), crate::error::JoyErr
     }
     put_format_first(&mut value, needed);
     let yaml = serde_yaml_ng::to_string(&value)?;
-    std::fs::write(&project_path, yaml).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&project_path, yaml).map_err(|e| JoyError::WriteFile {
         path: project_path.clone(),
         source: e,
     })?;
@@ -588,7 +589,7 @@ pub fn raise_format(root: &Path, needed: u32) -> Result<(), crate::error::JoyErr
 /// ([`FORMAT_ITEM_UPDATED`]). Member files without a type are read as such only
 /// below format 4, so that project keeps its number until updated.
 pub fn item_format_missing(root: &Path) -> bool {
-    std::fs::read_to_string(joy_dir(root).join(PROJECT_FILE))
+    store_fs::read_to_string(joy_dir(root).join(PROJECT_FILE))
         .ok()
         .and_then(|text| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text).ok())
         .is_some_and(|value| {
@@ -687,7 +688,7 @@ pub fn save_project(
     let project_path = joy_dir(root).join(PROJECT_FILE);
     let mut value = serde_yaml_ng::to_value(project)?;
     let in_files = project.member_layout() == crate::model::project::MemberLayout::Files;
-    let existing: Option<Value> = std::fs::read_to_string(&project_path)
+    let existing: Option<Value> = store_fs::read_to_string(&project_path)
         .ok()
         .and_then(|text| serde_yaml_ng::from_str(&text).ok());
     // A format the file already says stays said. Member files need 2, and 4
@@ -726,7 +727,7 @@ pub fn save_project(
         }
     }
     let yaml = serde_yaml_ng::to_string(&value)?;
-    std::fs::write(&project_path, yaml).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&project_path, yaml).map_err(|e| JoyError::WriteFile {
         path: project_path.clone(),
         source: e,
     })?;

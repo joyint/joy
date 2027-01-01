@@ -3,13 +3,13 @@
 
 //! Embedded file sync: hash-based diff and install for files shipped inside the Joy binary.
 
-use std::fs;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 
 pub struct EmbeddedFile {
     pub content: &'static str,
@@ -53,7 +53,7 @@ pub fn diff_files(
 
         let status = if installed_path.is_file() {
             let installed =
-                fs::read_to_string(&installed_path).map_err(|e| JoyError::ReadFile {
+                store_fs::read_to_string(&installed_path).map_err(|e| JoyError::ReadFile {
                     path: installed_path.clone(),
                     source: e,
                 })?;
@@ -94,13 +94,13 @@ pub fn sync_files(root: &Path, files: &[EmbeddedFile]) -> Result<Vec<SyncAction>
 
         let installed_path = joy_dir.join(file.target);
         if let Some(parent) = installed_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
+            store_fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
                 path: parent.to_path_buf(),
                 source: e,
             })?;
         }
 
-        fs::write(&installed_path, file.content).map_err(|e| JoyError::WriteFile {
+        store_fs::write(&installed_path, file.content).map_err(|e| JoyError::WriteFile {
             path: installed_path.clone(),
             source: e,
         })?;
@@ -108,11 +108,13 @@ pub fn sync_files(root: &Path, files: &[EmbeddedFile]) -> Result<Vec<SyncAction>
         #[cfg(unix)]
         if file.executable {
             use std::os::unix::fs::PermissionsExt;
-            let perms = fs::Permissions::from_mode(0o755);
-            fs::set_permissions(&installed_path, perms).map_err(|e| JoyError::WriteFile {
-                path: installed_path,
-                source: e,
-            })?;
+            let perms = std::fs::Permissions::from_mode(0o755);
+            store_fs::open(&installed_path, std::fs::OpenOptions::new().read(true))
+                .and_then(|file| file.set_permissions(perms))
+                .map_err(|e| JoyError::WriteFile {
+                    path: installed_path,
+                    source: e,
+                })?;
         }
 
         actions.push(SyncAction {
@@ -132,6 +134,7 @@ pub fn all_up_to_date(root: &Path, files: &[EmbeddedFile]) -> Result<bool, JoyEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::tempdir;
 
     fn setup_project(dir: &Path) {

@@ -13,6 +13,7 @@ use std::path::Path;
 
 use super::Reconciled;
 use crate::error::JoyError;
+use crate::store_fs;
 
 const START: &str = "# joy:start -- managed by joy";
 const END: &str = "# joy:end";
@@ -46,7 +47,7 @@ fn only_joys_block(text: &str) -> bool {
 }
 
 fn verdict(root: &Path, rel: &str) -> Verdict {
-    let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+    let Ok(text) = store_fs::read_to_string(root.join(rel)) else {
         return Verdict::Absent;
     };
     if !text.contains(START) {
@@ -57,7 +58,7 @@ fn verdict(root: &Path, rel: &str) -> Verdict {
         return Verdict::Keep(EDITED);
     }
     if rel == GITLAB {
-        let included = std::fs::read_to_string(root.join(GITLAB_CI))
+        let included = store_fs::read_to_string(root.join(GITLAB_CI))
             .map(|ci| ci.contains(GITLAB))
             .unwrap_or(false);
         if included {
@@ -91,13 +92,13 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
             Verdict::Keep(why) => out.push(Reconciled { key: rel, to: why }),
             Verdict::Remove => {
                 let path = root.join(rel);
-                std::fs::remove_file(&path).map_err(|e| JoyError::WriteFile {
+                store_fs::remove_file(&path).map_err(|e| JoyError::WriteFile {
                     path: path.clone(),
                     source: e,
                 })?;
                 if let Some(parent) = path.parent() {
                     // the directory joy made for it, when nothing else is in it
-                    let _ = std::fs::remove_dir(parent);
+                    let _ = store_fs::remove_dir(parent);
                 }
                 crate::git_ops::auto_git_add(root, &[rel]);
                 out.push(Reconciled {
