@@ -15,4 +15,5 @@ joy_test_env::isolate!();
 mod init_tool_identity;
 mod lane_silence;
 mod launcher_check;
+mod saved_sessions;
 mod session_mode_per_turn;
