@@ -18,8 +18,8 @@
 //! or bridged through a long-lived `docker exec`), a prepare hook for the spawn
 //! descriptor, a preamble for fresh sessions.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::schema::v1::SetSessionModeRequest;
@@ -32,6 +32,8 @@ use agent_client_protocol::schema::v1::{
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{AcpAgent, Agent, ConnectionTo};
+use joy_chat::turns::PromptLines;
+use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use tokio::sync::{mpsc, oneshot};
 
@@ -679,15 +681,37 @@ pub struct LaneConfig {
     /// leads with its in-app posture; the platform's agents read theirs
     /// from the repo).
     pub fresh_preamble: Option<String>,
-    /// The pinned model, set on every session via `session/set_config_option`
-    /// (config id `model`); the env default is not enough, because an agent
-    /// with persisted per-chat state keeps its previous model. None = the
-    /// agent's default.
-    pub model: Option<String>,
     /// Host hook over the parsed agent before it connects: the desktop injects
     /// the delegated JOY_SESSION, the git identity and the tool's state
     /// directory into the spawn descriptor.
     pub prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
+    /// File that keeps the sessions of this lane ([`LaneStore`]). None: memory
+    /// only.
+    pub store: Option<PathBuf>,
+}
+
+/// What [`LaneConfig::store`] holds: the sessions of a lane by chat id.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LaneStore {
+    pub version: u32,
+    pub chats: BTreeMap<String, StoredSession>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoredSession {
+    /// The tool's own session id.
+    pub session: String,
+    /// The message ids the session has seen.
+    pub known: BTreeSet<String>,
+    pub model: Option<String>,
+}
+
+/// The store at `path`; a missing or broken file is an empty store.
+pub fn read_store(path: &Path) -> LaneStore {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 pub struct TurnRequest {
@@ -709,6 +733,16 @@ pub struct TurnRequest {
     /// call the policy does not grant is put to them over the live wire and
     /// awaited. None asks nobody, and every Deny rejects.
     pub present: Option<PresentPerson>,
+    /// The pinned model, set on the session via `session/set_config_option`
+    /// (config id `model`); the env default is not enough, because an agent
+    /// with persisted per-chat state keeps its previous model. None = the
+    /// agent's default.
+    pub model: Option<String>,
+    /// The chat in single lines. None: the turn runs on `prompt_full` and
+    /// `prompt_delta`.
+    pub lines: Option<PromptLines>,
+    /// Called once when the tool is ready for the prompt.
+    pub ready: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// What a lane answers a queued turn. The reason a lane failed travels with the
@@ -883,6 +917,9 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
                     max_price_cents: request.max_price_cents,
                     activity: request.activity.clone(),
                     present: request.present.clone(),
+                    model: request.model.clone(),
+                    lines: request.lines.clone(),
+                    ready: request.ready.clone(),
                 },
                 respond,
                 idle,
@@ -905,6 +942,17 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
             }
         }
         anyhow::bail!("acp chat lane could not be established: {reason}")
+    }
+
+    /// Start the keyed lane's tool and initialize it, without a turn.
+    pub async fn warm(
+        &self,
+        _key: K,
+        _fingerprint: u64,
+        _config: &LaneConfig,
+        _idle: std::time::Duration,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("a lane does not start without a turn yet")
     }
 
     /// Forget every lane whose key fails the predicate (the desktop drops
@@ -964,7 +1012,6 @@ fn spawn_lane_thread(
     let client_name = config.client_name.clone();
     let client_version = config.client_version.clone();
     let fresh_preamble = config.fresh_preamble.clone();
-    let model = config.model.clone();
     let prepare = config.prepare.clone();
     let program = agent_program(&command);
     let shown = program.clone();
@@ -985,7 +1032,6 @@ fn spawn_lane_thread(
                         client_name,
                         client_version,
                         fresh_preamble,
-                        model,
                         prepare,
                         &mut rx,
                         &mut answering,
@@ -1031,7 +1077,6 @@ async fn run_lane(
     client_name: String,
     client_version: String,
     fresh_preamble: Option<String>,
-    model: Option<String>,
     prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
     rx: &mut mpsc::UnboundedReceiver<QueuedTurn>,
     answering: &mut Option<oneshot::Sender<Answer>>,
@@ -1375,7 +1420,7 @@ async fn run_lane(
                         // and an agent with persisted chat state ignores it. A
                         // refused pin is an error the person must see, never a
                         // silently different model.
-                        if let Some(model) = &model {
+                        if let Some(model) = &turn.model {
                             let pinned = while_heard(
                                 &liveness,
                                 idle,
@@ -1500,6 +1545,9 @@ async fn run_lane(
                 // The agent stops the turn and the shared lane stays healthy.
                 let cap_cents = turn.max_price_cents;
                 let billed_before = session_billed_cents.get(&sid_key).copied().unwrap_or(0);
+                if let Some(ready) = &turn.ready {
+                    ready();
+                }
                 let prompt_fut = connection
                     .send_request(PromptRequest::new(
                         session_id.clone(),
@@ -1849,11 +1897,12 @@ pub struct RoundOutcome {
 /// requests (`answer_job_permission`).
 pub async fn single_round(
     config: &LaneConfig,
+    model: Option<&str>,
     prompt: &str,
     mode: joy_chat::model::AgentMode,
     timeout: std::time::Duration,
 ) -> anyhow::Result<RoundOutcome> {
-    match tokio::time::timeout(timeout, single_round_inner(config, prompt, mode)).await {
+    match tokio::time::timeout(timeout, single_round_inner(config, model, prompt, mode)).await {
         Ok(result) => result,
         Err(_) => anyhow::bail!("acp round timed out after {}s", timeout.as_secs()),
     }
@@ -1861,6 +1910,7 @@ pub async fn single_round(
 
 async fn single_round_inner(
     config: &LaneConfig,
+    model: Option<&str>,
     prompt: &str,
     mode: joy_chat::model::AgentMode,
 ) -> anyhow::Result<RoundOutcome> {
@@ -1880,7 +1930,7 @@ async fn single_round_inner(
     let escalated = question.clone();
     let cwd = config.cwd.clone();
     let prompt = prompt.to_string();
-    let pinned_model = config.model.clone();
+    let pinned_model = model.map(str::to_string);
     let client = Implementation::new(config.client_name.clone(), config.client_version.clone());
 
     agent_client_protocol::Client
@@ -2137,6 +2187,9 @@ mod lane_error_tests {
                 max_price_cents: 0,
                 activity: None,
                 present: None,
+                model: None,
+                lines: None,
+                ready: None,
             },
             respond,
             idle: std::time::Duration::from_secs(20),
@@ -2213,8 +2266,8 @@ mod lane_error_tests {
                 client_name: "test".into(),
                 client_version: "1".into(),
                 fresh_preamble: None,
-                model: None,
                 prepare: None,
+                store: None,
             };
             let request = TurnRequest {
                 chat_id: "c1".into(),
@@ -2225,6 +2278,9 @@ mod lane_error_tests {
                 max_price_cents: 0,
                 activity: None,
                 present: None,
+                model: None,
+                lines: None,
+                ready: None,
             };
             let err = match lanes
                 .turn(1, 0, &config, request, std::time::Duration::from_secs(20))
@@ -2257,8 +2313,8 @@ mod lane_error_tests {
                 client_name: "test".into(),
                 client_version: "1".into(),
                 fresh_preamble: None,
-                model: None,
                 prepare: None,
+                store: None,
             };
             let request = || TurnRequest {
                 chat_id: "c1".into(),
@@ -2269,6 +2325,9 @@ mod lane_error_tests {
                 max_price_cents: 0,
                 activity: None,
                 present: None,
+                model: None,
+                lines: None,
+                ready: None,
             };
             let idle = std::time::Duration::from_secs(20);
             let said = |r: anyhow::Result<TurnOutcome>| match r {
@@ -2316,8 +2375,8 @@ mod lane_error_tests {
                 client_name: "test".into(),
                 client_version: "1".into(),
                 fresh_preamble: None,
-                model: None,
                 prepare: None,
+                store: None,
             };
             let err = match list_models(&config, std::time::Duration::from_secs(20)).await {
                 Err(e) => e,
@@ -2364,8 +2423,8 @@ mod lane_error_tests {
                     client_name: "test".into(),
                     client_version: "1".into(),
                     fresh_preamble: None,
-                    model: None,
                     prepare: None,
+                    store: None,
                 };
                 let request = TurnRequest {
                     chat_id: "c1".into(),
@@ -2376,6 +2435,9 @@ mod lane_error_tests {
                     max_price_cents: 0,
                     activity: None,
                     present: None,
+                    model: None,
+                    lines: None,
+                    ready: None,
                 };
                 let err = match lanes
                     .turn(key, 0, &config, request, std::time::Duration::from_secs(20))

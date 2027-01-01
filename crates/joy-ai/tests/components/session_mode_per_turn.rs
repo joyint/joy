@@ -26,6 +26,9 @@ fn turn(n: usize, mode: joy_chat::model::AgentMode) -> TurnRequest {
         max_price_cents: 0,
         activity: None,
         present: None,
+        model: None,
+        lines: None,
+        ready: None,
     }
 }
 
@@ -44,8 +47,8 @@ fn every_turn_sets_the_session_mode_its_level_means() {
         client_name: "joy-test".into(),
         client_version: "1".into(),
         fresh_preamble: None,
-        model: None,
         prepare: None,
+        store: None,
     };
 
     // The levels of five turns in one chat. The last two repeat the one
