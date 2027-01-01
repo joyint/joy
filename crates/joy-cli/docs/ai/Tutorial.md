@@ -314,6 +314,12 @@ Delegated-By: <data.delegated_by from your token redemption>
 
 The `Delegated-By:` line names the human operator who delegated to you for this session, taken from `data.delegated_by` of the token redemption JSON. `Co-Authored-By:` is optional: an AI tool may add its own attribution, but Joy does not require or generate it.
 
+## Plugins
+
+A plugin adds commands: `joy plugins ls` lists the plugins with their state and rights, `joy <plugin>` shows the commands of one, and `joy <plugin> <command> --json` answers as data. `joy bi report --json`, for example, gives the progress of the project, if the plugin is installed and allowed.
+
+A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person. The person's tutorial explains both, and how to write a plugin: `joy tutorial`.
+
 ## Minimum AI hygiene
 
 The rules in `docs.contributing` take precedence over everything below. If `docs.contributing` is empty or template-only, or silent on a particular point, the following minimums apply (in addition to the commit-message rules in [Commit messages](#commit-messages)):
