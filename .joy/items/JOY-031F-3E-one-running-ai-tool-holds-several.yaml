@@ -1,0 +1,36 @@
+id: JOY-031F-3E
+
+title: One running AI tool holds several saved chat sessions
+
+type: story
+
+status: new
+
+priority: medium
+
+tags:
+- ai
+
+- chat
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T20:29:01.733805497Z
+
+description: |-
+  Today a chat starts its own AI tool process, because the chat is part of the start command, and a tool always begins a new session.
+
+  - One running AI tool holds several sessions, one per chat. Changing the chat does not restart the tool.
+  - Sessions are saved and loaded again after the tool was stopped. If a tool cannot load its session, it gets the whole chat as today.
+  - Each session remembers how far it knows the chat. Before the next answer it gets everything that was added since, also answers given to other people. Today only what came after the last answer of the AI is sent, whoever it was for.
+  - A change of mode, model or Joy session does not restart the tool where the tool allows it.
+
+  Affected: joy-ai (ACP lane) and joy-chat (turns).
+
