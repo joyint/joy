@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use wasmparser::{Parser, Payload};
+
 /// What this joy offers, and what it asks. Several versions of one interface
 /// stand next to each other.
 const OFFERED: &[&str] = &[
@@ -107,6 +109,42 @@ fn import_fits(import: &str) -> Fit {
         return fit(version, &[WASI]);
     }
     fit(version, &versions(OFFERED.iter().copied(), name))
+}
+
+/// The same for a module's bytes, which are neither translated nor started.
+pub fn parts_of(module: &[u8]) -> Result<Parts, Mismatch> {
+    let (imports, exports) = interfaces(module).ok_or(Mismatch::NoPlugin)?;
+    check(
+        imports.iter().map(String::as_str),
+        exports.iter().map(String::as_str),
+    )
+}
+
+/// The names a component imports and exports, `None` for any other file.
+fn interfaces(module: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
+    if !Parser::is_component(module) {
+        return None;
+    }
+    let (mut imports, mut exports) = (Vec::new(), Vec::new());
+    let mut inside = 0;
+    for payload in Parser::new(0).parse_all(module) {
+        match payload.ok()? {
+            Payload::ModuleSection { .. } | Payload::ComponentSection { .. } => inside += 1,
+            Payload::End(_) if inside > 0 => inside -= 1,
+            Payload::ComponentImportSection(section) if inside == 0 => {
+                for import in section {
+                    imports.push(import.ok()?.name.name.to_string());
+                }
+            }
+            Payload::ComponentExportSection(section) if inside == 0 => {
+                for export in section {
+                    exports.push(export.ok()?.name.name.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((imports, exports))
 }
 
 /// Answers the parts joy can ask, from the names a module imports and exports.

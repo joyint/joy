@@ -45,6 +45,7 @@ serde_yaml_ng = { workspace = true }
 sha2 = "0.10"
 thiserror = { workspace = true }
 tracing = "0.1"
+wasmparser = { version = "0.264", default-features = false, features = ["std", "component-model"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }

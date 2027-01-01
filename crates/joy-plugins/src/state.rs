@@ -28,6 +28,48 @@ use crate::services::{Caller, Presence, Redirect, Server, Services, StorageScope
 /// What a plugin may print for its author before the rest is dropped.
 const LARGEST_LOG: usize = 64 * 1024;
 
+/// The memory one call of a plugin gets, in all its parts together.
+pub(crate) const LARGEST_MEMORY: usize = 256 * 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct Memory {
+    used: usize,
+    exceeded: bool,
+}
+
+impl Memory {
+    fn grow(&mut self, bytes: usize) -> wasmtime::Result<bool> {
+        let used = self.used.saturating_add(bytes);
+        if used > LARGEST_MEMORY {
+            self.exceeded = true;
+            return Err(wasmtime::Error::msg("the plugin's memory is used up"));
+        }
+        self.used = used;
+        Ok(true)
+    }
+}
+
+impl wasmtime::ResourceLimiter for Memory {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.grow(desired.saturating_sub(current))
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let entry = 2 * std::mem::size_of::<usize>();
+        self.grow(desired.saturating_sub(current).saturating_mul(entry))
+    }
+}
+
 /// What a call is granted: everything a plugin may ask joy for.
 pub(crate) struct Grant {
     pub caller: Caller,
@@ -69,6 +111,7 @@ pub(crate) struct State {
     grant: Grant,
     until: Instant,
     locks: HashMap<(StorageScope, String), Box<dyn Send + Sync>>,
+    memory: Memory,
 }
 
 impl State {
@@ -93,12 +136,21 @@ impl State {
             grant,
             until,
             locks: HashMap::new(),
+            memory: Memory::default(),
         }
     }
 
     /// What the plugin wrote for its author, a panic above all.
     pub fn log(&self) -> String {
         String::from_utf8_lossy(&self.log.contents()).into_owned()
+    }
+
+    pub fn memory(&mut self) -> &mut Memory {
+        &mut self.memory
+    }
+
+    pub fn memory_exceeded(&self) -> bool {
+        self.memory.exceeded
     }
 
     fn left(&self) -> Duration {

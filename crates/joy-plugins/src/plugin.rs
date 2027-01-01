@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use joy_core::plugins::Error;
-use wasmtime::component::{Component, Instance, InstancePre};
+use wasmtime::component::{Instance, InstancePre};
 use wasmtime::Store;
 
 use crate::bindings::{self, offered::joy::types::types::Error as WitError};
@@ -18,7 +18,7 @@ use crate::net::Network;
 use crate::rights::{Host, ItemRights, Reach, Rights};
 use crate::runtime::{runtime, Runtime};
 use crate::services::{Caller, Services};
-use crate::state::{Grant, State};
+use crate::state::{Grant, State, LARGEST_MEMORY};
 use crate::version::{self, Mismatch, Parts};
 
 pub use crate::bindings::plugin::{Command, Field, FieldScope, Manifest};
@@ -71,11 +71,8 @@ impl Plugin {
     pub fn load(bytes: &[u8]) -> Result<Plugin, LoadError> {
         let broken = |e: wasmtime::Error| LoadError::Broken(format!("{e:#}"));
         let runtime = runtime().map_err(LoadError::Broken)?;
-        if !wasm_component(bytes) {
-            return Err(Mismatch::NoPlugin.into());
-        }
+        let parts = version::parts_of(bytes)?;
         let component = crate::cache::component(runtime, bytes).map_err(broken)?;
-        let parts = parts(runtime, &component)?;
         let module = runtime.linker.instantiate_pre(&component).map_err(broken)?;
         let manifest = call(runtime, &module, Grant::nothing(), SAID_AT_ONCE, |s, i| {
             Box::pin(async move {
@@ -341,27 +338,6 @@ impl Plugin {
     }
 }
 
-/// A component begins with the magic number, layer one and its own version.
-fn wasm_component(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\0asm") && bytes.get(6..8) == Some(&[1, 0])
-}
-
-fn parts(runtime: &Runtime, component: &Component) -> Result<Parts, Mismatch> {
-    let kind = component.component_type();
-    let imports: Vec<String> = kind
-        .imports(&runtime.engine)
-        .map(|(name, _)| name.to_string())
-        .collect();
-    let exports: Vec<String> = kind
-        .exports(&runtime.engine)
-        .map(|(name, _)| name.to_string())
-        .collect();
-    version::check(
-        imports.iter().map(String::as_str),
-        exports.iter().map(String::as_str),
-    )
-}
-
 /// How a call ended without an answer, as the rest of a sentence.
 #[derive(Debug, thiserror::Error)]
 enum Ended {
@@ -369,6 +345,8 @@ enum Ended {
     Late,
     #[error("stopped with an error")]
     Stopped,
+    #[error("used more than {} MB of memory", LARGEST_MEMORY / 1024 / 1024)]
+    TooMuchMemory,
 }
 
 fn call<T: Send + 'static>(
@@ -383,6 +361,7 @@ fn call<T: Send + 'static>(
         let mut store = Store::new(&runtime.engine, State::new(grant, limit));
         store.epoch_deadline_async_yield_and_update(1);
         store.set_epoch_deadline(1);
+        store.limiter(State::memory);
         let answer = match module.instantiate_async(&mut store).await {
             Ok(instance) => ask(&mut store, instance).await,
             Err(error) => Err(error),
@@ -390,13 +369,13 @@ fn call<T: Send + 'static>(
         answer.map_err(|error| {
             tracing::warn!(error = %format!("{error:#}"), "a plugin stopped");
             tracing::debug!(log = %store.data().log(), "what the plugin wrote");
+            match store.data().memory_exceeded() {
+                true => Ended::TooMuchMemory,
+                false => Ended::Stopped,
+            }
         })
     });
-    match answer {
-        Some(Ok(answer)) => Ok(answer),
-        Some(Err(())) => Err(Ended::Stopped),
-        None => Err(Ended::Late),
-    }
+    answer.unwrap_or(Err(Ended::Late))
 }
 
 fn flat<T>(answer: Result<Result<T, WitError>, Error>) -> Result<T, Error> {

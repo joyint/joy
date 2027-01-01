@@ -240,3 +240,18 @@ fn a_plugin_without_rights_gets_nothing() {
         assert!(matches!(refused, Err(Error::Denied(_))), "{command}: {refused:?}");
     }
 }
+
+#[test]
+fn a_plugin_gets_a_fixed_amount_of_memory() {
+    let _home = Home::new();
+    let plugin = example();
+    let scope = scope(&plugin);
+    let fill = |megabytes| run(&plugin, &scope, "fill", &[("megabytes", megabytes)]);
+    assert_eq!(fill("100").unwrap(), "100");
+    assert_eq!(
+        fill("300"),
+        Err(Error::Failed(
+            "the plugin Example used more than 256 MB of memory".into()
+        ))
+    );
+}
