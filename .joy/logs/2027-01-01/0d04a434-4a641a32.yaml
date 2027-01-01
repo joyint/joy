@@ -1,0 +1,8 @@
+branch: "feat/wasm-plugins-msplanner"
+day: 2027-01-01
+checksum: { value: "sha256:3c73d82f75ff885e2512cdb3eca4b769079a3a9f2e9cc6b75f03a543338b8af4", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2027-01-01T22:09:46.726Z", events: 4 }
+events:
+- { at: "2027-01-01T21:49:06.446Z", target: "JOY-0326-C8", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "new -> in-progress" }
+- { at: "2027-01-01T21:49:06.469Z", target: "JOY-0326-C8", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2027-01-01T22:06:07.488Z", target: "JOY-0326-C8", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2027-01-01T22:09:46.726Z", target: "JOY-0326-C8", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }

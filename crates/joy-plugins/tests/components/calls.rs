@@ -89,6 +89,7 @@ fn items_are_read_and_written_as_far_as_allowed() {
     let mut scope = scope(&plugin);
     assert_eq!(run(&plugin, &scope, "create", &[("title", "New")]).unwrap(), "New");
     assert_eq!(run(&plugin, &scope, "items", &[]).unwrap(), "1");
+    assert_eq!(run(&plugin, &scope, "encrypted", &[]).unwrap(), "X-9");
     let refused = run(&plugin, &scope, "comment", &[]);
     assert!(matches!(refused, Err(Error::Denied(_))), "{refused:?}");
 
@@ -235,8 +236,23 @@ fn a_plugin_without_rights_gets_nothing() {
     let mut scope = scope(&plugin);
     scope.rights = rights::none();
     assert_eq!(run(&plugin, &scope, "env", &[]).unwrap(), "");
-    for command in ["items", "create", "exec"] {
+    for command in ["items", "encrypted", "create", "exec"] {
         let refused = run(&plugin, &scope, command, &[("name", "x"), ("title", "x")]);
         assert!(matches!(refused, Err(Error::Denied(_))), "{command}: {refused:?}");
     }
+}
+
+#[test]
+fn a_plugin_gets_a_fixed_amount_of_memory() {
+    let _home = Home::new();
+    let plugin = example();
+    let scope = scope(&plugin);
+    let fill = |megabytes| run(&plugin, &scope, "fill", &[("megabytes", megabytes)]);
+    assert_eq!(fill("100").unwrap(), "100");
+    assert_eq!(
+        fill("300"),
+        Err(Error::Failed(
+            "the plugin Example used more than 256 MB of memory".into()
+        ))
+    );
 }

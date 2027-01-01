@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use joy_core::plugins::Error;
 use joy_core::vcs::remote_url::{RemoteUrl, Transport};
+use serde::{Deserialize, Serialize};
 
 pub use crate::bindings::plugin::{Host, ItemRights, Rights};
 
@@ -40,6 +41,82 @@ pub fn none() -> Rights {
         env: Vec::new(),
         vouches_identity: false,
     }
+}
+
+/// A server as [`Listed`] names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ListedHost {
+    Server(String),
+    /// The project's remotes the plugin handles.
+    Remotes,
+    /// What a person enters in this setting.
+    Setting(String),
+}
+
+/// Rights as they are kept and shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub network: Vec<ListedHost>,
+    /// `read`, `create` and `change`.
+    pub items: Vec<String>,
+    pub commands: Vec<String>,
+    pub environment: Vec<String>,
+    pub vouches_identity: bool,
+}
+
+const ITEM_RIGHTS: [(&str, ItemRights); 3] = [
+    ("read", ItemRights::READ),
+    ("create", ItemRights::CREATE),
+    ("change", ItemRights::CHANGE),
+];
+
+impl From<&Rights> for Listed {
+    fn from(rights: &Rights) -> Listed {
+        let network = rights.hosts.iter().map(|host| match host {
+            Host::Name(name) => ListedHost::Server(name.clone()),
+            Host::Remotes => ListedHost::Remotes,
+            Host::Setting(key) => ListedHost::Setting(key.clone()),
+        });
+        let items = ITEM_RIGHTS
+            .iter()
+            .filter(|(_, right)| rights.items.contains(*right))
+            .map(|(word, _)| word.to_string());
+        Listed {
+            network: network.collect(),
+            items: items.collect(),
+            commands: rights.commands.clone(),
+            environment: rights.env.clone(),
+            vouches_identity: rights.vouches_identity,
+        }
+    }
+}
+
+impl From<&Listed> for Rights {
+    fn from(listed: &Listed) -> Rights {
+        let hosts = listed.network.iter().map(|host| match host {
+            ListedHost::Server(name) => Host::Name(name.clone()),
+            ListedHost::Remotes => Host::Remotes,
+            ListedHost::Setting(key) => Host::Setting(key.clone()),
+        });
+        let items = ITEM_RIGHTS
+            .iter()
+            .filter(|(word, _)| listed.items.iter().any(|item| item == word))
+            .fold(ItemRights::empty(), |all, (_, right)| all | *right);
+        Rights {
+            hosts: hosts.collect(),
+            items,
+            commands: listed.commands.clone(),
+            env: listed.environment.clone(),
+            vouches_identity: listed.vouches_identity,
+        }
+    }
+}
+
+/// Whether the plugin creates or changes items, which makes it a member of the
+/// project.
+pub fn writes_items(rights: &Rights) -> bool {
+    rights.items.contains(ItemRights::CREATE) || rights.items.contains(ItemRights::CHANGE)
 }
 
 /// `*.example.com` stands for every server below `example.com`, not for
@@ -259,6 +336,25 @@ mod tests {
         assert!(fill_command(&allowed, &allowed[0], &[]).is_err());
         let by_path = ["/tmp/tool run".to_string()];
         assert!(fill_command(&by_path, &by_path[0], &[]).is_err());
+    }
+
+    #[test]
+    fn listed_rights_are_the_same_rights() {
+        let rights = Rights {
+            hosts: vec![
+                Host::Name("api.example.com".into()),
+                Host::Remotes,
+                Host::Setting("server".into()),
+            ],
+            items: ItemRights::READ | ItemRights::CHANGE,
+            commands: vec!["tool token".into()],
+            env: vec!["TOOL_TOKEN".into()],
+            vouches_identity: true,
+        };
+        let listed = Listed::from(&rights);
+        assert_eq!(listed.items, ["read", "change"]);
+        let again = Rights::from(&listed);
+        assert!(within(&rights, &again) && within(&again, &rights));
     }
 
     #[test]

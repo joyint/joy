@@ -144,6 +144,7 @@ impl Plugin for Example {
                     .unwrap_or_default()
             }
             "items" => project::items()?.len().to_string(),
+            "encrypted" => project::encrypted_items()?.join(","),
             "create" => project::create_item(&new_item(&arg("title")), None)?.title,
             "comment" => project::add_comment("X-1", "hello", None)?.text,
             "exec" => exec::run(
@@ -161,6 +162,11 @@ impl Plugin for Example {
             "spin" => loop {
                 std::hint::black_box(());
             },
+            "fill" => {
+                let megabytes = arg("megabytes").parse().unwrap_or_default();
+                let held: Vec<Vec<u8>> = (0..megabytes).map(|_| vec![1; 1 << 20]).collect();
+                std::hint::black_box(&held).len().to_string()
+            }
             other => return Err(Error::NotFound(format!("there is no command {other}"))),
         };
         Ok(to_json(&Node::text(text)))

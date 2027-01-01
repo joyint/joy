@@ -129,6 +129,21 @@ pub fn state_base_dir() -> Option<PathBuf> {
     )
 }
 
+/// Base dir for what a person installed for themself: `$XDG_DATA_HOME`, else
+/// `%LOCALAPPDATA%` on Windows (fallback `%USERPROFILE%\AppData\Local`), else
+/// `$HOME/.local/share`.
+pub fn data_base_dir() -> Option<PathBuf> {
+    resolve_base_dir(
+        std::env::var("XDG_DATA_HOME").ok(),
+        std::env::var("LOCALAPPDATA").ok(),
+        std::env::var("HOME").ok(),
+        std::env::var("USERPROFILE").ok(),
+        cfg!(windows),
+        "Local",
+        ".local/share",
+    )
+}
+
 /// Base dir for what joy can build again: `$XDG_CACHE_HOME`, else
 /// `%LOCALAPPDATA%` on Windows (fallback `%USERPROFILE%\AppData\Local`), else
 /// `$HOME/.cache`.

@@ -110,6 +110,11 @@ impl ProjectAccess for CheckoutAccess {
             .collect())
     }
 
+    fn encrypted_items(&self) -> Result<Vec<String>, Error> {
+        let (items, locked) = items::load_items_with_locked(&self.root).map_err(failed)?;
+        Ok(encrypted(&items, locked))
+    }
+
     fn create_item(&self, patch: Patch, changed_by: Option<&str>) -> Result<Item, Error> {
         let writer = self.writer()?;
         let title = patch.title.as_deref().unwrap_or_default().trim();
@@ -761,6 +766,18 @@ fn shown_comment(comment: &item::Comment) -> Comment {
     }
 }
 
+/// The ids of the items in a zone, whether their key is here or not.
+fn encrypted(items: &[item::Item], locked: Vec<items::LockedItem>) -> Vec<String> {
+    let mut ids: Vec<String> = items
+        .iter()
+        .filter(|item| item.crypt_zone.is_some())
+        .map(|item| item.id.clone())
+        .chain(locked.into_iter().map(|item| item.id))
+        .collect();
+    ids.sort();
+    ids
+}
+
 /// The item `id`, where a plugin may see it: no job and nothing encrypted.
 fn readable(root: &Path, id: &str) -> Result<item::Item, Error> {
     let missing = || Error::NotFound(format!("item not found: {id}"));
@@ -808,4 +825,31 @@ fn stamps(dir: &Path, named: &str, counts: impl Fn(&str) -> bool) -> Vec<(String
             Some((format!("{named}/{name}"), about.len(), changed))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encrypted_are_the_items_of_a_zone_with_and_without_its_key() {
+        let item = |id: &str, zone: Option<&str>| {
+            let mut item = item::Item::new(
+                id.into(),
+                "A".into(),
+                ItemType::Task,
+                Priority::Medium,
+                vec![],
+            );
+            item.crypt_zone = zone.map(str::to_string);
+            item
+        };
+        let items = [item("SH-0003-CC", Some("team")), item("SH-0001-AA", None)];
+        let locked = items::LockedItem {
+            id: "SH-0002-BB".into(),
+            zone: "board".into(),
+        };
+        assert_eq!(encrypted(&items, vec![locked]), ["SH-0002-BB", "SH-0003-CC"]);
+        assert!(encrypted(&items[1..], Vec::new()).is_empty());
+    }
 }

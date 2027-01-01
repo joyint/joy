@@ -6,9 +6,10 @@
 use std::path::Path;
 
 use joy_core::auth::plugin;
+use joy_core::crypt::{clear_active_zone_keys, set_active_zone_keys};
 use joy_core::event_log::read_all_events;
 use joy_core::identity::Identity;
-use joy_core::items::{load_item, save_item, update_item};
+use joy_core::items::{find_item_file, load_item, save_item, update_item};
 use joy_core::model::item::{Assignee, Capability, Item, ItemType, Priority, Status, Validity};
 use joy_core::plugins::project::{Patch, ProjectAccess};
 use joy_core::plugins::project_access::CheckoutAccess;
@@ -440,16 +441,17 @@ fn a_comment_keeps_its_id() {
 }
 
 #[test]
-fn an_encrypted_item_is_not_there() {
+fn an_encrypted_item_says_nothing_but_that_it_is_encrypted() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     with_plugin(root);
     let item = stored(root, "SH-0001-AA", "Secret plan");
-    let file = joy_core::items::find_item_file(root, &item.id).unwrap();
+    let file = find_item_file(root, &item.id).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("{text}crypt_zone: team\n")).unwrap();
     let plugin = access(root, DEVELOPER);
     assert!(plugin.items().unwrap().is_empty());
+    assert_eq!(plugin.encrypted_items().unwrap(), [item.id.as_str()]);
     for answer in [
         plugin.comments(&item.id).map(|_| ()),
         plugin.add_comment(&item.id, "Hi", None).map(|_| ()),
@@ -459,6 +461,42 @@ fn an_encrypted_item_is_not_there() {
         plugin.comments("SH-JOB-0001-AA").map(|_| ()),
     ] {
         assert!(matches!(answer, Err(Error::NotFound(_))), "{answer:?}");
+    }
+}
+
+#[test]
+fn an_item_encrypted_later_differs_from_a_deleted_one_with_and_without_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    with_plugin(root);
+    let mut secret = stored(root, "SH-0001-AA", "Secret plan");
+    let deleted = stored(root, "SH-0002-BB", "Old plan");
+    stored(root, "SH-0003-CC", "Garden");
+    let plugin = access(root, DEVELOPER);
+    assert!(plugin.encrypted_items().unwrap().is_empty());
+    let before = plugin.state_id();
+
+    set_active_zone_keys([("team".to_string(), [7; 32])].into());
+    secret.crypt_zone = Some("team".into());
+    update_item(root, &secret).unwrap();
+    std::fs::remove_file(find_item_file(root, &deleted.id).unwrap()).unwrap();
+
+    assert_ne!(plugin.state_id(), before);
+    let file = find_item_file(root, &secret.id).unwrap();
+    let bytes = std::fs::read(file).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("Secret plan"));
+    for key_is_here in [true, false] {
+        if !key_is_here {
+            clear_active_zone_keys();
+        }
+        assert_eq!(plugin.encrypted_items().unwrap(), [secret.id.as_str()]);
+        let items = plugin.items().unwrap();
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["SH-0003-CC"]);
+        assert!(matches!(
+            plugin.comments(&secret.id),
+            Err(Error::NotFound(_))
+        ));
     }
 }
 

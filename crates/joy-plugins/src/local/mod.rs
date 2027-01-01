@@ -5,26 +5,34 @@
 //! desktop app.
 
 mod exec;
+mod library;
+mod machine;
+mod permissions;
 mod redirect;
 mod secrets;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use joy_core::plugins::files::{Layer, PluginFiles};
+use joy_core::plugins::files::{Layer, PluginFiles, SharedData};
 use joy_core::plugins::Error;
 
 pub use exec::Programs;
+pub use library::{Found, Library, Places, Source};
+pub use machine::{Chosen, Machine, Person, Unlocked};
+pub use permissions::{Permissions, Standing};
 pub use redirect::Redirects;
 pub use secrets::{Holder, Keychain};
 
 use crate::services::{Config, Server, Storage, StorageScope, Zone};
 
-/// Settings and data in joy's own files.
+/// Settings and data in joy's own files. One value serves one call of the
+/// plugin: shared data is read once, and again after the plugin took a lock.
 pub struct Files {
     files: PluginFiles,
     root: Option<PathBuf>,
+    shared: Mutex<Option<SharedData>>,
 }
 
 impl Files {
@@ -33,6 +41,7 @@ impl Files {
         Ok(Files {
             files: PluginFiles::new(plugin)?,
             root: root.map(Path::to_path_buf),
+            shared: Mutex::new(None),
         })
     }
 
@@ -40,6 +49,19 @@ impl Files {
         self.root
             .as_deref()
             .ok_or_else(|| Error::Unavailable("no project is open".into()))
+    }
+
+    fn with_shared<T>(
+        &self,
+        work: impl FnOnce(&Path, &mut SharedData) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let root = self.project()?;
+        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let data = match shared.take() {
+            Some(data) => data,
+            None => self.files.shared_data(root)?,
+        };
+        work(root, shared.insert(data))
     }
 
     /// Where data of this machine belongs, `None` for the person's own.
@@ -72,7 +94,7 @@ impl Config for Files {
 impl Storage for Files {
     fn keys(&self, scope: StorageScope) -> Result<Vec<String>, Error> {
         match scope {
-            StorageScope::ProjectShared => Ok(self.files.shared_data(self.project()?)?.keys()),
+            StorageScope::ProjectShared => self.with_shared(|_, data| Ok(data.keys())),
             _ => Ok(self.files.local_data(self.place(scope)?)?.into_keys().collect()),
         }
     }
@@ -80,8 +102,7 @@ impl Storage for Files {
     fn get(&self, scope: StorageScope, key: &str) -> Result<Option<String>, Error> {
         match scope {
             StorageScope::ProjectShared => {
-                let data = self.files.shared_data(self.project()?)?;
-                Ok(data.get(key).map(str::to_string))
+                self.with_shared(|_, data| Ok(data.get(key).map(str::to_string)))
             }
             _ => Ok(self.files.local_data(self.place(scope)?)?.remove(key)),
         }
@@ -89,9 +110,9 @@ impl Storage for Files {
 
     fn set(&self, scope: StorageScope, key: &str, value: Option<&str>) -> Result<(), Error> {
         match scope {
-            StorageScope::ProjectShared => {
-                self.files.change_shared_data(self.project()?, key, value)
-            }
+            StorageScope::ProjectShared => self.with_shared(|root, data| {
+                self.files.change_shared_data(root, data, key, value)
+            }),
             _ => self.files.change_local_data(self.place(scope)?, key, value),
         }
     }
@@ -106,7 +127,11 @@ impl Storage for Files {
             .place(scope)
             .and_then(|root| self.files.lock(root, key, wait));
         match lock {
-            Ok(lock) => Some(Box::new(lock?)),
+            Ok(lock) => {
+                let lock = lock?;
+                *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                Some(Box::new(lock))
+            }
             Err(error) => {
                 tracing::warn!(%error, "a plugin gets no lock");
                 None

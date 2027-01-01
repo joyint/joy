@@ -109,6 +109,10 @@ impl ProjectAccess for Project {
         Ok(self.items.lock().unwrap().clone())
     }
 
+    fn encrypted_items(&self) -> Result<Vec<String>, Error> {
+        Ok(vec!["X-9".into()])
+    }
+
     fn create_item(&self, patch: Patch, _: Option<&str>) -> Result<Item, Error> {
         let mut items = self.items.lock().unwrap();
         let item = Item {

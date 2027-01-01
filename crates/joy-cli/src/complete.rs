@@ -173,6 +173,16 @@ fn extract_id(filename: &OsStr) -> Option<String> {
     }
 }
 
+/// Complete the ids of the plugins on this machine.
+pub fn complete_plugin_id(current: &OsStr) -> Vec<CompletionCandidate> {
+    let prefix = current.to_string_lossy();
+    crate::plugins::ids()
+        .into_iter()
+        .filter(|id| id.starts_with(&*prefix))
+        .map(CompletionCandidate::new)
+        .collect()
+}
+
 /// Known config keys from the Config struct.
 const STATIC_CONFIG_KEYS: &[&str] = &[
     "version",
@@ -183,6 +193,7 @@ const STATIC_CONFIG_KEYS: &[&str] = &[
     "output.fortune-category",
     "sync.remote",
     "sync.auto",
+    "plugins.registry",
 ];
 
 /// Complete config keys for `joy config get/set`.

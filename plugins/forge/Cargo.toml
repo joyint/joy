@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 base64ct = { version = "1", features = ["alloc"] }
-chrono = { version = "0.4", default-features = false, features = ["now"] }
+chrono = { workspace = true, features = ["now"] }
 joy-plugin-sdk = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

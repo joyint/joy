@@ -4,11 +4,14 @@ title: MS Planner as a plugin
 
 type: story
 
-status: new
+status: in-progress
 
 priority: high
 
 parent: JOY-0320-61
+
+assignees:
+- member: claude
 
 capabilities:
 - plan
@@ -22,6 +25,19 @@ effort: 6
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
 created: 2027-01-01T21:28:34.141120765Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T21:49:06.464957001Z
+  text: 'Plan: plugins/msplanner with the sync rules in plain Rust behind traits (project, network, storage, secrets, settings, screen, time), tested on the normal target against a Planner in memory. 1) Mapping tables and the Joy part in the task''s description, taken from the old plugin. 2) Microsoft Graph and the device sign-in with renewal, throttling and a time budget per call. 3) Sync in both directions: the values last agreed on and the task per item under one key of the shared data, search before creating a task, claim before creating an item, one sync per project and machine. 4) Large syncs in parts, wake with its own due times. 5) The layer to the SDK last, when the SDK is there.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T22:06:07.484164361Z
+  text: 'State: the plugin is written, nothing of it is compiled or run yet, because the build gate was closed. plugins/msplanner holds the sync as plain logic (both directions, agreed values per item, claims, parts, throttling, wake-up, device sign-in), unit tests, and component tests against a Planner, a project and a machine in memory. The last commit joins it to the SDK and builds only together with the foundation branch. Still to do: format, clippy, tests, the wasm32-wasip2 build and a try-out against a real plan. Nobody can sign in until the app is registered with Microsoft, as only a placeholder client id exists.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T22:09:46.723755454Z
+  text: 'The foundation is merged into this branch. Plugins now learn the ids of encrypted items, and nothing of what they say. MS Planner removes title and description of such an item from the shared data, leaves its task alone and counts it in status. The guard for the test environment covers the plugins. Still nothing compiled or run: the build gate is closed.'
 
 description: The sync rules built on feat/joy-plugins on top of the project interface, with wake.
 

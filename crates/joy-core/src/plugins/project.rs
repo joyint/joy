@@ -11,8 +11,8 @@ use super::Error;
 /// The plugin host has already checked that the person allowed the plugin to
 /// read, create or change items before it calls. The implementation checks
 /// everything the project itself decides (membership, capabilities, gates, the
-/// scope of a job session), merges, writes and logs. It never hands out an
-/// encrypted item.
+/// scope of a job session), merges, writes and logs. What an encrypted item says
+/// it hands out to nobody, whoever holds the key.
 ///
 /// Calls come from any thread and may block. They are not cancelled: a call
 /// whose plugin ran out of time still finishes.
@@ -21,7 +21,12 @@ pub trait ProjectAccess: Send + Sync {
     /// about once a second, so it costs no reading of items.
     fn state_id(&self) -> String;
 
+    /// Without the encrypted ones.
     fn items(&self) -> Result<Vec<Item>, Error>;
+
+    /// The ids of the encrypted items, so that an item encrypted later differs
+    /// from a deleted one.
+    fn encrypted_items(&self) -> Result<Vec<String>, Error>;
 
     /// `patch.title` and `patch.kind` are required, the rest takes the
     /// project's defaults. `changed_by` names who made the item in the other

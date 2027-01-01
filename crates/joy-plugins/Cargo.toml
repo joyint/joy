@@ -6,6 +6,7 @@ license = "MIT"
 description = "The plugin host of Joy: loads WebAssembly plugins, enforces their rights and gives them what they may use"
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
+include = ["/src", "/wit", "/build.rs", "/embedded/*.wasm"]
 
 # Not a cargo-dist App: only joy-cli is.
 [package.metadata.dist]
@@ -14,6 +15,7 @@ dist = false
 [dependencies]
 joy-core = { workspace = true, features = ["keychain"] }
 joy-process = { workspace = true }
+joy-crypt = { workspace = true }
 wasmtime = { version = "52.0.1", default-features = false, features = [
     "async",
     "component-model",
@@ -43,8 +45,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
 sha2 = "0.10"
+semver = { workspace = true }
 thiserror = { workspace = true }
 tracing = "0.1"
+wasmparser = { version = "0.264", default-features = false, features = ["std", "component-model"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }

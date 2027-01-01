@@ -181,6 +181,21 @@ sync-wit:
     rm -rf plugins/sdk/wit
     cp -R crates/joy-plugins/wit plugins/sdk/wit
 
+# The published crate carries the finished modules. In a checkout the build of
+# joy makes them itself, and modules left behind there would be used instead.
+# Put the built-in plugins into crates/joy-plugins/embedded
+[private]
+_embed-plugins:
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea
+    cp plugins/target/wasm32-wasip2/release/{github,gitlab,gitea}.wasm crates/joy-plugins/embedded/
+
+# Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
+# (32 bytes in hex). The directory is what plugins.joyint.com serves.
+# Build and sign the plugins people install, and write them with their index.json into <directory>
+plugin-registry directory:
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p bi -p msplanner
+    cargo run --release -p joy-plugins --example registry -- "{{directory}}" plugins/target/wasm32-wasip2/release/{bi,msplanner}.wasm
+
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)
 check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
@@ -459,10 +474,12 @@ guard-vcs:
 #
 #   1. Every test binary sweeps its process when it loads:
 #      `joy_test_env::isolate!();` stands in the root of every test target
-#      (crates/*/tests/components/main.rs and tests/end-to-end/rust/main.rs)
+#      (tests/components/main.rs of every crate and plugin, and
+#      tests/end-to-end/rust/main.rs)
 #      and, under #[cfg(test)], in the root of every crate. Left out:
-#      joy-test-env itself, joy-process (joy-test-env is built on it) and
-#      joy-forge-fake (test code with no cases of its own).
+#      joy-test-env itself, joy-process (joy-test-env is built on it),
+#      joy-forge-fake (test code with no cases of its own) and the example
+#      plugin, which has none either.
 #   2. A test starts a process with joy_test_env::command and no other way. A
 #      mention in a comment is prose, not a spawn.
 # Guard that tests inherit nothing of the developer's shell and session
@@ -471,15 +488,15 @@ guard-test-env:
     set -euo pipefail
     cd "{{justfile_directory()}}"
     bad=0
-    for f in crates/*/tests/components/main.rs tests/end-to-end/rust/main.rs crates/*/src/lib.rs crates/*/src/main.rs crates/*/src/bin/*.rs; do
+    for f in {crates,plugins}/*/tests/components/main.rs tests/end-to-end/rust/main.rs {crates,plugins}/*/src/{lib,main}.rs {crates,plugins}/*/src/bin/*.rs; do
         [ -f "$f" ] || continue
-        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*) continue ;; esac
+        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*|plugins/example/*) continue ;; esac
         if ! grep -qE '^joy_test_env::isolate!\(\);$' "$f"; then
             echo "guard-test-env: $f is the root of a test binary and does not say joy_test_env::isolate!();"
             bad=1
         fi
     done
-    for f in crates/*/tests/*.rs; do
+    for f in {crates,plugins}/*/tests/*.rs; do
         [ -f "$f" ] || continue
         echo "guard-test-env: $f is a test outside the three kinds; a component test lives in tests/components, an end-to-end test in tests/end-to-end"
         bad=1
@@ -488,7 +505,7 @@ guard-test-env:
     while IFS=: read -r file line _; do
         echo "guard-test-env: $file:$line starts a process past joy_test_env::command"
         bad=1
-    done < <(grep -rnE "$spawn" crates/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
+    done < <(grep -rnE "$spawn" {crates,plugins}/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
     exit $bad
 
 # The ONE `certificate_check` closure. git2 holds exactly one such slot per
@@ -943,6 +960,8 @@ _package-check:
     done < <(cargo metadata --format-version 1 | jq -r '.workspace_root as $root | .packages[]
         | select(.source == null and .publish == null and (.manifest_path | startswith($root + "/") | not))
         | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
+    trap 'rm -f crates/joy-plugins/embedded/*.wasm' EXIT
+    just _embed-plugins
     # --allow-dirty: the new versions are recorded only after this
     cargo publish --workspace --dry-run --allow-dirty ${siblings[@]+"${siblings[@]}"}
 
@@ -973,6 +992,7 @@ publish-crates version:
     done
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
     cd "$out/joy"
+    just _embed-plugins
     # Order matters: dependents after dependencies. joy-plugins and
     # joy-telemetry after joy-core; joy-forge-net after joy-plugins; the three
     # forge connectors after
@@ -1050,7 +1070,10 @@ publish-crates version:
         echo "Publishing $crate $version..."
         # Capture output; treat "already uploaded" as success so a duplicate run
         # (e.g. local + CI on the same tag) is harmless.
-        if ! out=$(cargo publish -p "$crate" 2>&1); then
+        # Git ignores the modules joy-plugins carries.
+        dirty=()
+        [ "$crate" != joy-plugins ] || dirty=(--allow-dirty)
+        if ! out=$(cargo publish -p "$crate" ${dirty[@]+"${dirty[@]}"} 2>&1); then
             # Two cargo error variants both mean "version already published":
             # - "is already uploaded": registry rejected the upload
             # - "already exists on crates.io index": cargo's pre-check
