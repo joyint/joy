@@ -32,22 +32,27 @@ const KNOWN: &[(&str, &str)] = &[
     ("codeberg.org", "gitea"),
 ];
 
-/// The plugins' credentials as this host keeps them.
+/// The plugins' credentials as this host keeps them, and the system's keychain,
+/// where joy 0.25 kept its own.
 pub trait Secrets {
     fn get(&self, plugin: &str, address: &str, key: &str) -> Result<Option<String>, Error>;
     fn set(&self, plugin: &str, address: &str, key: &str, value: &str) -> Result<(), Error>;
+
+    /// An error where the keychain did not answer.
+    fn old(&self, service: &str, user: &str) -> Result<Option<String>, Error>;
+    fn remove_old(&self, service: &str, user: &str) -> Result<(), Error>;
 }
 
 /// Takes over what an older joy left on this machine, once. Called by every
 /// host with a person in front of it, before a plugin is asked anything. What
 /// could not be taken over stays where it is and is logged.
 pub fn take_over(secrets: &dyn Secrets) {
-    if let Err(error) = take_over_once(secrets, &OldKeychain::default()) {
+    if let Err(error) = take_over_once(secrets) {
         tracing::warn!(%error, "the sign-ins of an older joy were not taken over");
     }
 }
 
-fn take_over_once(secrets: &dyn Secrets, keychain: &dyn OldEntries) -> Result<(), Error> {
+fn take_over_once(secrets: &dyn Secrets) -> Result<(), Error> {
     let Some(marker) = store::state_base_dir().map(|dir| {
         dir.join("joy")
             .join("plugins")
@@ -77,13 +82,13 @@ fn take_over_once(secrets: &dyn Secrets, keychain: &dyn OldEntries) -> Result<()
         .find(|path| path.is_file());
     let mut complete = true;
     for host in hosts(&instances, file.as_deref()) {
-        let taken = take_over_host(&host, &instances, file.as_deref(), keychain, secrets);
+        let taken = take_over_host(&host, &instances, file.as_deref(), secrets);
         if let Err(error) = taken {
             tracing::warn!(%host, %error, "a sign-in of an older joy waits for the next try");
             complete = false;
         }
     }
-    let word = match complete && keychain.answers() {
+    let word = match complete {
         true => DONE.to_string(),
         false => now().to_string(),
     };
@@ -261,28 +266,24 @@ fn take_over_ca(instances: &[Instance]) -> Result<(), Error> {
     crate::items::write_atomic(&path, text.as_bytes()).map_err(|e| unwritable(&path, &e))
 }
 
-/// The hosts somebody may be signed in to. The keychain cannot be listed, so
-/// every host an older joy has noted here is asked for, and the well-known ones
-/// where it has contacted any. A home without such notes asks for none.
+/// The hosts somebody may be signed in to. The keychain cannot be listed, so it
+/// is asked for the well-known ones and for every host an older joy has noted
+/// here.
 fn hosts(instances: &[Instance], file: Option<&Path>) -> BTreeSet<String> {
     let mut hosts: BTreeSet<String> = instances.iter().map(|one| one.host.clone()).collect();
+    hosts.extend(KNOWN.iter().map(|(host, _)| host.to_string()));
     if let Some(Ok(document)) = file.map(read_document) {
         hosts.extend(names(&document["hosts"]));
     }
     let Ok(dir) = crate::auth::session::app_state_dir() else {
         return hosts;
     };
-    let contacts = read_document(&dir.join("forge-state.json"));
-    let remotes = read_document(&dir.join("forge-logins.json"));
-    if contacts.is_ok() || remotes.is_ok() {
-        hosts.extend(KNOWN.iter().map(|(host, _)| host.to_string()));
-    }
-    let contacts = contacts.unwrap_or_default();
+    let noted = |file: &str| read_document(&dir.join(file)).unwrap_or_default();
+    let contacts = noted("forge-state.json");
     hosts.extend(names(&contacts["hosts"]));
     hosts.extend(names(&contacts["tokens"]));
-    let remotes = names(&remotes.unwrap_or_default());
     hosts.extend(
-        remotes
+        names(&noted("forge-logins.json"))
             .iter()
             .filter_map(|remote| Some(remote.split_once('/')?.0.to_string())),
     );
@@ -342,20 +343,22 @@ fn take_over_host(
     host: &str,
     instances: &[Instance],
     file: Option<&Path>,
-    keychain: &dyn OldEntries,
     secrets: &dyn Secrets,
 ) -> Result<(), Error> {
-    let mut found = from_keychain(host, keychain);
+    let (mut found, answered) = match from_keychain(host, secrets) {
+        Ok(found) => (found, Ok(())),
+        Err(error) => (Vec::new(), Err(error)),
+    };
     if let Some(file) = file.filter(|file| file.is_file()) {
         found.extend(from_file(host, file)?);
     }
     if found.is_empty() {
-        return Ok(());
+        return answered;
     }
     let instance = instances.iter().find(|instance| instance.host == host);
     let Some(plugin) = plugin_for(host, instance, &found) else {
         tracing::warn!(%host, "what kind of server this is stays unknown; sign in there again");
-        return Ok(());
+        return answered;
     };
     let address = instance.map_or_else(|| format!("https://{host}"), Instance::address);
     let files = PluginFiles::new(plugin)?;
@@ -368,17 +371,21 @@ fn take_over_host(
         .get(&key)
         .and_then(|text| serde_json::from_str(text).ok())
         .unwrap_or_default();
-    // Only the first account can do without its id.
+    // The first account can do without its id, the others go by their login
+    // until the server was asked.
     found.sort_by_key(|(_, record)| record.user_id.is_some());
     let mut left = false;
     for (place, record) in found {
-        let id = record.user_id.clone().unwrap_or_default();
         let login = record.login.clone().unwrap_or_default();
+        let id = match record.user_id.clone().unwrap_or_default() {
+            id if id.is_empty() && !accounts.is_empty() => login.clone(),
+            id => id,
+        };
         let known = accounts
             .iter()
             .any(|kept| kept.id == id || (!login.is_empty() && kept.login == login));
         if !known && id.is_empty() && !accounts.is_empty() {
-            tracing::warn!(%host, %login, "this account has no id; sign in with it again");
+            tracing::warn!(%host, %login, "this account has no name; sign in with it again");
             left = true;
             continue;
         }
@@ -402,14 +409,14 @@ fn take_over_host(
         }
         match (&place, file) {
             (Place::File(login), Some(file)) => forget_in_file(file, host, login)?,
-            (Place::Keychain(user), _) => keychain.remove(SERVICE, user),
+            (Place::Keychain(user), _) => secrets.remove_old(SERVICE, user)?,
             (Place::File(_), None) => {}
         }
     }
     if !left {
-        keychain.remove(INDEX, host);
+        secrets.remove_old(INDEX, host)?;
     }
-    Ok(())
+    answered
 }
 
 /// Keeps the tokens under the plugin's keys and reads them back.
@@ -531,106 +538,22 @@ fn forget_in_file(file: &Path, host: &str, login: &str) -> Result<(), Error> {
 const SERVICE: &str = "joy-forge";
 const INDEX: &str = "joy-forge.logins";
 
-/// The entries joy 0.25 made in the system's keychain.
-trait OldEntries {
-    fn get(&self, service: &str, user: &str) -> Option<String>;
-    fn remove(&self, service: &str, user: &str);
-    /// Whether every question got an answer.
-    fn answers(&self) -> bool;
-}
-
-fn from_keychain(host: &str, keychain: &dyn OldEntries) -> Vec<(Place, Record)> {
-    let logins: Vec<String> = keychain
-        .get(INDEX, host)
+fn from_keychain(host: &str, secrets: &dyn Secrets) -> Result<Vec<(Place, Record)>, Error> {
+    let logins: Vec<String> = secrets
+        .old(INDEX, host)?
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
-    std::iter::once(String::new())
-        .chain(logins)
-        .filter_map(|login| {
-            let user = match login.as_str() {
-                "" => host.to_string(),
-                login => format!("{host}|{login}"),
-            };
-            let record: Record = serde_json::from_str(&keychain.get(SERVICE, &user)?).ok()?;
-            Some((Place::Keychain(user), named(record, &login)))
-        })
-        .collect()
-}
-
-#[derive(Default)]
-struct OldKeychain {
-    /// No answer in time: every further question would wait as long.
-    #[cfg(feature = "keychain")]
-    silent: std::sync::atomic::AtomicBool,
-    #[cfg(feature = "keychain")]
-    unavailable: std::sync::atomic::AtomicBool,
-}
-
-/// On macOS the system asks the person whether joy may read what `joy-forge`
-/// wrote.
-#[cfg(feature = "keychain")]
-const ANSWERS_WITHIN: Duration =
-    Duration::from_secs(if cfg!(target_os = "macos") { 60 } else { 5 });
-
-#[cfg(feature = "keychain")]
-impl OldKeychain {
-    fn ask<T: Send + 'static>(
-        &self,
-        call: impl FnOnce() -> Result<T, crate::keychain::Error> + Send + 'static,
-    ) -> Option<T> {
-        use std::sync::atomic::Ordering;
-        if self.silent.load(Ordering::Relaxed) {
-            return None;
-        }
-        let (answer, answered) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = answer.send(call());
-        });
-        match answered.recv_timeout(ANSWERS_WITHIN) {
-            Ok(Ok(answer)) => Some(answer),
-            Ok(Err(error)) => {
-                if matches!(error, crate::keychain::Error::Unavailable(_)) {
-                    self.unavailable.store(true, Ordering::Relaxed);
-                }
-                None
-            }
-            Err(_) => {
-                self.silent.store(true, Ordering::Relaxed);
-                None
-            }
-        }
+    let mut found = Vec::new();
+    for login in std::iter::once(String::new()).chain(logins) {
+        let user = match login.as_str() {
+            "" => host.to_string(),
+            login => format!("{host}|{login}"),
+        };
+        let text = secrets.old(SERVICE, &user)?;
+        let record = text.and_then(|text| serde_json::from_str::<Record>(&text).ok());
+        found.extend(record.map(|record| (Place::Keychain(user), named(record, &login))));
     }
-}
-
-#[cfg(feature = "keychain")]
-impl OldEntries for OldKeychain {
-    fn get(&self, service: &str, user: &str) -> Option<String> {
-        let (service, user) = (service.to_string(), user.to_string());
-        self.ask(move || crate::keychain::get(&service, &user))
-    }
-
-    fn remove(&self, service: &str, user: &str) {
-        let (service, user) = (service.to_string(), user.to_string());
-        self.ask(move || crate::keychain::delete(&service, &user));
-    }
-
-    fn answers(&self) -> bool {
-        use std::sync::atomic::Ordering;
-        !self.silent.load(Ordering::Relaxed) && !self.unavailable.load(Ordering::Relaxed)
-    }
-}
-
-#[cfg(not(feature = "keychain"))]
-impl OldEntries for OldKeychain {
-    fn get(&self, _: &str, _: &str) -> Option<String> {
-        None
-    }
-
-    fn remove(&self, _: &str, _: &str) {}
-
-    fn answers(&self) -> bool {
-        true
-    }
+    Ok(found)
 }
 
 #[cfg(test)]

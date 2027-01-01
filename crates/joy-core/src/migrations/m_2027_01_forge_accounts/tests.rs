@@ -6,14 +6,36 @@ use std::cell::{Cell, RefCell};
 
 type Entries = RefCell<BTreeMap<String, String>>;
 
-/// The plugins' credentials; `full` refuses every write.
+/// The credentials of a machine; `full` refuses every write, and a `silent`
+/// keychain answers nothing.
 #[derive(Default)]
-struct New {
+struct Stores {
     entries: Entries,
     full: Cell<bool>,
+    old: Entries,
+    silent: Cell<bool>,
 }
 
-impl Secrets for New {
+impl Stores {
+    /// What joy 0.25 left in the keychain.
+    fn with(entries: &[(&str, &str, Value)]) -> Stores {
+        let machine = Stores::default();
+        for (service, user, value) in entries {
+            let name = format!("{service} {user}");
+            machine.old.borrow_mut().insert(name, value.to_string());
+        }
+        machine
+    }
+
+    fn answer(&self) -> Result<(), Error> {
+        match self.silent.get() {
+            true => Err(Error::Unavailable("nobody answers".into())),
+            false => Ok(()),
+        }
+    }
+}
+
+impl Secrets for Stores {
     fn get(&self, plugin: &str, address: &str, key: &str) -> Result<Option<String>, Error> {
         let name = format!("{plugin} {address} {key}");
         Ok(self.entries.borrow().get(&name).cloned())
@@ -27,42 +49,16 @@ impl Secrets for New {
         self.entries.borrow_mut().insert(name, value.to_string());
         Ok(())
     }
-}
 
-#[derive(Default)]
-struct Old {
-    entries: Entries,
-    silent: Cell<bool>,
-}
-
-impl Old {
-    fn with(entries: &[(&str, &str, Value)]) -> Old {
-        let old = Old::default();
-        for (service, user, value) in entries {
-            let name = format!("{service} {user}");
-            old.entries.borrow_mut().insert(name, value.to_string());
-        }
-        old
-    }
-}
-
-impl OldEntries for Old {
-    fn get(&self, service: &str, user: &str) -> Option<String> {
-        if self.silent.get() {
-            return None;
-        }
-        let name = format!("{service} {user}");
-        self.entries.borrow().get(&name).cloned()
+    fn old(&self, service: &str, user: &str) -> Result<Option<String>, Error> {
+        self.answer()?;
+        Ok(self.old.borrow().get(&format!("{service} {user}")).cloned())
     }
 
-    fn remove(&self, service: &str, user: &str) {
-        self.entries
-            .borrow_mut()
-            .remove(&format!("{service} {user}"));
-    }
-
-    fn answers(&self) -> bool {
-        !self.silent.get()
+    fn remove_old(&self, service: &str, user: &str) -> Result<(), Error> {
+        self.answer()?;
+        self.old.borrow_mut().remove(&format!("{service} {user}"));
+        Ok(())
     }
 }
 
@@ -122,9 +118,9 @@ fn the_accounts_of_the_token_file_stay_signed_in() {
         "git.example.com": {"": {"token": "glpat-3"}},
     }});
     std::fs::write(&file, old.to_string()).unwrap();
-    let new = New::default();
+    let new = Stores::default();
 
-    take_over_once(&new, &Old::default()).unwrap();
+    take_over_once(&new).unwrap();
 
     let github = accounts("github", "https://github.com");
     assert_eq!(
@@ -165,14 +161,13 @@ fn nothing_is_removed_before_it_was_written() {
     let file = config.join("forge-tokens.json");
     let old = serde_json::json!({"hosts": {"github.com": {"ada": record("gho_1", "ada", "7")}}});
     std::fs::write(&file, old.to_string()).unwrap();
-    let keychain = Old::with(&[(SERVICE, "gitlab.com", record("t", "ada", "3"))]);
-    let new = New::default();
+    let new = Stores::with(&[(SERVICE, "gitlab.com", record("t", "ada", "3"))]);
     new.full.set(true);
 
-    take_over_once(&new, &keychain).unwrap();
+    take_over_once(&new).unwrap();
 
     assert_eq!(read_document(&file).unwrap(), old);
-    assert!(keychain.get(SERVICE, "gitlab.com").is_some());
+    assert!(new.old(SERVICE, "gitlab.com").unwrap().is_some());
     assert!(accounts("github", "https://github.com").is_empty());
 }
 
@@ -180,32 +175,41 @@ fn nothing_is_removed_before_it_was_written() {
 fn the_accounts_of_the_keychain_stay_signed_in() {
     let (_home, _config) = home();
     contacted(&["git.example.com"]);
-    let keychain = Old::with(&[
+    let new = Stores::with(&[
         (INDEX, "github.com", serde_json::json!(["ada", "grace"])),
         (SERVICE, "github.com|ada", record("gho_1", "ada", "7")),
         (SERVICE, "github.com|grace", record("gho_2", "grace", "8")),
     ]);
-    let new = New::default();
 
-    take_over_once(&new, &keychain).unwrap();
+    take_over_once(&new).unwrap();
 
     assert_eq!(accounts("github", "https://github.com").len(), 2);
-    assert!(keychain.entries.borrow().is_empty());
+    assert!(new.old.borrow().is_empty());
 }
 
 #[test]
-fn a_home_without_notes_of_an_older_joy_asks_the_keychain_nothing() {
-    let (_home, _config) = home();
-    let keychain = Old::with(&[(SERVICE, "github.com", record("gho_1", "ada", "7"))]);
+fn a_sign_in_that_contacted_nothing_yet_is_kept() {
+    let (_home, config) = home();
+    let yaml = "- host: git.example.com\n  kind: gitea\n";
+    std::fs::write(config.join("forges.yaml"), yaml).unwrap();
+    let new = Stores::with(&[
+        (SERVICE, "github.com", record("gho_1", "ada", "7")),
+        (SERVICE, "gitlab.com", record("glpat-1", "ada", "3")),
+        (SERVICE, "codeberg.org", record("1", "ada", "5")),
+        (SERVICE, "git.example.com", record("2", "ada", "9")),
+    ]);
 
-    take_over_once(&New::default(), &keychain).unwrap();
+    take_over_once(&new).unwrap();
 
-    assert!(keychain.get(SERVICE, "github.com").is_some());
-    assert!(accounts("github", "https://github.com").is_empty());
+    assert!(new.old.borrow().is_empty());
+    assert_eq!(accounts("github", "https://github.com").len(), 1);
+    assert_eq!(accounts("gitlab", "https://gitlab.com").len(), 1);
+    assert_eq!(accounts("gitea", "https://codeberg.org").len(), 1);
+    assert_eq!(accounts("gitea", "https://git.example.com").len(), 1);
 }
 
 #[test]
-fn a_second_account_without_an_id_stays_where_it_is() {
+fn a_second_account_without_an_id_goes_by_its_login() {
     let (_home, config) = home();
     let file = config.join("forge-tokens.json");
     let old = serde_json::json!({"hosts": {"codeberg.org": {
@@ -213,17 +217,19 @@ fn a_second_account_without_an_id_stays_where_it_is() {
         "grace": {"token": "2"},
     }}});
     std::fs::write(&file, old.to_string()).unwrap();
-    let new = New::default();
+    let new = Stores::default();
 
-    take_over_once(&new, &Old::default()).unwrap();
+    take_over_once(&new).unwrap();
 
     let kept = accounts("gitea", "https://codeberg.org");
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].login, "ada");
-    assert_eq!(
-        read_document(&file).unwrap()["hosts"]["codeberg.org"],
-        serde_json::json!({"grace": {"token": "2"}})
-    );
+    let ids: Vec<(&str, &str)> = kept
+        .iter()
+        .map(|kept| (kept.id.as_str(), kept.login.as_str()))
+        .collect();
+    assert_eq!(ids, [("", "ada"), ("grace", "grace")]);
+    let token = new.get("gitea", "https://codeberg.org", "access-token grace");
+    assert_eq!(token.unwrap().as_deref(), Some("2"));
+    assert!(!file.exists());
 }
 
 #[test]
@@ -235,7 +241,7 @@ fn an_account_of_the_new_plugins_wins() {
     files
         .change_local_data(None, &format!("accounts {address}"), Some(text))
         .unwrap();
-    let new = New::default();
+    let new = Stores::default();
     new.set("github", address, "access-token", "gho_new")
         .unwrap();
     let old = serde_json::json!({"hosts": {"github.com": {
@@ -244,7 +250,7 @@ fn an_account_of_the_new_plugins_wins() {
     }}});
     std::fs::write(config.join("forge-tokens.json"), old.to_string()).unwrap();
 
-    take_over_once(&new, &Old::default()).unwrap();
+    take_over_once(&new).unwrap();
 
     let get = |key| new.get("github", address, key).unwrap();
     assert_eq!(get("access-token").as_deref(), Some("gho_new"));
@@ -258,19 +264,18 @@ fn an_account_of_the_new_plugins_wins() {
 fn a_silent_keychain_is_asked_again_later_and_an_answer_only_once() {
     let (home, _config) = home();
     contacted(&["github.com"]);
-    let keychain = Old::with(&[(SERVICE, "github.com", record("gho_1", "ada", "7"))]);
-    keychain.silent.set(true);
-    let new = New::default();
+    let new = Stores::with(&[(SERVICE, "github.com", record("gho_1", "ada", "7"))]);
+    new.silent.set(true);
     let marker = home.path().join("state/joy/plugins/forge-accounts-2027-01");
 
-    take_over_once(&new, &keychain).unwrap();
-    keychain.silent.set(false);
-    take_over_once(&new, &keychain).unwrap();
+    take_over_once(&new).unwrap();
+    new.silent.set(false);
+    take_over_once(&new).unwrap();
     assert!(accounts("github", "https://github.com").is_empty());
 
     let tried = now() - AGAIN_AFTER.as_secs();
     std::fs::write(&marker, tried.to_string()).unwrap();
-    take_over_once(&new, &keychain).unwrap();
+    take_over_once(&new).unwrap();
     assert_eq!(accounts("github", "https://github.com").len(), 1);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), DONE);
 }
@@ -294,7 +299,7 @@ forges:
     let file = config.join("forges.yaml");
     std::fs::write(&file, yaml).unwrap();
 
-    take_over_once(&New::default(), &Old::default()).unwrap();
+    take_over_once(&Stores::default()).unwrap();
 
     let servers = PluginFiles::new("gitea").unwrap().servers(None);
     assert_eq!(
@@ -331,7 +336,7 @@ fn a_setting_the_person_made_is_not_changed() {
     let yaml = "- host: git.example.com\n  kind: gitlab\n  client_id: old\n  ca_dir: /etc/old\n";
     std::fs::write(config.join("forges.yaml"), yaml).unwrap();
 
-    take_over_once(&New::default(), &Old::default()).unwrap();
+    take_over_once(&Stores::default()).unwrap();
 
     assert_eq!(files.servers(None), [own]);
     let config = std::fs::read_to_string(store::global_config_path()).unwrap();

@@ -3,31 +3,11 @@
 
 //! What an older joy left on the machine, used by the plugins.
 
-use joy_core::migrations::m_2027_01_forge_accounts::{take_over, Secrets};
 use joy_core::plugins::remote::Access;
-use joy_core::plugins::Error;
 use joy_forge_fake::{FakeForge, Reply};
-use joy_plugins::local::{Holder, Keychain};
-use joy_plugins::services::{SecretScope, Secrets as _};
-use joy_plugins::signature::JOYINT;
+use joy_plugins::local::take_over;
 
 use crate::desk::{asking, Desk};
-
-struct OfThisMachine;
-
-fn keychain(plugin: &str) -> Result<Keychain, Error> {
-    Keychain::new(plugin, &Holder::Maker(JOYINT.into()), None)
-}
-
-impl Secrets for OfThisMachine {
-    fn get(&self, plugin: &str, address: &str, key: &str) -> Result<Option<String>, Error> {
-        keychain(plugin)?.get(SecretScope::User, address, key)
-    }
-
-    fn set(&self, plugin: &str, address: &str, key: &str, value: &str) -> Result<(), Error> {
-        keychain(plugin)?.set(SecretScope::User, address, key, Some(value))
-    }
-}
 
 #[test]
 fn both_accounts_of_an_older_joy_are_still_signed_in() {
@@ -61,7 +41,7 @@ fn both_accounts_of_an_older_joy_are_still_signed_in() {
     }}});
     std::fs::write(config.join("forge-tokens.json"), tokens.to_string()).unwrap();
 
-    take_over(&OfThisMachine);
+    take_over();
 
     let github = desk.plugin("github");
     let logins: Vec<String> = github

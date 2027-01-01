@@ -381,3 +381,24 @@ fn a_release_answers_its_page_and_a_failure_names_the_tag() {
     let refused = github.publish_release(&missing, &release, &asking());
     assert!(matches!(&refused, Err(Error::NotFound(_))), "{refused:?}");
 }
+
+#[test]
+fn a_server_whose_api_has_its_own_address_is_reached_there() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    let address = "https://git.example.com";
+    let api = format!("{}/api/v3", forge.base());
+    enter("github", address, &[("api-address", &api)]);
+    *desk.anna.token.lock().unwrap() = Some("ghp_1".into());
+
+    let said = desk.run("github", "login", &[("server", address)]);
+
+    assert!(said.unwrap().contains("as anna"));
+    let credential = desk.plugin("github").credential(
+        "git@git.example.com:acme/api.git",
+        Access::Write,
+        false,
+        &asking(),
+    );
+    assert_eq!(credential.unwrap().secret, "ghp_1");
+}
