@@ -1130,22 +1130,42 @@ impl Session {
 
 /// What a session has cost before the running turn. The agent names cumulative
 /// values, so a turn costs the newest minus these. None: the next value the
-/// agent names is where the session stands.
+/// agent names decides where the session stands.
 #[derive(Clone, Copy, Default)]
 struct Meter {
     cents: Option<u64>,
     tokens: Option<u64>,
+    /// The cents billed before the session was reopened.
+    saved: Option<u64>,
 }
 
 impl Meter {
     const NEW: Meter = Meter {
         cents: Some(0),
         tokens: Some(0),
+        saved: None,
     };
+
+    fn reopened(saved: Option<u64>) -> Self {
+        Self {
+            saved,
+            ..Self::default()
+        }
+    }
+
+    fn billed(&self) -> Option<u64> {
+        self.cents.or(self.saved)
+    }
 
     fn start(&mut self, cost: Option<&Cost>, used: u64) {
         if let (None, Some(cost)) = (self.cents, cost) {
-            self.cents = Some(turn_cents(cost.amount, 0));
+            let named = turn_cents(cost.amount, 0);
+            self.cents = Some(match self.saved {
+                // below what was billed the agent counts from zero again
+                Some(saved) if named < saved => 0,
+                Some(saved) => saved,
+                None => named,
+            });
         }
         self.tokens.get_or_insert(used);
     }
@@ -1313,6 +1333,9 @@ impl Tool {
                     session: session.id.0.to_string(),
                     known: known.clone(),
                     model: session.pinned.clone(),
+                    cents: lock(&self.meters)
+                        .get(session.id.0.as_ref())
+                        .and_then(Meter::billed),
                 },
             );
         }
@@ -1436,7 +1459,7 @@ impl Tool {
         let cwd = self.config.cwd.clone();
         // the agent may replay the session while it loads it
         lock(&self.pulses).insert(saved.session.clone(), liveness.clone());
-        lock(&self.meters).insert(saved.session.clone(), Meter::default());
+        lock(&self.meters).insert(saved.session.clone(), Meter::reopened(saved.cents));
         let answered = if offers.resume {
             let request = ResumeSessionRequest::new(id.clone(), cwd);
             while_heard(
@@ -2888,6 +2911,43 @@ mod lane_error_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The baseline is what the running turn is billed and capped against.
+    #[test]
+    fn a_reopened_session_is_billed_from_where_it_stood() {
+        let named = |amount: f64| Collected {
+            cost: Some(Cost::new(amount, "USD")),
+            ..Default::default()
+        };
+        // (billed when saved, named before the prompt, named in the turn,
+        // baseline, billed for the turn)
+        for (saved, before, first, baseline, billed) in [
+            (Some(10), Some(0.12), 0.15, 12, 3),
+            (Some(10), Some(0.0), 0.15, 0, 15),
+            (Some(10), None, 0.15, 10, 5),
+            (Some(10), None, 0.10, 10, 0),
+            (Some(10), None, 0.05, 0, 5),
+            (None, None, 0.15, 15, 0),
+        ] {
+            let mut meter = Meter::reopened(saved);
+            let earlier = before.map(named);
+            if let Some(earlier) = &earlier {
+                meter.start(earlier.cost.as_ref(), 0);
+            }
+            meter.begin(earlier.as_ref(), true);
+            let first = named(first);
+            meter.start(first.cost.as_ref(), 0);
+            assert_eq!(meter.cents, Some(baseline), "{saved:?} {before:?}");
+            assert_eq!(meter.bill(&first).0, Some(billed));
+        }
+        // a turn without a cost leaves the decision to the next one
+        let mut meter = Meter::reopened(Some(10));
+        meter.begin(None, true);
+        assert_eq!(meter.bill(&Collected::default()).0, None);
+        assert_eq!(meter.billed(), Some(10));
+        meter.start(named(0.15).cost.as_ref(), 0);
+        assert_eq!(meter.cents, Some(10));
+    }
 
     #[test]
     fn the_state_dir_is_what_the_spawn_descriptor_sets() {

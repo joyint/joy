@@ -12,13 +12,16 @@
 #   fail    the prompt is taken and answered with an error
 #   refuse  the prompt is taken and refused
 #   late    the cost of a loaded session is named in its next turn, not before
+#   anew    resume, load: the session counts its cost from zero again
+#   spend   the prompt costs twenty cents and is answered once it is cancelled
 #   login   resume, load: the agent wants its login
 #   mute    resume, load: no answer
-# Each prompt costs five cents.
+# Any other prompt costs five cents.
 dir=$FAKE_AGENT_DIR
 mkdir -p "$dir/sessions"
 count=0
 held=
+spending=
 
 field() { printf '%s\n' "$line" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 send() { printf '%s\n' "$1"; }
@@ -38,6 +41,12 @@ release() {
 state='"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"},{"id":"acceptEdits","name":"Accept edits"}]}'
 
 while IFS= read -r line; do
+    case "$line" in
+        *'"method":"session/cancel"'*)
+            if [ -n "$spending" ]; then answer "$spending" '{"stopReason":"cancelled"}'; fi
+            spending=
+            continue ;;
+    esac
     id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\("[^"]*"\).*/\1/p')
     [ -n "$id" ] || continue
     method=$(field method)
@@ -65,6 +74,7 @@ while IFS= read -r line; do
             elif [ ! -e "$dir/sessions/$sid" ]; then
                 fault "$id" -32002 "no such session"
             else
+                if once anew; then echo 0 > "$dir/sessions/$sid.cents"; fi
                 if [ "$method" = session/load ]; then
                     say "$sid" "an old answer"
                     [ -e "$dir/late" ] || { usage "$sid" 1; usage "$sid" "$(cents "$sid")"; }
@@ -84,6 +94,12 @@ while IFS= read -r line; do
                 continue
             elif once hold; then
                 held="$id $sid"
+                continue
+            fi
+            if once spend; then
+                echo $(($(cents "$sid") + 20)) > "$dir/sessions/$sid.cents"
+                usage "$sid" "$(cents "$sid")"
+                spending=$id
                 continue
             fi
             if once late; then usage "$sid" "$(cents "$sid")"; fi
