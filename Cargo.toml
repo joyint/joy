@@ -7,7 +7,6 @@ members = [
     "crates/joy-ai",
     "crates/joy-chat",
     "crates/joy-chat-store",
-    "crates/joy-bi",
     "crates/joy-forge-net",
     "crates/joy-github",
     "crates/joy-gitlab",
