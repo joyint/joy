@@ -4177,61 +4177,10 @@ pub fn prune_worktree(repo_dir: &Path, worktree_name: &str, worktree_path: &Path
     }
 }
 
-// jobs/<job-id>/joywork is the agent's item-state surface: a git2 worktree of
-// the project checkout at main's tip. main is already checked out in the
-// platform checkout and a branch cannot be checked out twice, so it sits on a
-// per-job local branch `joy/jobwork/<job-id>` forked at main's tip (never
-// pushed). After the run the platform commits its `.joy` changes there and
-// lands them on main via [`land_branch_yaml`].
-
+/// The local branch a job's item changes wait on until [`land_branch_yaml`]
+/// brings them in.
 pub fn jobwork_branch(job_id: &str) -> String {
     format!("joy/jobwork/{job_id}")
-}
-
-fn jobwork_worktree_name(job_id: &str) -> String {
-    format!("jobwork-{job_id}")
-}
-
-/// Create the joywork worktree: fork `joy/jobwork/<job-id>` at HEAD (main's
-/// tip) and check it out at `joywork_path`, replacing a stale registration or
-/// branch of a crashed run.
-pub fn create_joywork(
-    repo_dir: &Path,
-    job_id: &str,
-    joywork_path: &Path,
-) -> anyhow::Result<PathBuf> {
-    let repo = open(repo_dir).map_err(err)?;
-    let name = jobwork_worktree_name(job_id);
-    if let Ok(wt) = repo.find_worktree(&name) {
-        // the working tree is gone (caller checked); drop the registration
-        if let Err(e) = wt.prune(Some(git2::WorktreePruneOptions::new().valid(true))) {
-            tracing::warn!(worktree = %name, error = %e.message(),
-                "stale joywork registration prune failed");
-        }
-    }
-    let head = repo.head().map_err(err)?.peel_to_commit().map_err(err)?;
-    let refname = format!("refs/heads/{}", jobwork_branch(job_id));
-    repo.reference(&refname, head.id(), true, "joy-vcs: joywork fork")
-        .map_err(err)?;
-    let reference = repo.find_reference(&refname).map_err(err)?;
-    let mut opts = git2::WorktreeAddOptions::new();
-    opts.reference(Some(&reference));
-    repo.worktree(&name, joywork_path, Some(&opts))
-        .map_err(|e| anyhow::anyhow!("joywork add failed: {}", e.message()))?;
-    Ok(joywork_path.to_path_buf())
-}
-
-/// Remove a job's joywork worktree and its local jobwork branch.
-pub fn prune_joywork(repo_dir: &Path, job_id: &str, joywork_path: &Path) {
-    prune_worktree(repo_dir, &jobwork_worktree_name(job_id), joywork_path);
-    if let Ok(repo) = open(repo_dir) {
-        if let Ok(mut b) = repo.find_branch(&jobwork_branch(job_id), git2::BranchType::Local) {
-            if let Err(e) = b.delete() {
-                tracing::warn!(job = %job_id, error = %e.message(),
-                    "jobwork branch delete failed; a later round re-points it");
-            }
-        }
-    }
 }
 
 /// Which branch every linked worktree of the clone has checked out: (worktree
@@ -4340,62 +4289,6 @@ pub fn branch_tip(repo_dir: &Path, branch: &str) -> anyhow::Result<String> {
         .refname_to_id(&format!("refs/heads/{branch}"))
         .map_err(err)?
         .to_string())
-}
-
-/// Validate a job branch's own commits (fork-point..HEAD of the worktree):
-/// returns the first commit whose diff against its first parent touches a path
-/// under `.joy/`, as `(commit-description, path)`; `None` means clean. Item
-/// state never rides a job branch.
-pub fn joy_commit_on_branch(
-    checkout_dir: &Path,
-    worktree_dir: &Path,
-) -> anyhow::Result<Option<(String, String)>> {
-    let main_repo = open(checkout_dir).map_err(err)?;
-    let main_oid = main_repo
-        .head()
-        .map_err(err)?
-        .target()
-        .ok_or_else(|| anyhow::anyhow!("unborn HEAD in checkout"))?;
-    // the linked worktree shares the checkout's object database, so main's
-    // oid resolves here too
-    let repo = open(worktree_dir).map_err(err)?;
-    let tip = repo
-        .head()
-        .map_err(err)?
-        .target()
-        .ok_or_else(|| anyhow::anyhow!("unborn HEAD in worktree"))?;
-    let fork = repo.merge_base(tip, main_oid).map_err(err)?;
-    let mut walk = repo.revwalk().map_err(err)?;
-    walk.push(tip).map_err(err)?;
-    walk.hide(fork).map_err(err)?;
-    for oid in walk {
-        let oid = oid.map_err(err)?;
-        let commit = repo.find_commit(oid).map_err(err)?;
-        let tree = commit.tree().map_err(err)?;
-        let parent_tree = match commit.parents().next() {
-            Some(p) => Some(p.tree().map_err(err)?),
-            None => None,
-        };
-        let diff = repo
-            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
-            .map_err(err)?;
-        for delta in diff.deltas() {
-            for f in [delta.new_file().path(), delta.old_file().path()]
-                .into_iter()
-                .flatten()
-            {
-                if f.starts_with(".joy") {
-                    let describe = format!(
-                        "{:.8} ({})",
-                        oid.to_string(),
-                        commit.summary().ok().flatten().unwrap_or_default()
-                    );
-                    return Ok(Some((describe, f.display().to_string())));
-                }
-            }
-        }
-    }
-    Ok(None)
 }
 
 /// The first path under `.joy/` in the diff of `branch` against its merge base
