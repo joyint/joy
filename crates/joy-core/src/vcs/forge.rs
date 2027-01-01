@@ -4594,6 +4594,11 @@ fn resolve_joy_conflict(
     }
     let text = |b: Vec<u8>| String::from_utf8(b).ok();
     let (base, ours, theirs) = (text(base)?, text(ours)?, text(theirs)?);
+    if crate::plugins::data::is_data_path(path) {
+        return crate::plugins::data::merge_texts(&base, &ours, &theirs)
+            .ok()
+            .map(String::into_bytes);
+    }
     // an item says no more when it changed: the newest event about it in each
     // side's log does
     let id = [&ours, &theirs].iter().find_map(|t| {

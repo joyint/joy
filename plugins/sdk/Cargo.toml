@@ -1,0 +1,20 @@
+[package]
+name = "joy-plugin-sdk"
+# Follows the interfaces in wit/, not the releases of joy.
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+description = "Write plugins for Joy: bindings to its interfaces, a small HTTP client, and the output tree"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+
+[dependencies]
+joy-model = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasip2 = "2.0.2"
+wit-bindgen = "0.64"
+
+[dev-dependencies]
+joy-test-env = { path = "../../crates/joy-test-env" }

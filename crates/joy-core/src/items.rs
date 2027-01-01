@@ -730,7 +730,7 @@ fn parse_plaintext_crypt_zone(bytes: &[u8]) -> Option<String> {
 }
 
 /// Atomic write: temp file in the same directory, fsync, rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), JoyError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), JoyError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     store_fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
         path: parent.to_path_buf(),

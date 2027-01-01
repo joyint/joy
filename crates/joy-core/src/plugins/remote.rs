@@ -19,8 +19,11 @@ pub struct Asking {
     /// The checkout, when there is one.
     pub root: Option<PathBuf>,
     pub host: HostKind,
-    /// Whose sign-in counts, in the words of a host that serves several people.
-    /// `None` is the person whose machine this is.
+    /// Whose sign-in counts, in the words of a host that serves several people:
+    /// on the platform the id of the account there, never a member of the
+    /// project. Which member that is, the host tells the plugin once it knows;
+    /// while somebody signs in it does not. `None` is the person whose machine
+    /// this is.
     pub person: Option<String>,
     /// The chosen account on the server, if there are several.
     pub account: Option<String>,
@@ -134,6 +137,13 @@ impl Account {
     }
 }
 
+/// A server to offer where no project is open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Server {
+    pub name: String,
+    pub address: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Release {
     pub tag: String,
@@ -153,6 +163,10 @@ pub trait RemotePlugin: Send + Sync {
     fn display(&self) -> &str;
 
     fn handles(&self, url: &str, asking: &Asking) -> bool;
+
+    /// The servers the plugin always knows, those in its settings, and those
+    /// somebody is signed in to. Asks nobody for a permission.
+    fn servers(&self, asking: &Asking) -> Vec<Server>;
 
     /// The accounts signed in on `server`.
     fn accounts(&self, server: &str, asking: &Asking) -> Result<Vec<Account>, Error>;
@@ -198,7 +212,10 @@ pub trait RemotePlugin: Send + Sync {
 pub struct Repository {
     pub url: String,
     pub title: String,
+    pub description: Option<String>,
     pub private: bool,
+    /// The account may not write there.
+    pub read_only: bool,
     pub default_branch: Option<String>,
 }
 
@@ -233,6 +250,30 @@ pub struct NewRepository {
     pub private: bool,
 }
 
+/// Why nothing was created.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{error}")]
+pub struct CreateRefusal {
+    pub error: Error,
+    /// What the sign-in would have to be allowed, in the server's own words.
+    pub needed: Vec<String>,
+    /// What it is allowed.
+    pub have: Vec<String>,
+    /// Where a person changes that.
+    pub url: Option<String>,
+}
+
+impl From<Error> for CreateRefusal {
+    fn from(error: Error) -> Self {
+        CreateRefusal {
+            error,
+            needed: Vec::new(),
+            have: Vec::new(),
+            url: None,
+        }
+    }
+}
+
 /// Repositories on a server, without cloning them.
 pub trait Repositories: Send + Sync {
     fn inspect(&self, url: &str, asking: &Asking) -> Result<Details, Error>;
@@ -241,6 +282,9 @@ pub trait Repositories: Send + Sync {
     fn read_file(&self, url: &str, path: &str, asking: &Asking) -> Result<Option<String>, Error>;
 
     fn list_files(&self, url: &str, asking: &Asking) -> Result<Files, Error>;
+
+    /// The branches nobody pushes to directly: names, or patterns with `*`.
+    fn protected_branches(&self, url: &str, asking: &Asking) -> Result<Vec<String>, Error>;
 
     fn may_create(&self, server: &str, asking: &Asking) -> bool;
 
@@ -257,7 +301,7 @@ pub trait Repositories: Send + Sync {
         server: &str,
         new: &NewRepository,
         asking: &Asking,
-    ) -> Result<Repository, Error>;
+    ) -> Result<Repository, CreateRefusal>;
 }
 
 /// The plugins a host has, in the order they are asked.

@@ -1,0 +1,57 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:repositories@1.0.0;
+
+/// Repositories on a server, without cloning them.
+interface repositories {
+  use joy:types/types@1.0.0.{error};
+
+  record repository {
+    url: string,
+    title: string,
+    description: option<string>,
+    private: bool,
+    /// The account may not write there.
+    read-only: bool,
+    default-branch: option<string>,
+  }
+
+  record details {
+    /// The account sees the repository at all.
+    visible: bool,
+    writable: bool,
+    default-branch: option<string>,
+    size-bytes: option<u64>,
+  }
+
+  /// Why nothing was created.
+  record create-refusal {
+    error: error,
+    /// What the sign-in would have to be allowed, in the server's own words.
+    needed: list<string>,
+    /// What it is allowed.
+    have: list<string>,
+    /// Where a person changes that.
+    url: option<string>,
+  }
+
+  inspect: func(url: string) -> result<details, error>;
+
+  /// A file of the default branch, `none` when it is not there.
+  read-file: func(url: string, path: string) -> result<option<string>, error>;
+
+  /// The paths, and whether the list was cut off.
+  list-files: func(url: string) -> result<tuple<list<string>, bool>, error>;
+
+  /// The branches nobody pushes to directly: names, or patterns with `*`.
+  protected-branches: func(url: string) -> result<list<string>, error>;
+
+  may-create: func(server: string) -> bool;
+
+  /// One page, and what to pass as `page` to read on.
+  search: func(server: string, query: option<string>, page: option<string>) -> result<tuple<list<repository>, option<string>>, error>;
+
+  /// Without `owner` in the account's own namespace.
+  create: func(server: string, name: string, owner: option<string>, private: bool) -> result<repository, create-refusal>;
+}

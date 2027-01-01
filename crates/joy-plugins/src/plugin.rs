@@ -1,0 +1,407 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+//! A loaded plugin and the calls joy makes to it. Every call starts the module
+//! anew, so nothing stays in its memory between two calls.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use joy_core::plugins::Error;
+use wasmtime::component::{Component, Instance, InstancePre};
+use wasmtime::Store;
+
+use crate::bindings::{self, offered::joy::types::types::Error as WitError};
+use crate::net::Network;
+use crate::rights::{Host, ItemRights, Reach, Rights};
+use crate::runtime::{runtime, Runtime};
+use crate::services::{Caller, Services};
+use crate::state::{Grant, State};
+use crate::version::{self, Mismatch, Parts};
+
+pub use crate::bindings::plugin::{Command, Field, FieldScope, Manifest};
+
+/// A question that needs nothing from outside the plugin.
+const SAID_AT_ONCE: Duration = Duration::from_secs(5);
+/// A question of joy.
+pub(crate) const QUESTION: Duration = Duration::from_secs(30);
+/// Publishing a release, and one round of a plugin's own work.
+pub(crate) const WORK: Duration = Duration::from_secs(120);
+/// A command a person started.
+const COMMAND: Duration = Duration::from_secs(10 * 60);
+/// A sign-in, in which a person goes to a browser and back.
+const SIGN_IN: Duration = Duration::from_secs(16 * 60);
+
+/// Why a file is not loaded.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoadError {
+    #[error(transparent)]
+    Mismatch(#[from] Mismatch),
+    #[error("the plugin cannot be loaded: {0}")]
+    Broken(String),
+}
+
+/// What one call is made for and with.
+#[derive(Clone)]
+pub struct Scope {
+    /// What the person allowed.
+    pub rights: Rights,
+    pub caller: Caller,
+    /// The addresses of the open project's remotes.
+    pub remotes: Vec<String>,
+    /// Environment variables; those the rights do not name are left out.
+    pub env: Vec<(String, String)>,
+    pub services: Services,
+    pub network: Arc<Network>,
+}
+
+/// One plugin, ready to be called.
+pub struct Plugin {
+    manifest: Manifest,
+    parts: Parts,
+    module: InstancePre<State>,
+}
+
+type Answer<'a, T> = Pin<Box<dyn Future<Output = wasmtime::Result<T>> + Send + 'a>>;
+
+impl Plugin {
+    /// Loads a module and asks it who it is, without any rights.
+    pub fn load(bytes: &[u8]) -> Result<Plugin, LoadError> {
+        let broken = |e: wasmtime::Error| LoadError::Broken(format!("{e:#}"));
+        let runtime = runtime().map_err(LoadError::Broken)?;
+        if !wasm_component(bytes) {
+            return Err(Mismatch::NoPlugin.into());
+        }
+        let component = crate::cache::component(runtime, bytes).map_err(broken)?;
+        let parts = parts(runtime, &component)?;
+        let module = runtime.linker.instantiate_pre(&component).map_err(broken)?;
+        let manifest = call(runtime, &module, Grant::nothing(), SAID_AT_ONCE, |s, i| {
+            Box::pin(async move {
+                let plugin = bindings::plugin::Plugin::new(&mut *s, &i)?;
+                plugin.joy_plugin_plugin().call_describe(s).await
+            })
+        })
+        .map_err(|e| LoadError::Broken(e.to_string()))?;
+        if !joy_core::plugins::files::valid_id(&manifest.id) {
+            return Err(LoadError::Broken(format!(
+                "{:?} is no plugin id",
+                manifest.id
+            )));
+        }
+        Ok(Plugin {
+            manifest,
+            parts,
+            module,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn parts(&self) -> Parts {
+        self.parts
+    }
+
+    /// The commands a person can start. The plugin answers without any rights.
+    pub fn commands(&self) -> Result<Vec<Command>, Error> {
+        self.plugin_call(Grant::nothing(), SAID_AT_ONCE, |p, s| {
+            Box::pin(async move { p.joy_plugin_plugin().call_commands(s).await })
+        })
+    }
+
+    /// The settings a person can change. The plugin answers without any rights.
+    pub fn settings(&self) -> Result<Vec<Field>, Error> {
+        self.plugin_call(Grant::nothing(), SAID_AT_ONCE, |p, s| {
+            Box::pin(async move { p.joy_plugin_plugin().call_settings(s).await })
+        })
+    }
+
+    /// The values to choose from for a setting or an argument, with their
+    /// labels.
+    pub fn choices(
+        &self,
+        scope: &Scope,
+        key: &str,
+        query: Option<&str>,
+    ) -> Result<Vec<(String, String)>, Error> {
+        let (key, query) = (key.to_string(), query.map(str::to_string));
+        flat(self.plugin_call(self.grant(scope, &[]), QUESTION, move |p, s| {
+            Box::pin(async move {
+                p.joy_plugin_plugin()
+                    .call_choices(s, &key, query.as_deref())
+                    .await
+            })
+        }))
+    }
+
+    /// Whether the plugin accepts a value. Storing it is the caller's.
+    pub fn check(&self, scope: &Scope, key: &str, value: &str) -> Result<(), Error> {
+        let (key, value) = (key.to_string(), value.to_string());
+        let given = [(key.clone(), value.clone())];
+        flat(self.plugin_call(self.grant(scope, &given), QUESTION, move |p, s| {
+            Box::pin(async move { p.joy_plugin_plugin().call_check(s, &key, &value).await })
+        }))
+    }
+
+    /// Runs one of the plugin's commands and answers its output tree as JSON.
+    pub fn run(
+        &self,
+        scope: &Scope,
+        command: &str,
+        args: &[(String, String)],
+    ) -> Result<String, Error> {
+        let limit = match command {
+            "login" => SIGN_IN,
+            _ => COMMAND,
+        };
+        let (command, args) = (command.to_string(), args.to_vec());
+        let answer = self.plugin_call(self.grant(scope, &args), limit, move |p, s| {
+            Box::pin(async move { p.joy_plugin_plugin().call_run(s, &command, &args).await })
+        });
+        crate::adapter::forget_answers();
+        flat(answer)
+    }
+
+    /// Lets the plugin look whether it has something to do. The caller makes
+    /// sure that the last call has ended.
+    pub fn wake(&self, scope: &Scope) -> Result<(), Error> {
+        if !self.parts.wake {
+            return Ok(());
+        }
+        flat(self.call(self.grant(scope, &[]), WORK, |s, i| {
+            Box::pin(async move {
+                let wake = bindings::wake::Wake::new(&mut *s, &i)?;
+                wake.joy_wake_wake().call_wake(s).await
+            })
+        }))
+    }
+
+    /// Whether the plugin handles the server behind `url`. Without `scope` it
+    /// answers for the servers it knows.
+    pub(crate) fn handles(&self, scope: Option<&Scope>, url: &str) -> bool {
+        let grant = match scope {
+            Some(scope) => self.grant_for(scope, url),
+            None => Grant::nothing(),
+        };
+        let asked = url.to_string();
+        self.remote_call(grant, QUESTION, move |r, s| {
+            Box::pin(async move { r.joy_remote_remote().call_handles(s, &asked).await })
+        })
+        .unwrap_or_else(|error| {
+            tracing::debug!(plugin = %self.manifest.id, %error, "not asked about a server");
+            false
+        })
+    }
+
+    /// Without `scope` only the servers the plugin always knows.
+    pub(crate) fn servers(&self, scope: Option<&Scope>) -> Vec<String> {
+        let grant = scope.map_or_else(Grant::nothing, |scope| self.grant_for(scope, ""));
+        self.remote_call(grant, QUESTION, |r, s| {
+            Box::pin(async move { r.joy_remote_remote().call_servers(s).await })
+        })
+        .unwrap_or_else(|error| {
+            tracing::debug!(plugin = %self.manifest.id, %error, "names no servers");
+            Vec::new()
+        })
+    }
+
+    pub(crate) fn remote_call<T: Send + 'static>(
+        &self,
+        grant: Grant,
+        limit: Duration,
+        ask: impl for<'a> FnOnce(&'a bindings::remote::Remote, &'a mut Store<State>) -> Answer<'a, T>
+            + Send
+            + 'static,
+    ) -> Result<T, Error> {
+        if !self.parts.remote {
+            return Err(self.cannot());
+        }
+        self.call(grant, limit, |s, i| {
+            Box::pin(async move {
+                let remote = bindings::remote::Remote::new(&mut *s, &i)?;
+                ask(&remote, s).await
+            })
+        })
+    }
+
+    pub(crate) fn repositories_call<T: Send + 'static>(
+        &self,
+        grant: Grant,
+        limit: Duration,
+        ask: impl for<'a> FnOnce(
+                &'a bindings::repositories::Repositories,
+                &'a mut Store<State>,
+            ) -> Answer<'a, T>
+            + Send
+            + 'static,
+    ) -> Result<T, Error> {
+        if !self.parts.repositories {
+            return Err(self.cannot());
+        }
+        self.call(grant, limit, |s, i| {
+            Box::pin(async move {
+                let repositories = bindings::repositories::Repositories::new(&mut *s, &i)?;
+                ask(&repositories, s).await
+            })
+        })
+    }
+
+    fn plugin_call<T: Send + 'static>(
+        &self,
+        grant: Grant,
+        limit: Duration,
+        ask: impl for<'a> FnOnce(&'a bindings::plugin::Plugin, &'a mut Store<State>) -> Answer<'a, T>
+            + Send
+            + 'static,
+    ) -> Result<T, Error> {
+        self.call(grant, limit, |s, i| {
+            Box::pin(async move {
+                let plugin = bindings::plugin::Plugin::new(&mut *s, &i)?;
+                ask(&plugin, s).await
+            })
+        })
+    }
+
+    fn call<T: Send + 'static>(
+        &self,
+        grant: Grant,
+        limit: Duration,
+        ask: impl for<'a> FnOnce(&'a mut Store<State>, Instance) -> Answer<'a, T> + Send + 'static,
+    ) -> Result<T, Error> {
+        let runtime = runtime().map_err(Error::Failed)?;
+        call(runtime, &self.module, grant, limit, ask).map_err(|e| {
+            Error::Failed(format!("the plugin {} {e}", self.manifest.display))
+        })
+    }
+
+    fn cannot(&self) -> Error {
+        Error::Unavailable(format!("the plugin {} cannot do this", self.manifest.display))
+    }
+
+    /// What a question about one server reaches: that server, the plugin's fixed
+    /// ones and the ones in its settings.
+    pub(crate) fn grant_for(&self, scope: &Scope, url: &str) -> Grant {
+        let mut grant = self.granted(scope, &[]);
+        if scope.rights.hosts.iter().any(|h| matches!(h, Host::Remotes)) {
+            grant.reach.open(url);
+        }
+        grant
+    }
+
+    /// What the plugin's own commands reach: its fixed servers, the project's
+    /// remotes it handles, and the servers in its settings or in `given`.
+    fn grant(&self, scope: &Scope, given: &[(String, String)]) -> Grant {
+        let mut grant = self.granted(scope, given);
+        let remotes = scope.rights.hosts.iter().any(|h| matches!(h, Host::Remotes));
+        if remotes && self.parts.remote {
+            for url in &scope.remotes {
+                if self.handles(None, url) || self.handles(Some(scope), url) {
+                    grant.reach.open(url);
+                }
+            }
+        }
+        grant
+    }
+
+    fn granted(&self, scope: &Scope, given: &[(String, String)]) -> Grant {
+        let rights = &scope.rights;
+        let mut reach = Reach::names(rights);
+        let keys = rights.hosts.iter().filter_map(|host| match host {
+            Host::Setting(key) => Some(key.as_str()),
+            _ => None,
+        });
+        let mut from_settings = false;
+        for key in keys {
+            from_settings = true;
+            let set = scope.services.config.get(key);
+            let given = given.iter().filter(|(name, _)| name == key);
+            set.iter()
+                .chain(given.map(|(_, value)| value))
+                .for_each(|address| reach.open(address));
+        }
+        if from_settings {
+            for server in scope.services.config.servers() {
+                reach.open(&server.address);
+            }
+        }
+        let env = scope.env.iter().filter(|(name, _)| rights.env.contains(name));
+        Grant {
+            caller: scope.caller.clone(),
+            remotes: scope.remotes.clone(),
+            items: rights.items,
+            commands: rights.commands.clone(),
+            env: env.cloned().collect(),
+            reach,
+            services: Some(scope.services.clone()),
+            network: Some(scope.network.clone()),
+        }
+    }
+}
+
+/// A component begins with the magic number, layer one and its own version.
+fn wasm_component(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\0asm") && bytes.get(6..8) == Some(&[1, 0])
+}
+
+fn parts(runtime: &Runtime, component: &Component) -> Result<Parts, Mismatch> {
+    let kind = component.component_type();
+    let imports: Vec<String> = kind
+        .imports(&runtime.engine)
+        .map(|(name, _)| name.to_string())
+        .collect();
+    let exports: Vec<String> = kind
+        .exports(&runtime.engine)
+        .map(|(name, _)| name.to_string())
+        .collect();
+    version::check(
+        imports.iter().map(String::as_str),
+        exports.iter().map(String::as_str),
+    )
+}
+
+/// How a call ended without an answer, as the rest of a sentence.
+#[derive(Debug, thiserror::Error)]
+enum Ended {
+    #[error("did not answer in time")]
+    Late,
+    #[error("stopped with an error")]
+    Stopped,
+}
+
+fn call<T: Send + 'static>(
+    runtime: &'static Runtime,
+    module: &InstancePre<State>,
+    grant: Grant,
+    limit: Duration,
+    ask: impl for<'a> FnOnce(&'a mut Store<State>, Instance) -> Answer<'a, T> + Send + 'static,
+) -> Result<T, Ended> {
+    let module = module.clone();
+    let answer = runtime.wait(limit, async move {
+        let mut store = Store::new(&runtime.engine, State::new(grant, limit));
+        store.epoch_deadline_async_yield_and_update(1);
+        store.set_epoch_deadline(1);
+        let answer = match module.instantiate_async(&mut store).await {
+            Ok(instance) => ask(&mut store, instance).await,
+            Err(error) => Err(error),
+        };
+        answer.map_err(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "a plugin stopped");
+            tracing::debug!(log = %store.data().log(), "what the plugin wrote");
+        })
+    });
+    match answer {
+        Some(Ok(answer)) => Ok(answer),
+        Some(Err(())) => Err(Ended::Stopped),
+        None => Err(Ended::Late),
+    }
+}
+
+fn flat<T>(answer: Result<Result<T, WitError>, Error>) -> Result<T, Error> {
+    answer?.map_err(Error::from)
+}
+
+#[cfg(test)]
+mod tests;

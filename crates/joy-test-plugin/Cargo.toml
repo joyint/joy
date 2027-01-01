@@ -1,0 +1,19 @@
+[package]
+name = "joy-test-plugin"
+version.workspace = true
+edition = "2021"
+license = "MIT"
+description = "The example plugin of plugins/example as a built module, for tests"
+repository = "https://github.com/joyint/joy"
+publish = false
+
+# Not a cargo-dist App: only joy-cli is.
+[package.metadata.dist]
+dist = false
+
+[lib]
+test = false
+doctest = false
+
+[dev-dependencies]
+joy-test-env = { path = "../joy-test-env" }

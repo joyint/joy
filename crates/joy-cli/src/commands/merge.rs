@@ -91,6 +91,13 @@ fn run_driver(args: DriverArgs) -> Result<()> {
         return Ok(());
     }
 
+    if joy_core::plugins::data::is_data_path(&args.path) {
+        let merged = joy_core::plugins::data::merge_texts(&base, &ours, &theirs)?;
+        std::fs::write(&args.current, merged)
+            .with_context(|| format!("write merged result to {}", args.current.display()))?;
+        return Ok(());
+    }
+
     let newer = item_id(&ours, &theirs).and_then(|id| newer_by_log(&args, &id));
     let merged = merge::merge_yaml_doc_with(&base, &ours, &theirs, newer).with_context(|| {
         format!(

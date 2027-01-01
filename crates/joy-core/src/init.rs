@@ -521,6 +521,8 @@ pub const GITIGNORE_BASE_ENTRIES: &[(&str, &str)] = &[
     (".joy/project.defaults.yaml", "embedded project defaults"),
     (".joy/logs/.lock", "the log writers' lock"),
     (".joy/logs/*/*.tmp", "a log file being written"),
+    (".joy/plugins/*/*.wasm", "plugins on this machine only"),
+    (".joy/plugins/*/config.yaml", "personal plugin settings"),
 ];
 
 /// The entries of each AI tool's files, by tool id. joy-core writes the block
@@ -715,6 +717,8 @@ pub const GITATTRIBUTES_BASE_ENTRIES: &[&str] = &[
     ".joy/config.defaults.yaml merge=joy-yaml",
     ".joy/logs/*.log merge=union",
     ".joy/logs/*/*.yaml merge=joy-yaml",
+    ".joy/plugins/*/config.defaults.yaml merge=joy-yaml",
+    ".joy/plugins/*/data.yaml merge=joy-yaml",
 ];
 
 pub const MERGE_DRIVER_NAME_KEY: &str = "merge.joy-yaml.name";

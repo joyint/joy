@@ -1,0 +1,59 @@
+[package]
+name = "joy-plugins"
+version.workspace = true
+edition = "2021"
+license = "MIT"
+description = "The plugin host of Joy: loads WebAssembly plugins, enforces their rights and gives them what they may use"
+repository = "https://github.com/joyint/joy"
+homepage = "https://joyint.com/en/joy"
+
+# Not a cargo-dist App: only joy-cli is.
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+joy-core = { workspace = true, features = ["keychain"] }
+joy-process = { workspace = true }
+wasmtime = { version = "52.0.1", default-features = false, features = [
+    "async",
+    "component-model",
+    "cranelift",
+    "parallel-compilation",
+    "pulley",
+    "runtime",
+    "std",
+] }
+wasmtime-wasi = { version = "52.0.1", default-features = false, features = ["p2"] }
+wasmtime-wasi-http = { version = "52.0.1", default-features = false, features = ["p2"] }
+tokio = { version = "1.43", features = ["rt-multi-thread", "time", "sync"] }
+ureq = { version = "3.4", default-features = false, features = [
+    "rustls-no-provider",
+    "_ring",
+    "platform-verifier",
+    "gzip",
+] }
+base64ct = { version = "1", features = ["alloc", "std"] }
+bytes = "1"
+chrono = { workspace = true }
+getrandom = "0.4"
+hex = "0.4"
+http = "1"
+http-body-util = "0.1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+joy-test-env = { path = "../joy-test-env" }
+joy-test-plugin = { path = "../joy-test-plugin" }
+tempfile = "3"
+
+[[test]]
+name = "components"
+path = "tests/components/main.rs"

@@ -31,6 +31,7 @@ _test-units:
     set -euo pipefail
     IFS=$'\037' read -ra args <<< "${JOYINT_TEST_ARGS:-}"
     cargo nextest run --workspace --lib --bins --features joy-ai/acp,joy-core/confined-store ${args[@]+"${args[@]}"}
+    cargo nextest run --workspace --lib --manifest-path plugins/Cargo.toml --no-tests=pass ${args[@]+"${args[@]}"}
 
 # The component tests: crates/*/tests/components (a filter narrows the run)
 [positional-arguments]
@@ -57,7 +58,8 @@ _test:
     cargo llvm-cov clean --workspace
     cargo llvm-cov nextest --no-report --workspace --lib --bins --features joy-ai/acp,joy-core/confined-store
     cargo llvm-cov nextest --no-report --workspace --test components --features joy-ai/acp
-    cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|forge-fake)/'
+    cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|test-plugin|forge-fake)/'
+    cargo nextest run --workspace --lib --manifest-path plugins/Cargo.toml
 
 # The end-to-end tests against the release build: all groups, or one
 # group (rust, bats, install, release) with what narrows it (a nextest filter, a
@@ -134,14 +136,17 @@ packages:
 # Format all code
 fmt:
     cargo fmt --all
+    cargo fmt --all --manifest-path plugins/Cargo.toml
 
 # Check formatting
 fmt-check:
     cargo fmt --all -- --check
+    cargo fmt --all --manifest-path plugins/Cargo.toml -- --check
 
 # Lint all code with EVERY feature: the ACP lane (joy-ai `acp`) is compiled only behind its feature.
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --manifest-path plugins/Cargo.toml --target wasm32-wasip2 -- -D warnings
 
 # The Windows-only code (joy-process: CREATE_NO_WINDOW, GetConsoleWindow) never
 # compiles on a Linux or macOS box. Type-checking it for the Windows target
@@ -169,12 +174,19 @@ sync-tutorial:
     cp docs/user/Tutorial.md crates/joy-cli/docs/user/Tutorial.md
     cp docs/ai/Tutorial.md crates/joy-cli/docs/ai/Tutorial.md
 
+# The interfaces live in crates/joy-plugins/wit; each published crate needs them
+# inside its own package.
+# Refresh the SDK's copy of the plugin interfaces
+sync-wit:
+    rm -rf plugins/sdk/wit
+    cp -R crates/joy-plugins/wit plugins/sdk/wit
+
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)
 check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
 
 [private]
-_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env guard-comments test
+_check: sync-tutorial sync-wit fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env guard-comments test
 
 # Byte for byte the same in every Joyint justfile, keep the copies identical.
 # Guard comments against item ids, author names and dates, and shipped text against item ids
@@ -719,9 +731,9 @@ setup:
     rustup component add llvm-tools-preview
     cargo install cargo-llvm-cov --locked
 
-# Install to ~/.local/bin/ (joy plus the plugins: joy-bi and the connector joy-forge, side by side as an install has them)
+# Install to ~/.local/bin/ (joy and the connector joy-forge, side by side as an install has them)
 install:
-    cargo build --release -p joy-cli -p joy-bi && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi ~/.local/bin/
+    cargo build --release -p joy-cli && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge ~/.local/bin/
 
 # Auto-commit known generated files (.joy/, lockfiles)
 [private]
@@ -961,8 +973,9 @@ publish-crates version:
     done
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
     cd "$out/joy"
-    # Order matters: dependents after dependencies. joy-bi, joy-forge-net and
-    # joy-telemetry after joy-core; the three forge connectors after
+    # Order matters: dependents after dependencies. joy-plugins and
+    # joy-telemetry after joy-core; joy-forge-net after joy-plugins; the three
+    # forge connectors after
     # joy-forge-net; joy-cli last (it links them and ships `joy-forge`).
     #
     # joy-telemetry is published, not `publish = false`: joy-cli takes it with a
@@ -984,7 +997,7 @@ publish-crates version:
     # first irreversible upload.
     #
     # A taken crates.io name is never released again, only yanked per version.
-    crates=(joy-process joy-model joy-chat joy-core joy-bi joy-telemetry joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
+    crates=(joy-process joy-model joy-chat joy-core joy-telemetry joy-plugins joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
     # Pre-flight: one version for the whole list, checked before the first
     # upload, because a crates.io version is permanent and only yankable.
     names=()

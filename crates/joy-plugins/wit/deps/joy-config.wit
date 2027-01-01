@@ -1,0 +1,20 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:config@1.0.0;
+
+/// The plugin's settings. joy writes them.
+interface config {
+  record server {
+    name: string,
+    address: string,
+    /// The plugin's own fields of scope `server`, by their keys.
+    values: list<tuple<string, string>>,
+  }
+
+  /// The value in force, `none` when nobody set one: the plugin's own default
+  /// is its own business.
+  get: func(key: string) -> option<string>;
+
+  servers: func() -> list<server>;
+}

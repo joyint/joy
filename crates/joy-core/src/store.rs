@@ -129,6 +129,21 @@ pub fn state_base_dir() -> Option<PathBuf> {
     )
 }
 
+/// Base dir for what joy can build again: `$XDG_CACHE_HOME`, else
+/// `%LOCALAPPDATA%` on Windows (fallback `%USERPROFILE%\AppData\Local`), else
+/// `$HOME/.cache`.
+pub fn cache_base_dir() -> Option<PathBuf> {
+    resolve_base_dir(
+        std::env::var("XDG_CACHE_HOME").ok(),
+        std::env::var("LOCALAPPDATA").ok(),
+        std::env::var("HOME").ok(),
+        std::env::var("USERPROFILE").ok(),
+        cfg!(windows),
+        "Local",
+        ".cache",
+    )
+}
+
 /// Personal config base dir: `$XDG_CONFIG_HOME`, else on Windows `%APPDATA%`
 /// (fallback `%USERPROFILE%\AppData\Roaming`), else on Unix `$HOME/.config`.
 fn config_base_dir() -> Option<PathBuf> {

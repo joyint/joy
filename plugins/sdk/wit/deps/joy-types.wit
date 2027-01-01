@@ -1,0 +1,23 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:types@1.0.0;
+
+interface types {
+  /// Why a call got no result. The text is one sentence for a person.
+  variant error {
+    /// The person or the project does not allow it.
+    denied(string),
+    needs-sign-in(string),
+    unreachable(string),
+    not-found(string),
+    conflict(string),
+    /// Not possible on this host, whoever asks.
+    unavailable(string),
+    invalid(string),
+    failed(string),
+  }
+
+  /// One output tree as JSON.
+  type nodes = string;
+}

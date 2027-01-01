@@ -128,6 +128,12 @@ impl Proxy {
         self.name.as_deref()
     }
 
+    /// The address a client dials, credential included, `None` when joy knows no
+    /// proxy. Never to be printed.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+
     pub fn outcome(&self) -> Outcome {
         self.outcome
     }

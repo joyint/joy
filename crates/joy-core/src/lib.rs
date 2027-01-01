@@ -56,6 +56,8 @@ pub mod version_bump;
 pub mod version_files;
 pub mod when;
 
+pub use joy_model::{forge_secrets, nodes};
+
 /// The ONE process-wide TLS trust decision. No single CA setting exists: Linux
 /// verifies against OpenSSL's default paths (which git2's openssl-probe fills,
 /// lib.rs:766-771), macOS against system anchors plus keychain trust settings,

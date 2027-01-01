@@ -1,0 +1,80 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:remote@1.0.0;
+
+/// Questions about one Git remote. `url` is its address as joy dials it, or
+/// `https://<server>` for a question about the server itself.
+interface remote {
+  use joy:types/types@1.0.0.{error};
+
+  enum access { read, write, create, release }
+
+  record credential {
+    username: string,
+    secret: string,
+    /// The server accepted this secret before.
+    proven: bool,
+    /// For how many seconds joy may reuse the answer.
+    ttl-s: u32,
+  }
+
+  record refusal {
+    /// `no-sign-in`, `no-access`, `needs-approval`, `busy`, `offline`,
+    /// `unavailable` or `failed`.
+    reason: string,
+    message: string,
+    next-step: option<string>,
+    ttl-s: u32,
+  }
+
+  record mail-address {
+    address: string,
+    primary: bool,
+    verified: bool,
+  }
+
+  record account {
+    /// Never changes, unlike `login`.
+    id: string,
+    login: string,
+    name: option<string>,
+    addresses: list<mail-address>,
+  }
+
+  record release {
+    tag: string,
+    title: string,
+    notes: string,
+  }
+
+  /// Called without any rights first; a known server is answered then.
+  handles: func(url: string) -> bool;
+
+  /// The addresses of the servers to offer where no project is open: those the
+  /// plugin always knows, and those somebody is signed in to. joy adds the ones
+  /// in the settings. Called without any rights first.
+  servers: func() -> list<string>;
+
+  /// The accounts signed in on `server`.
+  accounts: func(server: string) -> result<list<account>, error>;
+
+  /// `renew`: the server refused the last one.
+  get-credential: func(url: string, a: access, renew: bool) -> result<credential, refusal>;
+
+  /// Where a person reads the repository in a browser.
+  web-url: func(url: string) -> option<string>;
+
+  /// The account that acts at `url`.
+  get-account: func(url: string) -> result<account, error>;
+
+  /// Those of `member-keys` that are addresses of the account at `url`.
+  own-keys: func(url: string, member-keys: list<string>) -> list<string>;
+
+  /// The login behind an address the server made up to hide the real one.
+  /// Works without a remote.
+  recognise-address: func(address: string) -> option<string>;
+
+  /// Answers the release's page.
+  publish-release: func(url: string, r: release) -> result<option<string>, error>;
+}
