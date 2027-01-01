@@ -1,0 +1,34 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+//! The plugin host: loads WebAssembly plugins, holds them to what a person
+//! allowed, and gives them what they may use. The interfaces are the WIT files
+//! in `wit/`.
+//!
+//! - [`Plugin`] is a loaded module; [`Scope`] is what one call may use.
+//! - [`services`] are the traits a host supplies, [`local`] their
+//!   implementations for the person's own machine.
+//! - [`Remotes`] answers joy-core's questions with the plugins a [`Hosting`]
+//!   names.
+
+#![deny(clippy::all)]
+
+#[cfg(test)]
+joy_test_env::isolate!();
+
+mod adapter;
+mod bindings;
+mod cache;
+pub mod local;
+pub mod net;
+mod plugin;
+pub mod rights;
+mod runtime;
+pub mod services;
+mod state;
+mod version;
+
+pub use adapter::{Hosting, Remotes};
+pub use net::{Network, Policy};
+pub use plugin::{Command, Field, FieldScope, LoadError, Manifest, Plugin, Scope};
+pub use version::{Mismatch, Parts};

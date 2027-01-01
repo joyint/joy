@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::gitconfig::GitConfig;
 use crate::proxy::{self, ProxyChoice};
-use crate::trust::{self, Trust};
+use crate::trust::Trust;
 
 /// The default per request bound. The verb deadlines bound the whole call; this
 /// bounds one request inside it, so a host that accepts a connection and then
@@ -153,46 +153,14 @@ impl Http {
     }
 
     fn build_agent(&self, choice: &ProxyChoice) -> Result<ureq::Agent, HttpError> {
-        let tls = self.tls_config()?;
-        // The proxy is joy's decision, never ureq's: `Config::default` reads
-        // ALL_PROXY, HTTPS_PROXY and HTTP_PROXY with its own order and NO_PROXY
-        // grammar. Setting it explicitly (`None` included) turns that off.
         let proxy = match choice {
             ProxyChoice::Direct => None,
-            ProxyChoice::Proxy(url) => {
-                Some(ureq::Proxy::new(url).map_err(|e| HttpError::Refused {
-                    message: format!("joy cannot use the proxy {}: {e}", proxy::redact(url)),
-                })?)
-            }
+            ProxyChoice::Proxy(url) => Some(url.as_str()),
         };
-        let config = ureq::config::Config::builder()
-            .proxy(proxy)
-            // joy classifies statuses itself, so a 4xx is an
-            // answer here and not an error.
-            .http_status_as_error(false)
-            .user_agent(self.user_agent.clone())
-            .tls_config(tls)
-            .build();
-        Ok(config.new_agent())
-    }
-
-    fn tls_config(&self) -> Result<ureq::tls::TlsConfig, HttpError> {
-        let roots = match &self.trust {
-            Trust::Platform => ureq::tls::RootCerts::PlatformVerifier,
-            Trust::Files { bundle, dir } => {
-                let ders = trust::certificates(bundle.as_deref(), dir.as_deref())
-                    .map_err(|message| HttpError::Refused { message })?;
-                let certs: Vec<ureq::tls::Certificate<'static>> = ders
-                    .iter()
-                    .map(|der| ureq::tls::Certificate::from_der(der).to_owned())
-                    .collect();
-                ureq::tls::RootCerts::new_with_certs(&certs)
-            }
-        };
-        Ok(ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .root_certs(roots)
-            .build())
+        joy_plugins::net::client::agent(proxy, &self.trust, |config| {
+            config.user_agent(self.user_agent.clone())
+        })
+        .map_err(|message| HttpError::Refused { message })
     }
 }
 

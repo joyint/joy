@@ -16,6 +16,7 @@ dist = false
 
 [dependencies]
 joy-process = { workspace = true }
+joy-plugins = { workspace = true }
 # File lock and app state paths come from `joy_core::util::file_lock` and
 # `joy_core::auth::session`; the credential store only from
 # `joy_core::keychain`. `keychain-vendored` because the connector has to start
