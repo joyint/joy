@@ -181,6 +181,21 @@ sync-wit:
     rm -rf plugins/sdk/wit
     cp -R crates/joy-plugins/wit plugins/sdk/wit
 
+# The published crate carries the finished modules. In a checkout the build of
+# joy makes them itself, and modules left behind there would be used instead.
+# Put the built-in plugins into crates/joy-plugins/embedded
+[private]
+_embed-plugins:
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea
+    cp plugins/target/wasm32-wasip2/release/{github,gitlab,gitea}.wasm crates/joy-plugins/embedded/
+
+# Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
+# (32 bytes in hex). The directory is what plugins.joyint.com serves.
+# Build and sign the plugins people install, and write them with their index.json into <directory>
+plugin-registry directory:
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p bi
+    cargo run --release -p joy-plugins --example registry -- "{{directory}}" plugins/target/wasm32-wasip2/release/bi.wasm
+
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)
 check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
@@ -943,6 +958,8 @@ _package-check:
     done < <(cargo metadata --format-version 1 | jq -r '.workspace_root as $root | .packages[]
         | select(.source == null and .publish == null and (.manifest_path | startswith($root + "/") | not))
         | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
+    trap 'rm -f crates/joy-plugins/embedded/*.wasm' EXIT
+    just _embed-plugins
     # --allow-dirty: the new versions are recorded only after this
     cargo publish --workspace --dry-run --allow-dirty ${siblings[@]+"${siblings[@]}"}
 
@@ -973,6 +990,7 @@ publish-crates version:
     done
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
     cd "$out/joy"
+    just _embed-plugins
     # Order matters: dependents after dependencies. joy-plugins and
     # joy-telemetry after joy-core; joy-forge-net after joy-plugins; the three
     # forge connectors after
@@ -1050,7 +1068,10 @@ publish-crates version:
         echo "Publishing $crate $version..."
         # Capture output; treat "already uploaded" as success so a duplicate run
         # (e.g. local + CI on the same tag) is harmless.
-        if ! out=$(cargo publish -p "$crate" 2>&1); then
+        # Git ignores the modules joy-plugins carries.
+        dirty=()
+        [ "$crate" != joy-plugins ] || dirty=(--allow-dirty)
+        if ! out=$(cargo publish -p "$crate" ${dirty[@]+"${dirty[@]}"} 2>&1); then
             # Two cargo error variants both mean "version already published":
             # - "is already uploaded": registry rejected the upload
             # - "already exists on crates.io index": cargo's pre-check

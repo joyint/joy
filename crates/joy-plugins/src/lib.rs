@@ -18,13 +18,16 @@ joy_test_env::isolate!();
 
 mod adapter;
 mod bindings;
+pub mod built_in;
 mod cache;
 pub mod local;
 pub mod net;
 mod plugin;
+pub mod registry;
 pub mod rights;
 mod runtime;
 pub mod services;
+pub mod signature;
 mod state;
 mod version;
 

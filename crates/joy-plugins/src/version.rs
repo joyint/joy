@@ -121,7 +121,7 @@ pub fn parts_of(module: &[u8]) -> Result<Parts, Mismatch> {
 }
 
 /// The names a component imports and exports, `None` for any other file.
-fn interfaces(module: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
+pub(crate) fn interfaces(module: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     if !Parser::is_component(module) {
         return None;
     }

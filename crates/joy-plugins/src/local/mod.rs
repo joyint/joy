@@ -5,6 +5,7 @@
 //! desktop app.
 
 mod exec;
+mod library;
 mod redirect;
 mod secrets;
 
@@ -16,6 +17,7 @@ use joy_core::plugins::files::{Layer, PluginFiles, SharedData};
 use joy_core::plugins::Error;
 
 pub use exec::Programs;
+pub use library::{Found, Library, Places, Source};
 pub use redirect::Redirects;
 pub use secrets::{Holder, Keychain};
 
