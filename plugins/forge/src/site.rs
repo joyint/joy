@@ -61,12 +61,8 @@ pub struct Target {
 
 impl Target {
     pub fn of<F: Forge>(url: &str) -> Answer<Target> {
-        target::<F>(url, &config::servers()).ok_or_else(|| {
-            Refused::new(
-                Why::Invalid,
-                format!("{url:?} names no server"),
-            )
-        })
+        target::<F>(url, &config::servers())
+            .ok_or_else(|| Refused::new(Why::Invalid, format!("{url:?} names no server")))
     }
 
     /// The server alone.

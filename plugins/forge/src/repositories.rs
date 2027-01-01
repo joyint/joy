@@ -117,9 +117,7 @@ pub fn search<F: Forge>(
             .map_err(|_| Refused::new(Why::Invalid, format!("there is no page {page:?}")))?,
         None => 1,
     };
-    let (found, next) = asked::<F, _>(&target, Access::Read, |api, _| {
-        F::search(api, query, page)
-    })?;
+    let (found, next) = asked::<F, _>(&target, Access::Read, |api, _| F::search(api, query, page))?;
     Ok((found, next.map(|page| page.to_string())))
 }
 

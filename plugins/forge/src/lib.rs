@@ -143,11 +143,7 @@ pub trait Forge: 'static {
 
     fn protected(api: &Api, path: &str) -> Answer<Vec<String>>;
 
-    fn search(
-        api: &Api,
-        query: Option<&str>,
-        page: u32,
-    ) -> Answer<(Vec<Repository>, Option<u32>)>;
+    fn search(api: &Api, query: Option<&str>, page: u32) -> Answer<(Vec<Repository>, Option<u32>)>;
 
     /// The scopes that are missing to create a repository.
     fn lacks_to_create(scopes: &[String], private: bool) -> Vec<String>;
@@ -223,8 +219,7 @@ macro_rules! export_forge {
                     access: Access,
                     renew: bool,
                 ) -> Result<Credential, Refusal> {
-                    $crate::remote::credential::<$forge>(&url, access, renew)
-                        .map_err(Refusal::from)
+                    $crate::remote::credential::<$forge>(&url, access, renew).map_err(Refusal::from)
                 }
 
                 fn web_url(url: String) -> Option<String> {
@@ -243,10 +238,7 @@ macro_rules! export_forge {
                     <$forge as $crate::Forge>::alias(&address).map(|alias| alias.login)
                 }
 
-                fn publish_release(
-                    url: String,
-                    release: Release,
-                ) -> Result<Option<String>, Error> {
+                fn publish_release(url: String, release: Release) -> Result<Option<String>, Error> {
                     $crate::remote::publish::<$forge>(&url, &release).map_err(Error::from)
                 }
             }
@@ -406,11 +398,7 @@ pub(crate) mod testing {
             unreachable!()
         }
 
-        fn search(
-            _: &Api,
-            _: Option<&str>,
-            _: u32,
-        ) -> Answer<(Vec<Repository>, Option<u32>)> {
+        fn search(_: &Api, _: Option<&str>, _: u32) -> Answer<(Vec<Repository>, Option<u32>)> {
             unreachable!()
         }
 

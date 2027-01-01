@@ -57,10 +57,9 @@ impl ForgeRelease for PluginForge {
             }
             Err(error) => {
                 let help = match error {
-                    Error::NeedsSignIn(_) => crate::contact_report::sign_in_line(
-                        &vcs::contact::host_of(&url),
-                        &asking,
-                    ),
+                    Error::NeedsSignIn(_) => {
+                        crate::contact_report::sign_in_line(&vcs::contact::host_of(&url), &asking)
+                    }
                     _ => "set `forge: none` to publish without a forge release".to_string(),
                 };
                 Err(anyhow!(
@@ -90,7 +89,10 @@ impl ForgeRelease for NoForge {
 /// The values `--forge` and `forge:` accept. Whether a server has releases is
 /// the plugin's answer at release time.
 pub fn supported_forges() -> Vec<String> {
-    remote::all().iter().map(|plugin| plugin.id().to_string()).collect()
+    remote::all()
+        .iter()
+        .map(|plugin| plugin.id().to_string())
+        .collect()
 }
 
 /// Outcome of [`resolve`]: the forge plus a note on how it was chosen

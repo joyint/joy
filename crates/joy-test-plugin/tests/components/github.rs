@@ -64,9 +64,8 @@ impl Server {
             return Reply::json(401, r#"{"message":"Bad credentials"}"#);
         }
         let scopes = self.scopes.lock().unwrap().clone();
-        let ok = |body: Value| {
-            Reply::json(200, body.to_string()).with_header("X-OAuth-Scopes", &scopes)
-        };
+        let ok =
+            |body: Value| Reply::json(200, body.to_string()).with_header("X-OAuth-Scopes", &scopes);
         let Some(path) = path.strip_prefix("/api/v3") else {
             return Reply::not_found();
         };
@@ -183,7 +182,10 @@ fn a_code_to_type_signs_in_and_the_token_is_renewed_when_it_was_refused() {
     let first = github
         .credential(&remote(&forge), Access::Write, false, &asking())
         .unwrap();
-    assert_eq!((first.username.as_str(), first.secret.as_str()), ("x-access-token", "gho_1"));
+    assert_eq!(
+        (first.username.as_str(), first.secret.as_str()),
+        ("x-access-token", "gho_1")
+    );
     assert!(first.proven);
     assert_eq!(*server.renewals.lock().unwrap(), 0, "only on demand");
 

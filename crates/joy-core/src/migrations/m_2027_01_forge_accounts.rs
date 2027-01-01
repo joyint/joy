@@ -396,8 +396,8 @@ fn take_over_host(
                 client_id: record.client_id,
                 other: Map::new(),
             });
-            let text = serde_json::to_string(&accounts)
-                .map_err(|e| Error::Failed(e.to_string()))?;
+            let text =
+                serde_json::to_string(&accounts).map_err(|e| Error::Failed(e.to_string()))?;
             files.change_local_data(None, &key, Some(&text))?;
         }
         match (&place, file) {
@@ -569,11 +569,8 @@ struct OldKeychain {
 /// On macOS the system asks the person whether joy may read what `joy-forge`
 /// wrote.
 #[cfg(feature = "keychain")]
-const ANSWERS_WITHIN: Duration = Duration::from_secs(if cfg!(target_os = "macos") {
-    60
-} else {
-    5
-});
+const ANSWERS_WITHIN: Duration =
+    Duration::from_secs(if cfg!(target_os = "macos") { 60 } else { 5 });
 
 #[cfg(feature = "keychain")]
 impl OldKeychain {

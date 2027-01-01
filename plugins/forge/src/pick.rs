@@ -58,7 +58,9 @@ impl Holder {
 /// The token for a question. `renew`: the server refused the last one.
 pub fn pick<F: Forge>(target: &Target, access: Access, renew: bool) -> Answer<Held> {
     let site = &target.site;
-    let chosen = context::current().account.filter(|account| !account.is_empty());
+    let chosen = context::current()
+        .account
+        .filter(|account| !account.is_empty());
     let Some(path) = target.path.as_deref() else {
         return first::<F>(site, chosen.as_deref(), renew);
     };
@@ -77,7 +79,12 @@ pub fn pick<F: Forge>(target: &Target, access: Access, renew: bool) -> Answer<He
             false => token_of::<F>(site, holder, false).map(|held| (held, None)),
         };
         match answer {
-            Ok((held, None)) => return Ok(Held { proven: !renew, ..held }),
+            Ok((held, None)) => {
+                return Ok(Held {
+                    proven: !renew,
+                    ..held
+                })
+            }
             Ok((held, Some(reach))) if reach.write || access == Access::Read => return Ok(held),
             Err(refused) if refused.passes() => return Err(refused),
             _ => {
@@ -257,11 +264,7 @@ pub fn token_of<F: Forge>(site: &Site, holder: Holder, renew: bool) -> Answer<He
     match holder {
         Holder::Own(account) => {
             let tokens = own_tokens::<F>(site, &account, renew)?;
-            Ok(held(
-                Holder::Own(account),
-                tokens.access,
-                tokens.expires_at,
-            ))
+            Ok(held(Holder::Own(account), tokens.access, tokens.expires_at))
         }
         Holder::Env(name) => {
             let (_, token) = tools::from_env::<F>(site).ok_or_else(gone)?;

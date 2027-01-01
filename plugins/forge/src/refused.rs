@@ -203,7 +203,10 @@ mod tests {
     #[test]
     fn the_servers_own_sentence_is_found_in_every_shape() {
         let text = |body: &str| said(body.as_bytes());
-        assert_eq!(text(r#"{"message":"Not here"}"#).as_deref(), Some("Not here"));
+        assert_eq!(
+            text(r#"{"message":"Not here"}"#).as_deref(),
+            Some("Not here")
+        );
         assert_eq!(
             text(r#"{"message":{"name":["is taken","is long"]}}"#).as_deref(),
             Some("name is taken, is long")

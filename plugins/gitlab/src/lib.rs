@@ -100,9 +100,8 @@ impl Forge for GitLab {
     }
 
     fn user(api: &Api) -> Answer<Who> {
-        who(&api.object("/user")?).ok_or_else(|| {
-            Refused::new(Why::Failed, format!("{} named no account", api.site.name))
-        })
+        who(&api.object("/user")?)
+            .ok_or_else(|| Refused::new(Why::Failed, format!("{} named no account", api.site.name)))
     }
 
     fn addresses(api: &Api) -> Answer<Vec<MailAddress>> {
@@ -193,11 +192,7 @@ impl Forge for GitLab {
         Ok(rules.iter().filter_map(|rule| text(rule, "name")).collect())
     }
 
-    fn search(
-        api: &Api,
-        query: Option<&str>,
-        page: u32,
-    ) -> Answer<(Vec<Repository>, Option<u32>)> {
+    fn search(api: &Api, query: Option<&str>, page: u32) -> Answer<(Vec<Repository>, Option<u32>)> {
         let query = query.map(str::trim).filter(|query| !query.is_empty());
         let search = query
             .map(|query| format!("&search={}&search_namespaces=true", encode(query)))
@@ -236,9 +231,8 @@ impl Forge for GitLab {
             body["namespace_id"] = namespace["id"].clone();
         }
         let created = api.write("POST", "/projects", &body)?;
-        repository(&created).ok_or_else(|| {
-            Refused::new(Why::Failed, format!("{} named no project", api.site.name))
-        })
+        repository(&created)
+            .ok_or_else(|| Refused::new(Why::Failed, format!("{} named no project", api.site.name)))
     }
 }
 
@@ -377,7 +371,8 @@ mod tests {
 
     #[test]
     fn glabs_accounts_are_read_from_its_lines() {
-        let answer = "gitlab.com\n  \u{2713} Logged in to gitlab.com as anna (/home/anna/.config)\n\
+        let answer =
+            "gitlab.com\n  \u{2713} Logged in to gitlab.com as anna (/home/anna/.config)\n\
                       \u{20} \u{2713} Git operations for gitlab.com configured.\n\
                       git.example.com\n  x git.example.com: api call failed\n";
         let logins = glab_logins(answer);

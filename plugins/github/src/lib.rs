@@ -83,7 +83,10 @@ impl Forge for GitHub {
                 url: sso_page(sso),
                 ..Refused::new(
                     Why::Approval,
-                    format!("the organization on {} asks for a single sign-on", site.name),
+                    format!(
+                        "the organization on {} asks for a single sign-on",
+                        site.name
+                    ),
                 )
             });
         }
@@ -117,9 +120,7 @@ impl Forge for GitHub {
             Some((id, login)) => (Some(id), login),
             None => (None, local),
         };
-        let numbered = id.is_none_or(|id| {
-            !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
-        });
+        let numbered = id.is_none_or(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
         (numbered && !login.is_empty()).then(|| Alias {
             login: login.to_string(),
             id: id.map(str::to_string),
@@ -191,7 +192,12 @@ impl Forge for GitHub {
     }
 
     fn file(api: &Api, path: &str, file: &str) -> Answer<String> {
-        let url = format!("{}{}/contents/{}", api.site.api, repo(path), encode_path(file));
+        let url = format!(
+            "{}{}/contents/{}",
+            api.site.api,
+            repo(path),
+            encode_path(file)
+        );
         Ok(api.send(api.request_at("GET", &url, RAW))?.text())
     }
 
@@ -220,11 +226,7 @@ impl Forge for GitHub {
             .collect())
     }
 
-    fn search(
-        api: &Api,
-        query: Option<&str>,
-        page: u32,
-    ) -> Answer<(Vec<Repository>, Option<u32>)> {
+    fn search(api: &Api, query: Option<&str>, page: u32) -> Answer<(Vec<Repository>, Option<u32>)> {
         let listed = api.list(&format!(
             "/user/repos?per_page={PAGE}&page={page}&sort=updated\
              &affiliation=owner,collaborator,organization_member"
@@ -258,7 +260,10 @@ impl Forge for GitHub {
             .write("POST", &path, &body)
             .map_err(|refused| at_policy(api, new.owner, refused))?;
         repository(&created).ok_or_else(|| {
-            Refused::new(Why::Failed, format!("{} named no repository", api.site.name))
+            Refused::new(
+                Why::Failed,
+                format!("{} named no repository", api.site.name),
+            )
         })
     }
 
@@ -490,7 +495,10 @@ mod tests {
             completed(&existing, "New.\n").as_deref(),
             Some("New.\n\nInstall it.")
         );
-        assert_eq!(completed(&json!({ "body": "New.\n\nMore" }), "New.\n"), None);
+        assert_eq!(
+            completed(&json!({ "body": "New.\n\nMore" }), "New.\n"),
+            None
+        );
     }
 
     #[test]

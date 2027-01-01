@@ -64,9 +64,7 @@ pub fn sign_in(site: &Site, client_id: &str, extra: &[(&str, &str)]) -> Answer<G
         (Some(device), redirect) if secret.is_none() && returns_here(redirect.as_ref()) => {
             with_code(site, client_id, device)
         }
-        (_, Some(redirect)) => {
-            with_browser(site, client_id, secret.as_deref(), &redirect, extra)
-        }
+        (_, Some(redirect)) => with_browser(site, client_id, secret.as_deref(), &redirect, extra),
         (_, None) => Err(Refused::new(
             Why::Unavailable,
             format!("no browser can come back here from {}", site.name),
@@ -145,7 +143,10 @@ fn with_browser(
     if !ui::open_url(&address) {
         say(format!("Open {address}"));
     }
-    say(format!("Waiting for you; you have {}.", minutes(BROWSER_S.into())));
+    say(format!(
+        "Waiting for you; you have {}.",
+        minutes(BROWSER_S.into())
+    ));
     let came_back = ui::await_redirect(&redirect.state, BROWSER_S)
         .ok_or_else(|| ended(site, "expired_token", ""))?;
     if let Some(word) = from_query(&came_back, "error") {
@@ -181,17 +182,22 @@ pub fn renew(site: &Site, client_id: &str, refresh: &str) -> Renewed {
     form.extend(secret.as_deref().map(|secret| ("client_secret", secret)));
     match ask_token(site, &form) {
         Ok(Reply::Granted(mut grant)) => {
-            grant.tokens.refresh.get_or_insert_with(|| refresh.to_string());
+            grant
+                .tokens
+                .refresh
+                .get_or_insert_with(|| refresh.to_string());
             Renewed::Granted(grant)
         }
         Ok(Reply::Ended(word, said)) if spent(&word, &said) => Renewed::Spent,
         Ok(Reply::Ended(word, said)) => Renewed::Refused(Refused::new(
             Why::Failed,
-            format!("{} does not renew the sign-in: {}", site.name, sentence(&word, &said)),
+            format!(
+                "{} does not renew the sign-in: {}",
+                site.name,
+                sentence(&word, &said)
+            ),
         )),
-        Ok(Reply::Pending | Reply::SlowDown) => {
-            Renewed::Refused(Refused::too_many(&site.name))
-        }
+        Ok(Reply::Pending | Reply::SlowDown) => Renewed::Refused(Refused::too_many(&site.name)),
         Err(refused) => Renewed::Refused(refused),
     }
 }
@@ -227,7 +233,10 @@ fn unusable(site: &Site, response: &Response) -> Refused {
     };
     Refused::new(
         why,
-        format!("{} did not answer the sign-in ({})", site.name, response.status),
+        format!(
+            "{} did not answer the sign-in ({})",
+            site.name, response.status
+        ),
     )
 }
 
@@ -273,7 +282,11 @@ fn device_code(body: &[u8]) -> Option<Result<DeviceCode, (String, String)>> {
     if let Some(failure) = failure(&body) {
         return Some(Err(failure));
     }
-    let seconds = |key, usual| number(&body, key).and_then(|n| n.try_into().ok()).unwrap_or(usual);
+    let seconds = |key, usual| {
+        number(&body, key)
+            .and_then(|n| n.try_into().ok())
+            .unwrap_or(usual)
+    };
     Some(Ok(DeviceCode {
         secret: text(&body, "device_code")?,
         code: text(&body, "user_code")?,
@@ -306,7 +319,11 @@ fn ended(site: &Site, word: &str, said: &str) -> Refused {
     let text = match word {
         "access_denied" => format!("the sign-in to {} was refused there", site.name),
         "expired_token" => format!("nobody finished the sign-in to {} in time", site.name),
-        _ => format!("{} refuses the sign-in: {}", site.name, sentence(word, said)),
+        _ => format!(
+            "{} refuses the sign-in: {}",
+            site.name,
+            sentence(word, said)
+        ),
     };
     Refused::new(Why::Denied, text)
 }
@@ -410,7 +427,10 @@ mod tests {
         };
         assert_eq!(grant.tokens.access, "a");
         assert_eq!(grant.tokens.refresh.as_deref(), Some("r"));
-        assert_eq!(grant.tokens.expires_at.as_deref(), Some("2027-01-01T12:00:00Z"));
+        assert_eq!(
+            grant.tokens.expires_at.as_deref(),
+            Some("2027-01-01T12:00:00Z")
+        );
         assert_eq!(grant.scopes, ["repo", "user:email"]);
     }
 
@@ -426,7 +446,10 @@ mod tests {
     #[test]
     fn the_waiting_words_are_no_end() {
         let word = |text: &str| reply(format!(r#"{{"error":"{text}"}}"#).as_bytes(), now());
-        assert!(matches!(word("authorization_pending"), Some(Reply::Pending)));
+        assert!(matches!(
+            word("authorization_pending"),
+            Some(Reply::Pending)
+        ));
         assert!(matches!(word("slow_down"), Some(Reply::SlowDown)));
         assert!(matches!(word("access_denied"), Some(Reply::Ended(_, _))));
         assert!(reply(b"<html>", now()).is_none());
@@ -437,7 +460,10 @@ mod tests {
     fn only_a_named_refusal_spends_a_refresh_token() {
         assert!(spent("invalid_grant", ""));
         assert!(spent("bad_refresh_token", ""));
-        assert!(spent("unauthorized_client", "refresh token was already used"));
+        assert!(spent(
+            "unauthorized_client",
+            "refresh token was already used"
+        ));
         assert!(!spent("unauthorized_client", "unknown client"));
         assert!(!spent("temporarily_unavailable", ""));
     }

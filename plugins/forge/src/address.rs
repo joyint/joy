@@ -54,7 +54,9 @@ impl Place {
     }
 
     fn of(scheme: &'static str, authority: &str, path: &str) -> Option<Place> {
-        let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+        let authority = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
         let (host, port) = match authority.rsplit_once(':') {
             Some((host, port)) => (host, Some(port.parse().ok()?)),
             None => (authority, None),
@@ -154,7 +156,10 @@ mod tests {
         for (text, address) in [
             ("git.example.com", "https://git.example.com"),
             ("git.example.com:8443", "https://git.example.com:8443"),
-            ("https://git.example.com/code/", "https://git.example.com/code"),
+            (
+                "https://git.example.com/code/",
+                "https://git.example.com/code",
+            ),
             ("http://127.0.0.1:3000", "http://127.0.0.1:3000"),
         ] {
             assert_eq!(server_address(text).as_deref(), Some(address), "{text}");
@@ -164,7 +169,14 @@ mod tests {
 
     #[test]
     fn what_is_on_this_machine_is_no_place() {
-        for text in ["", "/srv/git/api.git", "../api", "C:/api", "file:///srv/x", "a b"] {
+        for text in [
+            "",
+            "/srv/git/api.git",
+            "../api",
+            "C:/api",
+            "file:///srv/x",
+            "a b",
+        ] {
             assert_eq!(Place::parse(text), None, "{text}");
         }
     }

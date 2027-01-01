@@ -43,7 +43,11 @@ pub fn list() -> Vec<Command> {
     vec![
         command("login", "Sign in to a server", vec![server(), account()]),
         command("logout", "Sign out of a server", vec![server(), account()]),
-        command("accounts", "List the accounts you are signed in with", vec![]),
+        command(
+            "accounts",
+            "List the accounts you are signed in with",
+            vec![],
+        ),
     ]
 }
 
@@ -67,9 +71,10 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
 /// else the only one in the settings.
 fn server<F: Forge>(named: Option<&str>) -> Answer<Site> {
     let address = match named {
-        Some(named) => Some(server_address(named).ok_or_else(|| {
-            Refused::new(Why::Invalid, format!("{named:?} is no server"))
-        })?),
+        Some(named) => Some(
+            server_address(named)
+                .ok_or_else(|| Refused::new(Why::Invalid, format!("{named:?} is no server")))?,
+        ),
         None => context::remotes()
             .into_iter()
             .find(|url| handles::<F>(url))
@@ -79,9 +84,8 @@ fn server<F: Forge>(named: Option<&str>) -> Answer<Site> {
                 _ => None,
             }),
     };
-    let address = address.ok_or_else(|| {
-        Refused::new(Why::Invalid, format!("name the {} server", F::DISPLAY))
-    })?;
+    let address = address
+        .ok_or_else(|| Refused::new(Why::Invalid, format!("name the {} server", F::DISPLAY)))?;
     Ok(Target::of::<F>(&address)?.site)
 }
 
@@ -161,6 +165,9 @@ fn by_hand<F: Forge>(site: &Site) -> Answer<Grant> {
 }
 
 fn logout<F: Forge>(named: Option<&str>, account: Option<&str>) -> Answer<String> {
+    if context::current().presence == Presence::Ai {
+        return Err(Refused::new(Why::Denied, "an AI signs nobody out"));
+    }
     let site = server::<F>(named)?;
     let own = accounts::kept(&site.address);
     let wanted = |kept: &&Kept| account.is_none_or(|account| kept.is(account));

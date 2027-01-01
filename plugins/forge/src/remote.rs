@@ -29,7 +29,9 @@ pub fn handles<F: Forge>(url: &str) -> bool {
     let holds = |address: &str| Place::parse(address).is_some_and(|at| place.below(&at).is_some());
     site.listed
         || accounts::addresses().iter().any(|address| holds(address))
-        || tools::logins::<F>().iter().any(|login| holds(&login.address))
+        || tools::logins::<F>()
+            .iter()
+            .any(|login| holds(&login.address))
         || F::runs_at(&site.api::<F>(None))
 }
 
@@ -142,7 +144,10 @@ pub fn account<F: Forge>(url: &str) -> Answer<Account> {
         Err(_) => who.account.addresses,
         Ok(mut addresses) => {
             for address in who.account.addresses {
-                if !addresses.iter().any(|known| known.address == address.address) {
+                if !addresses
+                    .iter()
+                    .any(|known| known.address == address.address)
+                {
                     addresses.push(address);
                 }
             }
@@ -233,9 +238,8 @@ mod tests {
 
     #[test]
     fn a_made_up_address_belongs_to_its_server_and_its_id() {
-        let hidden = |address: &str, host: &str| {
-            hides(&anna(), &Sample::alias(address).unwrap(), host)
-        };
+        let hidden =
+            |address: &str, host: &str| hides(&anna(), &Sample::alias(address).unwrap(), host);
         let host = "forge.example.com";
         assert!(hidden("7+anna@hidden.forge.example.com", host));
         assert!(hidden("7+renamed@hidden.forge.example.com", host));

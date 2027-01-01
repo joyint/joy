@@ -56,7 +56,9 @@ impl OldEntries for Old {
     }
 
     fn remove(&self, service: &str, user: &str) {
-        self.entries.borrow_mut().remove(&format!("{service} {user}"));
+        self.entries
+            .borrow_mut()
+            .remove(&format!("{service} {user}"));
     }
 
     fn answers(&self) -> bool {
@@ -137,7 +139,10 @@ fn the_accounts_of_the_token_file_stay_signed_in() {
     assert!(github[0].other.is_empty(), "no refusal is carried over");
     let get = |plugin, address, key| new.get(plugin, address, key).unwrap();
     let github = "https://github.com";
-    assert_eq!(get("github", github, "access-token").as_deref(), Some("gho_1"));
+    assert_eq!(
+        get("github", github, "access-token").as_deref(),
+        Some("gho_1")
+    );
     assert_eq!(
         get("github", github, "refresh-token 8").as_deref(),
         Some("gho_2-refresh")
@@ -231,7 +236,8 @@ fn an_account_of_the_new_plugins_wins() {
         .change_local_data(None, &format!("accounts {address}"), Some(text))
         .unwrap();
     let new = New::default();
-    new.set("github", address, "access-token", "gho_new").unwrap();
+    new.set("github", address, "access-token", "gho_new")
+        .unwrap();
     let old = serde_json::json!({"hosts": {"github.com": {
         "ada": record("gho_old", "ada", "7"),
         "grace": record("gho_2", "grace", "8"),
@@ -321,11 +327,7 @@ fn a_setting_the_person_made_is_not_changed() {
     };
     let files = PluginFiles::new("gitlab").unwrap();
     files.change_server(Layer::Person, &own).unwrap();
-    std::fs::write(
-        store::global_config_path(),
-        "ca:\n  directory: /etc/mine\n",
-    )
-    .unwrap();
+    std::fs::write(store::global_config_path(), "ca:\n  directory: /etc/mine\n").unwrap();
     let yaml = "- host: git.example.com\n  kind: gitlab\n  client_id: old\n  ca_dir: /etc/old\n";
     std::fs::write(config.join("forges.yaml"), yaml).unwrap();
 

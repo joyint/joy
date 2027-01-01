@@ -913,9 +913,8 @@ fn ask_plugin(
         return Asked::Answered(HostFacts::none(), FACTS_TTL);
     };
     let mut answer = plugin.credential(&url, access, renew, &asking);
-    let busy = |answer: &Result<_, Refusal>| {
-        matches!(answer, Err(refusal) if refusal.reason == "busy")
-    };
+    let busy =
+        |answer: &Result<_, Refusal>| matches!(answer, Err(refusal) if refusal.reason == "busy");
     if busy(&answer) {
         // The plugin waited for the other holder and gave up. Asking once more
         // gives that holder another bound, and the plugin returns the moment
@@ -963,7 +962,9 @@ fn ask_plugin(
     let facts = HostFacts {
         claimed: ForgeKind::from_plugin_id(plugin.id()),
         claimed_by_plugin: true,
-        web_url: plugin.web_url(&url, &asking).map(|page| format!("{page}.git")),
+        web_url: plugin
+            .web_url(&url, &asking)
+            .map(|page| format!("{page}.git")),
         token,
     };
     Asked::Answered(facts, ttl)

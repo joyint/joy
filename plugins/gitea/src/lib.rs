@@ -111,9 +111,8 @@ impl Forge for Gitea {
     }
 
     fn user(api: &Api) -> Answer<Who> {
-        who(&api.object("/user")?).ok_or_else(|| {
-            Refused::new(Why::Failed, format!("{} named no account", api.site.name))
-        })
+        who(&api.object("/user")?)
+            .ok_or_else(|| Refused::new(Why::Failed, format!("{} named no account", api.site.name)))
     }
 
     fn addresses(api: &Api) -> Answer<Vec<MailAddress>> {
@@ -191,11 +190,7 @@ impl Forge for Gitea {
             .collect())
     }
 
-    fn search(
-        api: &Api,
-        query: Option<&str>,
-        page: u32,
-    ) -> Answer<(Vec<Repository>, Option<u32>)> {
+    fn search(api: &Api, query: Option<&str>, page: u32) -> Answer<(Vec<Repository>, Option<u32>)> {
         let listed = api.list(&format!("/user/repos?limit={PAGE}&page={page}"))?;
         let next = (listed.len() >= PAGE).then_some(page + 1);
         let found = listed
@@ -222,7 +217,10 @@ impl Forge for Gitea {
         };
         let body = json!({ "name": new.name, "private": new.private, "auto_init": false });
         repository(&api.write("POST", &path, &body)?).ok_or_else(|| {
-            Refused::new(Why::Failed, format!("{} named no repository", api.site.name))
+            Refused::new(
+                Why::Failed,
+                format!("{} named no repository", api.site.name),
+            )
         })
     }
 }
@@ -341,9 +339,8 @@ mod tests {
 
     #[test]
     fn creating_needs_both_scopes() {
-        let scopes = |list: &[&str]| -> Vec<String> {
-            list.iter().map(ToString::to_string).collect()
-        };
+        let scopes =
+            |list: &[&str]| -> Vec<String> { list.iter().map(ToString::to_string).collect() };
         assert!(Gitea::lacks_to_create(&scopes(&["all"]), true).is_empty());
         assert_eq!(
             Gitea::lacks_to_create(&scopes(&["write:repository"]), true),
