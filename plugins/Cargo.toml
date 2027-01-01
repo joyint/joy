@@ -2,7 +2,7 @@
 # components, built with `cargo build --release --target wasm32-wasip2`.
 [workspace]
 resolver = "2"
-members = ["sdk", "example"]
+members = ["sdk", "example", "bi"]
 
 [workspace.package]
 edition = "2021"

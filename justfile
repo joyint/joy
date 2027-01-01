@@ -731,9 +731,9 @@ setup:
     rustup component add llvm-tools-preview
     cargo install cargo-llvm-cov --locked
 
-# Install to ~/.local/bin/ (joy plus the plugins: joy-bi and the connector joy-forge, side by side as an install has them)
+# Install to ~/.local/bin/ (joy and the connector joy-forge, side by side as an install has them)
 install:
-    cargo build --release -p joy-cli -p joy-bi && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi ~/.local/bin/
+    cargo build --release -p joy-cli && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge ~/.local/bin/
 
 # Auto-commit known generated files (.joy/, lockfiles)
 [private]
@@ -973,9 +973,9 @@ publish-crates version:
     done
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
     cd "$out/joy"
-    # Order matters: dependents after dependencies. joy-bi, joy-plugins
-    # and joy-telemetry after joy-core; joy-forge-net after joy-plugins; the
-    # three forge connectors after
+    # Order matters: dependents after dependencies. joy-plugins and
+    # joy-telemetry after joy-core; joy-forge-net after joy-plugins; the three
+    # forge connectors after
     # joy-forge-net; joy-cli last (it links them and ships `joy-forge`).
     #
     # joy-telemetry is published, not `publish = false`: joy-cli takes it with a
@@ -997,7 +997,7 @@ publish-crates version:
     # first irreversible upload.
     #
     # A taken crates.io name is never released again, only yanked per version.
-    crates=(joy-process joy-model joy-chat joy-core joy-bi joy-telemetry joy-plugins joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
+    crates=(joy-process joy-model joy-chat joy-core joy-telemetry joy-plugins joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
     # Pre-flight: one version for the whole list, checked before the first
     # upload, because a crates.io version is permanent and only yankable.
     names=()
