@@ -622,6 +622,10 @@ mod tests {
         let joy = with_known_commands_only(<crate::Cli as clap::CommandFactory>::command());
         let error = joy.try_get_matches_from(["joy", "statsu"]).unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+        assert_eq!(error.exit_code(), 2);
+        let said = error.to_string();
+        assert!(said.contains("unrecognized subcommand 'statsu'"), "{said}");
+        assert!(said.contains("'status'"), "{said}");
     }
 
     #[test]

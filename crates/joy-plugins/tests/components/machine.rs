@@ -166,6 +166,21 @@ fn a_person_is_asked_once() {
 }
 
 #[test]
+fn a_name_without_a_plugin_loads_none() {
+    let case = Case::new(&[]);
+    let translated = joy_core::store::cache_base_dir()
+        .unwrap()
+        .join("joy/plugins");
+    assert!(matches!(
+        case.machine.first("ideas"),
+        Err(Error::NotFound(_))
+    ));
+    assert!(!translated.exists());
+    case.machine.first("example").unwrap();
+    assert!(translated.exists());
+}
+
+#[test]
 fn nobody_is_asked_where_nobody_is_there() {
     let case = Case::new(&[]);
     for host in [HostKind::Background, HostKind::Delegated] {
