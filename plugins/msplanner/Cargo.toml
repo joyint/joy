@@ -20,5 +20,8 @@ chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+joy-plugin-sdk = { workspace = true }
+
 [dev-dependencies]
 joy-test-env = { path = "../../crates/joy-test-env" }

@@ -17,6 +17,8 @@ pub mod commands;
 pub mod graph;
 pub mod host;
 pub mod mapping;
+#[cfg(target_arch = "wasm32")]
+mod plugin;
 pub mod store;
 pub mod sync;
 
