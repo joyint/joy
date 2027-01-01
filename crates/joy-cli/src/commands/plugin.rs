@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
-use clap::builder::PossibleValuesParser;
+use clap::builder::{PossibleValuesParser, Resettable};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate};
 use joy_core::guard::Action;
@@ -58,12 +58,12 @@ pub fn read(
         Some(dir) => joy_core::store::find_project_root(&dir),
         None => root(),
     };
-    let joy = joy.allow_external_subcommands(false);
+    let joy = with_known_commands_only(joy);
     let chosen = match machine(root.as_deref())?.first(id) {
         Ok(chosen) => chosen,
         Err(Error::NotFound(_)) => {
-            let matches = joy.get_matches_from(args);
-            bail!("{:?} is no command", matches.subcommand_name())
+            joy.get_matches_from(args);
+            bail!("{id} is no command")
         }
         Err(error) => return Err(error.into()),
     };
@@ -75,6 +75,11 @@ pub fn read(
         matches: matches.subcommand_matches(id).cloned().unwrap_or_default(),
     };
     Ok((matches, call))
+}
+
+fn with_known_commands_only(joy: Command) -> Command {
+    joy.allow_external_subcommands(false)
+        .external_subcommand_value_parser(Resettable::Reset)
 }
 
 /// `-w` where it follows the plugin's id.
@@ -610,6 +615,13 @@ mod tests {
         );
         assert!(parse(&fields, &[]).is_err());
         assert!(parse(&fields, &["2w", "--count", "many"]).is_err());
+    }
+
+    #[test]
+    fn a_name_nobody_has_is_an_unknown_command() {
+        let joy = with_known_commands_only(<crate::Cli as clap::CommandFactory>::command());
+        let error = joy.try_get_matches_from(["joy", "statsu"]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
     }
 
     #[test]
