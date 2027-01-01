@@ -4,6 +4,9 @@
 //! Joy BI: reports on milestones, pace and remaining work. The reports are
 //! plain functions of the project's data, the time and the zone.
 
+#[cfg(test)]
+joy_test_env::isolate!();
+
 #[cfg(target_arch = "wasm32")]
 mod plugin;
 pub mod project;

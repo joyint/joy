@@ -144,6 +144,7 @@ impl Plugin for Example {
                     .unwrap_or_default()
             }
             "items" => project::items()?.len().to_string(),
+            "encrypted" => project::encrypted_items()?.join(","),
             "create" => project::create_item(&new_item(&arg("title")), None)?.title,
             "comment" => project::add_comment("X-1", "hello", None)?.text,
             "exec" => exec::run(
