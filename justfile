@@ -459,10 +459,12 @@ guard-vcs:
 #
 #   1. Every test binary sweeps its process when it loads:
 #      `joy_test_env::isolate!();` stands in the root of every test target
-#      (crates/*/tests/components/main.rs and tests/end-to-end/rust/main.rs)
+#      (tests/components/main.rs of every crate and plugin, and
+#      tests/end-to-end/rust/main.rs)
 #      and, under #[cfg(test)], in the root of every crate. Left out:
-#      joy-test-env itself, joy-process (joy-test-env is built on it) and
-#      joy-forge-fake (test code with no cases of its own).
+#      joy-test-env itself, joy-process (joy-test-env is built on it),
+#      joy-forge-fake (test code with no cases of its own) and the example
+#      plugin, which has none either.
 #   2. A test starts a process with joy_test_env::command and no other way. A
 #      mention in a comment is prose, not a spawn.
 # Guard that tests inherit nothing of the developer's shell and session
@@ -471,15 +473,15 @@ guard-test-env:
     set -euo pipefail
     cd "{{justfile_directory()}}"
     bad=0
-    for f in crates/*/tests/components/main.rs tests/end-to-end/rust/main.rs crates/*/src/lib.rs crates/*/src/main.rs crates/*/src/bin/*.rs; do
+    for f in {crates,plugins}/*/tests/components/main.rs tests/end-to-end/rust/main.rs {crates,plugins}/*/src/{lib,main}.rs {crates,plugins}/*/src/bin/*.rs; do
         [ -f "$f" ] || continue
-        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*) continue ;; esac
+        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*|plugins/example/*) continue ;; esac
         if ! grep -qE '^joy_test_env::isolate!\(\);$' "$f"; then
             echo "guard-test-env: $f is the root of a test binary and does not say joy_test_env::isolate!();"
             bad=1
         fi
     done
-    for f in crates/*/tests/*.rs; do
+    for f in {crates,plugins}/*/tests/*.rs; do
         [ -f "$f" ] || continue
         echo "guard-test-env: $f is a test outside the three kinds; a component test lives in tests/components, an end-to-end test in tests/end-to-end"
         bad=1
@@ -488,7 +490,7 @@ guard-test-env:
     while IFS=: read -r file line _; do
         echo "guard-test-env: $file:$line starts a process past joy_test_env::command"
         bad=1
-    done < <(grep -rnE "$spawn" crates/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
+    done < <(grep -rnE "$spawn" {crates,plugins}/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
     exit $bad
 
 # The ONE `certificate_check` closure. git2 holds exactly one such slot per
