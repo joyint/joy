@@ -3,7 +3,7 @@ name = "joy-model"
 version = "0.25.8"
 edition = "2021"
 license = "MIT"
-description = "The small shared types of Joy: member references and interaction levels"
+description = "The small shared types of Joy: member references, interaction levels and what plugins answer"
 repository = "https://github.com/joyint/joy"
 homepage = "https://joyint.com/en/joy"
 

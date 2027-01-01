@@ -4,11 +4,14 @@ title: Joy BI as a plugin with the new reports
 
 type: story
 
-status: new
+status: in-progress
 
 priority: high
 
 parent: JOY-0320-61
+
+assignees:
+- member: claude
 
 capabilities:
 - plan
@@ -22,6 +25,11 @@ effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
 created: 2027-01-01T21:28:34.077296161Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T21:44:28.694209747Z
+  text: 'Plan: the node types move into joy-model as one definition for plugins and hosts, with hint. plugins/bi holds the reports as plain Rust fed with items, milestones, status changes, the time and the zone; the layer to the SDK follows when the SDK exists. joy-cli gets a module that draws nodes in the terminal. crates/joy-bi and everything that names it in code and recipes goes.'
 
 description: milestone, velocity, report and group in the accepted design; JoyNode gains hint and ranking.
 
