@@ -102,7 +102,7 @@ run the installer"
     run -1 command -v curl
     # the token is the forge's own variable, which is what a person or a CI
     # runner exports
-    export GH_TOKEN="gho_only-in-the-environment"
+    export GH_ENTERPRISE_TOKEN="gho_only-in-the-environment"
 
     run -0 joy release publish --forge github
     PATH="$SAVED_PATH"

@@ -48,8 +48,8 @@ fn the_account_that_reaches_the_project_answers_unless_one_is_chosen() {
     let desk = Desk::new();
     let forge = FakeForge::start(answer);
     enter("gitlab", &forge.base(), &[]);
-    sign_in(&desk, &forge, "glpat-anna");
     sign_in(&desk, &forge, "glpat-ben");
+    sign_in(&desk, &forge, "glpat-anna");
     let url = format!("{}/acme/tools/api.git", forge.base());
     let gitlab = desk.plugin("gitlab");
     let secret = |access, account: Option<&str>| {

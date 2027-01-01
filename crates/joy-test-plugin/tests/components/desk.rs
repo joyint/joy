@@ -130,6 +130,11 @@ impl Desk {
             .unwrap_or_else(|| panic!("{id} is part of joy"))
     }
 
+    /// Anna gives the plugin its permission.
+    pub fn allow(&self, id: &str) {
+        self.machine.allowed_one(id, asking().host).unwrap();
+    }
+
     /// Runs `joy <id> <command>` and answers its output tree.
     pub fn run(&self, id: &str, command: &str, args: &[(&str, &str)]) -> Result<String, Error> {
         let asking = asking();

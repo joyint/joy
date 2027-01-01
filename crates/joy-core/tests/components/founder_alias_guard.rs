@@ -5,8 +5,7 @@
 //! become a member key, even when a person names it. `--user` and the terminal
 //! ask are explicit overrides and are refused too, because the split identity
 //! is the same whoever typed it. Surfaces that OFFER addresses filter aliases
-//! out, so only someone who typed one meets this. Own process: it puts a plugin
-//! stub on PATH. Unix only.
+//! out, so only someone who typed one meets this.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -16,16 +15,17 @@ use joy_core::error::JoyError;
 use joy_core::host::HostKind;
 use joy_core::init::{self, InitOptions, TerminalAsk};
 
+use crate::remote_plugin;
+
 const ALIAS: &str = "1234+scotty@users.noreply.example.com";
 const REAL: &str = "scotty@example.com";
 
-/// A `joy-github` on the PATH that claims every remote and calls exactly one
-/// address an alias, on a machine with no git identity of its own (otherwise
-/// the ask is never reached). Both are process state, applied once for this
-/// binary.
-fn plugin_stub_on_the_path() {
-    static STUB: OnceLock<(tempfile::TempDir, tempfile::TempDir)> = OnceLock::new();
-    STUB.get_or_init(|| {
+/// A plugin that handles every remote and calls exactly one address an alias, on
+/// a machine with no git identity of its own (otherwise the ask is never
+/// reached). Both are process state, applied once.
+fn plugin_that_knows_the_alias() {
+    static HOME: OnceLock<tempfile::TempDir> = OnceLock::new();
+    HOME.get_or_init(|| {
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("HOME", home.path());
         std::env::set_var("XDG_CONFIG_HOME", home.path().join(".config"));
@@ -44,38 +44,12 @@ fn plugin_stub_on_the_path() {
         }
         assert_eq!(joy_core::vcs::forge::user_email(), None);
 
-        let dir = tempfile::tempdir().unwrap();
-        let binary = dir.path().join("joy-github");
-        std::fs::write(
-            &binary,
-            format!(
-                r#"#!/bin/sh
-case "$1" in
-claims) echo '{{"claims":true}}' ;;
-resolve)
-    shift
-    while [ "$1" != "--email" ] && [ -n "$1" ]; do shift; done
-    if [ "$2" = "{ALIAS}" ]; then
-        echo '{{"known":true,"login":"scotty","emails":["{REAL}"]}}'
-    else
-        echo '{{"known":false}}'
-    fi
-    ;;
-*) echo '{{"known":false}}' ;;
-esac
-"#
-            ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{}", dir.path().to_str().unwrap(), path));
-        (dir, home)
+        remote_plugin::knows_alias(ALIAS, "scotty");
+        home
     });
 }
 
-/// A checkout with a github remote, so the stub is the responsible plugin.
+/// A checkout with a github remote, so the plugin is the responsible one.
 fn checkout_with_a_github_remote(root: &Path) {
     let repo = git2::Repository::init(root).unwrap();
     repo.remote("origin", "https://github.example.com/scotty/ship.git")
@@ -84,7 +58,7 @@ fn checkout_with_a_github_remote(root: &Path) {
 
 #[test]
 fn an_explicitly_named_alias_is_refused() {
-    plugin_stub_on_the_path();
+    plugin_that_knows_the_alias();
     let dir = tempfile::tempdir().unwrap();
     checkout_with_a_github_remote(dir.path());
 
@@ -129,7 +103,7 @@ impl std::io::Write for Transcript {
 /// a member key, and the person keeps the init in progress.
 #[test]
 fn an_alias_typed_at_the_ask_is_rejected_and_the_person_asked_again() {
-    plugin_stub_on_the_path();
+    plugin_that_knows_the_alias();
     let dir = tempfile::tempdir().unwrap();
     checkout_with_a_github_remote(dir.path());
 
@@ -162,7 +136,7 @@ fn an_alias_typed_at_the_ask_is_rejected_and_the_person_asked_again() {
 /// refusal a host that cannot ask gets, and leaves nothing behind.
 #[test]
 fn only_aliases_end_the_run_with_the_named_refusal() {
-    plugin_stub_on_the_path();
+    plugin_that_knows_the_alias();
     let dir = tempfile::tempdir().unwrap();
     checkout_with_a_github_remote(dir.path());
 
@@ -183,7 +157,7 @@ fn only_aliases_end_the_run_with_the_named_refusal() {
 
 #[test]
 fn the_real_address_founds_the_project() {
-    plugin_stub_on_the_path();
+    plugin_that_knows_the_alias();
     let dir = tempfile::tempdir().unwrap();
     checkout_with_a_github_remote(dir.path());
 

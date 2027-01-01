@@ -146,7 +146,9 @@ impl core::RemotePlugin for Remote {
         }
         let entered = || {
             let servers = self.hosting.servers(&self.plugin, asking);
-            servers.iter().any(|server| same_host(&server.address, url))
+            servers
+                .iter()
+                .any(|server| same_server(&server.address, url))
         };
         let answer = self.plugin.handles(None, url)
             || entered()
@@ -318,9 +320,9 @@ impl core::RemotePlugin for Remote {
     }
 }
 
-fn same_host(address: &str, url: &str) -> bool {
+fn same_server(address: &str, url: &str) -> bool {
     match (Address::parse(address), Address::parse(url)) {
-        (Some(one), Some(other)) => one.host.eq_ignore_ascii_case(&other.host),
+        (Some(one), Some(other)) => one.is(&other),
         _ => false,
     }
 }

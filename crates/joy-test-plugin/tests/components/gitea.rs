@@ -76,12 +76,16 @@ fn a_browser_signs_in_and_the_token_reaches_the_repository() {
 }
 
 #[test]
-fn only_codeberg_is_known_without_asking_and_a_gitea_is_found_by_asking() {
+fn only_codeberg_is_known_without_asking_and_an_allowed_plugin_finds_a_gitea() {
     let desk = Desk::new();
     let forge = FakeForge::start(answer);
     let gitea = desk.plugin("gitea");
     assert!(gitea.handles("git@codeberg.org:acme/api.git", &asking()));
     let url = format!("{}/acme/api.git", forge.base());
+    assert!(!gitea.handles(&url, &asking()));
+    for id in ["gitea", "gitlab", "github"] {
+        desk.allow(id);
+    }
     assert!(gitea.handles(&url, &asking()));
     assert!(!desk.plugin("gitlab").handles(&url, &asking()));
     assert!(!desk.plugin("github").handles(&url, &asking()));
