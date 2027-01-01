@@ -4,11 +4,14 @@ title: GitHub, GitLab and Gitea as built-in plugins
 
 type: story
 
-status: new
+status: in-progress
 
 priority: high
 
 parent: JOY-0320-61
+
+assignees:
+- member: claude
 
 capabilities:
 - plan
@@ -22,6 +25,11 @@ effort: 6
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
 created: 2027-01-01T21:28:34.016578936Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T22:00:59.632485290Z
+  text: 'Plan: one shared library crate plugins/forge (sign-in, renewal, accounts of other tools, servers, commands, answers) with a trait per forge; the crates plugins/github, plugins/gitlab, plugins/gitea hold only what is theirs. joy-core asks the registered plugins instead of forge_plugins (credentials, identity, init, forge setting), joy-cli the same for the release. A dated migration takes the accounts of joy-forge and forges.yaml over once, for the CLI and the desktop app. The old road stays compiled until platform and app have moved.'
 
 description: The three forges become modules embedded in joy; joy-forge, joy forge and forges.yaml go; existing sign-ins and settings are taken over.
 

@@ -1,0 +1,6 @@
+branch: "feat/wasm-plugins-forges"
+day: 2027-01-01
+checksum: { value: "sha256:9417179f9fbe55432c99b98c8ce6a9aad0ce3477ae1ccaa7bc69d93594900b8a", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2027-01-01T22:00:59.636Z", events: 2 }
+events:
+- { at: "2027-01-01T22:00:59.611Z", target: "JOY-0324-49", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "new -> in-progress" }
+- { at: "2027-01-01T22:00:59.636Z", target: "JOY-0324-49", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }
