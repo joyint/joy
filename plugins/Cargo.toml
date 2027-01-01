@@ -1,0 +1,23 @@
+# The plugins Joy ships and what plugin authors build on. They are WebAssembly
+# components, built with `cargo build --release --target wasm32-wasip2`.
+[workspace]
+resolver = "2"
+members = ["sdk", "example"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/joyint/joy"
+homepage = "https://joyint.com/en/joy"
+
+[workspace.dependencies]
+joy-model = { version = "0.25.8", path = "../crates/joy-model" }
+joy-plugin-sdk = { version = "1.0.0", path = "sdk" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
