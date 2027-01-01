@@ -14,6 +14,7 @@ use joy_core::plugins::Error;
 use crate::bindings::{remote as wit, repositories as wit_repositories};
 use crate::plugin::{Plugin, Scope, QUESTION, WORK};
 use crate::rights::Address;
+use crate::services::Server;
 
 /// For how long the same question is not asked again.
 const REUSE: Duration = Duration::from_secs(30);
@@ -28,7 +29,14 @@ pub trait Hosting: Send + Sync {
     /// What the person has allowed the plugin already. Nobody is asked now.
     fn allowed(&self, plugin: &Plugin, asking: &Asking) -> Option<Scope>;
 
-    /// The same, and a host with a person in front of it may ask now.
+    /// The servers in the plugin's settings. Nobody is asked now.
+    fn servers(&self, plugin: &Plugin, asking: &Asking) -> Vec<Server> {
+        self.allowed(plugin, asking)
+            .map(|scope| scope.services.config.servers())
+            .unwrap_or_default()
+    }
+
+    /// The same as [`Hosting::allowed`], and a host with a person in front of it may ask now.
     /// [`Error::NotAllowed`] says what is missing and how to give it.
     fn scope(&self, plugin: &Plugin, asking: &Asking) -> Result<Scope, Error>;
 }
@@ -136,7 +144,12 @@ impl core::RemotePlugin for Remote {
         if let Some(answer) = HANDLED.get(&question) {
             return answer;
         }
+        let entered = || {
+            let servers = self.hosting.servers(&self.plugin, asking);
+            servers.iter().any(|server| same_host(&server.address, url))
+        };
         let answer = self.plugin.handles(None, url)
+            || entered()
             || self
                 .hosting
                 .allowed(&self.plugin, asking)
@@ -147,9 +160,10 @@ impl core::RemotePlugin for Remote {
 
     fn servers(&self, asking: &Asking) -> Vec<core::Server> {
         let scope = self.hosting.allowed(&self.plugin, asking);
-        let mut servers: Vec<core::Server> = scope
-            .iter()
-            .flat_map(|scope| scope.services.config.servers())
+        let mut servers: Vec<core::Server> = self
+            .hosting
+            .servers(&self.plugin, asking)
+            .into_iter()
             .map(|server| core::Server {
                 name: server.name,
                 address: server.address,
@@ -301,6 +315,13 @@ impl core::RemotePlugin for Remote {
             .parts()
             .repositories
             .then_some(self as &dyn core::Repositories)
+    }
+}
+
+fn same_host(address: &str, url: &str) -> bool {
+    match (Address::parse(address), Address::parse(url)) {
+        (Some(one), Some(other)) => one.host.eq_ignore_ascii_case(&other.host),
+        _ => false,
     }
 }
 

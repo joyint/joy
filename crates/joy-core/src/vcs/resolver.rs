@@ -751,9 +751,9 @@ pub fn invalidate_all_facts() {
 /// push behind it.
 fn facts_key(host: &str, remote: &str, access: Access) -> String {
     format!(
-        "{}\u{1}{remote}\u{1}{}",
+        "{}\u{1}{remote}\u{1}{:?}",
         host.to_ascii_lowercase(),
-        access.as_str()
+        access
     )
 }
 

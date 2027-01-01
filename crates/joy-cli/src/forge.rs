@@ -15,6 +15,8 @@ use joy_core::plugins::remote::{self, Asking, Release, RemotePlugin};
 use joy_core::plugins::Error;
 use joy_core::vcs;
 
+use crate::JOY;
+
 pub trait ForgeRelease {
     /// Create a release on the forge. Returns the release URL if available.
     fn create_release(
@@ -60,6 +62,7 @@ impl ForgeRelease for PluginForge {
                     Error::NeedsSignIn(_) => {
                         crate::contact_report::sign_in_line(&vcs::contact::host_of(&url), &asking)
                     }
+                    Error::NotAllowed(_) => format!("run `{JOY} plugins enable {id}`"),
                     _ => "set `forge: none` to publish without a forge release".to_string(),
                 };
                 Err(anyhow!(
