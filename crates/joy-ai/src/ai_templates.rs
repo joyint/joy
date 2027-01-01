@@ -111,6 +111,32 @@ pub fn app_session_preamble() -> &'static str {
     APP_SESSION_TMPL
 }
 
+/// In every agent file whose name somebody else could have picked too: joy wrote
+/// this one.
+pub const MANAGED_AGENT_MARK: &str = "joy:managed";
+
+/// The tools Vibe offers under its own names for what an agent may do. The
+/// skill tool only loads instructions, so every agent has it.
+fn vibe_tools(agent: &serde_json::Value) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let allowed = agent["permissions"]["allowed"].as_array();
+    for permission in allowed.into_iter().flatten().filter_map(|p| p.as_str()) {
+        let tool = match permission {
+            "read" => "read_file",
+            "search" | "grep" => "grep",
+            "write" => "write_file",
+            "edit" => "edit",
+            "bash" | "test" => "bash",
+            _ => continue,
+        };
+        if !out.contains(&tool) {
+            out.push(tool);
+        }
+    }
+    out.push("skill");
+    out
+}
+
 fn agent_template_for_tool(tool: &str) -> Option<(&'static str, &'static str)> {
     match tool {
         "claude" => Some(("claude-agent", CLAUDE_AGENT_TMPL)),
@@ -140,6 +166,7 @@ pub fn render_agent(
         .render(context! {
             agent => agent,
             workflow => workflow,
+            vibe_tools => vibe_tools(agent),
         })
         .map_err(|e| JoyError::Template(e.to_string()))?;
     Ok(rendered)
@@ -262,7 +289,7 @@ mod tests {
             .unwrap();
         let rendered = render_agent(reviewer, &wf, "vibe").unwrap();
         assert!(rendered.contains("display_name = \"reviewer\""));
-        assert!(rendered.contains("safety = \"high\""));
+        assert!(rendered.contains("enabled_tools = [\"read_file\", \"grep\", \"bash\", \"skill\"]"));
     }
 
     #[test]
@@ -484,23 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn vibe_agents_start_with_toml_section() {
-        let wf = load_workflow().unwrap();
-        let agents = load_agents().unwrap();
-        for agent in &agents {
-            if !agent_applicable_to_tool(agent, "vibe") {
-                continue;
-            }
-            let name = agent_name(agent).unwrap();
-            let rendered = render_agent(agent, &wf, "vibe").unwrap();
-            assert!(
-                rendered.starts_with("[agent]"),
-                "{name}/vibe: must start with [agent] section, not a comment"
-            );
-        }
-    }
-
-    #[test]
     fn agent_filenames_have_correct_extensions() {
         let agents = load_agents().unwrap();
         for agent in &agents {
@@ -525,7 +535,8 @@ mod tests {
     }
 
     #[test]
-    fn vibe_agents_have_toml_structure() {
+    fn vibe_agents_hold_top_level_fields_with_values_vibe_accepts() {
+        const TOOLS: &[&str] = &["read_file", "grep", "write_file", "edit", "bash", "skill"];
         let wf = load_workflow().unwrap();
         let agents = load_agents().unwrap();
         for agent in &agents {
@@ -533,19 +544,28 @@ mod tests {
                 continue;
             }
             let name = agent_name(agent).unwrap();
-            let rendered = render_agent(agent, &wf, "vibe").unwrap();
-            assert!(
-                rendered.contains("[agent]"),
-                "{name}/vibe: missing [agent] section"
+            let doc: toml_edit::DocumentMut =
+                render_agent(agent, &wf, "vibe").unwrap().parse().unwrap();
+            let keys: Vec<&str> = doc.iter().map(|(key, _)| key).collect();
+            assert_eq!(
+                keys,
+                ["display_name", "description", "agent_type", "enabled_tools"],
+                "{name}"
             );
-            assert!(
-                rendered.contains("display_name = "),
-                "{name}/vibe: missing display_name"
-            );
-            assert!(
-                rendered.contains("enabled_tools = "),
-                "{name}/vibe: missing enabled_tools"
-            );
+            assert_eq!(doc["agent_type"].as_str(), Some("agent"), "{name}");
+            let tools: Vec<&str> = doc["enabled_tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert!(tools.iter().all(|t| TOOLS.contains(t)), "{name}: {tools:?}");
+            let denied = agent["permissions"]["denied"].as_array().unwrap();
+            for (permission, tool) in [("write", "write_file"), ("edit", "edit")] {
+                if denied.iter().any(|d| d.as_str() == Some(permission)) {
+                    assert!(!tools.contains(&tool), "{name}: {tools:?}");
+                }
+            }
         }
     }
 

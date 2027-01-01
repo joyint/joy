@@ -16,3 +16,4 @@ mod init_tool_identity;
 mod lane_silence;
 mod launcher_check;
 mod session_mode_per_turn;
+mod shared_instructions;
