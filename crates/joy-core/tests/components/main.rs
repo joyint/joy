@@ -24,6 +24,8 @@ mod founder_identity;
 mod git_config_nosystem;
 mod member_field_lint;
 mod platform_state_dir;
+mod plugin_member;
+mod plugin_project_access;
 mod publish_order;
 mod resolve_identity_order;
 mod ssh_chain_from_home;
