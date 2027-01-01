@@ -5,6 +5,8 @@
 //! ([`project`]), in neutral words. Who answers is registered by the host; this
 //! crate loads no plugin itself.
 
+pub mod data;
+pub mod files;
 pub mod project;
 pub mod remote;
 

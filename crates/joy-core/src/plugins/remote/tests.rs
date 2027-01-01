@@ -18,6 +18,9 @@ impl RemotePlugin for Fake {
     fn handles(&self, url: &str, _: &Asking) -> bool {
         url.contains(self.server)
     }
+    fn servers(&self, _: &Asking) -> Vec<Server> {
+        Vec::new()
+    }
     fn accounts(&self, _: &str, _: &Asking) -> Result<Vec<Account>, Error> {
         Ok(Vec::new())
     }
