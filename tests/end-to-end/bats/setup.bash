@@ -7,6 +7,12 @@
 # `load setup`, so this applies project-wide.
 bats_require_minimum_version 1.5.0
 
+# The sign-ins of whoever runs this stay out of reach.
+if [ "$(uname)" = Linux ] && [ -z "${KEY_STORE_CLOSED:-}" ]; then
+    echo "start these tests with \`just test-end-to-end bats\`" >&2
+    exit 1
+fi
+
 # The product under test: the release build of this workspace, the binary a
 # person has. `just test-end-to-end` builds it first. A missing build fails the
 # case; no other joy stands in for it.

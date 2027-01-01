@@ -235,6 +235,7 @@ version = "0.25.8"
 dependencies = [
  "joy-process",
  "keyring",
+ "libc",
  "socket2",
 ]
 

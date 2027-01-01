@@ -108,6 +108,8 @@ _test-end-to-end:
     if [ "$group" != install ]; then
         cargo build --release -p joy-cli
     fi
+    # Keeps the credentials of whoever runs this out of reach
+    without_keys=(cargo run --quiet --release -p joy-test-env --bin without-key-store --)
     if [ "$group" = all ] || [ "$group" = rust ]; then
         cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
     fi
@@ -115,7 +117,7 @@ _test-end-to-end:
         if [ "${OS:-}" = Windows_NT ]; then
             rustc -O -o target/release/run-script.exe tests/end-to-end/bats/run_script.rs
         fi
-        bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
+        "${without_keys[@]}" bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
         # The install a customer on this system makes: winget on Windows,
@@ -124,8 +126,8 @@ _test-end-to-end:
         if [ "${OS:-}" = Windows_NT ]; then
             tests/end-to-end/install/winget.sh
         else
-            tests/end-to-end/install/installer.sh
-            [ "$(uname -s)" != Linux ] || tests/end-to-end/install/packages.sh
+            "${without_keys[@]}" tests/end-to-end/install/installer.sh
+            [ "$(uname -s)" != Linux ] || "${without_keys[@]}" tests/end-to-end/install/packages.sh
         fi
     fi
 
