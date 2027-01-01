@@ -1,0 +1,33 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:storage@1.0.0;
+
+/// The plugin's own data.
+interface storage {
+  use joy:types/types@1.0.0.{error};
+
+  enum scope {
+    /// Everybody in the project, through Git.
+    project-shared,
+    /// This project on this machine.
+    project-local,
+    /// This person, in every project.
+    user,
+  }
+
+  keys: func(s: scope) -> result<list<string>, error>;
+
+  get: func(s: scope, key: string) -> result<option<string>, error>;
+
+  /// `none` removes the key. joy merges `project-shared` key by key; for the
+  /// same key the later write wins.
+  set: func(s: scope, key: string, value: option<string>) -> result<_, error>;
+
+  /// Across the processes of this machine, for the open project or with `user`
+  /// for the person, which needs no project. Answers whether the lock is held.
+  /// joy unlocks when the call ends or is aborted.
+  lock: func(s: scope, key: string, wait-ms: u32) -> bool;
+
+  unlock: func(s: scope, key: string);
+}

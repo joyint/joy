@@ -1,0 +1,26 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:context@1.0.0;
+
+/// For whom a call is made.
+interface context {
+  enum presence { person, background, ai }
+
+  record caller {
+    /// Empty while somebody signs in to the platform.
+    member: option<string>,
+    /// The id of the chosen account on the server, if there are several.
+    account: option<string>,
+    presence: presence,
+  }
+
+  current: func() -> caller;
+
+  /// Seconds east of UTC where the person is, at a moment in seconds since
+  /// 1970. 0 where joy does not know.
+  utc-offset: func(at: s64) -> s32;
+
+  /// The addresses of the open project's Git remotes, empty without a project.
+  remotes: func() -> list<string>;
+}
