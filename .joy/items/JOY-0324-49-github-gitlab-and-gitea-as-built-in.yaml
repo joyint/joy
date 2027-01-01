@@ -31,5 +31,9 @@ comments:
   date: 2027-01-01T22:00:59.632485290Z
   text: 'Plan: one shared library crate plugins/forge (sign-in, renewal, accounts of other tools, servers, commands, answers) with a trait per forge; the crates plugins/github, plugins/gitlab, plugins/gitea hold only what is theirs. joy-core asks the registered plugins instead of forge_plugins (credentials, identity, init, forge setting), joy-cli the same for the release. A dated migration takes the accounts of joy-forge and forges.yaml over once, for the CLI and the desktop app. The old road stays compiled until platform and app have moved.'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T22:35:14.742581036Z
+  text: 'Written on feat/wasm-plugins-forges, not yet compiled or tested: GitHub, GitLab and Gitea as plugins on one shared crate, the takeover of old sign-ins and servers, joy-core and the CLI on the neutral traits, component and end-to-end tests. Open: build, clippy and all tests; the host has to let a server''s own API, token and device addresses be reached (crates/joy-plugins/src/plugin.rs, granted).'
+
 description: The three forges become modules embedded in joy; joy-forge, joy forge and forges.yaml go; existing sign-ins and settings are taken over.
 
