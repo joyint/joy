@@ -215,7 +215,8 @@ pub fn login(host: &dyn Host, client_id: &str) -> Result<String, Error> {
             "Microsoft gave no lasting sign-in, so it was not kept".into(),
         ));
     };
-    let name = Graph::with_token(host, client_id, &grant.token, Budget::of_a_question(host)).me()?;
+    let name =
+        Graph::with_token(host, client_id, &grant.token, Budget::of_a_question(host)).me()?;
     keep_access(host, &grant)?;
     keep_account(
         host,
@@ -343,7 +344,10 @@ mod tests {
                 .to_vec(),
             ..Response::default()
         };
-        assert_eq!(refusal(&answer), ("invalid_grant".into(), "Expired.".into()));
+        assert_eq!(
+            refusal(&answer),
+            ("invalid_grant".into(), "Expired.".into())
+        );
         let empty = Response {
             status: 502,
             ..Response::default()

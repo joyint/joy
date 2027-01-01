@@ -77,7 +77,8 @@ impl Request {
 
     /// Adds to the address, each name and value encoded.
     pub fn query(mut self, pairs: &[(&str, &str)]) -> Self {
-        self.url.push(if self.url.contains('?') { '&' } else { '?' });
+        self.url
+            .push(if self.url.contains('?') { '&' } else { '?' });
         self.url.push_str(&form(pairs));
         self
     }
@@ -249,9 +250,7 @@ fn carries_a_secret(header: &str) -> bool {
 fn said(url: &Url, error: ErrorCode) -> Error {
     let server = &url.authority;
     match error {
-        ErrorCode::HttpRequestDenied => {
-            Error::Denied(format!("the plugin may not reach {server}"))
-        }
+        ErrorCode::HttpRequestDenied => Error::Denied(format!("the plugin may not reach {server}")),
         ErrorCode::DestinationNotFound | ErrorCode::DnsError(_) => {
             Error::Unreachable(format!("there is no server {server}"))
         }

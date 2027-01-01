@@ -214,9 +214,7 @@ pub(crate) fn fill_command(
     values: &[(String, String)],
 ) -> Result<Vec<String>, Error> {
     if !allowed.iter().any(|known| known == command) {
-        return Err(Error::Denied(format!(
-            "the plugin may not run `{command}`"
-        )));
+        return Err(Error::Denied(format!("the plugin may not run `{command}`")));
     }
     let values: BTreeMap<&str, &str> = values
         .iter()
@@ -300,7 +298,10 @@ mod tests {
 
     #[test]
     fn a_local_path_opens_nothing() {
-        assert_eq!(reach(&[], &["/srv/git/api.git", "", "file:///srv/x"]), reach(&[], &[]));
+        assert_eq!(
+            reach(&[], &["/srv/git/api.git", "", "file:///srv/x"]),
+            reach(&[], &[])
+        );
     }
 
     #[test]
@@ -312,7 +313,14 @@ mod tests {
         ];
         assert_eq!(
             fill_command(&allowed, &allowed[0], &values).unwrap(),
-            ["tool", "token", "--host", "git.example.com", "--user", "anna; rm -rf x"]
+            [
+                "tool",
+                "token",
+                "--host",
+                "git.example.com",
+                "--user",
+                "anna; rm -rf x"
+            ]
         );
     }
 

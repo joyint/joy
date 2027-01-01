@@ -147,11 +147,7 @@ impl Plugin for Example {
             "encrypted" => project::encrypted_items()?.join(","),
             "create" => project::create_item(&new_item(&arg("title")), None)?.title,
             "comment" => project::add_comment("X-1", "hello", None)?.text,
-            "exec" => exec::run(
-                "echo --name <name>",
-                &[("name".into(), arg("name"))],
-                None,
-            )?,
+            "exec" => exec::run("echo --name <name>", &[("name".into(), arg("name"))], None)?,
             "exec-other" => exec::run("echo hello", &[], None)?,
             "lock" => storage::lock(Scope::User, "one", 0).to_string(),
             "lock-and-stop" => {
@@ -174,7 +170,10 @@ impl Plugin for Example {
 }
 
 fn server_of(url: &str) -> String {
-    let end = url.match_indices('/').nth(2).map_or(url.len(), |(at, _)| at);
+    let end = url
+        .match_indices('/')
+        .nth(2)
+        .map_or(url.len(), |(at, _)| at);
     url[..end].to_string()
 }
 

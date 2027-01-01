@@ -49,6 +49,7 @@ _test-components:
     set -euo pipefail
     IFS=$'\037' read -ra args <<< "${JOYINT_TEST_ARGS:-}"
     cargo nextest run --workspace --test components --features joy-ai/acp ${args[@]+"${args[@]}"}
+    cargo nextest run --workspace --test components --manifest-path plugins/Cargo.toml --no-tests=pass ${args[@]+"${args[@]}"}
 
 # The unit and component tests, with the coverage statistics over both
 test: (_once "_test" "./" "" "" "--lock-only")
@@ -59,7 +60,7 @@ _test:
     cargo llvm-cov nextest --no-report --workspace --lib --bins --features joy-ai/acp,joy-core/confined-store
     cargo llvm-cov nextest --no-report --workspace --test components --features joy-ai/acp
     cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|test-plugin|forge-fake)/'
-    cargo nextest run --workspace --lib --manifest-path plugins/Cargo.toml
+    cargo nextest run --workspace --lib --test components --manifest-path plugins/Cargo.toml
 
 # The end-to-end tests against the release build: all groups, or one
 # group (rust, bats, install, release) with what narrows it (a nextest filter, a

@@ -16,7 +16,11 @@ fn hello() -> Server {
 
 fn moved_to(target: String) -> Server {
     Server::new(move |path| match path {
-        "/start" => ("302 Found", format!("Location: {target}\r\n"), String::new()),
+        "/start" => (
+            "302 Found",
+            format!("Location: {target}\r\n"),
+            String::new(),
+        ),
         _ => ("200 OK", String::new(), "arrived".into()),
     })
 }
@@ -28,7 +32,14 @@ fn a_server_given_with_the_command_is_reached_and_no_other() {
     let plugin = example();
     let scope = scope(&plugin);
     let server = given.base();
-    let read = |url: String| run(&plugin, &scope, "get", &[("url", &url), ("server", &server)]);
+    let read = |url: String| {
+        run(
+            &plugin,
+            &scope,
+            "get",
+            &[("url", &url), ("server", &server)],
+        )
+    };
 
     assert_eq!(read(given.base()).unwrap(), "200 hello");
     let refused = read(other.base());
@@ -76,7 +87,12 @@ fn a_redirect_is_followed_but_never_out_of_the_allowed_servers() {
     let scope = scope(&plugin);
     let read = |server: &Server| {
         let url = format!("{}/start", server.base());
-        run(&plugin, &scope, "get", &[("url", &url), ("server", &server.base())])
+        run(
+            &plugin,
+            &scope,
+            "get",
+            &[("url", &url), ("server", &server.base())],
+        )
     };
     assert_eq!(read(&moved_to("/end".into())).unwrap(), "200 arrived");
 
@@ -93,13 +109,22 @@ fn a_request_arrives_as_it_was_written() {
     let plugin = example();
     let scope = scope(&plugin);
     let url = format!("{}/form?x=1", server.base());
-    run(&plugin, &scope, "post", &[("url", &url), ("server", &server.base())]).unwrap();
+    run(
+        &plugin,
+        &scope,
+        "post",
+        &[("url", &url), ("server", &server.base())],
+    )
+    .unwrap();
     let [request] = &server.seen()[..] else {
         panic!("one request");
     };
     assert_eq!(request.line, "POST /form?x=1 HTTP/1.1");
     assert_eq!(request.body, "name=a%20b");
-    assert!(request.headers.to_lowercase().contains("authorization: bearer s3cr3t"));
+    assert!(request
+        .headers
+        .to_lowercase()
+        .contains("authorization: bearer s3cr3t"));
 }
 
 #[test]

@@ -164,11 +164,7 @@ pub fn forget_account(host: &dyn Host) -> Result<(), Error> {
 }
 
 /// Unreadable data of this machine alone counts as none; it is found again.
-fn read<T: DeserializeOwned>(
-    host: &dyn Host,
-    scope: Scope,
-    key: &str,
-) -> Result<Option<T>, Error> {
+fn read<T: DeserializeOwned>(host: &dyn Host, scope: Scope, key: &str) -> Result<Option<T>, Error> {
     let Some(text) = host.data(scope, key)? else {
         return Ok(None);
     };

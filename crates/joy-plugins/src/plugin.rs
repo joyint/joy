@@ -15,7 +15,7 @@ use wasmtime::Store;
 
 use crate::bindings::{self, offered::joy::types::types::Error as WitError};
 use crate::net::Network;
-use crate::rights::{Host, ItemRights, Reach, Rights};
+use crate::rights::{Host, Reach, Rights};
 use crate::runtime::{runtime, Runtime};
 use crate::services::{Caller, Services};
 use crate::state::{Grant, State, LARGEST_MEMORY};
@@ -125,22 +125,26 @@ impl Plugin {
         query: Option<&str>,
     ) -> Result<Vec<(String, String)>, Error> {
         let (key, query) = (key.to_string(), query.map(str::to_string));
-        flat(self.plugin_call(self.grant(scope, &[]), QUESTION, move |p, s| {
-            Box::pin(async move {
-                p.joy_plugin_plugin()
-                    .call_choices(s, &key, query.as_deref())
-                    .await
-            })
-        }))
+        flat(
+            self.plugin_call(self.grant(scope, &[]), QUESTION, move |p, s| {
+                Box::pin(async move {
+                    p.joy_plugin_plugin()
+                        .call_choices(s, &key, query.as_deref())
+                        .await
+                })
+            }),
+        )
     }
 
     /// Whether the plugin accepts a value. Storing it is the caller's.
     pub fn check(&self, scope: &Scope, key: &str, value: &str) -> Result<(), Error> {
         let (key, value) = (key.to_string(), value.to_string());
         let given = [(key.clone(), value.clone())];
-        flat(self.plugin_call(self.grant(scope, &given), QUESTION, move |p, s| {
-            Box::pin(async move { p.joy_plugin_plugin().call_check(s, &key, &value).await })
-        }))
+        flat(
+            self.plugin_call(self.grant(scope, &given), QUESTION, move |p, s| {
+                Box::pin(async move { p.joy_plugin_plugin().call_check(s, &key, &value).await })
+            }),
+        )
     }
 
     /// Runs one of the plugin's commands and answers its output tree as JSON.
@@ -269,20 +273,27 @@ impl Plugin {
         ask: impl for<'a> FnOnce(&'a mut Store<State>, Instance) -> Answer<'a, T> + Send + 'static,
     ) -> Result<T, Error> {
         let runtime = runtime().map_err(Error::Failed)?;
-        call(runtime, &self.module, grant, limit, ask).map_err(|e| {
-            Error::Failed(format!("the plugin {} {e}", self.manifest.display))
-        })
+        call(runtime, &self.module, grant, limit, ask)
+            .map_err(|e| Error::Failed(format!("the plugin {} {e}", self.manifest.display)))
     }
 
     fn cannot(&self) -> Error {
-        Error::Unavailable(format!("the plugin {} cannot do this", self.manifest.display))
+        Error::Unavailable(format!(
+            "the plugin {} cannot do this",
+            self.manifest.display
+        ))
     }
 
     /// What a question about one server reaches: that server, the plugin's fixed
     /// ones and the ones in its settings.
     pub(crate) fn grant_for(&self, scope: &Scope, url: &str) -> Grant {
         let mut grant = self.granted(scope, &[]);
-        if scope.rights.hosts.iter().any(|h| matches!(h, Host::Remotes)) {
+        if scope
+            .rights
+            .hosts
+            .iter()
+            .any(|h| matches!(h, Host::Remotes))
+        {
             grant.reach.open(url);
         }
         grant
@@ -292,7 +303,11 @@ impl Plugin {
     /// remotes it handles, and the servers in its settings or in `given`.
     fn grant(&self, scope: &Scope, given: &[(String, String)]) -> Grant {
         let mut grant = self.granted(scope, given);
-        let remotes = scope.rights.hosts.iter().any(|h| matches!(h, Host::Remotes));
+        let remotes = scope
+            .rights
+            .hosts
+            .iter()
+            .any(|h| matches!(h, Host::Remotes));
         if remotes && self.parts.remote {
             for url in &scope.remotes {
                 if self.handles(None, url) || self.handles(Some(scope), url) {
@@ -324,7 +339,10 @@ impl Plugin {
                 reach.open(&server.address);
             }
         }
-        let env = scope.env.iter().filter(|(name, _)| rights.env.contains(name));
+        let env = scope
+            .env
+            .iter()
+            .filter(|(name, _)| rights.env.contains(name));
         Grant {
             caller: scope.caller.clone(),
             remotes: scope.remotes.clone(),
@@ -361,7 +379,7 @@ fn call<T: Send + 'static>(
         let mut store = Store::new(&runtime.engine, State::new(grant, limit));
         store.epoch_deadline_async_yield_and_update(1);
         store.set_epoch_deadline(1);
-        store.limiter(State::memory);
+        store.limiter(|state| state.memory());
         let answer = match module.instantiate_async(&mut store).await {
             Ok(instance) => ask(&mut store, instance).await,
             Err(error) => Err(error),

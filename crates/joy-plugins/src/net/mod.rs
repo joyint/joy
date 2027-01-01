@@ -151,7 +151,12 @@ impl Network {
             uri.scheme_str().unwrap_or("https"),
             uri.authority().map(|a| a.as_str()).unwrap_or_default()
         );
-        if let Some(way) = self.ways.lock().unwrap_or_else(|e| e.into_inner()).get(&server) {
+        if let Some(way) = self
+            .ways
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&server)
+        {
             return Ok(way.clone());
         }
         let way = joy_core::vcs::proxy::options_for(&server, None)

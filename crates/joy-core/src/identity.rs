@@ -495,6 +495,11 @@ pub fn acting_human_key(root: &Path) -> Result<String, JoyError> {
     Ok(key.unwrap_or(operator))
 }
 
+/// Whether this process carries an AI member's session, be it alive or not.
+pub fn carries_ai_session() -> bool {
+    std::env::var_os("JOY_SESSION").is_some_and(|session| !session.is_empty())
+}
+
 /// The name given to this very call: the global `--user <address>`, which the
 /// command line carries as `JOY_USER`. Empty and whitespace count as absent.
 pub fn named_user() -> Option<String> {

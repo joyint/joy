@@ -2516,15 +2516,18 @@ dependencies = [
  "joy-github",
  "joy-gitlab",
  "joy-passphrase",
+ "joy-plugins",
  "joy-process",
  "joy-telemetry",
  "joy-test-env",
+ "joy-test-plugin",
  "rpassword",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sigpipe",
  "tempfile",
+ "tracing",
  "unicode-width 0.2.3",
  "zeroize",
 ]
@@ -2636,6 +2639,7 @@ dependencies = [
  "hex",
  "joy-core",
  "joy-forge-fake",
+ "joy-plugins",
  "joy-process",
  "joy-test-env",
  "keyring",
@@ -2707,12 +2711,17 @@ dependencies = [
  "base64ct",
  "bytes",
  "chrono",
+ "getrandom 0.4.4",
  "hex",
  "http",
  "http-body-util",
  "joy-core",
+ "joy-crypt",
  "joy-process",
  "joy-test-env",
+ "joy-test-plugin",
+ "rustix 1.1.7",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -2722,6 +2731,7 @@ dependencies = [
  "tokio",
  "tracing",
  "ureq",
+ "wasmparser",
  "wasmtime",
  "wasmtime-wasi",
  "wasmtime-wasi-http",
@@ -2757,6 +2767,13 @@ dependencies = [
  "joy-process",
  "keyring",
  "socket2",
+]
+
+[[package]]
+name = "joy-test-plugin"
+version = "0.25.8"
+dependencies = [
+ "joy-test-env",
 ]
 
 [[package]]

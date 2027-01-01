@@ -21,8 +21,8 @@ use joy_plugins::signature;
 use serde::Serialize;
 
 use crate::plugins::{
-    acts_for_an_ai, asking, machine, network, place, plain, rights_rows, root, short_path,
-    unfit_line, vendor,
+    acts_for_an_ai, machine, network, place, plain, rights_rows, root, short_path, unfit_line,
+    vendor,
 };
 use crate::{color, output, JOY};
 
@@ -256,7 +256,10 @@ fn registry() -> Registry {
 fn offer_of(offers: &[Offer], id: &str) -> Result<Offer> {
     match offers.iter().find(|offer| offer.id == id) {
         Some(offer) => Ok(offer.clone()),
-        None => bail!("{} has no plugin {id}", store::load_config().plugins.registry),
+        None => bail!(
+            "{} has no plugin {id}",
+            store::load_config().plugins.registry
+        ),
     }
 }
 
@@ -400,7 +403,10 @@ fn update_one(
         );
         return Ok((id.clone(), now, false, text));
     };
-    if now.as_deref().is_some_and(|now| !is_newer(&offer.version, now)) {
+    if now
+        .as_deref()
+        .is_some_and(|now| !is_newer(&offer.version, now))
+    {
         return Ok((id.clone(), now, false, format!("{id} is up to date.")));
     }
     if let Err(mismatch) = offer.fits() {
@@ -420,7 +426,7 @@ fn is_newer(offered: &str, installed: &str) -> bool {
 }
 
 fn enable(machine: &Machine, root: Option<&Path>, id: &str, force: bool) -> Result<()> {
-    if acts_for_an_ai(root) {
+    if acts_for_an_ai() {
         bail!("only a person allows a plugin");
     }
     let found = machine.library().find(id);
@@ -484,7 +490,7 @@ fn may_join(root: &Path, id: &str) -> Result<bool> {
     }
     let person = joy_core::identity::acting_human_key(root)?;
     let may = Guard::load(root)?
-        .check(&Action::ManageProject, &Identity::new(&person, None, true))
+        .check(&Action::ManageProject, &Identity::new(person.as_str(), None, true))
         .is_allowed();
     if !may {
         bail!("a member with the manage capability has to add {id} to this project first");
@@ -496,7 +502,7 @@ fn may_join(root: &Path, id: &str) -> Result<bool> {
 fn manager(root: &Path) -> Result<crate::auth_gate::Unlocked> {
     let project = store::load_project(root)?;
     let person = crate::auth_gate::unlock_acting(root, &project)?;
-    let identity = Identity::new(&person.member_key, None, true);
+    let identity = Identity::new(person.member_key.as_str(), None, true);
     Guard::load(root)?
         .check(&Action::ManageProject, &identity)
         .enforce(root, "project", &identity)?;
@@ -520,13 +526,16 @@ fn join(root: &Path, person: &crate::auth_gate::Unlocked, chosen: &Chosen) -> Re
 }
 
 fn disable(machine: &Machine, root: Option<&Path>, id: &str) -> Result<()> {
-    if acts_for_an_ai(root) {
+    if acts_for_an_ai() {
         bail!("only a person disables a plugin");
     }
     if let Some(root) = root {
-        if member::plugins(&store::load_project(root)?).iter().any(|one| one == id) {
+        if member::plugins(&store::load_project(root)?)
+            .iter()
+            .any(|one| one == id)
+        {
             let person = manager(root)?;
-            let identity = Identity::new(&person.member_key, None, true);
+            let identity = Identity::new(person.member_key.as_str(), None, true);
             member::remove(root, &identity, id)?;
             machine.forget_delegation(id, root)?;
             joy_core::git_ops::auto_git_post_command(
@@ -545,14 +554,24 @@ fn disable(machine: &Machine, root: Option<&Path>, id: &str) -> Result<()> {
     let chosen = match machine.first(id) {
         Ok(chosen) => chosen,
         Err(Error::NotAllowed(_)) => {
-            return say(id, None, false, &format!("{id} is not allowed on this machine."))
+            return say(
+                id,
+                None,
+                false,
+                &format!("{id} is not allowed on this machine."),
+            )
         }
         Err(error) => return Err(error.into()),
     };
     machine
         .permissions()
         .answer(&chosen.found, &chosen.plugin.manifest().rights, false)?;
-    say(id, None, true, &format!("{id} is not allowed on this machine any more."))
+    say(
+        id,
+        None,
+        true,
+        &format!("{id} is not allowed on this machine any more."),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -568,7 +587,10 @@ fn packaged_line(found: &Found, task: Task) -> String {
         Task::Remove => "removes",
         Task::Update => "updates",
     };
-    let command = found.file.as_deref().and_then(|file| package_command(file, id, task));
+    let command = found
+        .file
+        .as_deref()
+        .and_then(|file| package_command(file, id, task));
     match command {
         Some(command) => format!("{id} came as a package: `{command}` {does} it."),
         None => format!(
@@ -598,7 +620,11 @@ fn package_command(file: &Path, id: &str, task: Task) -> Option<String> {
         ("sudo pacman -R", "sudo pacman -Syu", out)
     } else if let Some(out) = asked("dpkg", &["-S", path]) {
         let package = out.split(':').next()?.to_string();
-        ("sudo apt remove", "sudo apt install --only-upgrade", package)
+        (
+            "sudo apt remove",
+            "sudo apt install --only-upgrade",
+            package,
+        )
     } else {
         let package = asked("rpm", &["-qf", "--qf", "%{NAME}", path])?;
         ("sudo dnf remove", "sudo dnf upgrade", package)
@@ -635,7 +661,10 @@ mod tests {
     fn a_file_in_the_cellar_names_its_formula() {
         let file = Path::new("/opt/homebrew/Cellar/joy-bi/1.0.0/lib/joy/plugins/bi/bi.wasm");
         assert_eq!(homebrew_formula(file).as_deref(), Some("joy-bi"));
-        assert_eq!(homebrew_formula(Path::new("/usr/lib/joy/plugins/bi/bi.wasm")), None);
+        assert_eq!(
+            homebrew_formula(Path::new("/usr/lib/joy/plugins/bi/bi.wasm")),
+            None
+        );
     }
 
     #[test]

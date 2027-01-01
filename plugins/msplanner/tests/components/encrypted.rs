@@ -36,7 +36,10 @@ fn its_text_leaves_the_shared_data_without_asking_planner() {
     let m = encrypted();
     m.call().wake().unwrap();
     let text = shared_text(&m);
-    assert!(!text.contains("neighbour") && !text.contains("million"), "{text}");
+    assert!(
+        !text.contains("neighbour") && !text.contains("million"),
+        "{text}"
+    );
     assert!(text.contains("Paint the fence"));
     assert!(m.planner.borrow().requests.is_empty());
 }
@@ -58,8 +61,18 @@ fn its_task_stays_as_it_is_whatever_happens_to_it() {
     assert!(!m.link("TP-0001-AA").unwrap().gone);
     let after = m.task("TP-0001-AA");
     assert_eq!(
-        (&before.title, &before.description, before.etag, before.details_etag),
-        (&after.title, &after.description, after.etag, after.details_etag)
+        (
+            &before.title,
+            &before.description,
+            before.etag,
+            before.details_etag
+        ),
+        (
+            &after.title,
+            &after.description,
+            after.etag,
+            after.details_etag
+        )
     );
 
     let task = m.task_id("TP-0001-AA");
@@ -78,7 +91,11 @@ fn the_status_counts_them_until_their_task_is_deleted() {
     let m = encrypted();
     let line = "Encrypted items with a task: 1, not synced any more; \
                 their earlier text is still in Planner";
-    assert!(status(&m).iter().any(|said| said == line), "{:?}", status(&m));
+    assert!(
+        status(&m).iter().any(|said| said == line),
+        "{:?}",
+        status(&m)
+    );
     let task = m.task_id("TP-0001-AA");
     m.planner.borrow_mut().tasks.remove(&task);
     m.sync();
@@ -111,12 +128,18 @@ fn decrypted_again_its_text_in_joy_counts_and_other_changes_merge() {
     });
     m.sync();
     let item = m.item("TP-0001-AA");
-    assert_eq!((item.title.as_str(), item.priority.as_str()), ("Buy the garden", "critical"));
+    assert_eq!(
+        (item.title.as_str(), item.priority.as_str()),
+        ("Buy the garden", "critical")
+    );
     let task = m.task("TP-0001-AA");
     assert_eq!((task.title.as_str(), task.percent), ("Buy the garden", 50));
     assert!(task.description.starts_with("For one million."));
     let link = m.link("TP-0001-AA").unwrap();
-    assert_eq!((link.encrypted, link.agreed.title.as_str()), (false, "Buy the garden"));
+    assert_eq!(
+        (link.encrypted, link.agreed.title.as_str()),
+        (false, "Buy the garden")
+    );
 }
 
 #[test]

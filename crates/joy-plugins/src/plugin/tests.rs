@@ -39,7 +39,12 @@ impl Ui for Silent {
 
 fn run_short(command: &'static str) -> (Result<(), Ended>, bool) {
     let home = tempfile::tempdir().unwrap();
-    for name in ["HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
+    for name in [
+        "HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+    ] {
         std::env::set_var(name, home.path());
     }
     std::env::set_var("LOCALAPPDATA", home.path());

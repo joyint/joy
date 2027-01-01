@@ -95,7 +95,11 @@ impl Storage for Files {
     fn keys(&self, scope: StorageScope) -> Result<Vec<String>, Error> {
         match scope {
             StorageScope::ProjectShared => self.with_shared(|_, data| Ok(data.keys())),
-            _ => Ok(self.files.local_data(self.place(scope)?)?.into_keys().collect()),
+            _ => Ok(self
+                .files
+                .local_data(self.place(scope)?)?
+                .into_keys()
+                .collect()),
         }
     }
 
@@ -110,19 +114,14 @@ impl Storage for Files {
 
     fn set(&self, scope: StorageScope, key: &str, value: Option<&str>) -> Result<(), Error> {
         match scope {
-            StorageScope::ProjectShared => self.with_shared(|root, data| {
-                self.files.change_shared_data(root, data, key, value)
-            }),
+            StorageScope::ProjectShared => {
+                self.with_shared(|root, data| self.files.change_shared_data(root, data, key, value))
+            }
             _ => self.files.change_local_data(self.place(scope)?, key, value),
         }
     }
 
-    fn lock(
-        &self,
-        scope: StorageScope,
-        key: &str,
-        wait: Duration,
-    ) -> Option<Box<dyn Send + Sync>> {
+    fn lock(&self, scope: StorageScope, key: &str, wait: Duration) -> Option<Box<dyn Send + Sync>> {
         let lock = self
             .place(scope)
             .and_then(|root| self.files.lock(root, key, wait));

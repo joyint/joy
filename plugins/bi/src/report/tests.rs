@@ -22,7 +22,8 @@ struct Accepted {
 }
 
 fn accepted() -> Accepted {
-    let mut data: Value = serde_json::from_str(include_str!("../../testdata/accepted.json")).unwrap();
+    let mut data: Value =
+        serde_json::from_str(include_str!("../../testdata/accepted.json")).unwrap();
     Accepted {
         clock: clock(data["now"].as_str().unwrap()),
         reports: data["reports"].take(),
@@ -77,11 +78,13 @@ fn project(items: &[(&str, &str, &str, &[(&str, &str)])]) -> Project {
             created: created.to_string(),
             ..Item::default()
         });
-        project.changes.extend(changes.iter().map(|(at, to)| StatusChange {
-            item: id.to_string(),
-            at: at.to_string(),
-            to: to.to_string(),
-        }));
+        project
+            .changes
+            .extend(changes.iter().map(|(at, to)| StatusChange {
+                item: id.to_string(),
+                at: at.to_string(),
+                to: to.to_string(),
+            }));
     }
     project
 }
@@ -247,7 +250,12 @@ fn deferred_items_remain() {
 fn the_burndown_starts_with_the_items_of_its_first_step() {
     let created = "2026-11-10T09:00:00Z";
     let project = project(&[
-        ("A-1", "in-progress", created, &[("2026-11-10T10:00:00Z", "in-progress")]),
+        (
+            "A-1",
+            "in-progress",
+            created,
+            &[("2026-11-10T10:00:00Z", "in-progress")],
+        ),
         ("A-2", "new", created, &[]),
     ]);
     let clock = clock("2026-11-19T08:41:00Z");
@@ -305,7 +313,11 @@ fn a_finished_milestone_ends_with_its_target_and_has_no_likely_end() {
     let rows = child(&report, "Burndown")["rows"].clone();
     assert_eq!(
         rows,
-        json!([["2026-11-16", 1.0, 1.0], ["2026-11-23", 0.0, 0.5], ["2026-11-30", 0.0, 0.0]])
+        json!([
+            ["2026-11-16", 1.0, 1.0],
+            ["2026-11-23", 0.0, 0.5],
+            ["2026-11-30", 0.0, 0.0]
+        ])
     );
     assert_eq!(child(&report, "Likely done"), Value::Null);
     assert_eq!(child(&report, "Remaining by status"), Value::Null);
@@ -320,10 +332,7 @@ fn an_item_closed_without_a_trace_is_done_but_in_no_step() {
     ]);
     let clock = clock("2026-11-19T08:41:00Z");
     let report = written(milestone(&project, &clock, "MS-01").unwrap());
-    assert_eq!(
-        child(&report, "Remaining")["hint"],
-        "2 of 3 done, 67 %"
-    );
+    assert_eq!(child(&report, "Remaining")["hint"], "2 of 3 done, 67 %");
     assert_eq!(child(&report, "Burndown")["rows"][0][1], json!(2.0));
 }
 
@@ -363,7 +372,10 @@ fn what_cannot_be_reported_is_refused() {
         velocity(&project, &clock, "2y"),
         Err(Problem::Invalid(_))
     ));
-    assert!(matches!(group(&project, "colour"), Err(Problem::Invalid(_))));
+    assert!(matches!(
+        group(&project, "colour"),
+        Err(Problem::Invalid(_))
+    ));
 }
 
 #[test]

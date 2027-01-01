@@ -32,7 +32,10 @@ fn the_later_layer_wins() {
     let root = home.path().join("project");
     let files = files();
     let value = |expected: &str| {
-        assert_eq!(files.setting(Some(&root), "pace").as_deref(), Some(expected));
+        assert_eq!(
+            files.setting(Some(&root), "pace").as_deref(),
+            Some(expected)
+        );
     };
     assert_eq!(files.setting(Some(&root), "pace"), None);
     files

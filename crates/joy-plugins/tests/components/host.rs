@@ -4,7 +4,7 @@
 //! A host as a case needs it: files in a temporary home, a project in memory
 //! and a web server on this machine.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +29,7 @@ impl Home {
             ("XDG_STATE_HOME", "state"),
             ("XDG_CACHE_HOME", "cache"),
             ("XDG_CONFIG_HOME", "config"),
+            ("XDG_DATA_HOME", "data"),
             ("LOCALAPPDATA", "local"),
             ("APPDATA", "roaming"),
         ] {

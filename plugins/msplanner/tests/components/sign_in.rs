@@ -26,8 +26,12 @@ fn signed_out() -> Machine {
 #[test]
 fn a_person_signs_in_with_a_code() {
     let m = signed_out();
-    m.planner.borrow_mut().device_answers =
-        vec!["authorization_pending", "slow_down", "authorization_pending", "ok"];
+    m.planner.borrow_mut().device_answers = vec![
+        "authorization_pending",
+        "slow_down",
+        "authorization_pending",
+        "ok",
+    ];
     let started = m.clock.get();
 
     let lines = texts(&m.call().run("login").unwrap());
@@ -44,7 +48,10 @@ fn a_person_signs_in_with_a_code() {
             "Waiting for you; the code is good for 15 minutes."
         ]
     );
-    assert!(m.clock.get() - started >= 30_000, "it slows down when asked");
+    assert!(
+        m.clock.get() - started >= 30_000,
+        "it slows down when asked"
+    );
     let secrets = m.secrets.borrow();
     assert!(!secrets[&account()].contains("\"first\""));
     assert!(!secrets[&access()].contains("refresh"));
@@ -164,5 +171,8 @@ fn the_status_names_the_account_the_plan_and_what_is_wrong() {
     assert!(m.call().run("sync").is_err());
     let lines = texts(&m.call().run("status").unwrap());
     assert_eq!(lines[0], "Microsoft account: not signed in");
-    assert!(lines[3].starts_with("Problem: nobody is signed in"), "{lines:?}");
+    assert!(
+        lines[3].starts_with("Problem: nobody is signed in"),
+        "{lines:?}"
+    );
 }

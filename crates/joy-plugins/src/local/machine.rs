@@ -20,9 +20,7 @@ use joy_core::store;
 
 use super::{zone, Files, Found, Holder, Keychain, Library, Permissions, Programs, Standing};
 use crate::rights::writes_items;
-use crate::services::{
-    Caller, Nobody, Presence, SecretScope, Secrets, Services, Ui,
-};
+use crate::services::{Caller, Nobody, Presence, SecretScope, Secrets, Services, Ui};
 use crate::version::Mismatch;
 use crate::{Hosting, Manifest, Network, Plugin, Scope};
 
@@ -90,7 +88,9 @@ impl Machine {
     /// that loads and was not refused.
     pub fn first(&self, id: &str) -> Result<Chosen, Error> {
         self.choose(id, |found, plugin| {
-            let standing = self.permissions.standing(found, &plugin.manifest().rights)?;
+            let standing = self
+                .permissions
+                .standing(found, &plugin.manifest().rights)?;
             Ok(standing != Standing::Refused)
         })
     }
@@ -98,10 +98,12 @@ impl Machine {
     /// The plugin that applies for `id` and is allowed. Where the person can
     /// answer, they are asked now.
     pub fn allowed_one(&self, id: &str, host: HostKind) -> Result<Chosen, Error> {
-        self.choose(id, |found, plugin| match self.decide(found, plugin, host)? {
-            Standing::Allowed => Ok(true),
-            Standing::Refused => Ok(false),
-            Standing::Open => Err(not_allowed_yet(plugin.manifest())),
+        self.choose(id, |found, plugin| {
+            match self.decide(found, plugin, host)? {
+                Standing::Allowed => Ok(true),
+                Standing::Refused => Ok(false),
+                Standing::Open => Err(not_allowed_yet(plugin.manifest())),
+            }
         })
     }
 
@@ -115,7 +117,8 @@ impl Machine {
             let plugin = match found.load() {
                 Ok(plugin) => plugin,
                 Err(error) => {
-                    reason.get_or_insert(Error::Unavailable(format!("{id} is not loaded: {error}")));
+                    reason
+                        .get_or_insert(Error::Unavailable(format!("{id} is not loaded: {error}")));
                     continue;
                 }
             };
@@ -131,7 +134,7 @@ impl Machine {
         let manifest = plugin.manifest();
         let standing = || self.permissions.standing(found, &manifest.rights);
         let now = standing()?;
-        if now != Standing::Open || !host.may_ask() {
+        if now != Standing::Open || !host.may_ask() || for_an_ai(host) {
             return Ok(now);
         }
         let _one_at_a_time = self.asking.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,12 +153,7 @@ impl Machine {
     /// What a call the person or joy's app starts may use. With `acts` the
     /// plugin works in the open project, which one that changes items does as a
     /// member; signing in and questions about settings go without.
-    pub fn call(
-        &self,
-        chosen: &Chosen,
-        asking: &Asking,
-        acts: bool,
-    ) -> Result<Scope, Error> {
+    pub fn call(&self, chosen: &Chosen, asking: &Asking, acts: bool) -> Result<Scope, Error> {
         let mut scope = self.scope_of(chosen, asking)?;
         let Some(root) = project_at(asking) else {
             return Ok(scope);
@@ -180,7 +178,7 @@ impl Machine {
         let project = store::load_project(root).map_err(failed)?;
         auth::plugin::active(&project, id).map_err(Error::NotAllowed)?;
         let person = identity::acting_human_key(root).map_err(failed)?;
-        let by_ai = host == HostKind::Delegated || caller.delegated_by.is_some();
+        let by_ai = caller.delegated_by.is_some() || for_an_ai(host);
         let kept = Keychain::new(id, &Holder::Joy, Some(root))?;
         let acting = kept
             .get(SecretScope::UserInProject, &person, DELEGATION)?
@@ -237,7 +235,10 @@ impl Machine {
         let secrets = Keychain::new(&manifest.id, &chosen.found.holder(), root)?;
         let files = Arc::new(Files::new(&manifest.id, root)?);
         let env = manifest.rights.env.iter();
-        let remotes = asking.root.iter().flat_map(|root| joy_core::vcs::forge::remotes(root));
+        let remotes = asking
+            .root
+            .iter()
+            .flat_map(|root| joy_core::vcs::forge::remotes(root));
         Ok(Scope {
             rights: manifest.rights.clone(),
             caller: Caller {
@@ -259,18 +260,17 @@ impl Machine {
                 zone: zone(),
                 config: files.clone(),
                 storage: files,
-                secrets: match asking.host {
-                    HostKind::Delegated => Arc::new(secrets.read_only()),
-                    _ => Arc::new(secrets),
+                secrets: match for_an_ai(asking.host) {
+                    true => Arc::new(secrets.read_only()),
+                    false => Arc::new(secrets),
                 },
                 ui: match asking.host.may_ask() {
                     true => self.person.ui(),
                     false => Arc::new(Nobody),
                 },
                 exec: Some(Arc::new(Programs)),
-                project: root.map(|root| {
-                    Arc::new(CheckoutAccess::reading(root)) as Arc<dyn ProjectAccess>
-                }),
+                project: root
+                    .map(|root| Arc::new(CheckoutAccess::reading(root)) as Arc<dyn ProjectAccess>),
             },
             network: self.network.clone(),
         })
@@ -312,7 +312,9 @@ impl Hosting for Machine {
             .iter()
             .filter(|id| {
                 let found = self.library.find(id);
-                found.iter().any(|one| one.parts().is_ok_and(|parts| parts.remote))
+                found
+                    .iter()
+                    .any(|one| one.parts().is_ok_and(|parts| parts.remote))
             })
             .filter_map(|id| Some(self.first(id).ok()?.plugin))
             .collect()
@@ -320,7 +322,9 @@ impl Hosting for Machine {
 
     fn allowed(&self, plugin: &Plugin, asking: &Asking) -> Option<Scope> {
         let chosen = self.chosen(plugin)?;
-        let standing = self.permissions.standing(&chosen.found, &plugin.manifest().rights);
+        let standing = self
+            .permissions
+            .standing(&chosen.found, &plugin.manifest().rights);
         match standing {
             Ok(Standing::Allowed) => self.scope_of(&chosen, asking).ok(),
             _ => None,
@@ -328,15 +332,19 @@ impl Hosting for Machine {
     }
 
     fn scope(&self, plugin: &Plugin, asking: &Asking) -> Result<Scope, Error> {
-        let chosen = self
-            .chosen(plugin)
-            .ok_or_else(|| Error::NotFound(format!("there is no plugin {}", plugin.manifest().id)))?;
+        let chosen = self.chosen(plugin).ok_or_else(|| {
+            Error::NotFound(format!("there is no plugin {}", plugin.manifest().id))
+        })?;
         match self.decide(&chosen.found, plugin, asking.host)? {
             Standing::Allowed => self.scope_of(&chosen, asking),
             Standing::Refused => Err(refused(plugin.manifest())),
             Standing::Open => Err(not_allowed_yet(plugin.manifest())),
         }
     }
+}
+
+fn for_an_ai(host: HostKind) -> bool {
+    host == HostKind::Delegated || identity::carries_ai_session()
 }
 
 /// The checkout when it holds a joy project.

@@ -137,13 +137,7 @@ impl ProjectAccess for CheckoutAccess {
         blank.updated_by = blank.created_by.clone();
         let (made, _) = writer.take_over(&blank, &wanted, true)?;
         items::save_item(&self.root, &made).map_err(failed)?;
-        log_event_as(
-            &self.root,
-            EventType::ItemCreated,
-            &id,
-            None,
-            &writer.user,
-        );
+        log_event_as(&self.root, EventType::ItemCreated, &id, None, &writer.user);
         writer.log_moves(&blank, &made, changed_by);
         readable(&self.root, &id).map(|item| shown(&item))
     }
@@ -240,22 +234,21 @@ impl ProjectAccess for CheckoutAccess {
             }
         }
         let day = since.format("%Y-%m-%d").to_string();
-        let mut changes: Vec<StatusChange> =
-            read_events(&self.root, Some(&day), None, usize::MAX)
-                .map_err(failed)?
-                .into_iter()
-                .filter(|event| event.event_type == "item.status_changed")
-                .filter_map(|event| {
-                    let at = event.timestamp.parse::<DateTime<Utc>>().ok()?;
-                    let to = event.details.as_deref()?.split(" -> ").nth(1)?;
-                    let to: Status = to.split_whitespace().next()?.parse().ok()?;
-                    (at >= since).then_some(StatusChange {
-                        item: ids.get(&event.target)?.clone(),
-                        at: stamp(at),
-                        to: to.to_string(),
-                    })
+        let mut changes: Vec<StatusChange> = read_events(&self.root, Some(&day), None, usize::MAX)
+            .map_err(failed)?
+            .into_iter()
+            .filter(|event| event.event_type == "item.status_changed")
+            .filter_map(|event| {
+                let at = event.timestamp.parse::<DateTime<Utc>>().ok()?;
+                let to = event.details.as_deref()?.split(" -> ").nth(1)?;
+                let to: Status = to.split_whitespace().next()?.parse().ok()?;
+                (at >= since).then_some(StatusChange {
+                    item: ids.get(&event.target)?.clone(),
+                    at: stamp(at),
+                    to: to.to_string(),
                 })
-                .collect();
+            })
+            .collect();
         changes.reverse();
         Ok(changes)
     }
@@ -699,7 +692,9 @@ fn list(values: &[String]) -> Vec<String> {
 
 fn kind_of(kind: &str) -> Result<ItemType, Error> {
     match kind.parse::<ItemType>().map_err(Error::Invalid)? {
-        ItemType::Job => Err(Error::Invalid("a plugin has nothing to do with jobs".into())),
+        ItemType::Job => Err(Error::Invalid(
+            "a plugin has nothing to do with jobs".into(),
+        )),
         kind => Ok(kind),
     }
 }
@@ -849,7 +844,10 @@ mod tests {
             id: "SH-0002-BB".into(),
             zone: "board".into(),
         };
-        assert_eq!(encrypted(&items, vec![locked]), ["SH-0002-BB", "SH-0003-CC"]);
+        assert_eq!(
+            encrypted(&items, vec![locked]),
+            ["SH-0002-BB", "SH-0003-CC"]
+        );
         assert!(encrypted(&items[1..], Vec::new()).is_empty());
     }
 }

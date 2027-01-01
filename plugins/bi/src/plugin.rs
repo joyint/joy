@@ -64,7 +64,10 @@ impl Plugin for Bi {
 
     fn choices(key: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
         Ok(match key.as_str() {
-            "field" => FIELDS.iter().map(|f| (f.to_string(), f.to_string())).collect(),
+            "field" => FIELDS
+                .iter()
+                .map(|f| (f.to_string(), f.to_string()))
+                .collect(),
             _ => vec![],
         })
     }
@@ -92,10 +95,11 @@ impl Plugin for Bi {
             "group" => report::group(&with_members()?, argument("field")?),
             other => Err(Problem::NotFound(format!("There is no command {other}."))),
         };
-        node.map(|node| to_json(&node)).map_err(|problem| match problem {
-            Problem::NotFound(text) => Error::NotFound(text),
-            Problem::Invalid(text) => Error::Invalid(text),
-        })
+        node.map(|node| to_json(&node))
+            .map_err(|problem| match problem {
+                Problem::NotFound(text) => Error::NotFound(text),
+                Problem::Invalid(text) => Error::Invalid(text),
+            })
     }
 }
 

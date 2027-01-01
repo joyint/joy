@@ -33,7 +33,10 @@ fn a_known_server_is_recognised_before_anything_is_allowed() {
     let asking = Asking::rootless();
     assert!(plugin.handles(REPOSITORY, &asking));
     assert!(!plugin.handles("https://other.example.com/acme/api.git", &asking));
-    assert_eq!(plugin.servers(&asking)[0].address, "https://git.example.com");
+    assert_eq!(
+        plugin.servers(&asking)[0].address,
+        "https://git.example.com"
+    );
 
     let refusal = plugin
         .credential(REPOSITORY, Access::Write, false, &asking)
@@ -92,7 +95,10 @@ fn a_remote_gets_its_credential_and_its_account() {
 fn only_members_that_were_asked_about_are_answered() {
     let _home = Home::new();
     let plugin = remote_plugin(|_| {});
-    let asked = ["anna@example.com".to_string(), "ben@example.com".to_string()];
+    let asked = [
+        "anna@example.com".to_string(),
+        "ben@example.com".to_string(),
+    ];
     assert_eq!(
         plugin.own_keys(REPOSITORY, &asked, &Asking::rootless()),
         ["anna@example.com"]
@@ -164,7 +170,10 @@ fn a_refused_repository_names_what_is_missing() {
         )
         .unwrap_err();
     assert!(matches!(refused.error, Error::Denied(_)));
-    assert_eq!((refused.needed, refused.have), (vec!["repo".into()], vec!["read".into()]));
+    assert_eq!(
+        (refused.needed, refused.have),
+        (vec!["repo".into()], vec!["read".into()])
+    );
     assert!(refused.url.is_some());
 }
 

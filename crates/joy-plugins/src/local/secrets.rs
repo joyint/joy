@@ -105,8 +105,9 @@ impl Keychain {
         if let Some(dir) = self.file.parent() {
             private_file::create_private_dir_all(dir).map_err(|e| failed(&e))?;
         }
-        let _held = file_lock::exclusive(&self.file.with_extension("lock"), file_lock::DEFAULT_WAIT)
-            .map_err(|e| failed(&e))?;
+        let _held =
+            file_lock::exclusive(&self.file.with_extension("lock"), file_lock::DEFAULT_WAIT)
+                .map_err(|e| failed(&e))?;
         let mut entries = self.read_file()?;
         if !change(&mut entries) {
             return Ok(());

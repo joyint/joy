@@ -41,9 +41,10 @@ fn config(
     more: impl FnOnce(ConfigBuilder<AgentScope>) -> ConfigBuilder<AgentScope>,
 ) -> Result<Config, String> {
     let proxy = match proxy {
-        Some(url) => Some(ureq::Proxy::new(url).map_err(|e| {
-            format!("joy cannot use the proxy {}: {e}", without_userinfo(url))
-        })?),
+        Some(url) => Some(
+            ureq::Proxy::new(url)
+                .map_err(|e| format!("joy cannot use the proxy {}: {e}", without_userinfo(url)))?,
+        ),
         None => None,
     };
     let config = Config::builder()
@@ -129,9 +130,7 @@ pub(super) fn is_inside(ip: IpAddr) -> bool {
                 is_inside(IpAddr::from([a, b, c, d]))
             };
             match s {
-                [0, 0, 0, 0, 0, 0xffff, high, low] | [0, 0, 0, 0, 0, 0, high, low] => {
-                    v4(high, low)
-                }
+                [0, 0, 0, 0, 0, 0xffff, high, low] | [0, 0, 0, 0, 0, 0, high, low] => v4(high, low),
                 [0x64, 0xff9b, 0, 0, 0, 0, high, low] => v4(high, low),
                 [0x64, 0xff9b, 1, ..] => true,
                 [0x2002, high, low, ..] => v4(high, low),
@@ -170,7 +169,11 @@ mod tests {
         ] {
             assert!(is_inside(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["93.184.216.34", "2606:2800:220:1::1", "::ffff:93.184.216.34"] {
+        for ip in [
+            "93.184.216.34",
+            "2606:2800:220:1::1",
+            "::ffff:93.184.216.34",
+        ] {
             assert!(!is_inside(ip.parse().unwrap()), "{ip}");
         }
     }

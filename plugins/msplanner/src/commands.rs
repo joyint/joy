@@ -22,9 +22,15 @@ const INTERVAL_MOST: u64 = 24 * 60;
 
 /// The commands and what each does.
 pub const COMMANDS: [(&str, &str); 4] = [
-    ("login", "Sign in with a Microsoft account, for this project"),
+    (
+        "login",
+        "Sign in with a Microsoft account, for this project",
+    ),
     ("logout", "Remove this project's Microsoft sign-in"),
-    ("status", "Who is signed in, which plan is used, and the last sync"),
+    (
+        "status",
+        "Who is signed in, which plan is used, and the last sync",
+    ),
     ("sync", "Sync now, in both directions"),
 ];
 
@@ -182,7 +188,11 @@ impl Call<'_> {
     pub fn wake(&self) -> Result<(), Error> {
         let plan = self.plan()?;
         let state = State::load(self.host, &plan)?;
-        if let Some(rest) = state.rest.as_ref().filter(|rest| rest.until > self.host.now()) {
+        if let Some(rest) = state
+            .rest
+            .as_ref()
+            .filter(|rest| rest.until > self.host.now())
+        {
             return rest.error.clone().map_or(Ok(()), Err);
         }
         if self.due(&state) == Due::Nothing || !self.host.lock(LOCK, Duration::ZERO) {
@@ -321,11 +331,7 @@ impl Call<'_> {
     }
 
     fn question(&self) -> Graph<'_> {
-        Graph::new(
-            self.host,
-            self.client_id,
-            Budget::of_a_question(self.host),
-        )
+        Graph::new(self.host, self.client_id, Budget::of_a_question(self.host))
     }
 }
 

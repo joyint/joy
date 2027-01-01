@@ -17,7 +17,10 @@ fn a_module_says_who_it_is_and_what_it_wants() {
     let _home = Home::new();
     let plugin = example();
     let manifest = plugin.manifest();
-    assert_eq!((manifest.id.as_str(), manifest.version.as_str()), ("example", "1.2.3"));
+    assert_eq!(
+        (manifest.id.as_str(), manifest.version.as_str()),
+        ("example", "1.2.3")
+    );
     assert!(manifest.rights.vouches_identity);
     assert!(plugin.parts().remote && plugin.parts().repositories && plugin.parts().wake);
     assert_eq!(plugin.commands().unwrap()[0].name, "get");
@@ -68,7 +71,10 @@ fn nothing_stays_in_memory_and_data_stays_in_storage() {
     run(&plugin, &scope, "store", &[("text", "kept")]).unwrap();
     plugin.wake(&scope).unwrap();
     plugin.wake(&scope).unwrap();
-    let data = PluginFiles::new("example").unwrap().local_data(None).unwrap();
+    let data = PluginFiles::new("example")
+        .unwrap()
+        .local_data(None)
+        .unwrap();
     assert_eq!(data["note"], "kept");
     assert_eq!(data["woken"], "2");
 }
@@ -78,7 +84,10 @@ fn only_the_named_variables_and_no_files_are_seen() {
     let _home = Home::new();
     let plugin = example();
     let scope = scope(&plugin);
-    assert_eq!(run(&plugin, &scope, "env", &[]).unwrap(), "EXAMPLE_TOKEN=abc");
+    assert_eq!(
+        run(&plugin, &scope, "env", &[]).unwrap(),
+        "EXAMPLE_TOKEN=abc"
+    );
     assert_eq!(run(&plugin, &scope, "files", &[]).unwrap(), "closed");
 }
 
@@ -87,7 +96,10 @@ fn items_are_read_and_written_as_far_as_allowed() {
     let _home = Home::new();
     let plugin = example();
     let mut scope = scope(&plugin);
-    assert_eq!(run(&plugin, &scope, "create", &[("title", "New")]).unwrap(), "New");
+    assert_eq!(
+        run(&plugin, &scope, "create", &[("title", "New")]).unwrap(),
+        "New"
+    );
     assert_eq!(run(&plugin, &scope, "items", &[]).unwrap(), "1");
     assert_eq!(run(&plugin, &scope, "encrypted", &[]).unwrap(), "X-9");
     let refused = run(&plugin, &scope, "comment", &[]);
@@ -209,7 +221,10 @@ fn a_call_knows_its_person_and_their_time() {
     let plugin = example();
     let mut scope = scope(&plugin);
     scope.services.zone = Arc::new(|_| 3600);
-    assert_eq!(run(&plugin, &scope, "caller", &[]).unwrap(), "anna@example.com");
+    assert_eq!(
+        run(&plugin, &scope, "caller", &[]).unwrap(),
+        "anna@example.com"
+    );
     assert_eq!(run(&plugin, &scope, "offset", &[]).unwrap(), "3600");
 }
 
@@ -238,7 +253,10 @@ fn a_plugin_without_rights_gets_nothing() {
     assert_eq!(run(&plugin, &scope, "env", &[]).unwrap(), "");
     for command in ["items", "encrypted", "create", "exec"] {
         let refused = run(&plugin, &scope, command, &[("name", "x"), ("title", "x")]);
-        assert!(matches!(refused, Err(Error::Denied(_))), "{command}: {refused:?}");
+        assert!(
+            matches!(refused, Err(Error::Denied(_))),
+            "{command}: {refused:?}"
+        );
     }
 }
 
