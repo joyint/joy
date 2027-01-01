@@ -28,6 +28,8 @@ pub enum Holder {
     Maker(String),
     /// A plugin of an unknown maker: exactly this file.
     File(PathBuf),
+    /// joy, for what it keeps about a plugin and never shows it.
+    Joy,
 }
 
 pub struct Keychain {
@@ -55,6 +57,7 @@ impl Keychain {
             plugin: plugin.to_string(),
             holder: match holder {
                 Holder::Maker(name) => format!("maker {name}"),
+                Holder::Joy => "joy".to_string(),
                 Holder::File(path) => format!(
                     "file {}",
                     std::fs::canonicalize(path)

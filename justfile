@@ -193,8 +193,8 @@ _embed-plugins:
 # (32 bytes in hex). The directory is what plugins.joyint.com serves.
 # Build and sign the plugins people install, and write them with their index.json into <directory>
 plugin-registry directory:
-    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p bi
-    cargo run --release -p joy-plugins --example registry -- "{{directory}}" plugins/target/wasm32-wasip2/release/bi.wasm
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p bi -p msplanner
+    cargo run --release -p joy-plugins --example registry -- "{{directory}}" plugins/target/wasm32-wasip2/release/{bi,msplanner}.wasm
 
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)
