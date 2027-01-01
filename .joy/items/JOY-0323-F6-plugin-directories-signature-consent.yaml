@@ -4,11 +4,14 @@ title: Plugin directories, signature, consent and joy plugins
 
 type: story
 
-status: new
+status: in-progress
 
 priority: high
 
 parent: JOY-0320-61
+
+assignees:
+- member: claude
 
 capabilities:
 - plan
@@ -22,6 +25,11 @@ effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
 created: 2027-01-01T21:28:33.955853935Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T22:03:20.877399694Z
+  text: 'Plan: 1) memory limit of the host. 2) signature section, its check against a constant key list, and the signing command. 3) built-in modules from embedded/ or from plugins/ at build time. 4) library with the search order, permissions per plugin and place, and the Hosting of this machine for CLI and desktop. 5) registry reader for install and update. 6) joy plugins and joy <plugin> <command|config> with help, completion and JSON. 7) as soon as builds are allowed: lock files, compile the whole branch, fmt, clippy, guards and the tests of the named crates.'
 
 description: Search order, Ed25519 section, consent per plugin and place, ls, install, remove, update, enable, disable, plugin commands and settings.
 

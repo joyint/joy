@@ -23,6 +23,7 @@ mod forge;
 mod job_handover;
 mod member_resolver;
 mod migrations;
+mod nodes;
 mod output;
 mod passphrase_meter;
 mod prompt;

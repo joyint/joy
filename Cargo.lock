@@ -2447,19 +2447,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "joy-bi"
-version = "0.25.8"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "joy-core",
- "joy-test-env",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "joy-chat"
 version = "0.25.8"
 dependencies = [
