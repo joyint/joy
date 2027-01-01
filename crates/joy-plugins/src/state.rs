@@ -451,6 +451,11 @@ mod project {
                 .await
         }
 
+        async fn encrypted_items(&mut self) -> Result<Vec<String>, WitError> {
+            self.with_project(ItemRights::READ, |p| p.encrypted_items())
+                .await
+        }
+
         async fn create_item(
             &mut self,
             patch: wit::Patch,

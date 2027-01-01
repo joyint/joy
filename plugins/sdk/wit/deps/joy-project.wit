@@ -87,8 +87,12 @@ interface project {
   /// Changes whenever the project changes.
   state-id: func() -> string;
 
-  /// Encrypted items are never handed out.
+  /// Without the encrypted ones: what they say is never handed out.
   items: func() -> result<list<item>, error>;
+
+  /// The ids of the encrypted items. An item that is in neither list does not
+  /// exist.
+  encrypted-items: func() -> result<list<string>, error>;
 
   /// `kind` and `title` are required. `changed-by` names who made the change in
   /// the other tool; joy itself records the person the plugin acts for.
