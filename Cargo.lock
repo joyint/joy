@@ -2773,7 +2773,12 @@ dependencies = [
 name = "joy-test-plugin"
 version = "0.25.8"
 dependencies = [
+ "joy-core",
+ "joy-forge-fake",
+ "joy-plugins",
  "joy-test-env",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
