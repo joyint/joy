@@ -1267,6 +1267,25 @@ git push
 
 The merge button turns green.
 
+## 14. Plugins
+
+A plugin adds commands to joy. It runs inside joy and gets only the rights you allow: the servers it may contact, what it may do with items, and the programs it may start.
+
+```sh
+joy plugins install bi        # download a plugin for yourself
+joy plugins ls                # every plugin with its place, vendor and rights
+joy bi                        # the commands of the plugin
+joy bi velocity 30d           # run one
+joy plugins update            # update all installed plugins
+joy plugins remove bi         # remove it; its settings stay
+```
+
+Before a plugin runs for the first time, joy shows where it lies, who made it and what it may do, and asks you. The answer counts for this file at this place. An AI member is never asked and cannot allow a plugin. `joy plugins enable <ID>` asks right away, and `joy plugins disable <ID>` takes the permission back.
+
+A plugin that changes items is also a member of the project. A manager adds it with `joy plugins enable <ID>`, and everyone who uses it delegates to it once. What it does is logged under its name together with yours.
+
+Settings belong to the plugin: `joy <plugin> config` shows them, and `joy <plugin> config set <KEY> <VALUE>` changes one.
+
 ## Bonus: Cross-Directory Queries (`-w`)
 
 Joy normally operates on the project containing the current working directory. The global `-w / --working-dir <PATH>` flag runs a command as if you had `cd`'d into PATH first:
@@ -1368,6 +1387,11 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy chat show <CHAT>` | Read a chat and mark it read (`--unread`, `--last N`, `--since 2h`) |
 | `joy chat send <CHAT> <TEXT>` | Send a message |
 | `joy chat info <CHAT>` | Participants and read state |
+| `joy plugins ls` | List the plugins with their place, vendor and rights |
+| `joy plugins install/update/remove <ID>` | Install, update or remove a plugin on this machine |
+| `joy plugins enable/disable <ID>` | Allow a plugin, and add one that changes items to the project, or take that back |
+| `joy <PLUGIN> <COMMAND>` | Run a command of a plugin |
+| `joy <PLUGIN> config` | Show or modify the settings of a plugin |
 | `joy update` | Update the joy binary and refresh joy-managed state |
 | `joy update --check` | Read-only audit of every joy-managed artefact |
 | `joy tutorial` | You are here |

@@ -159,3 +159,11 @@ load setup
     [ "$status" -ne 0 ]
     [[ "$output" == *"not a Joy project"* ]]
 }
+
+@test "an unknown command is refused with a suggestion" {
+    joy init --name "Test Project"
+    run joy statsu
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"unrecognized subcommand 'statsu'"* ]]
+    [[ "$output" == *"'status'"* ]]
+}
