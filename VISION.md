@@ -414,10 +414,10 @@ Supported tools for tool mode:
 
 | Tool | Config ID | Integration |
 |------|-----------|-------------|
-| Claude Code (Anthropic) | `claude-code` | Skill file + CLAUDE.md |
-| GitHub Copilot (GitHub) | `github-copilot` | `.github/copilot-instructions.md` |
-| Mistral Vibe (Mistral) | `mistral-vibe` | Project instructions |
-| Qwen Code (Alibaba) | `qwen-code` | Project instructions |
+| Claude Code (Anthropic) | `claude` | `.claude/CLAUDE.md` importing `AGENTS.md` + `.claude/skills/joy/` |
+| GitHub Copilot (GitHub) | `copilot` | Shared `AGENTS.md` + `.agents/skills/joy/` |
+| Mistral Vibe (Mistral) | `vibe` | Shared `AGENTS.md` + `.agents/skills/joy/` |
+| Qwen Code (Alibaba) | `qwen` | Shared `AGENTS.md` + `.agents/skills/joy/` |
 | Google Antigravity (Google) | `agy` | Shared `AGENTS.md` + `.agents/skills/joy/` |
 
 No own agent runtime, no API calls, no cost tracking needed. The AI tool handles everything - Joy just provides the product management interface.
@@ -434,9 +434,10 @@ Files managed by Joy fall into two lifecycle groups:
 **AI-bound** - created by `joy ai init`, removed when the last AI tool is reset via `joy ai reset`:
 - `.joy/ai/` (instructions, skills, setup guides)
 - `.joy/capabilities/` (capability definition files)
-- Tool-specific directories (`.claude/`, `.qwen/`, `.vibe/`, `.agents/skills/joy/`, `.agents/agents/joy-*/`, `.github/copilot*`)
+- Tool-specific directories (`.claude/`, `.qwen/`, `.vibe/`, `.agents/agents/joy-*/`, `.github/agents/`)
+- Shared by all tools: joy's block in `AGENTS.md`, `.agents/skills/joy/`
 
-When adding new AI-related files, decide which group they belong to. If the file is only useful when at least one AI tool is configured, it belongs to the AI-bound group. The `.gitignore` block is also updated dynamically - only configured tools get gitignore entries.
+When adding new AI-related files, decide which group they belong to. If the file is only useful when at least one AI tool is configured, it belongs to the AI-bound group. The `.gitignore` block is the same on every machine: it carries the entries of all supported tools, whatever is installed.
 
 ### Capability files
 
