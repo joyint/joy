@@ -49,6 +49,28 @@ pub struct Server {
     pub values: BTreeMap<String, String>,
 }
 
+/// A plugin's shared data and the text of the file it was read from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SharedData {
+    text: String,
+    data: Data,
+}
+
+impl SharedData {
+    fn parse(text: String) -> Result<SharedData, Error> {
+        let data = Data::parse(&text)?;
+        Ok(SharedData { text, data })
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.data.keys()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.data.get(key)
+    }
+}
+
 /// The files of one plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginFiles {
@@ -183,24 +205,41 @@ impl PluginFiles {
         Ok(())
     }
 
-    /// The data shared through Git.
-    pub fn shared_data(&self, root: &Path) -> Result<Data, Error> {
-        Data::parse(&read_text(&self.project_dir(root).join(DATA_FILE))?)
+    /// The data shared through Git, as it stands now.
+    pub fn shared_data(&self, root: &Path) -> Result<SharedData, Error> {
+        SharedData::parse(read_text(&self.project_dir(root).join(DATA_FILE))?)
     }
 
+    /// Writes one key. `known` is what the caller has read; where the file has
+    /// changed since, it is read again first.
     pub fn change_shared_data(
         &self,
         root: &Path,
+        known: &mut SharedData,
         key: &str,
         value: Option<&str>,
     ) -> Result<(), Error> {
         let path = self.project_dir(root).join(DATA_FILE);
         let _held = self.hold(&path)?;
-        let mut data = Data::parse(&read_text(&path)?)?;
-        if data.set(key, value, chrono::Utc::now()) {
-            write_text(&path, &data.to_text()?)?;
-            stage(root, &path);
+        let before = read_text(&path)?;
+        if before != known.text {
+            *known = SharedData::parse(before.clone())?;
         }
+        if !known.data.set(key, value, chrono::Utc::now()) {
+            return Ok(());
+        }
+        let written = known
+            .data
+            .to_text()
+            .and_then(|text| write_text(&path, &text).map(|()| text));
+        match written {
+            Ok(text) => known.text = text,
+            Err(error) => {
+                *known = SharedData::parse(before)?;
+                return Err(error);
+            }
+        }
+        stage(root, &path);
         Ok(())
     }
 

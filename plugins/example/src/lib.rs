@@ -162,6 +162,11 @@ impl Plugin for Example {
             "spin" => loop {
                 std::hint::black_box(());
             },
+            "fill" => {
+                let megabytes = arg("megabytes").parse().unwrap_or_default();
+                let held: Vec<Vec<u8>> = (0..megabytes).map(|_| vec![1; 1 << 20]).collect();
+                std::hint::black_box(&held).len().to_string()
+            }
             other => return Err(Error::NotFound(format!("there is no command {other}"))),
         };
         Ok(to_json(&Node::text(text)))
