@@ -22,7 +22,7 @@ pub use secrets::{Holder, Keychain};
 use crate::services::{Config, Server, Storage, StorageScope, Zone};
 
 /// Settings and data in joy's own files. One value serves one call of the
-/// plugin: shared data is read once.
+/// plugin: shared data is read once, and again after the plugin took a lock.
 pub struct Files {
     files: PluginFiles,
     root: Option<PathBuf>,
@@ -121,7 +121,11 @@ impl Storage for Files {
             .place(scope)
             .and_then(|root| self.files.lock(root, key, wait));
         match lock {
-            Ok(lock) => Some(Box::new(lock?)),
+            Ok(lock) => {
+                let lock = lock?;
+                *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                Some(Box::new(lock))
+            }
             Err(error) => {
                 tracing::warn!(%error, "a plugin gets no lock");
                 None
