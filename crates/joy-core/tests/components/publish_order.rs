@@ -43,7 +43,10 @@ fn every_crate_is_published_after_the_crates_it_depends_on() {
 
     let mut violations = Vec::new();
     for (index, crate_name) in order.iter().enumerate() {
-        let manifest = root.join("crates").join(crate_name).join("Cargo.toml");
+        let manifest = match crate_name.as_str() {
+            "joy-plugin-sdk" => root.join("plugins/sdk/Cargo.toml"),
+            name => root.join("crates").join(name).join("Cargo.toml"),
+        };
         let text = std::fs::read_to_string(&manifest)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest.display()));
         for Dependency {

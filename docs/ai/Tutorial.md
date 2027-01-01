@@ -86,8 +86,6 @@ After session start:
 
 A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy plugins ls`, `joy github accounts`.
 
-You cannot allow a plugin. When joy says that a plugin needs a permission first, pass on the command it names; a person runs it.
-
 ### Get a session
 
 Run this yourself to check if you are already a member:
@@ -197,7 +195,6 @@ The first lists the plugins and whether each is allowed on this machine. The sec
 
 - `joy github login` needs a person: "only a person signs in".
 - `joy github logout` removes nothing: "an AI signs nobody out".
-- Allowing a plugin is a person's decision too. A plugin nobody has allowed yet answers with the command that allows it.
 
 The same holds for `joy gitlab` and `joy gitea`. Do not retry any of them and do not look for another way in. Name the server to your person and ask them to run the command in their own terminal, on the machine that owns the session. The options they have are `--server <server>` and `--account <name>`.
 
@@ -311,6 +308,12 @@ Delegated-By: <data.delegated_by from your token redemption>
 ```
 
 The `Delegated-By:` line names the human operator who delegated to you for this session, taken from `data.delegated_by` of the token redemption JSON. `Co-Authored-By:` is optional: an AI tool may add its own attribution, but Joy does not require or generate it.
+
+## Plugins
+
+A plugin adds commands: `joy plugins ls` lists the plugins with their state and rights, `joy <plugin>` shows the commands of one, and `joy <plugin> <command> --json` answers as data. `joy bi report --json`, for example, gives the progress of the project, if the plugin is installed and allowed.
+
+A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person: when joy says that a plugin needs a permission first, pass on the command it names. The person's tutorial explains both, and how to write a plugin: `joy tutorial`.
 
 ## Minimum AI hygiene
 

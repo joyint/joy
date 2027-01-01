@@ -84,9 +84,7 @@ After session start:
 
 ## Authentication
 
-A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy forge status`, `joy forge plugins`, `joy plugins ls`.
-
-You cannot allow a plugin. When joy says that a plugin needs a permission first, pass on the command it names; a person runs it.
+A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy plugins ls`, `joy github accounts`.
 
 ### Get a session
 
@@ -187,20 +185,18 @@ Your session is what decides this. `--session <session_env>` sets `JOY_SESSION` 
 Read where the machine stands before you promise anything:
 
 ```
-joy forge status --json
+joy plugins ls
+joy github accounts
 ```
 
-It lists each known host with its login, its state (`signed-in`, `expired` or `none`), the source the credential came from, the granted access and the expiry, and it exits 1 when no host is signed in. It needs no joy session, and under a delegation session it changes no credential.
+The first lists the plugins and whether each is allowed on this machine. The second lists the accounts a machine is signed in with, their servers and what holds each sign-in; `joy gitlab accounts` and `joy gitea accounts` do the same. None of them changes a credential.
 
-### The three commands a delegation session cannot run
+### What a delegation session cannot run
 
-- `joy forge login` is refused before the sign in flow starts, so there is no wait: "joy forge login needs a person at this machine; this process runs under a delegation session. Sign in on the machine that owns the session, or store a token there with joy forge login --token-stdin". The state is `needs_sign_in`.
+- `joy github login` needs a person: "only a person signs in".
+- `joy github logout` removes nothing: "an AI signs nobody out".
 
-- `joy forge login --token-stdin` reaches the connector, which refuses to store the token: "this process runs under a delegation session, which may use the credential this machine holds and may never store one. Store the token on the machine that owns the session with joy forge login --token-stdin". The state is `unsupported`.
-
-- `joy forge logout` reaches the connector, which removes nothing and revokes nothing: "this process runs under a delegation session, which may use the credential this machine holds and may never sign it out. Sign out on the machine that owns the session with joy forge logout". The state is `unsupported`.
-
-Do not retry any of the three and do not look for another way in. Name the host to your person and ask them to run the command in their own terminal, on the machine that owns the session. The flags they have are `--host <host>`, `--token-stdin`, `--for read|write|create|release` and `--login <name>`; there is no `--remote`.
+The same holds for `joy gitlab` and `joy gitea`. Do not retry any of them and do not look for another way in. Name the server to your person and ask them to run the command in their own terminal, on the machine that owns the session. The options they have are `--server <server>` and `--account <name>`.
 
 ### No question is put to you
 
@@ -212,11 +208,10 @@ Every joy command that contacts a forge reports the failure in one vocabulary: a
 
 The words you will meet, and what to say about each:
 
-- `needs_sign_in`: nobody is signed in for this host, or the credential is spent. The action sentence is "run `joy forge login --host <host>`". Tell your person that, and stop; you cannot run it.
+- `needs_sign_in`: nobody is signed in for this host, or the credential is spent. The action sentence is "run `joy <plugin> login --server <host>`". Tell your person that, and stop; you cannot run it.
 - `needs_host_trust`: this machine has never seen the host key of that host. There is no action sentence; the message carries the fingerprint, the `known_hosts` file and the line to add. Give your person both, and let them compare the fingerprint with what the forge publishes before they add it.
 - `rate_limited`: the forge is throttling joy and will serve it again. There is no action sentence and nothing to fix. Say that it is a wait, not a fault, and do not repeat the call.
 - `offline`: nobody answered: DNS, the connection, a timeout, or the forge is down. There is no action sentence. Say that the contact did not reach the host, and let your person decide whether to retry.
-- `plugin_missing`: the forge connector binary is not on this machine. The action sentence is "run `joy forge plugins` to see which binary answered". Pass it on; installing a binary is not your work.
 
 ## Capabilities and gates
 
@@ -313,6 +308,12 @@ Delegated-By: <data.delegated_by from your token redemption>
 ```
 
 The `Delegated-By:` line names the human operator who delegated to you for this session, taken from `data.delegated_by` of the token redemption JSON. `Co-Authored-By:` is optional: an AI tool may add its own attribution, but Joy does not require or generate it.
+
+## Plugins
+
+A plugin adds commands: `joy plugins ls` lists the plugins with their state and rights, `joy <plugin>` shows the commands of one, and `joy <plugin> <command> --json` answers as data. `joy bi report --json`, for example, gives the progress of the project, if the plugin is installed and allowed.
+
+A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person: when joy says that a plugin needs a permission first, pass on the command it names. The person's tutorial explains both, and how to write a plugin: `joy tutorial`.
 
 ## Minimum AI hygiene
 

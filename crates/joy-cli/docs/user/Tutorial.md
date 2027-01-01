@@ -22,6 +22,8 @@ On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens
 - [11. Encryption with Crypt](#11-encryption-with-crypt) - `crypt`
 - [12. Chats](#12-chats) - `chat`
 - [13. Merging branches](#13-merging-branches) - pull requests, forges
+- [14. Plugins](#14-plugins) - `plugins`, `github`, `gitlab`, `gitea`
+- [15. Writing a Plugin](#15-writing-a-plugin)
 - [Bonus: Cross-Directory Queries](#bonus-cross-directory-queries-w)
 - [Bonus: Shell Completions](#bonus-shell-completions)
 - [Bonus: Machine-Readable Output](#bonus-machine-readable-output)
@@ -1269,22 +1271,591 @@ The merge button turns green.
 
 ## 14. Plugins
 
-A plugin adds commands to joy. It runs inside joy and gets only the rights you allow: the servers it may contact, what it may do with items, and the programs it may start.
+A plugin connects joy with another tool, or adds commands of its own. It is one file, a WebAssembly module, the same for Linux, macOS and Windows. It runs inside joy and reaches only what you allow: the servers it names, the items, and the programs it names. It cannot read your files.
+
+Three plugins are built into joy: `github`, `gitlab` and `gitea` (which is also for Forgejo and Codeberg). Others you install when you want them.
 
 ```sh
+joy plugins ls                # every plugin with its state, place, vendor and rights
 joy plugins install bi        # download a plugin for yourself
-joy plugins ls                # every plugin with its place, vendor and rights
 joy bi                        # the commands of the plugin
 joy bi velocity 30d           # run one
 joy plugins update            # update all installed plugins
-joy plugins remove bi         # remove it; its settings stay
+joy plugins disable bi        # take the permission back
+joy plugins remove bi         # remove the file; its settings stay
 ```
 
-Before a plugin runs for the first time, joy shows where it lies, who made it and what it may do, and asks you. The answer counts for this file at this place. An AI member is never asked and cannot allow a plugin. `joy plugins enable <ID>` asks right away, and `joy plugins disable <ID>` takes the permission back.
+### Installing a plugin
 
-A plugin that changes items is also a member of the project. A manager adds it with `joy plugins enable <ID>`, and everyone who uses it delegates to it once. What it does is logged under its name together with yours.
+`joy plugins install <ID>` downloads a plugin from `plugins.joyint.com`, checks that the file is the one the list there names, and puts it into your own plugin directory. joy contacts that server only when you install or update.
 
-Settings belong to the plugin: `joy <plugin> config` shows them, and `joy <plugin> config set <KEY> <VALUE>` changes one.
+```
+$ joy plugins install bi
+Installed Joy BI 1.0.0 in ~/.local/share/joy/plugins/bi/bi.wasm, vendor unknown.
+```
+
+Today these can be installed:
+
+| Plugin | What it does |
+|--------|--------------|
+| `bi` | Joy BI: reports on milestones, pace and remaining work |
+| `msplanner` | MS Planner: keeps the items of a project and the tasks of a Microsoft Planner plan the same; [not ready yet](#example-ms-planner) |
+
+A plugin from somebody else is a file you put in place yourself, see [Where plugins lie](#where-plugins-lie).
+
+### Allowing a plugin
+
+Before a plugin runs for the first time, joy shows what it may do and asks you:
+
+```
+$ joy bi velocity 30d
+Joy BI 1.0.0
+
+  Place        ~/.local/share/joy/plugins/bi/bi.wasm
+  Vendor       unknown
+  Network      none
+  Items        read
+  Commands     none
+
+Allow? (y/N)
+```
+
+- **Place** is the file, and **Vendor** who signed it. `unknown` means that no signature joy knows is on the file: allow it only if you trust where you got it.
+- **Network** lists the servers the plugin may contact.
+- **Items** says whether it may `read`, `create` or `change` the items of the project. Encrypted items are never handed to a plugin.
+- **Commands** lists the programs on your machine it may start, with all their arguments.
+- **Environment** and **Identity** appear only when a plugin reads environment variables, or tells joy who you are.
+
+`joy plugins enable <ID>` asks the same question right away. Your answer counts on this machine, for this file at this place. joy asks again when an update wants more rights, when the file moves, and after every change of a file whose vendor is unknown.
+
+If you say no, the plugin does not run, and joy does not ask again by itself. `joy plugins enable <ID>` does.
+
+Only a person allows a plugin. An AI member is never asked; it is told to pass the command on to you. The same goes for a script without a terminal.
+
+### Plugins that change items
+
+A plugin that creates or changes items is also a member of the project. A member with the `manage` capability adds it once, for everybody:
+
+```
+$ joy plugins enable msplanner
+...
+Allow? (y/N) y
+Passphrase:
+msplanner is a member of this project now. Every member may use it.
+```
+
+After that everybody allows it on their own machine, and enters their passphrase once at the first use. This lets the plugin act for you. What it does is logged under its name together with yours. `joy project member` lists plugins below the persons, and its capabilities can be narrowed like those of any member. A plugin never holds `manage`, `jobs` or `delete`.
+
+`joy plugins disable <ID>` takes a plugin that is a member out of the project again, if you have the `manage` capability. Otherwise, and for a plugin that only reads, it takes your permission back on this machine.
+
+### Updating and removing
+
+```sh
+joy plugins update            # every installed plugin
+joy plugins update bi         # only this one
+joy plugins remove bi
+```
+
+The built-in plugins come with joy, so `joy update` renews them, and they cannot be removed. Where a package manager installed a plugin, joy names the command of that package manager instead.
+
+`remove` deletes the file and your permission. The settings stay, so a plugin you install again has them. When a plugin and joy do not fit together, `joy plugins ls` and the plugin's commands say which of the two to update.
+
+### Settings of a plugin
+
+```sh
+joy msplanner config                   # every setting and its value
+joy msplanner config get interval      # only one; fails when it is not set
+joy msplanner config set interval 15   # change one
+joy msplanner config set interval none # take your value back
+```
+
+A setting belongs either to the project or to you. A project setting is the same for everybody, and changing it needs the `manage` capability. It lies in `.joy/plugins/<ID>/config.defaults.yaml` and is committed. Your own setting lies in `.joy/plugins/<ID>/config.yaml`, which Git ignores. Set one outside a project and it goes to `~/.config/joy/plugins/<ID>/config.yaml` and counts for every project where you set nothing else.
+
+A secret is never typed into the command: leave the value out, and joy asks for it. Passwords and tokens are kept in the keychain of your system, not in these files.
+
+### Where plugins lie
+
+joy looks in this order and takes the first file it finds:
+
+| Place | Path |
+|-------|------|
+| Built in | inside joy |
+| Project | `.joy/plugins/<ID>/<ID>.wasm` in the project; Git ignores it |
+| You | `~/.local/share/joy/plugins/<ID>/<ID>.wasm`, on Windows `%LOCALAPPDATA%\joy\plugins\<ID>\<ID>.wasm` |
+| System | `/usr/lib/joy/plugins`, or the place your package manager uses |
+
+Directory and file carry the plugin's ID. To use a plugin you got as a file, put it at one of these places:
+
+```sh
+mkdir -p ~/.local/share/joy/plugins/digest
+cp digest.wasm ~/.local/share/joy/plugins/digest/
+joy plugins enable digest
+```
+
+joy never looks for plugins on your `PATH`. A file you refused is skipped, and the next place counts.
+
+### Signing in to a Forge
+
+A local project needs no forge at all. Once it has a remote on one, joy talks to it for chats, which fetch and push on every read and every message, and for `joy release publish`, which pushes the tag and creates the release. A project that sets `workflow.auto-git` to `push` adds a third: the push after every write.
+
+The plugins `github`, `gitlab` and `gitea` do this. Allow the one your project needs:
+
+```sh
+joy plugins enable github
+```
+
+Often that is all. joy uses what is already there: your SSH keys, your Git credential helper, and the sign-in of `gh`, `glab` or `tea`. If none of them answers, sign in from joy:
+
+```sh
+joy github login                                # the server of this project, or github.com
+joy github accounts                             # who is signed in, where, and with what
+joy github logout
+joy gitlab login --server git.example.com       # your own GitLab
+joy gitea login --server codeberg.org --account anna
+```
+
+On GitHub, `login` shows an address and a code:
+
+```
+Open https://github.com/login/device
+Enter the code ABCD-1234
+Waiting for you; the code is good for 15 minutes.
+Signed in to github.com as anna.
+```
+
+You can open the address on any other machine too. Where a server has no such code, your browser opens and comes back to joy by itself.
+
+On your own server joy is not registered. `login` then asks for an access token, which you create in your account there. To sign in through the browser instead, register an application for joy on the server and tell the plugin its client ID:
+
+```sh
+joy gitlab config set client-id <CLIENT_ID> --server https://git.example.com
+```
+
+joy trusts the certificate authorities your system trusts; on Linux you can also name a certificate file with `joy config set ca.bundle <PATH>`, or a directory of them with `joy config set ca.directory <PATH>`.
+
+On a machine where nobody can sign in, such as a CI runner, set the token as an environment variable: `GH_TOKEN` or `GITHUB_TOKEN` for github.com, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` for your own GitHub server, `GITLAB_TOKEN` and `GITEA_TOKEN` for the others.
+
+You can sign in to several servers, and with several accounts on one server. `logout` ends only what joy itself holds. Where `gh`, `glab` or `tea` holds the sign-in, joy names the command that ends it.
+
+### Example: Joy BI
+
+Joy BI reads the items and counts. It contacts no server and changes nothing.
+
+```sh
+joy plugins install bi
+joy bi report                 # the project over the last 8 weeks
+joy bi milestone CB-MS-01     # progress, burndown and likely end
+joy bi velocity 2w            # items done in a window: 48h, 30d, 2w, 3m
+joy bi group priority         # remaining items by a field
+```
+
+`group` takes `status`, `type`, `priority`, `assignee`, `milestone` or `tag`:
+
+```
+$ joy bi group priority
+Remaining items by priority
+2 items remaining
+medium  ████████████████████████████████████████  2
+```
+
+With `--json` the same answer comes as data.
+
+### Example: MS Planner
+
+MS Planner changes items, so a manager adds it to the project:
+
+```sh
+joy plugins install msplanner
+joy plugins enable msplanner
+joy msplanner status          # who is signed in, which plan, the last sync
+joy msplanner config          # its settings: plan and interval
+```
+
+Signing in to Microsoft is not possible yet: `joy msplanner login` answers that this version is not registered with Microsoft. Choosing a plan and `joy msplanner sync` need that sign-in, so there is no sync yet either.
+
+### Plugins in the app and on Joyint
+
+The app shows the same plugins under Settings, Project, Plugins: one tile for each, with its rights and a button for what comes next, such as Install, Allow, Enable or Sign in. Under Settings of a plugin, Personal is what counts for you, and Project what counts for everybody. On the desktop the app and the command line share plugins, permissions and settings.
+
+For a project on the Joyint platform the plugins run there. You install nothing, and you can use only the plugins the platform offers, not files of your own. GitHub, GitLab, Gitea and Joy BI are free for everybody. Every other plugin needs Joyint Teams, and a manager enables it for the project.
+
+## 15. Writing a Plugin
+
+This chapter builds a complete plugin, from an empty folder to a running command. It is called Digest. It lists the open items of a project, and sends their titles to a server of yours.
+
+A plugin can be written in any language that builds WebAssembly components. This chapter uses Rust and the crate `joy-plugin-sdk`.
+
+### Setting up
+
+You need Rust and the target `wasm32-wasip2`:
+
+```sh
+rustup target add wasm32-wasip2
+cargo new --lib digest
+cd digest
+```
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "digest"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+joy-plugin-sdk = "1"
+serde_json = "1"
+```
+
+Replace what is in `src/lib.rs` with the pieces below, one after another.
+
+### Describing the plugin
+
+```rust
+use joy_plugin_sdk::nodes::{to_json, Node};
+use joy_plugin_sdk::plugin::*;
+use joy_plugin_sdk::project::Item;
+use joy_plugin_sdk::{config, http, project, secrets, ui, Error};
+
+const LIMIT: usize = 10;
+
+struct Digest;
+
+impl Plugin for Digest {
+    fn describe() -> Manifest {
+        Manifest {
+            id: "digest".into(),
+            display: "Digest".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            readme: "Lists the open items and sends them to your server.".into(),
+            rights: Rights {
+                hosts: vec![Host::Setting("server".into())],
+                items: ItemRights::READ,
+                ..no_rights()
+            },
+        }
+    }
+```
+
+`describe` is the first thing joy asks. The `id` is the command: `joy digest`. It has lower case letters, digits and hyphens, and starts with a letter. `readme` is the text of `joy digest`.
+
+`rights` is what the plugin needs, and what joy shows before it runs. Ask for nothing you do not use:
+
+| Right | Meaning |
+|-------|---------|
+| `hosts` | `Host::Name("api.example.com")` for a fixed server, `*.example.com` for all servers below a name, `Host::Setting("server")` for the address in a setting, `Host::Remotes` for the servers of the project's Git remotes |
+| `items` | `ItemRights::READ`, `CREATE`, `CHANGE`, joined with a vertical bar |
+| `commands` | programs to start, each written out with all its arguments; `<name>` stands for a value you fill in |
+| `env` | names of environment variables |
+| `vouches_identity` | the plugin tells joy who the person is |
+
+joy calls `describe`, `commands` and `settings` without any rights.
+
+### Commands and their arguments
+
+```rust
+    fn commands() -> Vec<Command> {
+        let command = |name: &str, summary: &str, args| Command {
+            name: name.into(),
+            summary: summary.into(),
+            args,
+        };
+        vec![
+            command(
+                "show",
+                "List the open items",
+                vec![field("type", "Only items of this type", "choice")],
+            ),
+            command("login", "Store the access token of your server", vec![]),
+            command("logout", "Remove the access token", vec![]),
+            command("send", "Send the open items to your server", vec![]),
+        ]
+    }
+```
+
+`type` is an optional argument, so joy turns it into `--type <TYPE>`. A required argument is typed without its name, an argument of the kind `bool` is a switch, and joy asks for a secret one instead of taking it on the command line. `config` and `help` belong to joy. A plugin with a sign-in calls its commands `login` and `logout`.
+
+### Settings
+
+```rust
+    fn settings() -> Vec<Field> {
+        vec![
+            field("server", "The server that takes the digest", "server"),
+            Field {
+                default_value: Some(LIMIT.to_string()),
+                ..field("limit", "How many items to show", "number")
+            },
+        ]
+    }
+
+    fn choices(key: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
+        let values: &[(&str, &str)] = match key.as_str() {
+            "type" => &[("story", "Stories"), ("task", "Tasks"), ("bug", "Bugs")],
+            _ => &[],
+        };
+        let owned = values
+            .iter()
+            .map(|(v, label)| (v.to_string(), label.to_string()));
+        Ok(owned.collect())
+    }
+
+    fn check(key: String, value: String) -> Result<(), Error> {
+        match key.as_str() {
+            "limit" => limit(Some(value)).map(|_| ()),
+            _ => Ok(()),
+        }
+    }
+```
+
+joy stores the settings and shows them in `joy digest config` and in the app. The kinds are `text`, `number`, `bool`, `choice` and `server`. For `server` joy opens the network to the address that is entered.
+
+`scope` says whose setting it is. With `FieldScope::Project` a manager sets it for everybody; with `personal: true` everybody may set a value of their own. With `FieldScope::Server` there is one value for each server.
+
+`choices` gives the values for the kind `choice`; joy uses them for tab completion and the app for its list. `check` sees a new value before joy stores it, and an error refuses it.
+
+### Running a command
+
+```rust
+    fn run(command: String, args: Vec<(String, String)>) -> Result<String, Error> {
+        let arg = |name: &str| args.iter().find(|(key, _)| key == name).map(|(_, v)| v);
+        let node = match command.as_str() {
+            "show" => show(arg("type"))?,
+            "login" => login()?,
+            "logout" => logout()?,
+            "send" => send()?,
+            other => return Err(Error::NotFound(format!("there is no command {other}"))),
+        };
+        Ok(to_json(&node))
+    }
+}
+```
+
+The arguments arrive as pairs of name and text. The answer is one tree of nodes.
+
+### Reading items and showing them
+
+```rust
+fn show(kind: Option<&String>) -> Result<Node, Error> {
+    let mut items = open_items()?;
+    items.retain(|item| kind.is_none_or(|kind| item.kind == *kind));
+    let all = items.len();
+    items.truncate(limit(config::get("limit"))?);
+    let rows = items
+        .into_iter()
+        .map(|item| vec![item.id.into(), item.title.into(), item.status.into()])
+        .collect();
+    let table = Node::table("Items", &["ID", "Title", "Status"], rows, "plain");
+    Ok(Node::group("Digest", vec![Node::value("Open", all), table]))
+}
+```
+
+`project` holds the items, comments, milestones and members. Without an open project it answers with an error.
+
+A node is a `value`, a `table`, a `list`, a `text`, or a `group` of nodes. joy prints the tree in the terminal, writes it as JSON with `--json`, and the app draws it. A table can name a view such as `plain`, `bar`, `line` or `pie`.
+
+### Keeping a secret
+
+```rust
+fn login() -> Result<Node, Error> {
+    let server = server()?;
+    let token = ui::ask(&format!("Access token for {server}:"), true)
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| Error::Invalid("no token was entered".into()))?;
+    let scope = secrets::Scope::User;
+    secrets::set(scope, &server, secrets::ACCESS_TOKEN, Some(&token))?;
+    Ok(Node::text(format!("The token for {server} is stored.")))
+}
+
+fn logout() -> Result<Node, Error> {
+    let server = server()?;
+    secrets::set(secrets::Scope::User, &server, secrets::ACCESS_TOKEN, None)?;
+    Ok(Node::text(format!("The token for {server} is removed.")))
+}
+```
+
+`ui::ask` asks the person; `true` hides what is typed. It answers nothing when nobody is there to ask.
+
+`secrets` keeps the token in the keychain of the system, for this address alone. joy never shows it, and no other plugin gets it.
+
+### Calling a server
+
+```rust
+fn send() -> Result<Node, Error> {
+    let server = server()?;
+    let token = secrets::get(secrets::Scope::User, &server, secrets::ACCESS_TOKEN)?
+        .ok_or_else(|| Error::NeedsSignIn("run `joy digest login` first".into()))?;
+    let titles: Vec<String> = open_items()?.into_iter().map(|item| item.title).collect();
+    let answer = http::post(format!("{server}/digest"))
+        .bearer(&token)
+        .json(&serde_json::json!({ "open": titles }))?
+        .send()?;
+    match answer.status {
+        200..=299 => Ok(Node::text(format!("Sent {} items.", titles.len()))),
+        401 => Err(Error::NeedsSignIn(format!("{server} refuses the token"))),
+        status => Err(Error::Failed(format!("{server} answered {status}"))),
+    }
+}
+```
+
+`http` reaches only the servers in the rights. Servers with a fixed name are reached by https on port 443. An address from a setting keeps its own port.
+
+Say in every error what the person can do next. joy prints the text and exits with 1.
+
+### The rest of the file
+
+```rust
+fn open_items() -> Result<Vec<Item>, Error> {
+    let mut items = project::items()?;
+    items.retain(|item| !matches!(item.status.as_str(), "closed" | "deferred"));
+    Ok(items)
+}
+
+fn server() -> Result<String, Error> {
+    config::get("server")
+        .map(|address| address.trim_end_matches('/').to_string())
+        .ok_or_else(|| Error::Invalid("set a server with `joy digest config set server`".into()))
+}
+
+fn limit(set: Option<String>) -> Result<usize, Error> {
+    let Some(text) = set else { return Ok(LIMIT) };
+    match text.trim().parse() {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err(Error::Invalid(format!("{text} is no number of items"))),
+    }
+}
+
+fn field(key: &str, label: &str, kind: &str) -> Field {
+    Field {
+        key: key.into(),
+        label: label.into(),
+        kind: kind.into(),
+        scope: FieldScope::User,
+        personal: true,
+        required: false,
+        secret: false,
+        default_value: None,
+    }
+}
+
+joy_plugin_sdk::export_plugin!(Digest);
+```
+
+`export_plugin!` makes the plugin out of the type.
+
+### Testing
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_is_a_number_above_zero() {
+        assert_eq!(limit(None).unwrap(), LIMIT);
+        assert_eq!(limit(Some("3".into())).unwrap(), 3);
+        assert!(limit(Some("0".into())).is_err());
+        assert!(limit(Some("many".into())).is_err());
+    }
+}
+```
+
+`cargo test` runs on your own machine, without joy. There nothing stands behind `project`, `config` or `http`, so put what you want to test into functions that do not call them.
+
+### Trying it
+
+Build the plugin, and put it where joy looks:
+
+```sh
+cargo test
+cargo build --release --target wasm32-wasip2
+mkdir -p ~/.local/share/joy/plugins/digest
+cp target/wasm32-wasip2/release/digest.wasm ~/.local/share/joy/plugins/digest/
+```
+
+Then go into a Joy project and run it:
+
+```
+$ joy digest show
+Digest 0.1.0
+
+  Place        ~/.local/share/joy/plugins/digest/digest.wasm
+  Vendor       unknown
+  Network      the server you enter for server
+  Items        read
+  Commands     none
+
+Allow? (y/N) y
+
+Digest
+Open  2
+
+Items
+ID          TITLE         STATUS
+CB-0001-55  Add a recipe  new
+CB-0003-95  Login fails   new
+```
+
+The other commands:
+
+```
+$ joy digest config set limit 0
+Error: 0 is no number of items
+$ joy digest config set server https://digest.example.com
+server = https://digest.example.com
+$ joy digest send
+Error: run `joy digest login` first
+$ joy digest login
+Access token for https://digest.example.com:
+The token for https://digest.example.com is stored.
+$ joy digest send
+Sent 2 items.
+```
+
+Every build is a new file of an unknown vendor, so joy asks again after each copy. To try a plugin in one project only, put the file at `.joy/plugins/digest/digest.wasm` there. It wins over the one in your own directory, and Git ignores it.
+
+### Limits and errors
+
+- Every call starts the plugin anew. Nothing stays in memory between two calls; keep it in `storage`.
+- A command may take 10 minutes, `login` 16 minutes. `describe`, `commands` and `settings` have 5 seconds, `choices` and `check` 30 seconds. Do long work in parts, save after each, and go on in the next call.
+- A call may use 256 MB of memory. An answer from a server may have 64 MB.
+- A program from the rights may run 20 seconds.
+- There are no files and no sockets, only `http` and what joy offers.
+
+When a call goes beyond a limit or stops by itself, joy says so in one sentence and goes on. What your plugin wrote to stderr is then in joy's log: run the command with `JOY_LOG=debug` and read `telemetry.jsonl` in joy's state directory (`~/.local/state/joy` on Linux).
+
+An error has one of these kinds: `Denied`, `NeedsSignIn`, `Unreachable`, `NotFound`, `Conflict`, `Unavailable`, `Invalid`, `Failed`. Each carries one sentence for the person.
+
+### Versions
+
+A plugin names the version of every interface it uses, and joy names those it offers. A plugin runs when both have the same major version and joy's is not older. Otherwise joy does not load it and says what to update. The SDK's version follows the interfaces, so a plugin built with `joy-plugin-sdk = "1"` runs in every joy that offers version 1 of them.
+
+Your plugin's own version is the one in `Cargo.toml`. `joy plugins ls` shows it.
+
+### Passing it on
+
+The `.wasm` file is the whole plugin, for every system. Give it to others, and they put it in place as in [Where plugins lie](#where-plugins-lie). joy shows its vendor as `unknown`.
+
+To offer it for `joy plugins install` and `joy plugins update`, put it on a web server of your own. The tool for that is in the [joy repository](https://github.com/joyint/joy); run it in a clone. It signs the file, copies it to `digest/0.1.0/digest.wasm`, and writes the list `index.json`:
+
+```sh
+export JOY_PLUGIN_SIGNING_KEY=$(openssl rand -hex 32)   # keep this key
+cargo run --release -p joy-plugins --example registry -- ./registry ../digest/digest.wasm
+```
+
+Serve the directory `registry`, and whoever wants your plugins names it:
+
+```sh
+joy config set plugins.registry https://plugins.example.com
+joy plugins install digest
+```
+
+There is one such address at a time. The signature is an Ed25519 signature at the end of the file. joy shows a name only for the keys it carries itself, so your plugin stays `unknown` and is asked about again after every update.
+
+`plugins.joyint.com` holds the plugins Joyint publishes.
 
 ## Bonus: Cross-Directory Queries (`-w`)
 
@@ -1392,6 +1963,7 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 | `joy plugins enable/disable <ID>` | Allow a plugin, and add one that changes items to the project, or take that back |
 | `joy <PLUGIN> <COMMAND>` | Run a command of a plugin |
 | `joy <PLUGIN> config` | Show or modify the settings of a plugin |
+| `joy github login` / `logout` / `accounts` | Sign in to a forge, sign out, or list the accounts; the same for `gitlab` and `gitea` |
 | `joy update` | Update the joy binary and refresh joy-managed state |
 | `joy update --check` | Read-only audit of every joy-managed artefact |
 | `joy tutorial` | You are here |

@@ -20,7 +20,9 @@ use joy_core::store;
 
 use super::{zone, Files, Found, Holder, Keychain, Library, Permissions, Programs, Standing};
 use crate::rights::writes_items;
-use crate::services::{Caller, Config as _, Nobody, Presence, SecretScope, Secrets, Server, Services, Ui};
+use crate::services::{
+    Caller, Config as _, Nobody, Presence, SecretScope, Secrets, Server, Services, Ui,
+};
 use crate::version::Mismatch;
 use crate::{Hosting, Manifest, Network, Plugin, Scope};
 
