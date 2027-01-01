@@ -53,6 +53,9 @@ wasmparser = { version = "0.264", default-features = false, features = ["std", "
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
 
+[build-dependencies]
+joy-process = { workspace = true }
+
 [dev-dependencies]
 joy-test-env = { path = "../joy-test-env" }
 joy-test-plugin = { path = "../joy-test-plugin" }

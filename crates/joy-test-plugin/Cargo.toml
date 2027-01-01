@@ -15,6 +15,9 @@ dist = false
 test = false
 doctest = false
 
+[build-dependencies]
+joy-process = { workspace = true }
+
 [dev-dependencies]
 joy-test-env = { path = "../joy-test-env" }
 joy-core = { workspace = true }

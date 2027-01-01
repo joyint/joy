@@ -85,7 +85,8 @@ fn run_short(command: &'static str) -> (Result<(), Ended>, bool) {
             Box::pin(async move {
                 let plugin = bindings::plugin::Plugin::new(&mut *s, &i)?;
                 let answer = plugin.joy_plugin_plugin().call_run(s, command, &[]).await?;
-                Ok(drop(answer))
+                drop(answer);
+                Ok(())
             })
         },
     );

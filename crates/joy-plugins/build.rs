@@ -6,7 +6,6 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const BUILT_IN: &[&str] = &["github", "gitlab", "gitea"];
 
@@ -52,7 +51,13 @@ fn main() {
 
 /// Builds the plugins whose crates are there and answers which.
 fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
-    for part in ["Cargo.toml", "Cargo.lock", "sdk", "../crates/joy-model/src"] {
+    for part in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "sdk",
+        "forge",
+        "../crates/joy-model/src",
+    ] {
         println!("cargo:rerun-if-changed={}", plugins.join(part).display());
     }
     let (there, absent): (Vec<&str>, Vec<&str>) = ids
@@ -66,7 +71,7 @@ fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
     }
 
     // What the outer cargo sets for its own target does not fit this one.
-    let mut cargo = Command::new(std::env::var("CARGO").expect("cargo names itself"));
+    let mut cargo = joy_process::command(std::env::var("CARGO").expect("cargo names itself"));
     for name in [
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",

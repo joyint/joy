@@ -30,11 +30,10 @@ fn a_module_says_who_it_is_and_what_it_wants() {
 #[test]
 fn another_file_is_no_plugin() {
     let _home = Home::new();
-    for bytes in [&b"hello"[..], b"", b"\0asm\x01\0\0\0"] {
+    let cut_off = &joy_test_plugin::EXAMPLE[..1000];
+    for bytes in [&b"hello"[..], b"", b"\0asm\x01\0\0\0", cut_off] {
         assert!(matches!(Plugin::load(bytes), Err(LoadError::Mismatch(_))));
     }
-    let cut_off = &joy_test_plugin::EXAMPLE[..1000];
-    assert!(matches!(Plugin::load(cut_off), Err(LoadError::Broken(_))));
 }
 
 #[test]

@@ -28,7 +28,6 @@ mod output;
 mod passphrase_meter;
 mod plugins;
 mod prompt;
-mod takeover;
 mod update_registry;
 
 use std::io::IsTerminal;
@@ -671,7 +670,7 @@ pub fn cli_main() -> anyhow::Result<()> {
     }
     if !machine_invoked {
         plugins::say_unfit();
-        takeover::run();
+        joy_plugins::local::take_over();
     }
     plugins::register();
 
@@ -979,7 +978,8 @@ mod tests {
         assert!(parse(&["joy", "roadmap", "-S", "-T", "bug", "-r"]).is_ok());
         assert!(parse(&["joy", "board", "show", "decisions", "-a", "-s", "closed"]).is_ok());
         assert!(parse(&["joy", "board", "show", "ideas"]).is_ok());
-        assert!(parse(&["joy", "ideas"]).is_err());
+        let ideas = parse(&["joy", "ideas"]).unwrap();
+        assert!(matches!(ideas.command, Some(Commands::Plugin(_))));
         assert!(parse(&["joy", "board", "show"]).is_err());
 
         assert!(parse(&["joy", "board", "add", "Mine", "--group", "tag"]).is_ok());
