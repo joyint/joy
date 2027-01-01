@@ -4,7 +4,6 @@
 //! Builds `plugins/example` for `wasm32-wasip2`.
 
 use std::path::Path;
-use std::process::Command;
 
 fn main() {
     let here = std::env::var("CARGO_MANIFEST_DIR").expect("cargo names the crate");
@@ -19,7 +18,7 @@ fn main() {
     );
 
     // What the outer cargo sets for its own target does not fit this one.
-    let mut cargo = Command::new(std::env::var("CARGO").expect("cargo names itself"));
+    let mut cargo = joy_process::command(std::env::var("CARGO").expect("cargo names itself"));
     for name in [
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",

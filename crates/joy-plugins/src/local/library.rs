@@ -89,8 +89,10 @@ pub struct Found {
     module: Cow<'static, [u8]>,
 }
 
-static READ: LazyLock<Mutex<HashMap<PathBuf, (SystemTime, u64, Found)>>> =
-    LazyLock::new(Mutex::default);
+/// A file's time of change, its size and what was found in it.
+type Read = (SystemTime, u64, Found);
+
+static READ: LazyLock<Mutex<HashMap<PathBuf, Read>>> = LazyLock::new(Mutex::default);
 static LOADED: LazyLock<Mutex<HashMap<String, Arc<Plugin>>>> = LazyLock::new(Mutex::default);
 
 fn held<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -6,7 +6,6 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const BUILT_IN: &[&str] = &["github", "gitlab", "gitea"];
 
@@ -66,7 +65,7 @@ fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
     }
 
     // What the outer cargo sets for its own target does not fit this one.
-    let mut cargo = Command::new(std::env::var("CARGO").expect("cargo names itself"));
+    let mut cargo = joy_process::command(std::env::var("CARGO").expect("cargo names itself"));
     for name in [
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",

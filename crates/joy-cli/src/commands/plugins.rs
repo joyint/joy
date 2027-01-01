@@ -490,7 +490,10 @@ fn may_join(root: &Path, id: &str) -> Result<bool> {
     }
     let person = joy_core::identity::acting_human_key(root)?;
     let may = Guard::load(root)?
-        .check(&Action::ManageProject, &Identity::new(person.as_str(), None, true))
+        .check(
+            &Action::ManageProject,
+            &Identity::new(person.as_str(), None, true),
+        )
         .is_allowed();
     if !may {
         bail!("a member with the manage capability has to add {id} to this project first");

@@ -2773,6 +2773,7 @@ dependencies = [
 name = "joy-test-plugin"
 version = "0.25.8"
 dependencies = [
+ "joy-process",
  "joy-test-env",
 ]
 
