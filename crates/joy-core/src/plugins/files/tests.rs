@@ -145,3 +145,24 @@ fn a_lock_is_held_until_it_is_dropped() {
     drop(held);
     assert!(files.lock(None, "sync", Duration::ZERO).unwrap().is_some());
 }
+
+#[test]
+fn a_change_of_shared_data_keeps_what_another_process_wrote() {
+    let home = home();
+    let root = home.path().join("project");
+    let files = files();
+    let mut ours = files.shared_data(&root).unwrap();
+    let mut theirs = files.shared_data(&root).unwrap();
+    files
+        .change_shared_data(&root, &mut ours, "a", Some("1"))
+        .unwrap();
+    files
+        .change_shared_data(&root, &mut theirs, "b", Some("2"))
+        .unwrap();
+    assert_eq!(theirs.get("a"), Some("1"));
+    files
+        .change_shared_data(&root, &mut ours, "c", Some("3"))
+        .unwrap();
+    assert_eq!(ours.keys(), ["a", "b", "c"]);
+    assert_eq!(files.shared_data(&root).unwrap(), ours);
+}
