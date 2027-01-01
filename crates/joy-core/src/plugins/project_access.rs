@@ -504,7 +504,7 @@ macro_rules! plain_fields {
         }
 
         fn take_plain(to: &mut item::Item, from: &item::Item) {
-            $(to.$field = from.$field.clone();)*
+            $(to.$field.clone_from(&from.$field);)*
         }
     };
 }
