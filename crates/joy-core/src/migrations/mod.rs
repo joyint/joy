@@ -18,6 +18,8 @@
 //!   person's key, so not applied on read or sync.
 //! - [`m_2026_10_member_identity`]: member files of joy 0.23 into format 4
 //!   (`type`, `identity`); run right after the one before in the same update.
+//! - [`m_2027_01_forge_accounts`]: the sign-ins and servers of the forge
+//!   connector on this machine into the plugins; run when a host starts.
 //!
 //! A migration a person must say yes to (it changes what an older joy can read
 //! and is signed with their key) is reached only through [`waiting`],
@@ -37,6 +39,7 @@ pub mod board_yaml;
 pub mod item_yaml;
 pub mod m_2026_10_member_files;
 pub mod m_2026_10_member_identity;
+pub mod m_2027_01_forge_accounts;
 pub mod project_yaml;
 pub mod repo;
 
