@@ -1256,7 +1256,7 @@ fn renewal_unreachable(host: &str) -> anyhow::Error {
         failure: super::contact::Failure::Offline,
         message: super::contact::Failure::Offline.sentence(host),
         detail: Some(format!(
-            "joy: a 401 for {host} asked the forge connector for a renewal, and the renewal \
+            "joy: a 401 for {host} asked the plugin for a renewal, and the renewal \
              itself could not be completed (R2, R3)"
         )),
         action: None,
@@ -7407,8 +7407,7 @@ mod resolver_assembly_tests {
             credential: LegCredential::Token(HostToken {
                 token: "a-token".to_string(),
                 kind: Some(ForgeKind::GitHub),
-                login: None,
-                source: Some("keychain".to_string()),
+                source: Some("github".to_string()),
             }),
         }
     }

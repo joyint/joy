@@ -7,11 +7,11 @@
 //!    candidates come first; the https twin follows from "no working local ssh
 //!    credential", never from "a token exists". A host whose memory says
 //!    `ssh-worked` never goes to the twin.
-//! 2. What is the twin's address? The connector's `web-url` first, the engine's
+//! 2. What is the twin's address? The plugin's `web-url` first, the engine's
 //!    table for github.com, gitlab.com and codeberg.org as fallback; four
 //!    conditions refuse the twin.
-//! 3. Which credential rides on it? A forge token asked from the connector per
-//!    host and cached with a TTL, so a 1 Hz chat poll spawns no connector per
+//! 3. Which credential rides on it? A forge token asked from the plugin per
+//!    host and cached with a TTL, so a 1 Hz chat poll spawns no plugin per
 //!    contact.
 //!
 //! It never writes into `.git/config`. The transport that authenticated and the
@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::contact::{ContactDirection, Transport};
 use super::forge::ForgeKind;
 use crate::host::HostKind;
+use crate::plugins::remote::{self, Access, Asking, Refusal};
 
 /// What joy learnt about a host's ssh transport. Each state has its own
 /// consequence for the next operation.
@@ -177,7 +178,7 @@ pub enum TokenProof {
     /// A credentialed contact to the host succeeded: the forge served
     /// joy something with the credential joy presented.
     Contact,
-    /// The connector answered a token it had validated itself: an entry
+    /// The plugin answered a token it had validated itself: an entry
     /// of its own vault, which nothing enters without `identity`, or a
     /// login the probe chose by asking the forge with it.
     Connector,
@@ -459,7 +460,7 @@ fn mtime_of(path: &Path) -> u64 {
 /// configured remote and says so ("Refusal conditions").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TwinRefusal {
-    /// No connector claims the host and it is not one of the three the
+    /// No plugin claims the host and it is not one of the three the
     /// engine's own table knows.
     UnknownHost,
     /// Fewer than two path segments: there is no `owner/repo` to build
@@ -468,7 +469,7 @@ pub enum TwinRefusal {
     /// The host has no dot, so it is a local alias and not a forge
     /// address.
     NotAHostName,
-    /// No connector claims the host and it is not in the engine's table.
+    /// No plugin claims the host and it is not in the engine's table.
     /// [`TwinRefusal::NoWebBase`] follows below.
     NoWebBase,
     /// An `insteadOf` or `pushInsteadOf` rule matches the twin.
@@ -482,7 +483,7 @@ impl TwinRefusal {
     pub fn sentence(&self, host: &str) -> String {
         match self {
             TwinRefusal::UnknownHost => format!(
-                "no forge connector claims {host} and joy's own table does not know it, so there is no https address to try"
+                "no plugin handles {host} and joy's own table does not know it, so there is no https address to try"
             ),
             TwinRefusal::ShortPath => format!(
                 "the remote on {host} names no owner and repository, so joy cannot build its https address"
@@ -491,7 +492,7 @@ impl TwinRefusal {
                 format!("{host} is not a forge host name, so joy built no https address for it")
             }
             TwinRefusal::NoWebBase => format!(
-                "the forge connector that claims {host} did not name its https address, so joy has no https address to try"
+                "the plugin that handles {host} did not name its https address, so joy has no https address to try"
             ),
             TwinRefusal::InsteadOf { rewritten } => format!(
                 "your git config rewrites the https address of {host} to {rewritten}, so joy stays on the remote you configured"
@@ -512,10 +513,10 @@ fn table_host(host: &str) -> Option<&'static str> {
 }
 
 /// The https twin from the engine's table alone, with the refusals that need no
-/// connector. The parse mirrors `git_net_url_parse_standard_or_scp`: the scp
+/// plugin. The parse mirrors `git_net_url_parse_standard_or_scp`: the scp
 /// form yields a path without a leading slash, `ssh://` one with it, and
 /// `[git@host:2222]:owner/repo.git` keeps the port out of the host. No name
-/// lookup: a twin exists only for a host the table names or a connector
+/// lookup: a twin exists only for a host the table names or a plugin
 /// claimed.
 pub fn twin_from_table(url: &str) -> Result<String, TwinRefusal> {
     let parsed = super::remote_url::RemoteUrl::parse(url).ok_or(TwinRefusal::NotAHostName)?;
@@ -595,36 +596,33 @@ fn longest_prefix(config: &git2::Config, glob: &str, url: &str) -> Option<String
     best.map(|(_, rewritten)| rewritten)
 }
 
-/// The token a connector handed out for one host. It carries no
+/// The token a plugin handed out for one host. It carries no
 /// `Debug`, so no `{:?}` anywhere in joy can print it by accident, and
 /// no field of it is ever logged.
 #[derive(Clone)]
 pub struct HostToken {
     pub token: String,
-    /// The forge kind the connector claims, which decides the user name
+    /// The forge kind the plugin claims, which decides the user name
     /// the twin presents beside the token.
     pub kind: Option<ForgeKind>,
-    /// Which login the token belongs to, for the surface. Never
-    /// a secret.
-    pub login: Option<String>,
-    /// `keychain`, `file`, `gh`, `glab`, `tea` or `env`.
+    /// The plugin it came from.
     pub source: Option<String>,
 }
 
-/// Everything a connector answered about one remote, cached per remote.
+/// Everything a plugin answered about one remote, cached per remote.
 #[derive(Clone, Default)]
 pub struct HostFacts {
     pub claimed: Option<ForgeKind>,
-    /// Whether a connector claimed the host at all. A claimed host may
+    /// Whether a plugin claimed the host at all. A claimed host may
     /// have a twin even when it is in no table.
     pub claimed_by_plugin: bool,
-    /// The connector's own `web-url` answer, which beats the table.
+    /// The plugin's own `web-url` answer, which beats the table.
     pub web_url: Option<String>,
     pub token: Option<HostToken>,
 }
 
 impl HostFacts {
-    /// The facts of a machine with no connector at all, for the callers
+    /// The facts of a machine with no plugin at all, for the callers
     /// and tests that supply their own.
     pub fn none() -> HostFacts {
         HostFacts::default()
@@ -638,19 +636,15 @@ struct CachedFacts {
 
 static FACTS: Mutex<Option<BTreeMap<String, CachedFacts>>> = Mutex::new(None);
 
-/// The longest a connector answer is reused when it named no expiry
-/// (`min(expires_at - 60 s, 5 minutes)`).
+/// The longest a plugin's answer is reused.
 const FACTS_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// How long the ABSENCE of a token is reused. It is short so that a sign in
 /// made in another process is seen within seconds. The window only keeps one
-/// operation's two legs and the next poll tick from each spawning a connector.
+/// operation's two legs and the next poll tick from each spawning a plugin.
 const NO_TOKEN_TTL: Duration = Duration::from_secs(5);
 
-/// The grace the rule takes off a stated expiry.
-const EXPIRY_GRACE: Duration = Duration::from_secs(60);
-
-/// Forget everything a connector said about this host: a 401 does this
+/// Forget everything a plugin said about this host: a 401 does this
 /// immediately and triggers one re-ask.
 pub fn invalidate_facts(host: &str) {
     let host = host.to_ascii_lowercase();
@@ -661,7 +655,7 @@ pub fn invalidate_facts(host: &str) {
         .retain(|key, _| !key.starts_with(&format!("{host}\u{1}")));
 }
 
-/// The grace the rule takes off a stated expiry; see [`token_ttl`].
+/// An organisation that keeps Joy out of one of its repositories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgWall {
     /// `owner/repo`, lowercased and without the `.git` tail.
@@ -688,7 +682,7 @@ fn repo_key(url: &str) -> String {
 }
 
 /// The key one wall is remembered under: the host and the repository,
-/// the same shape the connector answer was about.
+/// the same shape the plugin answer was about.
 fn wall_key(host: &str, repo: &str) -> String {
     format!("{}\u{1}{repo}", host.to_ascii_lowercase())
 }
@@ -715,7 +709,7 @@ pub fn org_wall(host: &str, remote: &str) -> Option<OrgWall> {
         .cloned()
 }
 
-/// Take back the wall around ONE remote: the connector answered
+/// Take back the wall around ONE remote: the plugin answered
 /// something else about it, so whatever was remembered is over.
 fn note_no_org_wall(host: &str, remote: &str) {
     let repo = repo_key(remote);
@@ -726,7 +720,7 @@ fn note_no_org_wall(host: &str, remote: &str) {
         .remove(&wall_key(host, &repo));
 }
 
-/// Forget every wall of this host: the connector is asked again and may
+/// Forget every wall of this host: the plugin is asked again and may
 /// answer differently once an owner has approved Joy.
 pub fn forget_org_wall(host: &str) {
     let prefix = format!("{}\u{1}", host.to_ascii_lowercase());
@@ -737,7 +731,7 @@ pub fn forget_org_wall(host: &str) {
         .retain(|key, _| !key.starts_with(&prefix));
 }
 
-/// Drop every cached connector answer (tests and logout).
+/// Drop every cached plugin answer (tests and logout).
 pub fn invalidate_all_facts() {
     FACTS
         .lock()
@@ -751,11 +745,11 @@ pub fn invalidate_all_facts() {
         .clear();
 }
 
-/// The key one connector answer is remembered under. The ACCESS is part of it:
+/// The key one plugin answer is remembered under. The ACCESS is part of it:
 /// on a host with several logins the direction tells a read only login from one
 /// that may push, and otherwise a fetch would lend its read scoped token to the
 /// push behind it.
-fn facts_key(host: &str, remote: &str, access: crate::forge_plugins::Access) -> String {
+fn facts_key(host: &str, remote: &str, access: Access) -> String {
     format!(
         "{}\u{1}{remote}\u{1}{}",
         host.to_ascii_lowercase(),
@@ -789,29 +783,6 @@ fn cache_facts(key: &str, facts: &HostFacts, ttl: Duration) {
         );
 }
 
-/// How long a token answer may be reused: `min(expires_at - 60 s, 5
-/// minutes)`, and never a negative span.
-fn token_ttl(expires_at: Option<&str>) -> Duration {
-    let Some(expiry) = expires_at.and_then(parse_expiry) else {
-        return FACTS_TTL;
-    };
-    let now = SystemTime::now();
-    let left = expiry
-        .duration_since(now)
-        .unwrap_or(Duration::ZERO)
-        .saturating_sub(EXPIRY_GRACE);
-    left.min(FACTS_TTL)
-}
-
-fn parse_expiry(text: &str) -> Option<SystemTime> {
-    let at = chrono::DateTime::parse_from_rfc3339(text.trim()).ok()?;
-    let seconds = at.timestamp();
-    if seconds < 0 {
-        return None;
-    }
-    Some(UNIX_EPOCH + Duration::from_secs(seconds as u64))
-}
-
 /// The login this project pinned for this host: the per project app state file
 /// joy-core computes, under `forgeLogin`. Never `project.yaml`, which is
 /// committed and synced to the forge.
@@ -827,8 +798,8 @@ pub fn pinned_login(root: &Path, host: &str) -> Option<String> {
         .filter(|login| !login.is_empty())
 }
 
-/// Ask the connectors about this remote, at most once per host per TTL. Best
-/// effort: a machine with no connector answers [`HostFacts::none`] and the
+/// Ask the plugins about this remote, at most once per host per TTL. Best
+/// effort: a machine with no plugin answers [`HostFacts::none`] and the
 /// resolver falls back to the engine's table and the machine's own credentials.
 pub fn host_facts(
     remote: &str,
@@ -842,13 +813,13 @@ pub fn host_facts(
     if let Some(facts) = cached_facts(&key) {
         return facts;
     }
-    match ask_connector(remote, &host, root, kind, access, false) {
+    match ask_plugin(remote, &host, root, kind, access, false) {
         Asked::Answered(facts, ttl) => {
             cache_facts(&key, &facts, ttl.max(Duration::from_secs(1)));
             facts
         }
-        // `busy` still after the one extra ask by [`ask_connector`], or the
-        // connector could not be asked: nothing is learnt, so nothing is
+        // `busy` still after the one extra ask by [`ask_plugin`], or the
+        // plugin could not be asked: nothing is learnt, so nothing is
         // cached. Caching an absence would send the next contact out with no
         // credential and read a stuck lock as "nobody is signed in".
         Asked::Busy | Asked::Unreachable => HostFacts::none(),
@@ -860,11 +831,11 @@ pub enum Renewal {
     /// A usable token: the SAME leg is worth retrying with it.
     Token(HostToken),
     /// The renewal could not be attempted: transport failure, lock still busy
-    /// after the one extra ask, or connector not askable. Never the person's
+    /// after the one extra ask, or plugin not askable. Never the person's
     /// turn to sign in; the forge could not be reached.
     Unreachable,
     /// A clean, definite answer that is not a token: the forge named a refusal,
-    /// nobody is signed in any more, or the connector's own wall stands. The
+    /// nobody is signed in any more, or the plugin's own wall stands. The
     /// original failure stands unchanged.
     NotAvailable,
 }
@@ -881,7 +852,7 @@ pub fn renew_token(
 ) -> Renewal {
     let host = super::contact::host_of(remote);
     let access = access_of(direction);
-    match ask_connector(remote, &host, root, kind, access, true) {
+    match ask_plugin(remote, &host, root, kind, access, true) {
         Asked::Answered(facts, ttl) => match facts.token.clone() {
             Some(token) => {
                 cache_facts(
@@ -897,10 +868,10 @@ pub fn renew_token(
     }
 }
 
-fn access_of(direction: ContactDirection) -> crate::forge_plugins::Access {
+fn access_of(direction: ContactDirection) -> Access {
     match direction {
-        ContactDirection::Push => crate::forge_plugins::Access::Write,
-        ContactDirection::Fetch => crate::forge_plugins::Access::Read,
+        ContactDirection::Push => Access::Write,
+        ContactDirection::Fetch => Access::Read,
     }
 }
 
@@ -910,152 +881,100 @@ enum Asked {
     /// `busy` still after the one extra ask this function gives it. Never
     /// cached as an absence.
     Busy,
-    /// `renew` asked for a real attempt that could not be made: the connector
-    /// could not be spawned or answered, or its `token` verb said `reason:
-    /// "offline"`. Only under `renew`; an ordinary [`host_facts`] call caches a
-    /// plugin error as an absence.
+    /// `renew` asked for a real attempt that could not be made, because the
+    /// server could not be reached. An ordinary [`host_facts`] call caches it
+    /// as an absence.
     Unreachable,
 }
 
-/// One call into the connector, shared by [`host_facts`] and [`renew_token`];
-/// `renew` chooses which `token` verb is asked. Best effort: a machine with no
-/// connector answers [`HostFacts::none`].
-fn ask_connector(
+/// One question to the plugin that handles this remote, shared by
+/// [`host_facts`] and [`renew_token`]. Best effort: a machine where no plugin
+/// handles it answers [`HostFacts::none`].
+fn ask_plugin(
     remote: &str,
     host: &str,
     root: Option<&Path>,
     kind: HostKind,
-    access: crate::forge_plugins::Access,
+    access: Access,
     renew: bool,
 ) -> Asked {
-    let mut context = match root {
-        Some(root) => crate::forge_plugins::CallContext::in_project(root),
-        None => crate::forge_plugins::CallContext::rootless(),
+    let asking = match root {
+        Some(root) => Asking::in_project(root),
+        None => Asking::rootless(),
     }
-    .with_host_kind(kind);
-    if let Some(login) = root.and_then(|root| pinned_login(root, host)) {
-        context = context.with_facts(crate::forge_plugins::CallerFacts {
-            login: Some(login),
-            ..Default::default()
-        });
-    }
-    let target = crate::forge_plugins::Target::remote(remote);
-    let Some(spec) = crate::forge_plugins::FORGE_PLUGINS
-        .iter()
-        .find(|spec| crate::forge_plugins::claims(spec, &target, &context))
-    else {
-        // Nothing claimed it. Remembered as well, so a poll on a
-        // machine with no connector spawns nothing per contact.
+    .with_host(kind)
+    .with_account(root.and_then(|root| pinned_login(root, host)));
+    let forge = root
+        .and_then(|root| crate::store::load_project(root).ok())
+        .and_then(|project| project.forge);
+    let remotes = [(String::new(), remote.to_string())];
+    let Some((plugin, url)) = remote::responsible(forge.as_deref(), &remotes, &asking) else {
+        // Remembered as well, so a poll asks nobody per contact.
         return Asked::Answered(HostFacts::none(), FACTS_TTL);
     };
-    let ask = || {
-        if renew {
-            crate::forge_plugins::token_for_renew(spec, &target, access, &context)
-        } else {
-            crate::forge_plugins::token_for(spec, &target, access, &context)
-        }
+    let mut answer = plugin.credential(&url, access, renew, &asking);
+    let busy = |answer: &Result<_, Refusal>| {
+        matches!(answer, Err(refusal) if refusal.reason == "busy")
     };
-    let mut answer = ask();
-    if matches!(&answer, Ok(a) if a.reason.as_deref() == Some("busy")) {
-        // `busy`: the connector waited its lock bound for the OTHER holder and
-        // gave up. Asking once more gives that holder another bound, and the
-        // connector returns the moment the lock frees; a blind sleep would cost
-        // the whole bound.
-        answer = ask();
-        if matches!(&answer, Ok(a) if a.reason.as_deref() == Some("busy")) {
+    if busy(&answer) {
+        // The plugin waited for the other holder and gave up. Asking once more
+        // gives that holder another bound, and the plugin returns the moment
+        // the lock frees.
+        answer = plugin.credential(&url, access, renew, &asking);
+        if busy(&answer) {
             return Asked::Busy;
         }
     }
-    // Only under `renew`: the connector could not be reached, or its `token`
-    // verb answered `offline`. Neither is the forge's refusal, so neither may
-    // read as `needs_sign_in`. A non renewing call falls through to the
-    // ANSWERED path with `token: None`.
-    if renew {
-        if let Err(ref e) = answer {
-            tracing::debug!(forge = %host, error = %e, "the forge connector could not be asked for a renewal");
-            return Asked::Unreachable;
-        }
-        if matches!(&answer, Ok(a) if !a.known && a.reason.as_deref() == Some("offline")) {
-            return Asked::Unreachable;
-        }
-    }
-    let mut ttl = FACTS_TTL;
-    let mut walled = false;
-    let token = match answer {
-        Ok(answer) if answer.known => {
-            ttl = token_ttl(answer.expires_at.as_deref());
-            // The connector validated this token where it says so: a token from
-            // its own vault was checked with `identity` before it went in, a
-            // login chosen by the probe was chosen by asking the forge. The 403
-            // and 404 rows need this on the first contact of a process.
-            if validated_by_connector(answer.source.as_deref(), answer.chose_by.as_deref()) {
+    let (token, ttl) = match answer {
+        Ok(credential) => {
+            if credential.proven {
                 note_token_worked(host, TokenProof::Connector);
             }
-            // A token for this remote is the opposite of a wall around it,
-            // whatever was remembered before.
             note_no_org_wall(host, remote);
-            answer
-                .token
-                .filter(|t| !t.is_empty())
-                .map(|token| HostToken {
-                    token,
-                    kind: token_kind(spec.id, answer.username.as_deref()),
-                    login: answer.login.clone(),
-                    source: answer.source.clone(),
-                })
+            let token = HostToken {
+                kind: token_kind(plugin.id(), Some(&credential.username)),
+                token: credential.secret,
+                source: Some(plugin.id().to_string()),
+            };
+            let ttl = Duration::from_secs(credential.ttl_s.into());
+            (Some(token), ttl.min(FACTS_TTL))
         }
-        Ok(answer) => {
-            // "Not this login" and "this organisation has not approved Joy"
-            // differ and only the connector can tell. The wall travels to the
-            // classifier, which would read the forge's 404 as "no such
-            // repository".
-            if answer.reason.as_deref() == Some("needs_org_approval") {
-                note_org_wall(host, remote, answer.action.clone());
+        Err(refusal) => {
+            tracing::debug!(forge = %host, reason = %refusal.reason, "no credential from the plugin");
+            if renew && refusal.reason == "offline" {
+                return Asked::Unreachable;
+            }
+            // "Not this account" and "this organisation has not approved Joy"
+            // differ and only the plugin can tell. The wall travels to the
+            // classifier, which would read the server's 404 as "no such
+            // repository". It ends when an owner acts, so it keeps the full
+            // TTL; any other absence is asked again soon, so that a sign-in
+            // from another process is seen.
+            if refusal.reason == "needs-approval" {
+                note_org_wall(host, remote, refusal.next_step);
                 note_token_worked(host, TokenProof::Connector);
-                // A wall ends when an organisation owner acts, so it keeps the
-                // full TTL instead of the five second window below; re-asking
-                // every five seconds would spend the connector's REST budget.
-                walled = true;
+                (None, FACTS_TTL)
             } else {
                 note_no_org_wall(host, remote);
+                (None, NO_TOKEN_TTL)
             }
-            None
-        }
-        // Reached only when `!renew`: the `renew` branch above already
-        // answered `Unreachable` for this case.
-        Err(e) => {
-            tracing::debug!(forge = %host, error = %e, "the forge connector answered no token");
-            None
         }
     };
-    // An absent token is remembered for the short window above and re-asked, so
-    // a sign in from another process is seen within seconds.
-    if token.is_none() && !walled {
-        ttl = NO_TOKEN_TTL;
-    }
     let facts = HostFacts {
-        claimed: ForgeKind::from_plugin_id(spec.id),
+        claimed: ForgeKind::from_plugin_id(plugin.id()),
         claimed_by_plugin: true,
-        web_url: crate::forge_plugins::web_url(spec, &target, &context),
+        web_url: plugin.web_url(&url, &asking).map(|page| format!("{page}.git")),
         token,
     };
     Asked::Answered(facts, ttl)
 }
 
-/// Whether a `token` answer implies a token the CONNECTOR validated: `keychain`
-/// and `file` are joy's vault (`identity` accepted it first), `probe` asks the
-/// forge for `owner/repo` with the token. `gh`, `glab`, `tea` and environment
-/// credentials were never validated and must not decide what a 404 means.
-fn validated_by_connector(source: Option<&str>, chose_by: Option<&str>) -> bool {
-    matches!(source, Some("keychain") | Some("file")) || chose_by == Some("probe")
-}
-
-/// The forge kind whose shape the twin presents. The connector's `username`
-/// wins where it names one of the two allowed shapes; otherwise the connector
-/// id decides. A token as user name with an empty password is never an answer.
+/// The forge kind whose shape the twin presents. The plugin's user name wins
+/// where it names one of the two allowed shapes; otherwise the plugin's id
+/// decides. A token as user name with an empty password is never an answer.
 ///
 /// A name never decides alone: `x-access-token` is GitHub and GitHub Enterprise
-/// Server, `oauth2` is GitLab, Gitea, Forgejo and Codeberg. Where the connector
+/// Server, `oauth2` is GitLab, Gitea, Forgejo and Codeberg. Where the plugin's
 /// id already names a family of that shape, the id keeps it.
 fn token_kind(plugin_id: &str, username: Option<&str>) -> Option<ForgeKind> {
     let claimed = ForgeKind::from_plugin_id(plugin_id);
@@ -1080,7 +999,7 @@ pub enum LegCredential {
     /// The machine's own chain: the ssh candidates, or the
     /// credential helper.
     Machine,
-    /// A forge token from a connector, with the helper chain behind it
+    /// A forge token from a plugin, with the helper chain behind it
     /// inside the same contact.
     Token(HostToken),
 }
@@ -1107,7 +1026,6 @@ impl std::fmt::Debug for LegCredential {
             LegCredential::Token(token) => f
                 .debug_struct("Token")
                 .field("kind", &token.kind)
-                .field("login", &token.login)
                 .field("source", &token.source)
                 .finish(),
         }
@@ -1169,7 +1087,7 @@ impl Plan {
 }
 
 /// The candidate order for one operation, from facts already gathered. Pure:
-/// machine facts, connector answers and git config are arguments. `kind`
+/// machine facts, plugin answers and git config are arguments. `kind`
 /// decides one thing: whether the twin may be dialled with no credential at
 /// all.
 pub fn plan_with(
@@ -1284,7 +1202,7 @@ fn twin_leg(
         None => match twin_from_table(source) {
             Ok(url) => url,
             // A host the table does not know is refused by two different
-            // sentences: nobody claims this host at all, or a connector claims
+            // sentences: nobody claims this host at all, or a plugin claims
             // it and did not say where its web base is.
             Err(TwinRefusal::UnknownHost) if facts.claimed_by_plugin => {
                 notes.push(TwinRefusal::NoWebBase.sentence(host));

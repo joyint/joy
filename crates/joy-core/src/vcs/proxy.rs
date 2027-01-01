@@ -746,6 +746,26 @@ pub enum CaKind {
     Directory,
 }
 
+/// The `ca` entries of joy's own config.
+pub fn config_ca(ca: &crate::model::config::CaConfig) -> Vec<CaEntry> {
+    let entry = |key: &str, value: &Option<String>, kind| {
+        let value = value.clone().filter(|v| !v.trim().is_empty())?;
+        Some(CaEntry {
+            key: key.to_string(),
+            source: "joy config".to_string(),
+            value,
+            kind,
+        })
+    };
+    [
+        entry("ca.bundle", &ca.bundle, CaKind::Bundle),
+        entry("ca.directory", &ca.directory, CaKind::Directory),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// The `ca_bundle` and `ca_dir` entries of `forges.yaml`.
 ///
 /// The setting is process global, so it cannot be per host: the FIRST entry

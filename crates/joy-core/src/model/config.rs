@@ -22,6 +22,20 @@ pub struct Config {
     pub editor: Option<String>,
     #[serde(default)]
     pub plugins: PluginsConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca: Option<CaConfig>,
+}
+
+/// Where this machine keeps certificates of its own authorities. Only the
+/// personal config counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaConfig {
+    /// One file of certificates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
+    /// A directory of them, one per file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,6 +162,7 @@ impl Default for Config {
             auto_sync: default_auto_sync(),
             editor: None,
             plugins: PluginsConfig::default(),
+            ca: None,
         }
     }
 }

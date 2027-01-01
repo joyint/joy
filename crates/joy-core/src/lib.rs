@@ -126,14 +126,31 @@ pub fn apply_ca_decision(decision: vcs::proxy::CaDecision) {
 }
 
 /// What this machine's configuration says about CA locations before anything is
-/// applied: the two `forges.yaml` keys, then the two git config keys, judged
-/// against the certificate store this build talks to.
+/// applied: joy's own config, the two `forges.yaml` keys, then the two git
+/// config keys, judged against the certificate store this build talks to.
 pub fn ca_locations() -> vcs::proxy::CaDecision {
-    let mut entries = vcs::proxy::forges_yaml_ca(&forges_file());
+    let mut entries = vcs::proxy::config_ca(&personal_ca());
+    for entry in vcs::proxy::forges_yaml_ca(&forges_file()) {
+        if !entries.iter().any(|known| known.kind == entry.kind) {
+            entries.push(entry);
+        }
+    }
     if let Ok(config) = git2::Config::open_default() {
         entries.extend(vcs::proxy::git_config_ca(&config));
     }
     vcs::proxy::ca_decision(entries, vcs::proxy::TrustStore::of_this_build())
+}
+
+/// The `ca` section of the person's own config, which a project cannot set.
+fn personal_ca() -> model::config::CaConfig {
+    #[derive(Default, serde::Deserialize)]
+    struct Personal {
+        #[serde(default)]
+        ca: model::config::CaConfig,
+    }
+    store::read_yaml::<Personal>(&store::global_config_path())
+        .unwrap_or_default()
+        .ca
 }
 
 /// `~/.config/joy/forges.yaml` (Windows: `%APPDATA%\joy\forges.yaml`),
