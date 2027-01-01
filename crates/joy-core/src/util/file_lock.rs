@@ -36,6 +36,7 @@ use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::store_fs;
 use fs4::FileExt;
 
 /// The pause between two non-blocking attempts (a ten-second wait is about two
@@ -116,7 +117,7 @@ pub fn exclusive(path: &Path, wait: Duration) -> Result<FileLock, LockError> {
     };
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(io)?;
+            store_fs::create_dir_all(parent).map_err(io)?;
         }
     }
     let file = open_lock_file(path).map_err(io)?;
@@ -148,23 +149,27 @@ pub fn exclusive(path: &Path, wait: Duration) -> Result<FileLock, LockError> {
 #[cfg(unix)]
 fn open_lock_file(path: &Path) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path)
+    store_fs::open(
+        path,
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600),
+    )
 }
 
 #[cfg(not(unix))]
 fn open_lock_file(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
+    store_fs::open(
+        path,
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false),
+    )
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ use crate::model::saved_board::{
     KIND,
 };
 use crate::store;
+use crate::store_fs;
 
 /// How many groups a new board starts with where the attribute has too
 /// many values to list them all: the assignees and tags in use.
@@ -1194,7 +1195,7 @@ pub fn load_boards(root: &Path) -> Result<Vec<SavedBoard>, JoyError> {
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
-    let mut entries: Vec<_> = std::fs::read_dir(&dir)
+    let mut entries: Vec<_> = store_fs::read_dir(&dir)
         .map_err(|e| JoyError::ReadFile {
             path: dir.clone(),
             source: e,
@@ -1217,7 +1218,7 @@ pub fn load_boards(root: &Path) -> Result<Vec<SavedBoard>, JoyError> {
 /// (`migrations::board_yaml`), then the strict typed model, as
 /// `items::read_item_file` reads an item.
 fn read_board_file(path: &Path) -> Result<SavedBoard, JoyError> {
-    let bytes = std::fs::read(path).map_err(|e| JoyError::ReadFile {
+    let bytes = store_fs::read(path).map_err(|e| JoyError::ReadFile {
         path: path.to_path_buf(),
         source: e,
     })?;
@@ -1232,12 +1233,12 @@ fn read_board_file(path: &Path) -> Result<SavedBoard, JoyError> {
 /// Write a board to its file and stage it.
 pub fn save_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
     let dir = boards_dir(root);
-    std::fs::create_dir_all(&dir).map_err(|e| JoyError::CreateDir {
+    store_fs::create_dir_all(&dir).map_err(|e| JoyError::CreateDir {
         path: dir.clone(),
         source: e,
     })?;
     let filename = board_filename(&board.id, &board.title);
-    store::write_yaml(&dir.join(&filename), board)?;
+    store::write_yaml(&store_fs::below(&dir, &filename), board)?;
     crate::git_ops::auto_git_add(root, &[&rel_path(&filename)]);
     Ok(())
 }
@@ -1247,13 +1248,13 @@ pub fn save_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
 pub fn update_board(root: &Path, board: &SavedBoard) -> Result<(), JoyError> {
     let old = find_board_file(root, &board.id)?;
     save_board(root, board)?;
-    let new = boards_dir(root).join(board_filename(&board.id, &board.title));
+    let new = store_fs::below(&boards_dir(root), &board_filename(&board.id, &board.title));
     if old != new {
         let old_name = old
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let _ = std::fs::remove_file(&old);
+        let _ = store_fs::remove_file(&old);
         crate::git_ops::auto_git_add(root, &[&rel_path(&old_name)]);
     }
     Ok(())
@@ -1265,7 +1266,7 @@ pub fn delete_board(root: &Path, id: &str) -> Result<(), JoyError> {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    std::fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
+    store_fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
     crate::git_ops::auto_git_add(root, &[&rel_path(&name)]);
     Ok(())
 }
@@ -1273,7 +1274,7 @@ pub fn delete_board(root: &Path, id: &str) -> Result<(), JoyError> {
 pub fn find_board_file(root: &Path, id: &str) -> Result<std::path::PathBuf, JoyError> {
     let dir = boards_dir(root);
     let prefix = format!("{id}-");
-    let entries = std::fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
+    let entries = store_fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
         path: dir.clone(),
         source: e,
     })?;
@@ -1294,7 +1295,7 @@ pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyErr
     let dir = boards_dir(root);
     let mut max_num: u8 = 0;
     if dir.is_dir() {
-        let entries = std::fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
+        let entries = store_fs::read_dir(&dir).map_err(|e| JoyError::ReadFile {
             path: dir.clone(),
             source: e,
         })?;

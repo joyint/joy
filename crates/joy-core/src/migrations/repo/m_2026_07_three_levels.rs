@@ -29,6 +29,7 @@ use serde_yaml_ng::{Mapping, Value};
 use super::Reconciled;
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 
 const K_CONFIG_SECTION: &str = ".joy/config.yaml: interaction";
 const K_DEFAULTS_SECTION: &str = ".joy/config.defaults.yaml: interaction";
@@ -169,7 +170,7 @@ fn load(path: &Path) -> Result<Option<Value>, JoyError> {
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = std::fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+    let raw = store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
         path: path.to_path_buf(),
         source: e,
     })?;
@@ -183,7 +184,7 @@ fn load(path: &Path) -> Result<Option<Value>, JoyError> {
 
 fn save(path: &Path, value: &Value) -> Result<(), JoyError> {
     let rendered = serde_yaml_ng::to_string(value)?;
-    std::fs::write(path, rendered).map_err(|e| JoyError::WriteFile {
+    store_fs::write(path, rendered).map_err(|e| JoyError::WriteFile {
         path: path.to_path_buf(),
         source: e,
     })
@@ -218,7 +219,7 @@ fn targets(root: &Path) -> Vec<Target> {
 
 fn item_paths(root: &Path) -> Vec<PathBuf> {
     let dir = store::joy_dir(root).join("items");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    let Ok(entries) = store_fs::read_dir(&dir) else {
         return Vec::new();
     };
     let mut out: Vec<PathBuf> = entries

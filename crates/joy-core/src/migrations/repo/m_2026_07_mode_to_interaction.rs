@@ -24,6 +24,7 @@ use serde_yaml_ng::{Mapping, Value};
 use super::Reconciled;
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 
 const K_CONFIG_MODES: &str = ".joy/config.yaml: modes";
 const K_DEFAULTS_MODES: &str = ".joy/config.defaults.yaml: modes";
@@ -113,7 +114,7 @@ fn load(path: &Path) -> Result<Option<Value>, JoyError> {
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = std::fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+    let raw = store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
         path: path.to_path_buf(),
         source: e,
     })?;
@@ -170,7 +171,7 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
             continue;
         }
         let rendered = serde_yaml_ng::to_string(&value)?;
-        std::fs::write(&target.path, rendered).map_err(|e| JoyError::WriteFile {
+        store_fs::write(&target.path, rendered).map_err(|e| JoyError::WriteFile {
             path: target.path.clone(),
             source: e,
         })?;

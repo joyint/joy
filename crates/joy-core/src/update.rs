@@ -15,6 +15,7 @@
 use std::path::Path;
 
 use crate::init;
+use crate::store_fs;
 use crate::vcs::Vcs;
 
 /// The joy version this build stamps a synced repo with. joy-core and the CLI
@@ -144,7 +145,7 @@ pub fn project_state(
 ) -> UpdateResult<(bool, bool, serde_yaml_ng::Value, std::path::PathBuf)> {
     let project_path = crate::store::joy_dir(root).join(crate::store::PROJECT_FILE);
     let security_path = root.join("SECURITY.md");
-    let raw = std::fs::read_to_string(&project_path)?;
+    let raw = store_fs::read_to_string(&project_path)?;
     let raw_value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw)?;
     let (migrated_value, schema_stale) = crate::migrations::project_yaml::apply(raw_value);
     let security_current = crate::security_md::is_current(&security_path)?;
@@ -169,7 +170,7 @@ pub fn write_migrated_project(
 /// Whether a managed block with `marker` is present and carries every
 /// entry. Shared by the gitignore and gitattributes items.
 pub fn block_present(path: &Path, marker: &str, entries: &[&str]) -> bool {
-    std::fs::read_to_string(path)
+    store_fs::read_to_string(path)
         .map(|s| s.contains(marker) && entries.iter().all(|e| s.contains(e)))
         .unwrap_or(false)
 }

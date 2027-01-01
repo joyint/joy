@@ -44,6 +44,7 @@ pub mod releases;
 pub mod security_md;
 pub mod short_id;
 pub mod store;
+mod store_fs;
 pub mod templates;
 #[cfg(feature = "tutorial")]
 pub mod tutorial;

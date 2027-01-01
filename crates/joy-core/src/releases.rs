@@ -1,25 +1,25 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-use std::fs;
 use std::path::Path;
 
 use crate::error::JoyError;
 use crate::model::item;
 use crate::model::release::{Bump, Release, ReleaseItem};
 use crate::store;
+use crate::store_fs;
 use crate::version_bump;
 
 /// Save a release to .joy/releases/ACRONYM-vX.Y.Z.yaml.
 pub fn save_release(root: &Path, acronym: &str, release: &Release) -> Result<(), JoyError> {
     let releases_dir = store::joy_dir(root).join(store::RELEASES_DIR);
-    fs::create_dir_all(&releases_dir).map_err(|e| JoyError::CreateDir {
+    store_fs::create_dir_all(&releases_dir).map_err(|e| JoyError::CreateDir {
         path: releases_dir.clone(),
         source: e,
     })?;
 
     let filename = format!("{}-{}.yaml", acronym, release.version);
-    let path = releases_dir.join(&filename);
+    let path = store_fs::below(&releases_dir, &filename);
     store::write_yaml(&path, release)?;
     let rel = format!("{}/{}/{}", store::JOY_DIR, store::RELEASES_DIR, filename);
     crate::git_ops::auto_git_add(root, &[&rel]);
@@ -34,7 +34,7 @@ pub fn load_release(root: &Path, acronym: &str, version: &str) -> Result<Release
     };
     let releases_dir = store::joy_dir(root).join(store::RELEASES_DIR);
     let filename = format!("{}-{}.yaml", acronym, version);
-    let path = releases_dir.join(filename);
+    let path = store_fs::below(&releases_dir, &filename);
     store::read_yaml(&path)
 }
 
@@ -46,7 +46,7 @@ pub fn load_releases(root: &Path) -> Result<Vec<Release>, JoyError> {
     }
 
     let mut releases: Vec<Release> = Vec::new();
-    for entry in fs::read_dir(&releases_dir).map_err(|e| JoyError::ReadFile {
+    for entry in store_fs::read_dir(&releases_dir).map_err(|e| JoyError::ReadFile {
         path: releases_dir.clone(),
         source: e,
     })? {
@@ -407,6 +407,7 @@ mod tests {
     use super::*;
     use crate::model::release::{ReleaseItem, ReleaseItems};
     use chrono::NaiveDate;
+    use std::fs;
     use tempfile::tempdir;
 
     fn setup_project(dir: &Path) {

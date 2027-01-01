@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 use joy_crypt::zone::{decrypt_blob, encrypt_blob, ZoneKey};
 
 /// Reserved Crypt zone for the members file. The double underscores keep it out
@@ -62,7 +63,7 @@ pub fn exists(root: &Path) -> bool {
 }
 
 pub fn read(root: &Path, zone_key: &ZoneKey) -> Result<MembersFile, JoyError> {
-    let blob = std::fs::read(members_path(root))
+    let blob = store_fs::read(members_path(root))
         .map_err(|e| JoyError::Other(format!("read members.yaml: {e}")))?;
     let (_zone, plain) = decrypt_blob(
         |z| {
@@ -83,7 +84,7 @@ pub fn read(root: &Path, zone_key: &ZoneKey) -> Result<MembersFile, JoyError> {
 pub fn write(root: &Path, zone_key: &ZoneKey, mf: &MembersFile) -> Result<(), JoyError> {
     let yaml = serde_yaml_ng::to_string(mf)?;
     let blob = encrypt_blob(MEMBERS_ZONE, zone_key, yaml.as_bytes());
-    std::fs::write(members_path(root), blob)
+    store_fs::write(members_path(root), blob)
         .map_err(|e| JoyError::Other(format!("write members.yaml: {e}")))?;
     Ok(())
 }

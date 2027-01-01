@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::error::JoyError;
 use crate::model::milestone::{milestone_filename, Milestone};
 use crate::store;
+use crate::store_fs;
 
 pub fn load_milestones(root: &Path) -> Result<Vec<Milestone>, JoyError> {
     let ms_dir = store::joy_dir(root).join(store::MILESTONES_DIR);
@@ -14,7 +15,7 @@ pub fn load_milestones(root: &Path) -> Result<Vec<Milestone>, JoyError> {
     }
 
     let mut milestones = Vec::new();
-    let mut entries: Vec<_> = std::fs::read_dir(&ms_dir)
+    let mut entries: Vec<_> = store_fs::read_dir(&ms_dir)
         .map_err(|e| JoyError::ReadFile {
             path: ms_dir.clone(),
             source: e,
@@ -52,12 +53,12 @@ pub fn in_board_order(mut milestones: Vec<Milestone>) -> Vec<Milestone> {
 /// Save a milestone to .joy/milestones/{ID}-{slug}.yaml.
 pub fn save_milestone(root: &Path, ms: &Milestone) -> Result<(), JoyError> {
     let ms_dir = store::joy_dir(root).join(store::MILESTONES_DIR);
-    std::fs::create_dir_all(&ms_dir).map_err(|e| JoyError::CreateDir {
+    store_fs::create_dir_all(&ms_dir).map_err(|e| JoyError::CreateDir {
         path: ms_dir.clone(),
         source: e,
     })?;
     let filename = milestone_filename(&ms.id, &ms.title);
-    let path = ms_dir.join(&filename);
+    let path = store_fs::below(&ms_dir, &filename);
     store::write_yaml(&path, ms)?;
     let rel = format!("{}/{}/{}", store::JOY_DIR, store::MILESTONES_DIR, filename);
     crate::git_ops::auto_git_add(root, &[&rel]);
@@ -69,11 +70,12 @@ pub fn save_milestone(root: &Path, ms: &Milestone) -> Result<(), JoyError> {
 pub fn update_milestone(root: &Path, ms: &Milestone) -> Result<(), JoyError> {
     let old_path = find_milestone_file(root, &ms.id)?;
     save_milestone(root, ms)?;
-    let new_path = store::joy_dir(root)
-        .join(store::MILESTONES_DIR)
-        .join(milestone_filename(&ms.id, &ms.title));
+    let new_path = store_fs::below(
+        &store::joy_dir(root).join(store::MILESTONES_DIR),
+        &milestone_filename(&ms.id, &ms.title),
+    );
     if old_path != new_path {
-        let _ = std::fs::remove_file(&old_path);
+        let _ = store_fs::remove_file(&old_path);
         let old_rel = old_path
             .strip_prefix(root)
             .unwrap_or(&old_path)
@@ -97,7 +99,7 @@ pub fn next_id(root: &Path, acronym: &str, title: &str) -> Result<String, JoyErr
 
     let mut max_num: u8 = 0;
 
-    let entries = std::fs::read_dir(&ms_dir).map_err(|e| JoyError::ReadFile {
+    let entries = store_fs::read_dir(&ms_dir).map_err(|e| JoyError::ReadFile {
         path: ms_dir.clone(),
         source: e,
     })?;
@@ -125,7 +127,7 @@ pub fn find_milestone_file(root: &Path, id: &str) -> Result<std::path::PathBuf, 
     let ms_dir = store::joy_dir(root).join(store::MILESTONES_DIR);
     let prefix = format!("{}-", id);
 
-    let entries = std::fs::read_dir(&ms_dir).map_err(|e| JoyError::ReadFile {
+    let entries = store_fs::read_dir(&ms_dir).map_err(|e| JoyError::ReadFile {
         path: ms_dir.clone(),
         source: e,
     })?;
@@ -152,7 +154,7 @@ pub fn delete_milestone(root: &Path, id: &str) -> Result<(), JoyError> {
         .unwrap_or(&path)
         .to_string_lossy()
         .to_string();
-    std::fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
+    store_fs::remove_file(&path).map_err(|e| JoyError::WriteFile { path, source: e })?;
     crate::git_ops::auto_git_add(root, &[&rel]);
     Ok(())
 }

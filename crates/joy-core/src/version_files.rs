@@ -10,6 +10,7 @@
 use anyhow::{bail, Result};
 
 use crate::store;
+use crate::store_fs;
 
 /// Outcome of [`version_files_add`]: callers word their feedback
 /// differently for a fresh entry vs. an idempotent no-op.
@@ -37,7 +38,7 @@ pub fn entry_path(entry: &serde_yaml_ng::Value) -> Option<String> {
 /// preserving mapping-form entries verbatim.
 pub fn version_files_raw(root: &std::path::Path) -> Result<Vec<serde_yaml_ng::Value>> {
     let path = store::joy_dir(root).join(store::PROJECT_FILE);
-    let raw = std::fs::read_to_string(&path)?;
+    let raw = store_fs::read_to_string(&path)?;
     if raw.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -117,7 +118,7 @@ pub fn write_version_files_raw(
 ) -> Result<()> {
     use serde_yaml_ng::Value;
     let path = store::joy_dir(root).join(store::PROJECT_FILE);
-    let raw = std::fs::read_to_string(&path)?;
+    let raw = store_fs::read_to_string(&path)?;
     let mut doc: Value = serde_yaml_ng::from_str(&raw)?;
     let Some(top) = doc.as_mapping_mut() else {
         bail!("project.yaml is not a mapping");
@@ -145,6 +146,6 @@ pub fn write_version_files_raw(
     }
 
     let yaml = serde_yaml_ng::to_string(&doc)?;
-    std::fs::write(&path, yaml)?;
+    store_fs::write(&path, yaml)?;
     Ok(())
 }

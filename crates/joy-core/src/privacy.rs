@@ -21,6 +21,7 @@ use crate::members_file::{self, MemberInfo, MembersFile, MEMBERS_ZONE};
 use crate::model::project::{Member, PrivacyMode};
 use crate::model::Project;
 use crate::store;
+use crate::store_fs;
 use joy_crypt::zone::{unwrap_for_member, wrap_for_member, ZoneKey};
 
 /// Resolve the member-map key for a git e-mail honoring the privacy mode: the
@@ -301,9 +302,9 @@ fn rewrite_file(path: &Path, replacements: &[(String, String)]) -> Result<(), Jo
     if !path.exists() {
         return Ok(());
     }
-    let content = std::fs::read_to_string(path).map_err(|e| io_err("read", e))?;
+    let content = store_fs::read_to_string(path).map_err(|e| io_err("read", e))?;
     if let Some(content) = replace_all(&content, replacements) {
-        std::fs::write(path, content).map_err(|e| io_err("write", e))?;
+        store_fs::write(path, content).map_err(|e| io_err("write", e))?;
     }
     Ok(())
 }
@@ -318,7 +319,7 @@ pub(crate) fn rewrite_project_keeping_the_member_list(
 ) -> Result<(), JoyError> {
     use serde_yaml_ng::Value;
     let read = || -> Result<Value, JoyError> {
-        let content = std::fs::read_to_string(path).map_err(|e| io_err("read", e))?;
+        let content = store_fs::read_to_string(path).map_err(|e| io_err("read", e))?;
         Ok(serde_yaml_ng::from_str(&content)?)
     };
     let list = read()?.get("members").cloned();
@@ -327,7 +328,7 @@ pub(crate) fn rewrite_project_keeping_the_member_list(
     if let (Some(map), Some(list)) = (value.as_mapping_mut(), list) {
         map.insert("members".into(), list);
     }
-    std::fs::write(path, serde_yaml_ng::to_string(&value)?).map_err(|e| io_err("write", e))
+    store_fs::write(path, serde_yaml_ng::to_string(&value)?).map_err(|e| io_err("write", e))
 }
 
 /// Replace each `from -> to` across every `*.<ext>` file in `dir`.
@@ -339,7 +340,7 @@ pub(crate) fn rewrite_dir(
     if !dir.exists() {
         return Ok(());
     }
-    for entry in std::fs::read_dir(dir).map_err(|e| io_err("read_dir", e))? {
+    for entry in store_fs::read_dir(dir).map_err(|e| io_err("read_dir", e))? {
         let path = entry.map_err(|e| io_err("read_dir entry", e))?.path();
         if path.extension().and_then(|e| e.to_str()) == Some(ext) {
             rewrite_file(&path, replacements)?;
@@ -378,7 +379,7 @@ fn rewrite_logs(root: &Path, replacements: &[(String, String)]) -> Result<(), Jo
     }
     rewrite_dir(&logs, "log", replacements)?;
     rewrite_dir(&logs, "yaml", replacements)?;
-    for entry in std::fs::read_dir(&logs).map_err(|e| io_err("read_dir", e))? {
+    for entry in store_fs::read_dir(&logs).map_err(|e| io_err("read_dir", e))? {
         let path = entry.map_err(|e| io_err("read_dir entry", e))?.path();
         if path.is_dir() {
             rewrite_dir(&path, "yaml", replacements)?;
@@ -558,7 +559,7 @@ pub fn switch_to_open(
     store::save_project(root, project)?;
     let mp = members_file::members_path(root);
     if mp.exists() {
-        std::fs::remove_file(&mp).map_err(|e| io_err("remove members.yaml", e))?;
+        store_fs::remove_file(&mp).map_err(|e| io_err("remove members.yaml", e))?;
     }
     rewrite_working_tree(root, project, &renamed)?;
 

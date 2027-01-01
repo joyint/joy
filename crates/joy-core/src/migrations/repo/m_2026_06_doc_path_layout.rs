@@ -26,6 +26,7 @@ use serde_yaml_ng::Value;
 use super::Reconciled;
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 
 /// Legacy vision doc locations, newest convention first.
 const VISION_LEGACY: &[&str] = &[
@@ -108,7 +109,7 @@ pub fn migrate(root: &Path) -> Result<Vec<Reconciled>, JoyError> {
         }
     }
     let rendered = serde_yaml_ng::to_string(&value)?;
-    std::fs::write(&path, rendered).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&path, rendered).map_err(|e| JoyError::WriteFile {
         path: path.clone(),
         source: e,
     })?;
@@ -121,7 +122,7 @@ fn load(root: &Path) -> Result<Option<(Value, std::path::PathBuf)>, JoyError> {
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = std::fs::read_to_string(&path).map_err(|e| JoyError::ReadFile {
+    let raw = store_fs::read_to_string(&path).map_err(|e| JoyError::ReadFile {
         path: path.clone(),
         source: e,
     })?;

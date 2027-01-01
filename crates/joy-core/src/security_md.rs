@@ -17,6 +17,7 @@
 use std::path::Path;
 
 use crate::error::JoyError;
+use crate::store_fs;
 
 const SECURITY_TEMPLATE: &str = include_str!("../templates/SECURITY.md");
 const BLOCK_START: &str = "<!-- joy:security begin -->";
@@ -35,7 +36,7 @@ pub fn render(path: &Path) -> Result<bool, JoyError> {
     let block = format!("{BLOCK_START}\n{body}{BLOCK_END}\n");
 
     let new_content = if path.is_file() {
-        let existing = std::fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+        let existing = store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
             path: path.to_path_buf(),
             source: e,
         })?;
@@ -45,7 +46,7 @@ pub fn render(path: &Path) -> Result<bool, JoyError> {
     };
 
     if path.is_file() {
-        let existing = std::fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+        let existing = store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
             path: path.to_path_buf(),
             source: e,
         })?;
@@ -54,7 +55,7 @@ pub fn render(path: &Path) -> Result<bool, JoyError> {
         }
     }
 
-    std::fs::write(path, new_content).map_err(|e| JoyError::WriteFile {
+    store_fs::write(path, new_content).map_err(|e| JoyError::WriteFile {
         path: path.to_path_buf(),
         source: e,
     })?;
@@ -68,7 +69,7 @@ pub fn is_current(path: &Path) -> Result<bool, JoyError> {
     }
     let body = rendered_body();
     let block = format!("{BLOCK_START}\n{body}{BLOCK_END}\n");
-    let existing = std::fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+    let existing = store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
         path: path.to_path_buf(),
         source: e,
     })?;

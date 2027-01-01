@@ -16,6 +16,7 @@ use crate::identity::Identity;
 use crate::model::item::{Capability, Item, Status};
 use crate::model::project::{Member, MemberCapabilities, MemberKind, Project};
 use crate::store;
+use crate::store_fs;
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -570,7 +571,7 @@ pub fn status_str(s: &Status) -> &'static str {
 
 /// Load gate config from project.yaml status_rules section.
 fn load_gates(project_path: &Path) -> Result<BTreeMap<String, GateConfig>, JoyError> {
-    let content = std::fs::read_to_string(project_path).map_err(|e| JoyError::ReadFile {
+    let content = store_fs::read_to_string(project_path).map_err(|e| JoyError::ReadFile {
         path: project_path.to_path_buf(),
         source: e,
     })?;

@@ -28,6 +28,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::JoyError;
 use crate::store;
+use crate::store_fs;
 
 /// The writer identity of the lines that came from an old `.log` file.
 pub const LEGACY_WRITER: &str = "00000000-00000000";
@@ -174,7 +175,7 @@ impl DayFiles {
 pub fn days(root: &Path) -> Result<BTreeMap<String, DayFiles>, JoyError> {
     let dir = log_dir(root);
     let mut out: BTreeMap<String, DayFiles> = BTreeMap::new();
-    let Ok(entries) = fs::read_dir(&dir) else {
+    let Ok(entries) = store_fs::read_dir(&dir) else {
         return Ok(out);
     };
     for entry in entries.flatten() {
@@ -184,7 +185,7 @@ pub fn days(root: &Path) -> Result<BTreeMap<String, DayFiles>, JoyError> {
             if !is_day(&name) {
                 continue;
             }
-            let mut writers: Vec<PathBuf> = fs::read_dir(&path)
+            let mut writers: Vec<PathBuf> = store_fs::read_dir(&path)
                 .map_err(|e| JoyError::ReadFile {
                     path: path.clone(),
                     source: e,
@@ -406,7 +407,7 @@ fn line_from_fields(day: &str, w: &str, n: u32, f: &[(String, String)]) -> Optio
 }
 
 fn read(path: &Path) -> Result<String, JoyError> {
-    fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+    store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
         path: path.to_path_buf(),
         source: e,
     })
@@ -414,11 +415,11 @@ fn read(path: &Path) -> Result<String, JoyError> {
 
 fn write_atomic(path: &Path, text: &str) -> Result<(), JoyError> {
     let tmp = path.with_extension("yaml.tmp");
-    fs::write(&tmp, text).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&tmp, text).map_err(|e| JoyError::WriteFile {
         path: tmp.clone(),
         source: e,
     })?;
-    fs::rename(&tmp, path).map_err(|e| JoyError::WriteFile {
+    store_fs::rename(&tmp, path).map_err(|e| JoyError::WriteFile {
         path: path.to_path_buf(),
         source: e,
     })
@@ -511,7 +512,7 @@ pub fn append(
 ) -> Result<String, JoyError> {
     let day = &at[..10];
     let dir = log_dir(root).join(day);
-    fs::create_dir_all(&dir).map_err(|e| JoyError::CreateDir {
+    store_fs::create_dir_all(&dir).map_err(|e| JoyError::CreateDir {
         path: dir.clone(),
         source: e,
     })?;
@@ -632,7 +633,7 @@ fn previous_of(
         .flushes
         .iter()
         .map(|p| {
-            let bytes = fs::read(p).map_err(|e| JoyError::ReadFile {
+            let bytes = store_fs::read(p).map_err(|e| JoyError::ReadFile {
                 path: p.clone(),
                 source: e,
             })?;
@@ -656,7 +657,7 @@ fn fold_day(
     let mut sources = Vec::new();
     let mut inputs = Vec::new();
     if let Some(p) = &files.legacy {
-        let bytes = fs::read(p).map_err(|e| JoyError::ReadFile {
+        let bytes = store_fs::read(p).map_err(|e| JoyError::ReadFile {
             path: p.clone(),
             source: e,
         })?;
@@ -716,19 +717,19 @@ pub fn flush(root: &Path, today: &str) -> Result<FlushReport, JoyError> {
             continue;
         };
         let target = dir.join(&name);
-        fs::write(&target, &text).map_err(|e| JoyError::WriteFile {
+        store_fs::write(&target, &text).map_err(|e| JoyError::WriteFile {
             path: target.clone(),
             source: e,
         })?;
         let mut staged = vec![rel(&target, root)];
         for p in &inputs {
-            fs::remove_file(p).map_err(|e| JoyError::WriteFile {
+            store_fs::remove_file(p).map_err(|e| JoyError::WriteFile {
                 path: p.clone(),
                 source: e,
             })?;
             staged.push(rel(p, root));
         }
-        let _ = fs::remove_dir(dir.join(&day));
+        let _ = store_fs::remove_dir(dir.join(&day));
         let refs: Vec<&str> = staged.iter().map(String::as_str).collect();
         crate::git_ops::auto_git_add(root, &refs);
         let events = split(&text).events.len();
@@ -785,11 +786,11 @@ pub fn write_synthetic_flush(
     lines.sort_by(|a, b| (&a.at, &a.w, a.n).cmp(&(&b.at, &b.w, b.n)));
     let text = render_flush(day, &previous, &[source], &lines);
     let path = log_dir(root).join(flush_name(day, &text));
-    fs::create_dir_all(log_dir(root)).map_err(|e| JoyError::CreateDir {
+    store_fs::create_dir_all(log_dir(root)).map_err(|e| JoyError::CreateDir {
         path: log_dir(root),
         source: e,
     })?;
-    fs::write(&path, &text).map_err(|e| JoyError::WriteFile {
+    store_fs::write(&path, &text).map_err(|e| JoyError::WriteFile {
         path: path.clone(),
         source: e,
     })?;
@@ -826,7 +827,7 @@ pub fn verify(root: &Path) -> Result<Vec<Problem>, JoyError> {
     let mut flush_sums: BTreeMap<String, String> = BTreeMap::new();
     for files in all.values() {
         for p in &files.flushes {
-            let bytes = fs::read(p).map_err(|e| JoyError::ReadFile {
+            let bytes = store_fs::read(p).map_err(|e| JoyError::ReadFile {
                 path: p.clone(),
                 source: e,
             })?;
@@ -1039,12 +1040,12 @@ pub fn reseal(root: &Path) -> Result<Vec<String>, JoyError> {
             );
             if new != text || old_stem != new_stem {
                 let target = log_dir(root).join(&name);
-                fs::write(&target, &new).map_err(|e| JoyError::WriteFile {
+                store_fs::write(&target, &new).map_err(|e| JoyError::WriteFile {
                     path: target.clone(),
                     source: e,
                 })?;
                 if target != *p {
-                    fs::remove_file(p).map_err(|e| JoyError::WriteFile {
+                    store_fs::remove_file(p).map_err(|e| JoyError::WriteFile {
                         path: p.clone(),
                         source: e,
                     })?;
