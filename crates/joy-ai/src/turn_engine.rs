@@ -27,6 +27,7 @@ use std::path::Path;
 use std::pin::Pin;
 
 use joy_chat::model::AgentMode;
+use joy_chat::turns::PromptLines;
 use joy_core::member_ref::MemberRef;
 use joy_core::model::config::InteractionLevel;
 
@@ -64,6 +65,16 @@ pub enum TurnActivity {
     /// grant, and again once settled (`crate::acp_lane::TurnGate`). Never
     /// produced from an agent notification.
     Gate(GateQuestion),
+    /// Where the tool is on its way to the turn's prompt.
+    ToolState(ToolPhase),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolPhase {
+    Starting,
+    Waiting,
+    Ready,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +117,10 @@ impl TurnActivity {
             TurnActivity::Content { .. } => "turn-content",
             TurnActivity::Plan { .. } => "turn-plan",
             TurnActivity::Gate(_) => "turn-gate",
+            TurnActivity::ToolState(ToolPhase::Starting) => "tool-starting",
+            TurnActivity::ToolState(ToolPhase::Waiting) => "tool-waiting",
+            TurnActivity::ToolState(ToolPhase::Ready) => "tool-ready",
+            TurnActivity::ToolState(ToolPhase::Unavailable) => "tool-unavailable",
         }
     }
 }
@@ -115,6 +130,7 @@ impl TurnActivity {
 /// reuse: `text` is chunk or thought text, tool title or content label; `tool`
 /// the tool-call id or content kind; `payload` the tool status. A gate: title
 /// in `text`, gate id in `tool`, JSON `{call, options, answered}` in `payload`.
+/// A tool state is its kind alone, `payload` is "1".
 ///
 /// Every event names its turn (`turn_id`): the bus and the turn's own call have
 /// no order, so the id attaches an event to its turn.
@@ -124,7 +140,8 @@ pub struct WireActivity {
     /// The message id of the turn this event belongs to.
     pub turn_id: String,
     /// "turn-chunk" | "turn-thought" | "turn-tool" | "turn-content" |
-    /// "turn-plan" | "turn-gate" (see [`TurnActivity::kind`])
+    /// "turn-plan" | "turn-gate" | "tool-starting" | "tool-waiting" |
+    /// "tool-ready" | "tool-unavailable" (see [`TurnActivity::kind`])
     pub kind: String,
     pub text: String,
     pub tool: String,
@@ -153,6 +170,7 @@ impl WireActivity {
                 })
                 .to_string(),
             ),
+            TurnActivity::ToolState(_) => (String::new(), String::new(), "1".to_string()),
         };
         WireActivity {
             turn_id: turn_id.into(),
@@ -214,6 +232,7 @@ pub mod reason {
     pub const BUDGET_USED_UP: &str = "budget-used-up";
     pub const NOT_ALLOWED: &str = "not-allowed";
     pub const KEY_REJECTED: &str = "key-rejected";
+    pub const NOT_AVAILABLE: &str = "not-available";
 }
 
 impl Usability {
@@ -243,6 +262,8 @@ pub struct TurnRequest<'a> {
     /// The delta since the member's last turn; a live session prefers it. None
     /// when there is nothing new.
     pub prompt_delta: Option<String>,
+    /// The same chat in single lines, when the client sent them.
+    pub lines: Option<PromptLines>,
     /// The one-way derived agent mode for the ACP boundary.
     pub mode: AgentMode,
     /// The effective interaction level the turn runs under.
@@ -296,6 +317,7 @@ pub struct HostTurnSpec<'a> {
     pub turn_id: &'a str,
     pub prompt: String,
     pub prompt_delta: Option<String>,
+    pub lines: Option<PromptLines>,
     /// The level the person chose for this turn; only the client knows it, so
     /// it sends it. It never reaches beyond what the AI member may do for them.
     pub level_override: Option<InteractionLevel>,
@@ -354,6 +376,7 @@ pub fn run_host_turn(
         turn_id: spec.turn_id,
         prompt: spec.prompt,
         prompt_delta: spec.prompt_delta,
+        lines: spec.lines,
         mode: joy_chat::model::agent_mode::from_level(level),
         level,
     };
@@ -619,6 +642,7 @@ mod tests {
             turn_id: "m-1",
             prompt: "full".into(),
             prompt_delta: Some("delta".into()),
+            lines: None,
             level_override: Some(InteractionLevel::Autonomous),
             delegator: "dev@example.com",
         };
@@ -657,6 +681,7 @@ mod tests {
             turn_id: "m-2",
             prompt: "full".into(),
             prompt_delta: None,
+            lines: None,
             level_override: None,
             delegator: "dev@example.com",
         };
@@ -681,6 +706,7 @@ mod tests {
             turn_id: "m-4",
             prompt: "full".into(),
             prompt_delta: None,
+            lines: None,
             level_override: None,
             delegator: "dev@example.com",
         };
@@ -758,6 +784,7 @@ mod tests {
             turn_id: "m-3",
             prompt: "full".into(),
             prompt_delta: None,
+            lines: None,
             level_override: chosen,
             delegator: "dev@example.com",
         };
@@ -864,6 +891,20 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_str(&settled.payload).expect("json");
         assert_eq!(payload["answered"], "allowed (person)");
         assert_eq!(settled.tool, "7");
+    }
+
+    #[test]
+    fn a_tool_state_rides_the_one_wire_shape() {
+        for (phase, kind) in [
+            (ToolPhase::Starting, "tool-starting"),
+            (ToolPhase::Waiting, "tool-waiting"),
+            (ToolPhase::Ready, "tool-ready"),
+            (ToolPhase::Unavailable, "tool-unavailable"),
+        ] {
+            let wire = WireActivity::of("m-1", &TurnActivity::ToolState(phase));
+            assert_eq!((wire.kind.as_str(), wire.payload.as_str()), (kind, "1"));
+            assert!(wire.text.is_empty() && wire.tool.is_empty());
+        }
     }
 
     #[test]
