@@ -17,3 +17,4 @@ mod lane_silence;
 mod launcher_check;
 mod saved_sessions;
 mod session_mode_per_turn;
+mod shared_instructions;

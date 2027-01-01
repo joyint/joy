@@ -58,7 +58,7 @@ init_and_detect() {
 
     init_and_detect
 
-    [ -f .github/copilot-instructions.md ]
+    [ -f .github/agents/implementer.agent.md ]
     members_grep -q "copilot"
 }
 
@@ -70,7 +70,7 @@ init_and_detect() {
 
     init_and_detect
 
-    [ -f .github/copilot-instructions.md ]
+    [ -f .github/agents/implementer.agent.md ]
     members_grep -q "copilot"
 }
 
@@ -82,7 +82,7 @@ init_and_detect() {
 
     init_and_detect
 
-    [ -f .github/copilot-instructions.md ]
+    [ -f .github/agents/implementer.agent.md ]
     members_grep -q "copilot"
 }
 
@@ -93,7 +93,7 @@ init_and_detect() {
 
     init_and_detect
 
-    [ ! -f .github/copilot-instructions.md ]
+    [ ! -f .github/agents/implementer.agent.md ]
     ! members_grep -q "copilot"
 }
 
@@ -108,7 +108,7 @@ init_and_detect() {
 
     EDITOR_SIGNAL=vscode init_and_detect
 
-    [ -f .github/copilot-instructions.md ]
+    [ -f .github/agents/implementer.agent.md ]
     members_grep -q "copilot"
 }
 
@@ -118,7 +118,7 @@ init_and_detect() {
 
     EDITOR_SIGNAL=tmux init_and_detect
 
-    [ ! -f .github/copilot-instructions.md ]
+    [ ! -f .github/agents/implementer.agent.md ]
     ! members_grep -q "copilot"
 }
 
@@ -162,11 +162,11 @@ SH
 OLD
     init_and_detect
 
-    [ -f .github/skills/joy/SKILL.md ]
-    [ -f .github/skills/joy/setup.md ]
+    [ -f .agents/skills/joy/SKILL.md ]
+    [ -f .agents/skills/joy/setup.md ]
     [ ! -f .github/prompts/joy.prompt.md ]
-    grep -q "^name: joy$" .github/skills/joy/SKILL.md
-    grep -q "/joy" .github/copilot-instructions.md
+    grep -q "^name: joy$" .agents/skills/joy/SKILL.md
+    grep -q "/joy" AGENTS.md
 }
 
 @test "a fresh copilot setup writes the skill and no prompt file" {
@@ -176,7 +176,7 @@ OLD
 
     init_and_detect
 
-    [ -f .github/skills/joy/SKILL.md ]
+    [ -f .agents/skills/joy/SKILL.md ]
     [ ! -e .github/prompts ]
-    grep -q "^name: joy$" .github/skills/joy/SKILL.md
+    grep -q "^name: joy$" .agents/skills/joy/SKILL.md
 }

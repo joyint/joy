@@ -2,6 +2,7 @@
 name: {{ agent.name }}
 description: {{ agent.description }}
 ---
+<!-- joy:managed -->
 
 # {{ agent.name }}
 

@@ -391,24 +391,23 @@ fn auto_sync_repo() {
         return;
     }
 
+    // Before anything is written, so the sync's commit also carries what lazy
+    // activation changes.
+    let due = joy_core::store::load_config().auto_sync && recorded.as_deref() != Some(current);
+    let before = due.then(|| joy_core::update::before(&root));
+
     // Always reassert lazy activation (cheap and idempotent). Outside a
     // git repository there is nothing to activate.
     if let Some(state) = &state {
         let _ = joy_core::init::ensure_lazy_activation_for(&root, state);
     }
 
-    let config = joy_core::store::load_config();
-    if !config.auto_sync {
-        return;
-    }
-
-    match recorded {
-        Some(v) if v == current => {} // already in sync
-        recorded => {
+    match before {
+        None => {} // already in sync, or switched off
+        Some(before) => {
             // Runs the full sync (lazy activation, auth update, ai update,
             // stamp marker). Each routine prints its summary; the trailing
             // one-liner shows the version transition.
-            let before = joy_core::update::before(&root);
             let _ = commands::update::run_full_sync(&root, false);
             // What the sync changed is committed without a question.
             use joy_core::git_ops::UpdateCommit;

@@ -7,13 +7,22 @@
 //! touched path.
 
 use joy_core::error::JoyError;
-use joy_core::init::{managed_gitignore_entries, TOOL_GITIGNORE_ENTRIES};
+use joy_core::init::{
+    hide_generated_instructions, managed_gitignore_entries, SHARED_INSTRUCTIONS,
+    TOOL_GITIGNORE_ENTRIES,
+};
+use joy_core::managed_block::INSTRUCTIONS;
+use joy_core::migrations::ai_tools;
 use std::fs;
 use std::path::Path;
 
-pub(crate) const JOY_BLOCK_START: &str = "<!-- joy:start -->";
+const CLAUDE_INSTRUCTIONS: &str = ".claude/CLAUDE.md";
 
-pub(crate) const JOY_BLOCK_END: &str = "<!-- joy:end -->";
+/// Claude Code skips `AGENTS.md` where it finds a file of its own.
+const CLAUDE_IMPORT: &str = "@../AGENTS.md";
+
+const CLAUDE_SKILL: &str = ".claude/skills/joy";
+const SHARED_SKILL: &str = ".agents/skills/joy";
 
 pub fn file_matches(path: &Path, expected: &str) -> bool {
     match fs::read_to_string(path) {
@@ -22,35 +31,26 @@ pub fn file_matches(path: &Path, expected: &str) -> bool {
     }
 }
 
+/// Take joy's block out of `path`; a file that held nothing else goes.
 pub fn remove_joy_block_or_file(path: &Path) -> Result<(), JoyError> {
-    if !path.is_file() {
+    if !holds_joy_block(path) {
         return Ok(());
     }
-    let existing = fs::read_to_string(path)?;
-    let (Some(start), Some(end_pos)) =
-        (existing.find(JOY_BLOCK_START), existing.find(JOY_BLOCK_END))
-    else {
-        return Ok(());
-    };
-    let end = end_pos + JOY_BLOCK_END.len();
-    let mut remaining = String::new();
-    remaining.push_str(&existing[..start]);
-    remaining.push_str(&existing[end..]);
-    if remaining.trim().is_empty() {
+    let own = INSTRUCTIONS.take_out(&fs::read_to_string(path)?);
+    if own.trim().is_empty() {
         fs::remove_file(path)?;
     } else {
-        fs::write(path, format!("{}\n", remaining.trim_end()))?;
+        fs::write(path, own)?;
     }
     Ok(())
 }
 
-fn joy_block_matches(path: &Path, expected_block: &str) -> bool {
-    let content = match fs::read_to_string(path) {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-    let expected_wrapped = format!("{}\n{}\n{}", JOY_BLOCK_START, expected_block, JOY_BLOCK_END);
-    content.contains(&expected_wrapped)
+fn holds_joy_block(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| INSTRUCTIONS.body(&text).is_some())
+}
+
+fn joy_block_matches(path: &Path, expected: &str) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| INSTRUCTIONS.is_current(&text, expected))
 }
 
 fn update_qwen_permissions(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
@@ -136,43 +136,6 @@ fn ensure_vibe_bash_permission(
     write_if_changed(root, path, &doc.to_string())
 }
 
-fn update_copilot_permissions(
-    root: &Path,
-    _member_id: &str,
-    report: Report,
-) -> Result<bool, JoyError> {
-    let copilot_dir = root.join(".github/copilot");
-    fs::create_dir_all(&copilot_dir)?;
-    let settings_path = copilot_dir.join("settings.json");
-
-    let mut settings: serde_json::Value = if settings_path.is_file() {
-        let content = fs::read_to_string(&settings_path)?;
-        serde_json::from_str(&content).unwrap_or_else(|_| serde_json::json!({}))
-    } else {
-        serde_json::json!({})
-    };
-
-    let allow = settings
-        .as_object_mut()
-        .unwrap()
-        .entry("allowTools")
-        .or_insert_with(|| serde_json::json!([]));
-
-    let allow_arr = allow.as_array_mut().unwrap();
-
-    for perm in ["shell(joy:*)", "shell(jyn:*)"] {
-        if !allow_arr.iter().any(|v| v.as_str() == Some(perm)) {
-            allow_arr.push(serde_json::json!(perm));
-        }
-    }
-
-    let json = serde_json::to_string_pretty(&settings)?;
-    let changed = write_if_changed(root, &settings_path, &format!("{json}\n"))?;
-    report(".github/copilot/settings.json".into());
-
-    Ok(changed)
-}
-
 #[cfg(test)]
 fn existing_managed_block_entries(root: &Path) -> Vec<String> {
     use joy_core::init::{GITIGNORE_BLOCK_END, GITIGNORE_BLOCK_START};
@@ -243,82 +206,82 @@ pub fn is_tool_stale(root: &Path, tool: &str, member_id: &str) -> Result<bool, J
     if !native_mode_is_current(root, tool, member_id) {
         return Ok(true);
     }
-    let workflow = crate::ai_templates::load_workflow()?;
-    let agents = crate::ai_templates::load_agents()?;
-
-    // Copilot reads skills; a `/joy` prompt file only works in VS Code's Local
-    // agent, never in the CLI or over ACP.
-    let skill_path = match tool {
-        "claude" => Some(root.join(".claude/skills/joy/SKILL.md")),
-        "qwen" => Some(root.join(".qwen/skills/joy/SKILL.md")),
-        "vibe" => Some(root.join(".vibe/skills/joy/SKILL.md")),
-        "copilot" => Some(root.join(".github/skills/joy/SKILL.md")),
-        "agy" => Some(root.join(".agents/skills/joy/SKILL.md")),
-        _ => None,
-    };
-    if let Some(path) = skill_path {
-        let expected = crate::ai_templates::render_skill(&workflow)?;
-        if !file_matches(&path, &expected) {
-            return Ok(true);
-        }
-    }
-
-    let setup_path = match tool {
-        "claude" => Some(root.join(".claude/skills/joy/setup.md")),
-        "qwen" => Some(root.join(".qwen/skills/joy/setup.md")),
-        "vibe" => Some(root.join(".vibe/skills/joy/setup.md")),
-        "copilot" => Some(root.join(".github/skills/joy/setup.md")),
-        "agy" => Some(root.join(".agents/skills/joy/setup.md")),
-        _ => None,
-    };
-    if let Some(path) = setup_path {
-        if !file_matches(&path, crate::ai_templates::setup_instructions()) {
-            return Ok(true);
-        }
-    }
-
-    let block_path = match tool {
-        "claude" => Some(root.join(".claude/CLAUDE.md")),
-        "qwen" => Some(root.join(".qwen/QWEN.md")),
-        "vibe" => Some(root.join("AGENTS.md")),
-        "copilot" => Some(root.join(".github/copilot-instructions.md")),
-        "agy" => Some(root.join("AGENTS.md")),
-        _ => None,
-    };
-    if let Some(path) = block_path {
-        let expected_block = render_managed_block(true)?;
-        if !joy_block_matches(&path, &expected_block) {
-            return Ok(true);
-        }
-    }
-
-    // A leftover `/joy` prompt file is stale by its mere existence: the skill
-    // takes its place and the leftover would answer for it in VS Code.
-    if tool == "copilot" && root.join(".github/prompts/joy.prompt.md").is_file() {
+    let skill = root.join(skill_dir(tool));
+    if !file_matches(&skill.join("SKILL.md"), &render_skill()?)
+        || !file_matches(
+            &skill.join("setup.md"),
+            crate::ai_templates::setup_instructions(),
+        )
+    {
         return Ok(true);
     }
-
-    for agent in &agents {
-        if !crate::ai_templates::agent_applicable_to_tool(agent, tool) {
-            continue;
-        }
-        if let Some(filename) = crate::ai_templates::agent_filename(agent, tool) {
-            let expected = crate::ai_templates::render_agent(agent, &workflow, tool)?;
-            let agents_dir = match tool {
-                "claude" => ".claude/agents",
-                "qwen" => ".qwen/agents",
-                "vibe" => ".vibe/agents",
-                "copilot" => ".github/agents",
-                "agy" => ".agents/agents",
-                _ => continue,
-            };
-            if !file_matches(&root.join(agents_dir).join(&filename), &expected) {
-                return Ok(true);
-            }
+    if !joy_block_matches(
+        &root.join(SHARED_INSTRUCTIONS),
+        &render_managed_block(true)?,
+    ) {
+        return Ok(true);
+    }
+    if tool == "claude"
+        && claude_needs_import(root)
+        && !joy_block_matches(&root.join(CLAUDE_INSTRUCTIONS), CLAUDE_IMPORT)
+    {
+        return Ok(true);
+    }
+    for (path, content) in rendered_agents(tool)? {
+        if !file_matches(&root.join(path), &content) {
+            return Ok(true);
         }
     }
+    Ok(!ai_tools::pending(root, tool).is_empty())
+}
 
-    Ok(false)
+/// Where `tool` looks for the joy skill. Claude Code reads only its own
+/// directory.
+fn skill_dir(tool: &str) -> &'static str {
+    match tool {
+        "claude" => CLAUDE_SKILL,
+        _ => SHARED_SKILL,
+    }
+}
+
+fn agents_dir(tool: &str) -> Option<&'static str> {
+    match tool {
+        "claude" => Some(".claude/agents"),
+        "qwen" => Some(".qwen/agents"),
+        "vibe" => Some(".vibe/agents"),
+        "copilot" => Some(".github/agents"),
+        "agy" => Some(".agents/agents"),
+        _ => None,
+    }
+}
+
+/// The agent files of `tool` with their content, by path below the project.
+fn rendered_agents(tool: &str) -> Result<Vec<(String, String)>, JoyError> {
+    use crate::ai_templates as templates;
+    let Some(dir) = agents_dir(tool) else {
+        return Ok(Vec::new());
+    };
+    let workflow = templates::load_workflow()?;
+    let mut out = Vec::new();
+    for agent in templates::load_agents()? {
+        if !templates::agent_applicable_to_tool(&agent, tool) {
+            continue;
+        }
+        if let Some(filename) = templates::agent_filename(&agent, tool) {
+            let content = templates::render_agent(&agent, &workflow, tool)?;
+            out.push((format!("{dir}/{filename}"), content));
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `.claude/CLAUDE.md` and `AGENTS.md` are two files.
+fn claude_needs_import(root: &Path) -> bool {
+    let real = |path: &str| fs::canonicalize(root.join(path)).ok();
+    match (real(CLAUDE_INSTRUCTIONS), real(SHARED_INSTRUCTIONS)) {
+        (Some(claude), Some(shared)) => claude != shared,
+        _ => true,
+    }
 }
 
 pub struct MemberResetPlan {
@@ -463,66 +426,78 @@ fn render_skill() -> Result<String, JoyError> {
     crate::ai_templates::render_skill(&workflow)
 }
 
-/// Remove and recreate Joy-managed subdirectories for a tool.
-/// Preserves user-owned files (instruction files, settings.json).
-pub fn clean_managed_dirs(root: &Path, dirs: &[&str]) {
-    for dir in dirs {
-        let path = root.join(dir);
-        if path.is_dir() {
-            let _ = fs::remove_dir_all(&path);
-        }
-    }
-}
-
-pub fn generate_agents(
+/// Write everything `tool` reads in this project. `settings` writes the
+/// tool's own settings. What a former layout left goes last.
+fn configure(
     root: &Path,
     tool: &str,
-    agents_dir: &str,
+    member_id: &str,
     report: Report,
+    settings: fn(&Path, &str, Report) -> Result<bool, JoyError>,
 ) -> Result<bool, JoyError> {
-    let workflow = crate::ai_templates::load_workflow()?;
-    let agents = crate::ai_templates::load_agents()?;
-    let mut changed = false;
-
-    for agent in &agents {
-        if !crate::ai_templates::agent_applicable_to_tool(agent, tool) {
-            continue;
-        }
-        if let Some(filename) = crate::ai_templates::agent_filename(agent, tool) {
-            let content = crate::ai_templates::render_agent(agent, &workflow, tool)?;
-            let path = root.join(agents_dir).join(&filename);
-            changed |= write_if_changed(root, &path, &content)?;
-            report(format!("{}/{}", agents_dir, filename));
-        }
+    if !is_tool_stale(root, tool, member_id)? {
+        return Ok(false);
     }
+    let shared = root.join(SHARED_INSTRUCTIONS);
+    let mut changed = update_with_joy_block(root, &shared, &render_managed_block(true)?)?;
+    report(SHARED_INSTRUCTIONS.into());
+    if tool == "claude" && claude_needs_import(root) {
+        let own = root.join(CLAUDE_INSTRUCTIONS);
+        changed |= update_with_joy_block(root, &own, CLAUDE_IMPORT)?;
+        report(CLAUDE_INSTRUCTIONS.into());
+    }
+
+    let skill = skill_dir(tool);
+    for (name, content) in [
+        ("SKILL.md", render_skill()?),
+        (
+            "setup.md",
+            crate::ai_templates::setup_instructions().to_string(),
+        ),
+    ] {
+        let path = format!("{skill}/{name}");
+        changed |= write_if_changed(root, &root.join(&path), &content)?;
+        report(path);
+    }
+    for (path, content) in rendered_agents(tool)? {
+        changed |= write_if_changed(root, &root.join(&path), &content)?;
+        report(path);
+    }
+    changed |= settings(root, member_id, report)?;
+    changed |= ai_tools::migrate(root, tool)?;
+    hide_generated_instructions(root)?;
     Ok(changed)
 }
 
 fn configure_claude(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
-    if !is_tool_stale(root, "claude", member_id)? {
-        return Ok(false);
-    }
-    let claude_dir = root.join(".claude");
-    fs::create_dir_all(&claude_dir)?;
-    clean_managed_dirs(root, &[".claude/agents", ".claude/skills/joy"]);
-    let mut changed = false;
+    configure(root, "claude", member_id, report, update_claude_permissions)
+}
 
-    let claude_md = claude_dir.join("CLAUDE.md");
-    changed |= update_with_joy_block(root, &claude_md, &render_managed_block(true)?)?;
-    report(".claude/CLAUDE.md".into());
+fn configure_qwen(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
+    configure(root, "qwen", member_id, report, update_qwen_permissions)
+}
 
-    let skill_path = claude_dir.join("skills/joy/SKILL.md");
-    changed |= write_if_changed(root, &skill_path, &render_skill()?)?;
-    report(".claude/skills/joy/SKILL.md".into());
+fn configure_vibe(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
+    configure(
+        root,
+        "vibe",
+        member_id,
+        report,
+        |root, member_id, report| {
+            let path = root.join(".vibe/config.toml");
+            let changed = ensure_vibe_bash_permission(root, &path, member_id)?;
+            report(".vibe/config.toml".into());
+            Ok(changed)
+        },
+    )
+}
 
-    let setup_path = claude_dir.join("skills/joy/setup.md");
-    changed |= write_if_changed(root, &setup_path, crate::ai_templates::setup_instructions())?;
-    report(".claude/skills/joy/setup.md".into());
+fn configure_agy(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
+    configure(root, "agy", member_id, report, |_, _, _| Ok(false))
+}
 
-    changed |= generate_agents(root, "claude", ".claude/agents", report)?;
-    changed |= update_claude_permissions(root, member_id, report)?;
-
-    Ok(changed)
+fn configure_copilot(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
+    configure(root, "copilot", member_id, report, |_, _, _| Ok(false))
 }
 
 fn update_claude_permissions(
@@ -571,119 +546,6 @@ fn update_claude_permissions(
     Ok(changed)
 }
 
-fn configure_qwen(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
-    if !is_tool_stale(root, "qwen", member_id)? {
-        return Ok(false);
-    }
-    let qwen_dir = root.join(".qwen");
-    fs::create_dir_all(&qwen_dir)?;
-    clean_managed_dirs(root, &[".qwen/agents", ".qwen/skills/joy"]);
-    let mut changed = false;
-
-    let qwen_md = qwen_dir.join("QWEN.md");
-    changed |= update_with_joy_block(root, &qwen_md, &render_managed_block(true)?)?;
-    report(".qwen/QWEN.md".into());
-
-    let skill_path = qwen_dir.join("skills/joy/SKILL.md");
-    changed |= write_if_changed(root, &skill_path, &render_skill()?)?;
-    report(".qwen/skills/joy/SKILL.md".into());
-
-    let setup_path = qwen_dir.join("skills/joy/setup.md");
-    changed |= write_if_changed(root, &setup_path, crate::ai_templates::setup_instructions())?;
-    report(".qwen/skills/joy/setup.md".into());
-
-    changed |= generate_agents(root, "qwen", ".qwen/agents", report)?;
-    changed |= update_qwen_permissions(root, member_id, report)?;
-
-    Ok(changed)
-}
-
-fn configure_vibe(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
-    if !is_tool_stale(root, "vibe", member_id)? {
-        return Ok(false);
-    }
-    let vibe_dir = root.join(".vibe");
-    fs::create_dir_all(&vibe_dir)?;
-    clean_managed_dirs(root, &[".vibe/agents", ".vibe/skills/joy"]);
-    let mut changed = false;
-
-    // Vibe reads {root}/AGENTS.md as "Project instructions" into its system
-    // prompt (see mistral-vibe vibe/core/config/harness_files). `.vibe/AGENTS.md`
-    // is NOT scanned, so the file must live at the workspace root.
-    let agents_md = root.join("AGENTS.md");
-    changed |= update_with_joy_block(root, &agents_md, &render_managed_block(true)?)?;
-    report("AGENTS.md".into());
-
-    let skill_path = vibe_dir.join("skills/joy/SKILL.md");
-    changed |= write_if_changed(root, &skill_path, &render_skill()?)?;
-    report(".vibe/skills/joy/SKILL.md".into());
-
-    let setup_path = vibe_dir.join("skills/joy/setup.md");
-    changed |= write_if_changed(root, &setup_path, crate::ai_templates::setup_instructions())?;
-    report(".vibe/skills/joy/setup.md".into());
-
-    changed |= generate_agents(root, "vibe", ".vibe/agents", report)?;
-
-    let config_path = vibe_dir.join("config.toml");
-    changed |= ensure_vibe_bash_permission(root, &config_path, member_id)?;
-    report(".vibe/config.toml".into());
-
-    Ok(changed)
-}
-
-fn configure_agy(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
-    if !is_tool_stale(root, "agy", member_id)? {
-        return Ok(false);
-    }
-    let mut changed =
-        update_with_joy_block(root, &root.join("AGENTS.md"), &render_managed_block(true)?)?;
-    report("AGENTS.md".into());
-
-    let skill = root.join(".agents/skills/joy");
-    changed |= write_if_changed(root, &skill.join("SKILL.md"), &render_skill()?)?;
-    report(".agents/skills/joy/SKILL.md".into());
-    changed |= write_if_changed(
-        root,
-        &skill.join("setup.md"),
-        crate::ai_templates::setup_instructions(),
-    )?;
-    report(".agents/skills/joy/setup.md".into());
-    changed |= generate_agents(root, "agy", ".agents/agents", report)?;
-    Ok(changed)
-}
-
-fn configure_copilot(root: &Path, member_id: &str, report: Report) -> Result<bool, JoyError> {
-    if !is_tool_stale(root, "copilot", member_id)? {
-        return Ok(false);
-    }
-    let github_dir = root.join(".github");
-    fs::create_dir_all(&github_dir)?;
-    // `.github/prompts` is swept for its REMOVAL: a leftover `/joy` entry point
-    // would shadow the skill.
-    clean_managed_dirs(
-        root,
-        &[".github/agents", ".github/prompts", ".github/skills/joy"],
-    );
-    let mut changed = false;
-
-    let instructions_md = github_dir.join("copilot-instructions.md");
-    changed |= update_with_joy_block(root, &instructions_md, &render_managed_block(true)?)?;
-    report(".github/copilot-instructions.md".into());
-
-    let skill_path = github_dir.join("skills/joy/SKILL.md");
-    changed |= write_if_changed(root, &skill_path, &render_skill()?)?;
-    report(".github/skills/joy/SKILL.md".into());
-
-    let setup_path = github_dir.join("skills/joy/setup.md");
-    changed |= write_if_changed(root, &setup_path, crate::ai_templates::setup_instructions())?;
-    report(".github/skills/joy/setup.md".into());
-
-    changed |= generate_agents(root, "copilot", ".github/agents", report)?;
-    changed |= update_copilot_permissions(root, member_id, report)?;
-
-    Ok(changed)
-}
-
 pub fn write_if_changed(root: &Path, path: &Path, content: &str) -> Result<bool, JoyError> {
     if path.is_file() {
         let existing = fs::read_to_string(path)?;
@@ -695,36 +557,21 @@ pub fn write_if_changed(root: &Path, path: &Path, content: &str) -> Result<bool,
         fs::create_dir_all(parent)?;
     }
     fs::write(path, content)?;
-    // No `auto_git_add`: every caller of `write_if_changed` writes an AI-tool
-    // artefact, all in the joy-managed `.gitignore` block. Staging them would
-    // slip past `.gitignore` on the first `joy ai init` (the block is rewritten
-    // after the tools) and fight it on every `joy update`. Joy-tracked
-    // artefacts have their own `auto_git_add` calls.
+    // No `auto_git_add`: these files are ignored or a team's own, and a refresh
+    // stages neither.
     let _ = root;
     Ok(true)
 }
 
+/// Put joy's block into `path`: in the place of the one it has, else below the
+/// text that is there.
 pub fn update_with_joy_block(root: &Path, path: &Path, content: &str) -> Result<bool, JoyError> {
-    let block = format!("{}\n{}\n{}", JOY_BLOCK_START, content, JOY_BLOCK_END);
-
-    let new_content = if path.is_file() {
-        let existing = fs::read_to_string(path)?;
-        if existing.contains(JOY_BLOCK_START) && existing.contains(JOY_BLOCK_END) {
-            let start = existing.find(JOY_BLOCK_START).unwrap();
-            let end = existing.find(JOY_BLOCK_END).unwrap() + JOY_BLOCK_END.len();
-            let mut updated = String::new();
-            updated.push_str(&existing[..start]);
-            updated.push_str(&block);
-            updated.push_str(&existing[end..]);
-            updated
-        } else {
-            format!("{}\n\n{}", existing.trim_end(), block)
-        }
+    let existing = if path.is_file() {
+        fs::read_to_string(path)?
     } else {
-        format!("{}\n", block)
+        String::new()
     };
-
-    write_if_changed(root, path, &new_content)
+    write_if_changed(root, path, &INSTRUCTIONS.put(&existing, content))
 }
 
 pub fn update_gitignore(root: &Path, _configured_tools: &[&str]) -> Result<(), JoyError> {
@@ -733,12 +580,14 @@ pub fn update_gitignore(root: &Path, _configured_tools: &[&str]) -> Result<(), J
     // absent directory is harmless, and `joy ai init` on a machine with fewer
     // tools never drops entries another machine committed.
     // `update_gitignore_block` is idempotent: no churn.
+    hide_generated_instructions(root)?;
     joy_core::init::update_gitignore_block(root, &managed_gitignore_entries())?;
     Ok(())
 }
 
 /// Untrack AI tool files that are listed in the joy-managed `.gitignore` block
-/// but were committed before that entry existed.
+/// but were committed before that entry existed. A committed `AGENTS.md` has no
+/// entry there and stays.
 pub fn untrack_gitignored_tool_files(root: &Path) {
     let mut untracked: Vec<&str> = Vec::new();
     for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
@@ -862,19 +711,24 @@ fn probe_outcome<'a>(name: &str, args: impl Iterator<Item = &'a str>) -> &'stati
     }
 }
 
+/// Whether joy has written this tool's files here. Asked of a file only that
+/// tool has: its skill for Claude Code, one of its agents for the others.
 pub fn is_tool_configured(root: &Path, tool: &str) -> bool {
-    // Joy-only markers: paths that exist only because joy created them. Generic
-    // instruction files (CLAUDE.md, QWEN.md, copilot-instructions.md) can exist
-    // without joy and must not count as "configured", or joy ai init skips
-    // setup.
-    match tool {
-        "claude" => root.join(".claude/skills/joy/SKILL.md").is_file(),
-        "qwen" => root.join(".qwen/skills/joy/SKILL.md").is_file(),
-        "vibe" => root.join(".vibe/skills/joy/SKILL.md").is_file(),
-        "copilot" => root.join(".github/skills/joy/SKILL.md").is_file(),
-        "agy" => root.join(".agents/skills/joy/SKILL.md").is_file(),
+    let marked = |path: &str| {
+        fs::read_to_string(root.join(path))
+            .is_ok_and(|text| text.contains(crate::ai_templates::MANAGED_AGENT_MARK))
+    };
+    let current = match tool {
+        "claude" => root.join(CLAUDE_SKILL).join("SKILL.md").is_file(),
+        "qwen" => marked(".qwen/agents/implementer.md"),
+        "vibe" => marked(".vibe/agents/implementer.toml"),
+        "copilot" => marked(".github/agents/implementer.agent.md"),
+        "agy" => root
+            .join(".agents/agents/joy-implementer/agent.md")
+            .is_file(),
         _ => false,
-    }
+    };
+    current || ai_tools::was_configured(root, tool)
 }
 
 /// Whether the tool's AI member may act in this project: the member named after
@@ -890,11 +744,13 @@ pub fn is_tool_active(root: &Path, tool: &str) -> bool {
         || is_tool_configured(root, tool)
 }
 
-/// Keep shared root instructions while either reader will still use them.
-pub fn shared_agents_md_needed(root: &Path, resetting: &[&str]) -> bool {
-    ["vibe", "agy"]
+/// Whether a tool that is not being reset still reads the shared file `path`.
+fn shared_file_needed(root: &Path, path: &str, resetting: &[&str]) -> bool {
+    TOOLS
         .iter()
-        .any(|tool| !resetting.contains(tool) && is_tool_active(root, tool))
+        .map(|(_, id, _, _)| *id)
+        .filter(|id| path == SHARED_INSTRUCTIONS || skill_dir(id) == SHARED_SKILL)
+        .any(|id| !resetting.contains(&id) && is_tool_active(root, id))
 }
 
 /// Whether the project has an AI member, for the reset that cleans up after the
@@ -1023,93 +879,78 @@ pub fn init_tool(
     Ok(())
 }
 
-/// Per tool: joy-managed paths; shared instruction files keep the rest of
-/// their content (only the joy block goes).
-const RESET_PATHS: &[(&str, &str, &[&str])] = &[
-    (
-        "Claude Code",
-        "claude",
-        &[
-            ".claude/skills/joy/",
-            ".claude/agents/",
-            ".claude/CLAUDE.md",
-        ],
-    ),
-    (
-        "Qwen Code",
-        "qwen",
-        &[".qwen/skills/joy/", ".qwen/agents/", ".qwen/QWEN.md"],
-    ),
-    (
-        "Mistral Vibe",
-        "vibe",
-        &[".vibe/skills/joy/", ".vibe/agents/", "AGENTS.md"],
-    ),
-    (
-        "Google Antigravity",
-        "agy",
-        &[
-            ".agents/skills/joy/SKILL.md",
-            ".agents/skills/joy/setup.md",
-            ".agents/agents/joy-conceiver/agent.md",
-            ".agents/agents/joy-planner/agent.md",
-            ".agents/agents/joy-designer/agent.md",
-            ".agents/agents/joy-implementer/agent.md",
-            ".agents/agents/joy-tester/agent.md",
-            ".agents/agents/joy-reviewer/agent.md",
-            ".agents/agents/joy-documenter/agent.md",
-            "AGENTS.md",
-        ],
-    ),
-    (
-        "GitHub Copilot",
-        "copilot",
-        &[
-            ".github/copilot-instructions.md",
-            ".github/skills/joy/",
-            ".github/agents/",
-            // written by an older joy; reset still takes it away
-            ".github/prompts/",
-        ],
-    ),
-];
+/// Name, id and joy-managed files of each tool. Instruction files keep the
+/// rest of their content, only the joy block goes.
+type ResetEntry = (&'static str, &'static str, Vec<String>);
+
+static RESET_PATHS: std::sync::LazyLock<Vec<ResetEntry>> = std::sync::LazyLock::new(|| {
+    TOOLS
+        .iter()
+        .map(|(name, id, _, _)| {
+            let mut paths = vec![SHARED_INSTRUCTIONS.to_string()];
+            if *id == "claude" {
+                paths.push(CLAUDE_INSTRUCTIONS.to_string());
+            }
+            let skill = skill_dir(id);
+            paths.extend(["SKILL.md", "setup.md"].map(|file| format!("{skill}/{file}")));
+            let agents = rendered_agents(id).unwrap_or_default();
+            paths.extend(agents.into_iter().map(|(path, _)| path));
+            (*name, *id, paths)
+        })
+        .collect()
+});
+
+fn is_shared(path: &str) -> bool {
+    path == SHARED_INSTRUCTIONS || Path::new(path).starts_with(SHARED_SKILL)
+}
+
+fn is_instruction_file(path: &str) -> bool {
+    matches!(path, SHARED_INSTRUCTIONS | CLAUDE_INSTRUCTIONS)
+}
 
 /// Everything a reset WOULD do: the caller shows it and asks for consent.
 pub struct ResetPlan {
     pub files: Vec<(&'static str, &'static str)>,
     pub member_plans: Vec<MemberResetPlan>,
-    tools: Vec<(&'static str, &'static str, &'static [&'static str])>,
+    tools: Vec<&'static ResetEntry>,
 }
 
 pub fn plan_reset(root: &Path, only: Option<&str>) -> Result<ResetPlan, JoyError> {
-    let tools: Vec<_> = match only {
-        Some(filter) => {
-            let found = RESET_PATHS.iter().find(|(_, id, _)| *id == filter);
-            match found {
-                Some(t) => vec![*t],
-                None => {
-                    let valid: Vec<_> = RESET_PATHS.iter().map(|(_, id, _)| *id).collect();
-                    return Err(JoyError::Other(format!(
-                        "unknown tool: {filter}\nknown tools: {}",
-                        valid.join(", ")
-                    )));
-                }
+    let tools: Vec<&'static ResetEntry> = match only {
+        Some(filter) => match RESET_PATHS.iter().find(|(_, id, _)| *id == filter) {
+            Some(tool) => vec![tool],
+            None => {
+                let valid: Vec<_> = RESET_PATHS.iter().map(|(_, id, _)| *id).collect();
+                return Err(JoyError::Other(format!(
+                    "unknown tool: {filter}\nknown tools: {}",
+                    valid.join(", ")
+                )));
             }
-        }
-        None => RESET_PATHS.to_vec(),
+        },
+        None => RESET_PATHS.iter().collect(),
     };
     let resetting: Vec<&str> = tools.iter().map(|(_, id, _)| *id).collect();
-    let keep_shared = shared_agents_md_needed(root, &resetting);
-    let mut files = Vec::new();
-    for (name, _, paths) in &tools {
-        for path in *paths {
-            if (*path != "AGENTS.md" || !keep_shared)
-                && !files.iter().any(|(_, existing)| *existing == *path)
-                && root.join(path).exists()
+    let mut files: Vec<(&'static str, &'static str)> = Vec::new();
+    for (name, id, paths) in &tools {
+        for path in paths {
+            let full = root.join(path);
+            let there = if is_instruction_file(path) {
+                holds_joy_block(&full)
+            } else {
+                full.is_file()
+            };
+            if there
+                && !files.iter().any(|(_, listed)| listed == path)
+                && !(is_shared(path) && shared_file_needed(root, path, &resetting))
             {
-                files.push((*name, *path));
+                files.push((name, path));
             }
         }
+        files.extend(
+            ai_tools::pending(root, id)
+                .into_iter()
+                .map(|path| (*name, path)),
+        );
     }
     let project = joy_core::store::load_project(root).ok();
     let caller_key = project.as_ref().and_then(|_| {
@@ -1143,21 +984,22 @@ pub fn apply_reset(root: &Path, plan: &ResetPlan, report: Report) -> Result<usiz
             .ok()
             .map(|id| id.member.id().to_string())
     });
+    let mut former: Vec<&str> = Vec::new();
+    for (_, id, _) in &plan.tools {
+        former.extend(ai_tools::pending(root, id));
+        ai_tools::migrate(root, id)?;
+    }
     for (name, path) in &plan.files {
         let full = root.join(path);
-        let is_shared_instruction = matches!(
-            *path,
-            ".claude/CLAUDE.md" | ".qwen/QWEN.md" | "AGENTS.md" | ".github/copilot-instructions.md"
-        );
-        if is_shared_instruction {
+        if is_instruction_file(path) {
             remove_joy_block_or_file(&full)?;
-        } else if full.is_dir() {
-            fs::remove_dir_all(&full)?;
-        } else {
+        } else if !former.contains(path) {
             fs::remove_file(&full)?;
+            remove_empty_parents(root, &full);
         }
         report(format!("{name} removed ({path})"));
     }
+    hide_generated_instructions(root)?;
     if let Some(ref mut p) = project {
         let mut project_changed = false;
         for mp in &plan.member_plans {
@@ -1227,18 +1069,31 @@ pub fn apply_reset(root: &Path, plan: &ResetPlan, report: Report) -> Result<usiz
     let count = plan
         .tools
         .iter()
-        .filter(|(_, _, paths)| {
-            paths
+        .filter(|(name, _, paths)| {
+            plan.files
                 .iter()
-                .any(|p| plan.files.iter().any(|(_, fp)| fp == p))
+                .any(|(of, path)| of == name || paths.iter().any(|p| p == path))
         })
         .count();
     Ok(count)
 }
 
+fn remove_empty_parents(root: &Path, path: &Path) {
+    let mut dir = path.parent();
+    while let Some(here) = dir.filter(|d| *d != root && d.starts_with(root)) {
+        if fs::remove_dir(here).is_err() {
+            return;
+        }
+        dir = here.parent();
+    }
+}
+
 #[cfg(test)]
 mod setup_tests {
     use super::*;
+
+    const JOY_BLOCK_START: &str = INSTRUCTIONS.start;
+    const JOY_BLOCK_END: &str = INSTRUCTIONS.end;
 
     #[test]
     fn existing_managed_block_entries_returns_empty_when_no_gitignore() {
@@ -1267,8 +1122,11 @@ mod setup_tests {
                 assert!(paths.contains(p), "managed set missing tool entry {p}");
             }
         }
-        for p in [".claude/", ".vibe/", "AGENTS.md"] {
+        for p in [".claude/", ".vibe/", ".agents/skills/joy/SKILL.md"] {
             assert!(paths.contains(&p), "managed set missing {p}");
+        }
+        for p in ["AGENTS.md", ".github/copilot-instructions.md"] {
+            assert!(!paths.contains(&p), "{p} can be a team's own");
         }
     }
 
@@ -1583,33 +1441,6 @@ mod setup_tests {
     }
 
     #[test]
-    fn resetting_one_shared_instruction_reader_preserves_the_other() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join(".vibe/skills/joy")).unwrap();
-        fs::create_dir_all(root.join(".agents/skills/joy")).unwrap();
-        fs::write(root.join(".vibe/skills/joy/SKILL.md"), "vibe").unwrap();
-        fs::write(root.join(".agents/skills/joy/SKILL.md"), "agy").unwrap();
-        fs::write(root.join("AGENTS.md"), "shared").unwrap();
-
-        let agy = plan_reset(root, Some("agy")).unwrap();
-        assert!(!agy.files.iter().any(|(_, path)| *path == "AGENTS.md"));
-        assert!(agy
-            .files
-            .iter()
-            .any(|(_, path)| *path == ".agents/skills/joy/SKILL.md"));
-
-        let all = plan_reset(root, None).unwrap();
-        assert_eq!(
-            all.files
-                .iter()
-                .filter(|(_, path)| *path == "AGENTS.md")
-                .count(),
-            1
-        );
-    }
-
-    #[test]
     fn has_ai_member_false_with_only_human_members() {
         let tmp = tempfile::tempdir().unwrap();
         seed_project_yaml(
@@ -1686,9 +1517,9 @@ mod setup_tests {
     }
 
     #[test]
-    fn untrack_gitignored_tool_files_untracks_committed_paths() {
-        // A repo where AGENTS.md was committed before the ignore entry: after
-        // untracking it is untracked but stays on disk.
+    fn untrack_gitignored_tool_files_keeps_a_committed_agents_md() {
+        // Tool files committed before the ignore entry are untracked but stay
+        // on disk; instruction files a team committed stay tracked.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let git = |args: &[&str]| {
@@ -1707,14 +1538,20 @@ mod setup_tests {
         fs::write(root.join("AGENTS.md"), "committed").unwrap();
         fs::create_dir_all(root.join(".vibe")).unwrap();
         fs::write(root.join(".vibe/config.toml"), "x").unwrap();
-        git(&["add", "AGENTS.md", ".vibe/config.toml"]);
+        fs::create_dir_all(root.join(".github")).unwrap();
+        fs::write(root.join(".github/copilot-instructions.md"), "x").unwrap();
+        git(&["add", "AGENTS.md", ".vibe/config.toml", ".github"]);
         git(&["commit", "-q", "-m", "seed"]);
         assert!(joy_core::vcs::path_is_tracked(root, "AGENTS.md"));
         assert!(joy_core::vcs::path_is_tracked(root, ".vibe/"));
 
         untrack_gitignored_tool_files(root);
 
-        assert!(!joy_core::vcs::path_is_tracked(root, "AGENTS.md"));
+        assert!(joy_core::vcs::path_is_tracked(root, "AGENTS.md"));
+        assert!(joy_core::vcs::path_is_tracked(
+            root,
+            ".github/copilot-instructions.md"
+        ));
         assert!(!joy_core::vcs::path_is_tracked(root, ".vibe/"));
         assert!(root.join("AGENTS.md").is_file());
         assert!(root.join(".vibe/config.toml").is_file());
