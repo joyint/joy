@@ -17,3 +17,12 @@ doctest = false
 
 [dev-dependencies]
 joy-test-env = { path = "../joy-test-env" }
+joy-core = { workspace = true }
+joy-forge-fake = { path = "../joy-forge-fake" }
+joy-plugins = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
+
+[[test]]
+name = "components"
+path = "tests/components/main.rs"

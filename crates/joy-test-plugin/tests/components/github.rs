@@ -1,0 +1,381 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+use std::sync::{Arc, Mutex};
+
+use joy_core::plugins::remote::{Access, NewRepository, Release};
+use joy_core::plugins::Error;
+use joy_forge_fake::{Call, FakeForge, Reply};
+use serde_json::{json, Value};
+
+use crate::desk::{asking, enter, Desk};
+
+/// An Enterprise Server with one account. `good` is the token it accepts and
+/// `refresh` the refresh token, each replaced when it is spent.
+#[derive(Default)]
+struct Server {
+    good: Mutex<String>,
+    refresh: Mutex<String>,
+    scopes: Mutex<String>,
+    renewals: Mutex<u32>,
+    down: Mutex<bool>,
+    polls: Mutex<u32>,
+}
+
+impl Server {
+    fn start(good: &str) -> (Arc<Server>, FakeForge) {
+        let server = Arc::new(Server {
+            good: Mutex::new(good.into()),
+            scopes: Mutex::new("repo, user:email".into()),
+            ..Server::default()
+        });
+        let answers = server.clone();
+        let forge = FakeForge::start(move |call| answers.answer(call));
+        (server, forge)
+    }
+
+    fn answer(&self, call: &Call) -> Reply {
+        if *self.down.lock().unwrap() {
+            return Reply::hang_up();
+        }
+        let path = call.path.split('?').next().unwrap_or_default();
+        match path {
+            "/login/device/code" => {
+                return Reply::json(
+                    200,
+                    json!({
+                        "device_code": "d1",
+                        "user_code": "ABCD-1234",
+                        "verification_uri": "https://git.example.com/login/device",
+                        "expires_in": 900,
+                        "interval": 1,
+                    })
+                    .to_string(),
+                )
+            }
+            "/login/oauth/access_token" => return self.token(call),
+            "/api/v3/meta" => {
+                return Reply::json(200, "{}").with_header("X-GitHub-Enterprise-Version", "3.20")
+            }
+            _ => {}
+        }
+        let good = format!("Bearer {}", self.good.lock().unwrap());
+        if call.authorization() != Some(good.as_str()) {
+            return Reply::json(401, r#"{"message":"Bad credentials"}"#);
+        }
+        let scopes = self.scopes.lock().unwrap().clone();
+        let ok = |body: Value| {
+            Reply::json(200, body.to_string()).with_header("X-OAuth-Scopes", &scopes)
+        };
+        let Some(path) = path.strip_prefix("/api/v3") else {
+            return Reply::not_found();
+        };
+        match (call.method.as_str(), path) {
+            ("GET", "/user") => ok(json!({ "id": 7, "login": "anna", "name": "Anna" })),
+            ("GET", "/user/emails") => ok(json!([
+                { "email": "open@example.com", "primary": false, "verified": false },
+                { "email": "anna@example.com", "primary": true, "verified": true },
+            ])),
+            ("GET", "/repos/acme/api") => ok(json!({
+                "full_name": "acme/api",
+                "default_branch": "main",
+                "size": 2,
+                "permissions": { "push": true },
+            })),
+            ("GET", "/repos/acme/api/branches") => ok(json!([{ "name": "main" }])),
+            ("GET", "/repos/acme/api/contents/.joy/project.yaml") => Reply::text(200, "name: API"),
+            ("GET", "/repos/acme/api/git/trees/HEAD") => ok(json!({
+                "truncated": false,
+                "tree": [
+                    { "path": "src", "type": "tree" },
+                    { "path": "src/main.rs", "type": "blob" },
+                ],
+            })),
+            ("GET", "/user/repos") => {
+                let first = call.path.contains("&page=1&");
+                let count = if first { 100 } else { 1 };
+                let one = |n: usize| {
+                    json!({
+                        "full_name": format!("acme/part-{n}"),
+                        "clone_url": format!("https://git.example.com/acme/part-{n}.git"),
+                        "private": true,
+                        "permissions": { "push": n != 1 },
+                    })
+                };
+                ok(Value::Array((0..count).map(one).collect()))
+            }
+            ("POST", "/user/repos") => {
+                let body = call.json().unwrap();
+                ok(json!({
+                    "full_name": format!("anna/{}", body["name"].as_str().unwrap()),
+                    "clone_url": "https://git.example.com/anna/new.git",
+                    "private": body["private"],
+                    "permissions": { "push": true },
+                }))
+            }
+            ("POST", "/repos/acme/api/releases") => {
+                ok(json!({ "html_url": "https://git.example.com/acme/api/releases/v1" }))
+            }
+            _ => Reply::not_found(),
+        }
+    }
+
+    fn token(&self, call: &Call) -> Reply {
+        let granted = |access: &str| {
+            Reply::json(
+                200,
+                json!({
+                    "access_token": access,
+                    "refresh_token": format!("{access}-refresh"),
+                    "expires_in": 28800,
+                    "scope": "repo,user:email",
+                })
+                .to_string(),
+            )
+        };
+        if call.body.contains("grant_type=refresh_token") {
+            *self.renewals.lock().unwrap() += 1;
+            let refresh = self.refresh.lock().unwrap().clone();
+            if refresh.is_empty() || !call.body.contains(&refresh) {
+                return Reply::json(200, r#"{"error":"bad_refresh_token"}"#);
+            }
+            *self.good.lock().unwrap() = "gho_2".into();
+            *self.refresh.lock().unwrap() = "gho_2-refresh".into();
+            return granted("gho_2");
+        }
+        let mut polls = self.polls.lock().unwrap();
+        *polls += 1;
+        match *polls {
+            1 => Reply::json(200, r#"{"error":"authorization_pending"}"#),
+            _ => {
+                *self.good.lock().unwrap() = "gho_1".into();
+                *self.refresh.lock().unwrap() = "gho_1-refresh".into();
+                granted("gho_1")
+            }
+        }
+    }
+}
+
+/// Signed in with a token entered by hand.
+fn signed_in(desk: &Desk, forge: &FakeForge, token: &str) -> String {
+    enter("github", &forge.base(), &[]);
+    *desk.anna.token.lock().unwrap() = Some(token.into());
+    desk.run("github", "login", &[("server", &forge.base())])
+        .unwrap()
+}
+
+fn remote(forge: &FakeForge) -> String {
+    format!("{}/acme/api.git", forge.base())
+}
+
+#[test]
+fn a_code_to_type_signs_in_and_the_token_is_renewed_when_it_was_refused() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("");
+    enter("github", &forge.base(), &[("client-id", "app")]);
+
+    let said = desk.run("github", "login", &[("server", &forge.base())]);
+
+    assert!(said.unwrap().contains("as anna"));
+    let shown = desk.anna.shown.lock().unwrap().join("\n");
+    assert!(shown.contains("ABCD-1234"), "{shown}");
+    let github = desk.plugin("github");
+    let first = github
+        .credential(&remote(&forge), Access::Write, false, &asking())
+        .unwrap();
+    assert_eq!((first.username.as_str(), first.secret.as_str()), ("x-access-token", "gho_1"));
+    assert!(first.proven);
+    assert_eq!(*server.renewals.lock().unwrap(), 0, "only on demand");
+
+    *server.good.lock().unwrap() = "gho_2".into();
+    let second = github
+        .credential(&remote(&forge), Access::Write, true, &asking())
+        .unwrap();
+    assert_eq!(second.secret, "gho_2");
+    assert_eq!(*server.renewals.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_refused_renewal_needs_a_sign_in_and_an_unreachable_server_does_not() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("");
+    enter("github", &forge.base(), &[("client-id", "app")]);
+    desk.run("github", "login", &[("server", &forge.base())])
+        .unwrap();
+    let github = desk.plugin("github");
+    let renewed = || {
+        github
+            .credential(&remote(&forge), Access::Read, true, &asking())
+            .map(|credential| credential.secret)
+            .map_err(|refusal| refusal.reason)
+    };
+
+    *server.down.lock().unwrap() = true;
+    assert_eq!(renewed(), Err("offline".into()));
+
+    *server.down.lock().unwrap() = false;
+    *server.good.lock().unwrap() = "another".into();
+    *server.refresh.lock().unwrap() = "another".into();
+    assert_eq!(renewed(), Err("no-sign-in".into()));
+    let asked = *server.renewals.lock().unwrap();
+    assert_eq!(renewed(), Err("no-sign-in".into()));
+    assert_eq!(
+        *server.renewals.lock().unwrap(),
+        asked,
+        "a spent refresh token is not tried again"
+    );
+}
+
+#[test]
+fn the_account_is_known_by_its_id_and_its_verified_addresses() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    let said = signed_in(&desk, &forge, "ghp_1");
+    assert!(said.contains("as anna"), "{said}");
+
+    let github = desk.plugin("github");
+    let account = github.account(&remote(&forge), &asking()).unwrap();
+    assert_eq!((account.id.as_str(), account.login.as_str()), ("7", "anna"));
+    assert_eq!(account.verified_addresses(), ["anna@example.com"]);
+
+    let listed = github.accounts(&forge.base(), &asking()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "7");
+
+    let keys = [
+        "7+old-name@users.noreply.127.0.0.1",
+        "8+anna@users.noreply.127.0.0.1",
+        "ANNA@example.com",
+        "open@example.com",
+    ]
+    .map(String::from);
+    assert_eq!(
+        github.own_keys(&remote(&forge), &keys, &asking()),
+        [keys[0].clone(), keys[2].clone()]
+    );
+}
+
+#[test]
+fn signing_out_ends_it_and_a_server_nobody_knows_is_told_apart_by_asking() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    let github = desk.plugin("github");
+    signed_in(&desk, &forge, "ghp_1");
+    assert!(github.handles(&remote(&forge), &asking()));
+
+    let said = desk.run("github", "logout", &[("server", &forge.base())]);
+    assert!(said.unwrap().contains("Signed out of"));
+    let refusal = github
+        .credential(&remote(&forge), Access::Read, false, &asking())
+        .unwrap_err();
+    assert_eq!(refusal.reason, "no-sign-in");
+    let again = desk.run("github", "logout", &[("server", &forge.base())]);
+    assert!(again.unwrap().contains("Nobody is signed in"));
+
+    let (_other, unlisted) = Server::start("x");
+    assert!(github.handles(&remote(&unlisted), &asking()));
+    let elsewhere = FakeForge::start(|_| Reply::not_found());
+    assert!(!github.handles(&remote(&elsewhere), &asking()));
+}
+
+#[test]
+fn a_repository_is_read_without_cloning_it() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    signed_in(&desk, &forge, "ghp_1");
+    let github = desk.plugin("github");
+    let (repositories, url) = (github.repositories().unwrap(), remote(&forge));
+
+    let details = repositories.inspect(&url, &asking()).unwrap();
+    assert!(details.visible && details.writable);
+    assert_eq!(details.default_branch.as_deref(), Some("main"));
+    assert_eq!(details.size_bytes, Some(2048));
+    let read = |path| repositories.read_file(&url, path, &asking()).unwrap();
+    assert_eq!(read(".joy/project.yaml").as_deref(), Some("name: API"));
+    assert_eq!(read("missing"), None);
+    let files = repositories.list_files(&url, &asking()).unwrap();
+    assert_eq!(files.paths, ["src/main.rs"]);
+    assert_eq!(
+        repositories.protected_branches(&url, &asking()).unwrap(),
+        ["main"]
+    );
+    let hidden = format!("{}/acme/hidden.git", forge.base());
+    assert!(!repositories.inspect(&hidden, &asking()).unwrap().visible);
+    assert_eq!(
+        github.web_url(&url, &asking()),
+        Some(format!("{}/acme/api", forge.base()))
+    );
+}
+
+#[test]
+fn the_repositories_of_an_account_come_in_pages() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    signed_in(&desk, &forge, "ghp_1");
+    let github = desk.plugin("github");
+    let repositories = github.repositories().unwrap();
+    let search = |query, page| {
+        repositories
+            .search(&forge.base(), query, page, &asking())
+            .unwrap()
+    };
+    let first = search(None, None);
+    assert_eq!(first.repositories.len(), 100);
+    assert!(first.repositories[1].read_only);
+    let second = search(None, first.next.as_deref());
+    assert_eq!((second.repositories.len(), second.next), (1, None));
+    let found = search(Some("ACME 42"), None).repositories;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "acme/part-42");
+}
+
+#[test]
+fn creating_says_what_the_sign_in_lacks() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("ghp_1");
+    *server.scopes.lock().unwrap() = "public_repo".into();
+    signed_in(&desk, &forge, "ghp_1");
+    let github = desk.plugin("github");
+    let repositories = github.repositories().unwrap();
+    let new = |private| NewRepository {
+        name: "new".into(),
+        owner: None,
+        private,
+    };
+
+    let refused = repositories
+        .create(&forge.base(), &new(true), &asking())
+        .unwrap_err();
+    assert_eq!(refused.needed, ["repo"]);
+    assert_eq!(refused.have, ["public_repo"]);
+    assert!(!forge.saw("POST", "/api/v3/user/repos"));
+
+    let created = repositories
+        .create(&forge.base(), &new(false), &asking())
+        .unwrap();
+    assert_eq!(created.title, "anna/new");
+    assert!(repositories.may_create(&forge.base(), &asking()));
+}
+
+#[test]
+fn a_release_answers_its_page_and_a_failure_names_the_tag() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    signed_in(&desk, &forge, "ghp_1");
+    let github = desk.plugin("github");
+    let release = Release {
+        tag: "v1".into(),
+        title: "One".into(),
+        notes: "First.".into(),
+    };
+    assert_eq!(
+        github
+            .publish_release(&remote(&forge), &release, &asking())
+            .unwrap()
+            .as_deref(),
+        Some("https://git.example.com/acme/api/releases/v1")
+    );
+    let missing = format!("{}/acme/none.git", forge.base());
+    let refused = github.publish_release(&missing, &release, &asking());
+    assert!(matches!(&refused, Err(Error::NotFound(_))), "{refused:?}");
+}
