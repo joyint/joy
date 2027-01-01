@@ -1,0 +1,27 @@
+id: JOY-0327-33
+
+title: Packages, releases, documents and tutorial without joy-forge
+
+type: story
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 4
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:34.198360363Z
+
+description: Installers, packages and workflows ship one binary; plugin build and signing; ARCHITECTURE, README, plugin author guide and AI tutorial.
+

@@ -1,0 +1,27 @@
+id: JOY-0326-C8
+
+title: MS Planner as a plugin
+
+type: story
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 6
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:34.141120765Z
+
+description: The sync rules built on feat/joy-plugins on top of the project interface, with wake.
+

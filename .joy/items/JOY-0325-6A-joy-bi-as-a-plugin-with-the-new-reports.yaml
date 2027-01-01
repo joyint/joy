@@ -1,0 +1,27 @@
+id: JOY-0325-6A
+
+title: Joy BI as a plugin with the new reports
+
+type: story
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 5
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:34.077296161Z
+
+description: milestone, velocity, report and group in the accepted design; JoyNode gains hint and ranking.
+

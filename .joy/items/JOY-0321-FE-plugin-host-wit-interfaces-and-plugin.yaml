@@ -1,0 +1,27 @@
+id: JOY-0321-FE
+
+title: Plugin host, WIT interfaces and plugin SDK
+
+type: story
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 6
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:33.836652570Z
+
+description: Wasmtime host crate, versioned WIT, WASI network behind joy's proxy and certificates, rights on every call, time limits, guest SDK. Pulley on macOS.
+

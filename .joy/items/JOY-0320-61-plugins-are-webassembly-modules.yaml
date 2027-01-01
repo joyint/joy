@@ -1,0 +1,21 @@
+id: JOY-0320-61
+
+title: Plugins are WebAssembly modules
+
+type: epic
+
+status: new
+
+priority: high
+
+capabilities:
+- conceive
+
+- plan
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:11.509860168Z
+
+description: The joy part of JI-01B9-03, decided in JI-01B8-65.
+

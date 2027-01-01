@@ -1,0 +1,27 @@
+id: JOY-0324-49
+
+title: GitHub, GitLab and Gitea as built-in plugins
+
+type: story
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 6
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:34.016578936Z
+
+description: The three forges become modules embedded in joy; joy-forge, joy forge and forges.yaml go; existing sign-ins and settings are taken over.
+

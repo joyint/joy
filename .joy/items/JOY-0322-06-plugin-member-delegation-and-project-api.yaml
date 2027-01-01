@@ -1,0 +1,27 @@
+id: JOY-0322-06
+
+title: Plugin member, delegation and project API
+
+type: story
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 5
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:33.895152669Z
+
+description: Member kind plugin with the next project format, delegation by any member for themself, smaller rights of AI member and plugin, project interface with three-way merge.
+

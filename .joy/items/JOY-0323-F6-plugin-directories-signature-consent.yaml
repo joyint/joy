@@ -1,0 +1,27 @@
+id: JOY-0323-F6
+
+title: Plugin directories, signature, consent and joy plugins
+
+type: story
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 5
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T21:28:33.955853935Z
+
+description: Search order, Ed25519 section, consent per plugin and place, ls, install, remove, update, enable, disable, plugin commands and settings.
+
