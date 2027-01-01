@@ -150,7 +150,7 @@ AI members can do what you allow them to (plan, implement, review, ...), but nev
 | **Members and gates** | `joy project` - capabilities per member, status rules that require a human sign-off |
 | **Encryption** | `joy crypt` - selective end-to-end encryption of items and paths |
 | **Team chats** | `joy chat` - sealed chats that live in the repository |
-| **Forges** | `joy forge login` for GitHub, GitLab and Gitea |
+| **Forges** | `joy github login`, and the same for `gitlab` and `gitea` |
 | **Plugins** | `joy-<name>` executables on your PATH that implement Joy's plugin interface |
 
 ## Documentation
