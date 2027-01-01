@@ -35,5 +35,9 @@ comments:
   date: 2027-01-01T22:06:07.484164361Z
   text: 'State: the plugin is written, nothing of it is compiled or run yet, because the build gate was closed. plugins/msplanner holds the sync as plain logic (both directions, agreed values per item, claims, parts, throttling, wake-up, device sign-in), unit tests, and component tests against a Planner, a project and a machine in memory. The last commit joins it to the SDK and builds only together with the foundation branch. Still to do: format, clippy, tests, the wasm32-wasip2 build and a try-out against a real plan. Nobody can sign in until the app is registered with Microsoft, as only a placeholder client id exists.'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T22:09:46.723755454Z
+  text: 'The foundation is merged into this branch. Plugins now learn the ids of encrypted items, and nothing of what they say. MS Planner removes title and description of such an item from the shared data, leaves its task alone and counts it in status. The guard for the test environment covers the plugins. Still nothing compiled or run: the build gate is closed.'
+
 description: The sync rules built on feat/joy-plugins on top of the project interface, with wake.
 
