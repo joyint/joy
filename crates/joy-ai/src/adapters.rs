@@ -54,7 +54,7 @@ pub struct AdapterSpec {
     pub model_env: Option<&'static str>,
     /// The environment variable naming the tool's HOME directory (session logs,
     /// caches and, for every current tool, the person's LOGIN: VIBE_HOME,
-    /// CLAUDE_CONFIG_DIR, QWEN_DIR). Only an ISOLATED host that provides
+    /// CLAUDE_CONFIG_DIR, QWEN_HOME). Only an ISOLATED host that provides
     /// credentials itself may redirect it (the platform container); a desktop
     /// must NEVER, or the agent loses the person's sign-in.
     pub state_env: Option<&'static str>,
@@ -181,7 +181,7 @@ pub const ADAPTERS: &[AdapterSpec] = &[
         }],
         key_env: Some("OPENAI_API_KEY"),
         model_env: Some("OPENAI_MODEL"),
-        state_env: Some("QWEN_DIR"),
+        state_env: Some("QWEN_HOME"),
         install_hint: "Install Qwen Code, then sign in there.",
         install_command: Some("npm i -g @qwen-code/qwen-code"),
         tool: None,
