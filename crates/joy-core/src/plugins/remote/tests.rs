@@ -1,0 +1,136 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+use super::*;
+
+struct Fake {
+    id: &'static str,
+    server: &'static str,
+}
+
+impl RemotePlugin for Fake {
+    fn id(&self) -> &str {
+        self.id
+    }
+    fn display(&self) -> &str {
+        self.id
+    }
+    fn handles(&self, url: &str, _: &Asking) -> bool {
+        url.contains(self.server)
+    }
+    fn accounts(&self, _: &str, _: &Asking) -> Result<Vec<Account>, Error> {
+        Ok(Vec::new())
+    }
+    fn credential(&self, _: &str, _: Access, _: bool, _: &Asking) -> Result<Credential, Refusal> {
+        Ok(Credential {
+            username: "anna".into(),
+            secret: "s3cr3t".into(),
+            proven: true,
+            ttl_s: 60,
+        })
+    }
+    fn web_url(&self, _: &str, _: &Asking) -> Option<String> {
+        None
+    }
+    fn account(&self, _: &str, _: &Asking) -> Result<Account, Error> {
+        Ok(Account::default())
+    }
+    fn own_keys(&self, _: &str, _: &[String], _: &Asking) -> Vec<String> {
+        Vec::new()
+    }
+    fn recognise_address(&self, _: &str, _: &Asking) -> Option<String> {
+        None
+    }
+    fn publish_release(&self, _: &str, _: &Release, _: &Asking) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
+    fn repositories(&self) -> Option<&dyn Repositories> {
+        None
+    }
+}
+
+struct Fakes;
+
+impl RemotePlugins for Fakes {
+    fn list(&self) -> Vec<Arc<dyn RemotePlugin>> {
+        vec![
+            Arc::new(Fake {
+                id: "one",
+                server: "one.example.com",
+            }),
+            Arc::new(Fake {
+                id: "two",
+                server: "example.com",
+            }),
+        ]
+    }
+}
+
+fn remotes(url: &str) -> Vec<(String, String)> {
+    vec![("origin".to_string(), url.to_string())]
+}
+
+#[test]
+fn without_a_registration_nobody_answers() {
+    let asking = Asking::rootless();
+    assert!(all().is_empty());
+    assert!(by_id("one").is_none());
+    assert!(responsible(
+        None,
+        &remotes("https://one.example.com/acme/api.git"),
+        &asking
+    )
+    .is_none());
+}
+
+#[test]
+fn the_projects_word_decides_before_the_address() {
+    register(Arc::new(Fakes));
+    let asking = Asking::rootless();
+    let at_one = remotes("https://one.example.com/acme/api.git");
+    let chosen = |forge: Option<&str>| {
+        responsible(forge, &at_one, &asking).map(|(plugin, _)| plugin.id().to_string())
+    };
+    assert_eq!(chosen(None).as_deref(), Some("one"));
+    assert_eq!(chosen(Some("two")).as_deref(), Some("two"));
+    assert_eq!(chosen(Some("none")), None);
+    assert!(responsible(None, &[], &asking).is_none());
+    assert_eq!(
+        handling("https://one.example.com/acme/api.git", &asking).len(),
+        2
+    );
+}
+
+#[test]
+fn a_credential_never_prints_its_secret() {
+    let credential = Fakes.list()[0]
+        .credential(
+            "https://one.example.com",
+            Access::Read,
+            false,
+            &Asking::rootless(),
+        )
+        .unwrap();
+    assert!(!format!("{credential:?}").contains("s3cr3t"));
+}
+
+#[test]
+fn the_primary_address_comes_first_and_an_unverified_one_never() {
+    let address = |address: &str, primary, verified| MailAddress {
+        address: address.into(),
+        primary,
+        verified,
+    };
+    let account = Account {
+        addresses: vec![
+            address("second@example.com", false, true),
+            address("open@example.com", false, false),
+            address("first@example.com", true, true),
+        ],
+        ..Account::default()
+    };
+    assert_eq!(
+        account.verified_addresses(),
+        ["first@example.com", "second@example.com"]
+    );
+}

@@ -37,6 +37,7 @@ pub mod merge;
 pub mod migrations;
 pub mod milestones;
 pub mod model;
+pub mod plugins;
 pub mod privacy;
 pub mod project_meta;
 pub mod redact;

@@ -4,11 +4,14 @@ title: Plugin host, WIT interfaces and plugin SDK
 
 type: story
 
-status: new
+status: in-progress
 
 priority: high
 
 parent: JOY-0320-61
+
+assignees:
+- member: claude
 
 capabilities:
 - plan
@@ -22,6 +25,11 @@ effort: 6
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
 created: 2027-01-01T21:28:33.836652570Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T21:30:13.922896722Z
+  text: 'Plan: WIT packages with a version per interface first, then the host traits and the neutral remote/repositories traits in joy-core, then crates/joy-plugins (Wasmtime component host: loading, version check, rights, time limits, network through joy''s proxy and trust, config/storage/secrets/exec for CLI and desktop), then the plugins/ workspace with the SDK and an example module for the component tests. Plugin directories, signature, consent, commands and the forges stay outside; consent and module source come in as parameters.'
 
 description: Wasmtime host crate, versioned WIT, WASI network behind joy's proxy and certificates, rights on every call, time limits, guest SDK. Pulley on macOS.
 
