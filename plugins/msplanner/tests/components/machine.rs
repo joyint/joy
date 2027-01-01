@@ -43,7 +43,7 @@ pub struct Machine {
     /// How long one request takes.
     pub request_ms: u64,
     pub secrets_read: Cell<usize>,
-    writes: Cell<u64>,
+    pub writes: Cell<u64>,
 }
 
 impl Machine {

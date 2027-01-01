@@ -490,7 +490,7 @@ fn may_join(root: &Path, id: &str) -> Result<bool> {
     }
     let person = joy_core::identity::acting_human_key(root)?;
     let may = Guard::load(root)?
-        .check(&Action::ManageProject, &Identity::new(&person, None, true))
+        .check(&Action::ManageProject, &Identity::new(person.as_str(), None, true))
         .is_allowed();
     if !may {
         bail!("a member with the manage capability has to add {id} to this project first");
@@ -502,7 +502,7 @@ fn may_join(root: &Path, id: &str) -> Result<bool> {
 fn manager(root: &Path) -> Result<crate::auth_gate::Unlocked> {
     let project = store::load_project(root)?;
     let person = crate::auth_gate::unlock_acting(root, &project)?;
-    let identity = Identity::new(&person.member_key, None, true);
+    let identity = Identity::new(person.member_key.as_str(), None, true);
     Guard::load(root)?
         .check(&Action::ManageProject, &identity)
         .enforce(root, "project", &identity)?;
@@ -535,7 +535,7 @@ fn disable(machine: &Machine, root: Option<&Path>, id: &str) -> Result<()> {
             .any(|one| one == id)
         {
             let person = manager(root)?;
-            let identity = Identity::new(&person.member_key, None, true);
+            let identity = Identity::new(person.member_key.as_str(), None, true);
             member::remove(root, &identity, id)?;
             machine.forget_delegation(id, root)?;
             joy_core::git_ops::auto_git_post_command(

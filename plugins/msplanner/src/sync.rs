@@ -975,3 +975,9 @@ enum Given {
     /// Somebody changed the task in between; nothing is agreed on.
     Overtaken,
 }
+
+/// An address in the form in which Microsoft accounts are kept.
+fn address(email: Option<&str>) -> Option<String> {
+    let email = email?.trim();
+    (!email.is_empty()).then(|| email.to_lowercase())
+}

@@ -23,7 +23,7 @@ use crate::bindings::offered::joy;
 use crate::bindings::offered::joy::types::types::Error as WitError;
 use crate::net::{Network, SendError, Times};
 use crate::rights::{fill_command, ItemRights, Reach};
-use crate::services::{Caller, Presence, Redirect, Server, Services, StorageScope};
+use crate::services::{Caller, Presence, Redirect, Server, Services};
 
 /// What a plugin may print for its author before the rest is dropped.
 const LARGEST_LOG: usize = 64 * 1024;
@@ -110,7 +110,7 @@ pub(crate) struct State {
     log: MemoryOutputPipe,
     grant: Grant,
     until: Instant,
-    locks: HashMap<(StorageScope, String), Box<dyn Send + Sync>>,
+    locks: HashMap<(u8, String), Box<dyn Send + Sync>>,
     memory: Memory,
 }
 
@@ -368,7 +368,7 @@ mod storage {
         }
 
         async fn lock(&mut self, scope: Scope, key: String, wait_ms: u32) -> bool {
-            let held = (scope, key.clone());
+            let held = (scope as u8, key.clone());
             if self.locks.contains_key(&held) {
                 return true;
             }
@@ -386,7 +386,7 @@ mod storage {
         }
 
         async fn unlock(&mut self, scope: Scope, key: String) {
-            self.locks.remove(&(scope, key));
+            self.locks.remove(&(scope as u8, key));
         }
     }
 }

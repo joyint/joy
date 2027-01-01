@@ -15,7 +15,7 @@ use wasmtime::Store;
 
 use crate::bindings::{self, offered::joy::types::types::Error as WitError};
 use crate::net::Network;
-use crate::rights::{Host, ItemRights, Reach, Rights};
+use crate::rights::{Host, Reach, Rights};
 use crate::runtime::{runtime, Runtime};
 use crate::services::{Caller, Services};
 use crate::state::{Grant, State, LARGEST_MEMORY};
@@ -379,7 +379,7 @@ fn call<T: Send + 'static>(
         let mut store = Store::new(&runtime.engine, State::new(grant, limit));
         store.epoch_deadline_async_yield_and_update(1);
         store.set_epoch_deadline(1);
-        store.limiter(State::memory);
+        store.limiter(|state| state.memory());
         let answer = match module.instantiate_async(&mut store).await {
             Ok(instance) => ask(&mut store, instance).await,
             Err(error) => Err(error),

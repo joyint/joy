@@ -17,7 +17,7 @@ use joy_plugins::rights::{Listed, ListedHost};
 use joy_plugins::services::{Redirect, Ui};
 use joy_plugins::{signature, Manifest, Mismatch, Network, Policy, Remotes};
 
-use crate::{color, JOY};
+use crate::JOY;
 
 /// The project the command runs in.
 pub fn root() -> Option<PathBuf> {
