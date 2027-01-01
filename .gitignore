@@ -1,4 +1,5 @@
 /target/
+/plugins/target/
 
 app/node_modules/
 app/.yarn/cache/
