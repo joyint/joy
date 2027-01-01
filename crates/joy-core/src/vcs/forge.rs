@@ -2945,6 +2945,17 @@ fn workdir_relative(repo: &git2::Repository, dir: &Path, path: &str) -> Option<S
     )
 }
 
+/// The exclude file this clone keeps for itself (`info/exclude`, shared by its
+/// worktrees), and where `paths`, relative to `dir`, sit below the working tree.
+pub fn exclude_file(dir: &Path, paths: &[&str]) -> Option<(std::path::PathBuf, Vec<String>)> {
+    let repo = open(dir).ok()?;
+    let below = paths
+        .iter()
+        .map(|path| workdir_relative(&repo, dir, path))
+        .collect::<Option<_>>()?;
+    Some((repo.commondir().join("info").join("exclude"), below))
+}
+
 /// Does a `.gitignore` rule match `path` (relative to `dir`), tracked or
 /// not? `git check-ignore`'s question; errors count as not ignored.
 pub fn is_ignored(dir: &Path, path: &str) -> bool {
@@ -3666,6 +3677,41 @@ pub fn checkout_picture(repo_dir: &Path) -> std::collections::BTreeMap<String, S
         picture.insert(path.to_string(), holds);
     }
     picture
+}
+
+/// The files below `paths` (relative to `dir`) that the index does not hold,
+/// ignored ones included, named from the top of the working tree.
+pub fn untracked_under(dir: &Path, paths: &[&str]) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let present: Vec<&&str> = paths.iter().filter(|p| dir.join(p).exists()).collect();
+    if present.is_empty() {
+        return out;
+    }
+    let Ok(repo) = open(dir) else {
+        return out;
+    };
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(true)
+        .recurse_ignored_dirs(true)
+        .disable_pathspec_match(true);
+    for path in present {
+        let Some(below) = workdir_relative(&repo, dir, path) else {
+            return out;
+        };
+        opts.pathspec(below);
+    }
+    let Ok(statuses) = repo.statuses(Some(&mut opts)) else {
+        return out;
+    };
+    for entry in statuses.iter() {
+        let untracked = git2::Status::IGNORED | git2::Status::WT_NEW;
+        if let (true, Ok(path)) = (entry.status().intersects(untracked), entry.path()) {
+            out.insert(path.to_string());
+        }
+    }
+    out
 }
 
 /// The commit signature of the acting member: the one place that decides what

@@ -4,9 +4,12 @@ title: One shared AGENTS.md and skill folder for all AI tools
 
 type: story
 
-status: new
+status: in-progress
 
 priority: high
+
+assignees:
+- member: claude
 
 capabilities:
 - plan
@@ -20,6 +23,11 @@ effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
 created: 2027-01-01T23:19:10.174642605Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T23:24:53.208657853Z
+  text: 'Plan: (1) tests first with fixtures of the former layout; (2) one block module for byte-exact insert, replace and remove (half or reversed markers, CRLF); (3) AGENTS.md with the block for all tools, .claude/CLAUDE.md imports it, skill in .agents/skills/joy plus the copy for Claude; (4) the former layout is known only to a dated migration that each tool''s refresh runs, so it does not depend on the version marker; (5) .gitignore block without AGENTS.md and copilot-instructions.md, a purely generated file is hidden through the clone''s own exclude file; (6) Vibe agent fields, Copilot''s unsupported key; (7) tutorials and help.'
 
 description: |-
   All five AI tools can work from the same project files. Joy writes its instructions once, into AGENTS.md, and the skill once, into .agents/skills/joy/. Claude Code gets a .claude/CLAUDE.md whose Joy block only imports ../AGENTS.md, and its own copy of the skill, because it reads only .claude/skills. Permission settings and agent definitions stay per tool.
