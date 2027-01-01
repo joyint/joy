@@ -258,12 +258,8 @@ fn open_in_browser(url: &str) -> bool {
 }
 
 /// Whether the command acts for an AI member.
-pub fn acts_for_an_ai(root: Option<&Path>) -> bool {
-    process_host() == HostKind::Delegated
-        || root.is_some_and(|root| {
-            joy_core::identity::resolve_identity(root)
-                .is_ok_and(|identity| identity.delegated_by.is_some())
-        })
+pub fn acts_for_an_ai() -> bool {
+    process_host() == HostKind::Delegated || joy_core::identity::carries_ai_session()
 }
 
 #[cfg(test)]

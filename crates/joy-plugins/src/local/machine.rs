@@ -131,7 +131,7 @@ impl Machine {
         let manifest = plugin.manifest();
         let standing = || self.permissions.standing(found, &manifest.rights);
         let now = standing()?;
-        if now != Standing::Open || !host.may_ask() {
+        if now != Standing::Open || !host.may_ask() || for_an_ai(host) {
             return Ok(now);
         }
         let _one_at_a_time = self.asking.lock().unwrap_or_else(|e| e.into_inner());
@@ -180,7 +180,7 @@ impl Machine {
         let project = store::load_project(root).map_err(failed)?;
         auth::plugin::active(&project, id).map_err(Error::NotAllowed)?;
         let person = identity::acting_human_key(root).map_err(failed)?;
-        let by_ai = host == HostKind::Delegated || caller.delegated_by.is_some();
+        let by_ai = caller.delegated_by.is_some() || for_an_ai(host);
         let kept = Keychain::new(id, &Holder::Joy, Some(root))?;
         let acting = kept
             .get(SecretScope::UserInProject, &person, DELEGATION)?
@@ -259,9 +259,9 @@ impl Machine {
                 zone: zone(),
                 config: files.clone(),
                 storage: files,
-                secrets: match asking.host {
-                    HostKind::Delegated => Arc::new(secrets.read_only()),
-                    _ => Arc::new(secrets),
+                secrets: match for_an_ai(asking.host) {
+                    true => Arc::new(secrets.read_only()),
+                    false => Arc::new(secrets),
                 },
                 ui: match asking.host.may_ask() {
                     true => self.person.ui(),
@@ -337,6 +337,10 @@ impl Hosting for Machine {
             Standing::Open => Err(not_allowed_yet(plugin.manifest())),
         }
     }
+}
+
+fn for_an_ai(host: HostKind) -> bool {
+    host == HostKind::Delegated || identity::carries_ai_session()
 }
 
 /// The checkout when it holds a joy project.

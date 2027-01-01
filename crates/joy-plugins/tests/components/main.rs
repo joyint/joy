@@ -5,7 +5,10 @@
 
 mod calls;
 mod host;
+mod library;
+mod machine;
 mod network;
 mod questions;
+mod registry;
 
 joy_test_env::isolate!();

@@ -286,7 +286,7 @@ fn run_command(
     let acts = !matches!(name, "login" | "logout");
     let scope = machine.call(&chosen, &asking(root), acts)?;
     let answer = plugin.run(&scope, name, &args);
-    if let (true, Some(root)) = (writes_items(&plugin.manifest().rights), root) {
+    if let (true, Some(root)) = (acts && writes_items(&plugin.manifest().rights), root) {
         let person = scope.caller.member.as_deref().unwrap_or_default();
         joy_core::git_ops::auto_git_post_command(
             root,

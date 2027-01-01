@@ -29,6 +29,7 @@ impl Home {
             ("XDG_STATE_HOME", "state"),
             ("XDG_CACHE_HOME", "cache"),
             ("XDG_CONFIG_HOME", "config"),
+            ("XDG_DATA_HOME", "data"),
             ("LOCALAPPDATA", "local"),
             ("APPDATA", "roaming"),
         ] {

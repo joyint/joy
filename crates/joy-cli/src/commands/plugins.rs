@@ -21,7 +21,7 @@ use joy_plugins::signature;
 use serde::Serialize;
 
 use crate::plugins::{
-    acts_for_an_ai, asking, machine, network, place, plain, rights_rows, root, short_path,
+    acts_for_an_ai, machine, network, place, plain, rights_rows, root, short_path,
     unfit_line, vendor,
 };
 use crate::{color, output, JOY};
@@ -420,7 +420,7 @@ fn is_newer(offered: &str, installed: &str) -> bool {
 }
 
 fn enable(machine: &Machine, root: Option<&Path>, id: &str, force: bool) -> Result<()> {
-    if acts_for_an_ai(root) {
+    if acts_for_an_ai() {
         bail!("only a person allows a plugin");
     }
     let found = machine.library().find(id);
@@ -520,7 +520,7 @@ fn join(root: &Path, person: &crate::auth_gate::Unlocked, chosen: &Chosen) -> Re
 }
 
 fn disable(machine: &Machine, root: Option<&Path>, id: &str) -> Result<()> {
-    if acts_for_an_ai(root) {
+    if acts_for_an_ai() {
         bail!("only a person disables a plugin");
     }
     if let Some(root) = root {
