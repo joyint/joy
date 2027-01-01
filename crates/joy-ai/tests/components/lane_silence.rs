@@ -35,8 +35,8 @@ fn config(dir: &Path, silent: &str, silent_starts: usize) -> LaneConfig {
         client_name: "joy-test".into(),
         client_version: "1".into(),
         fresh_preamble: None,
-        model: None,
         prepare: None,
+        store: None,
     }
 }
 
@@ -50,6 +50,9 @@ fn turn(chat: &str) -> TurnRequest {
         max_price_cents: 0,
         activity: None,
         present: None,
+        model: None,
+        lines: None,
+        ready: None,
     }
 }
 
