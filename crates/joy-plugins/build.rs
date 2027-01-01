@@ -37,9 +37,7 @@ fn main() {
     for id in BUILT_IN {
         let module = match missing.contains(id) {
             false => embedded.join(format!("{id}.wasm")),
-            true if built.contains(id) => {
-                out.join(format!("wasm32-wasip2/release/{id}.wasm"))
-            }
+            true if built.contains(id) => out.join(format!("wasm32-wasip2/release/{id}.wasm")),
             true => continue,
         };
         writeln!(
@@ -80,7 +78,13 @@ fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
     ] {
         cargo.env_remove(name);
     }
-    cargo.args(["build", "--release", "--locked", "--target", "wasm32-wasip2"]);
+    cargo.args([
+        "build",
+        "--release",
+        "--locked",
+        "--target",
+        "wasm32-wasip2",
+    ]);
     for id in &there {
         println!("cargo:rerun-if-changed={}", plugins.join(id).display());
         cargo.args(["--package", id]);

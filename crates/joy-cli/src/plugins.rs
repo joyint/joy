@@ -52,7 +52,9 @@ pub fn ids() -> Vec<String> {
 /// Lets joy-core ask the plugins about remotes.
 pub fn register() {
     match machine(root().as_deref()) {
-        Ok(machine) => joy_core::plugins::remote::register(Arc::new(Remotes::new(Arc::new(machine)))),
+        Ok(machine) => {
+            joy_core::plugins::remote::register(Arc::new(Remotes::new(Arc::new(machine))))
+        }
         Err(error) => tracing::warn!(%error, "no plugins"),
     }
 }
@@ -61,7 +63,11 @@ pub fn register() {
 pub fn say_unfit() {
     let Some(root) = root() else { return };
     let library = library(Some(&root));
-    if library.ids().iter().all(|id| joy_plugins::built_in::is_built_in(id)) {
+    if library
+        .ids()
+        .iter()
+        .all(|id| joy_plugins::built_in::is_built_in(id))
+    {
         return;
     }
     let (Ok(project), Ok(machine)) = (store::load_project(&root), machine(Some(&root))) else {
@@ -311,7 +317,10 @@ Example 1.2.3
 
     #[test]
     fn a_plugin_cannot_rewrite_the_question() {
-        assert_eq!(plain("graph\u{1b}[2K\r.example.com\n"), "graph[2K.example.com");
+        assert_eq!(
+            plain("graph\u{1b}[2K\r.example.com\n"),
+            "graph[2K.example.com"
+        );
     }
 
     #[test]

@@ -115,8 +115,9 @@ impl Permissions {
         if let Some(dir) = self.file.parent() {
             private_file::create_private_dir_all(dir).map_err(|e| failed(&e))?;
         }
-        let _held = file_lock::exclusive(&self.file.with_extension("lock"), file_lock::DEFAULT_WAIT)
-            .map_err(|e| failed(&e))?;
+        let _held =
+            file_lock::exclusive(&self.file.with_extension("lock"), file_lock::DEFAULT_WAIT)
+                .map_err(|e| failed(&e))?;
         let before = self.read()?;
         let mut answers = before.clone();
         change(&mut answers);

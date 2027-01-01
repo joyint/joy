@@ -192,16 +192,17 @@ impl Sync<'_> {
     }
 
     fn read_plan(&mut self) -> Step {
-        let plan = self.graph.plan(&self.state.plan).map_err(|problem| {
-            match problem {
+        let plan = self
+            .graph
+            .plan(&self.state.plan)
+            .map_err(|problem| match problem {
                 Problem::NotFound | Problem::Refused(_) => Halt::from(Error::NotFound(
                     "the plan of this project does not exist any more, or this Microsoft account \
                      may not see it; a manager chooses another one in the settings of MS Planner"
                         .into(),
                 )),
                 other => Halt::from(other),
-            }
-        })?;
+            })?;
         self.state.plan_title = plan.title;
         self.buckets = self.graph.buckets(&plan.id)?;
         Ok(())
@@ -348,9 +349,7 @@ impl Sync<'_> {
             for (id, task) in part {
                 self.go_on()?;
                 let done = match (tasks.get(task), details.get(task.as_str())) {
-                    (Some(task), Some(details)) => {
-                        self.pair(id, task.clone(), details.clone())
-                    }
+                    (Some(task), Some(details)) => self.pair(id, task.clone(), details.clone()),
                     _ => self.missing(id, task),
                 };
                 self.settle(id, done)?;
@@ -930,10 +929,8 @@ impl Sync<'_> {
     }
 
     fn create_task(&mut self, item: &Item) -> Step {
-        let bucket = self.bucket_named(&bucket_name(
-            item.milestone.as_deref(),
-            &self.milestones,
-        ))?;
+        let bucket =
+            self.bucket_named(&bucket_name(item.milestone.as_deref(), &self.milestones))?;
         let users = self.users_assigned(item);
         self.state.creating = Some(item.id.clone());
         self.state.save(self.host)?;

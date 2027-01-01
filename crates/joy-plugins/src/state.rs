@@ -186,7 +186,9 @@ impl State {
         let allowed = self.grant.items.contains(right);
         self.serve(move |services| {
             if !allowed {
-                return Err(Error::Denied("the plugin may not do this with items".into()));
+                return Err(Error::Denied(
+                    "the plugin may not do this with items".into(),
+                ));
             }
             let project = services
                 .project
@@ -329,11 +331,16 @@ impl joy::context::context::Host for State {
 
 impl joy::config::config::Host for State {
     async fn get(&mut self, key: String) -> Option<String> {
-        self.serve(move |s| Ok(s.config.get(&key))).await.ok().flatten()
+        self.serve(move |s| Ok(s.config.get(&key)))
+            .await
+            .ok()
+            .flatten()
     }
 
     async fn servers(&mut self) -> Vec<Server> {
-        self.serve(|s| Ok(s.config.servers())).await.unwrap_or_default()
+        self.serve(|s| Ok(s.config.servers()))
+            .await
+            .unwrap_or_default()
     }
 }
 
@@ -395,7 +402,8 @@ mod secrets {
             address: String,
             key: String,
         ) -> Result<Option<String>, WitError> {
-            self.serve(move |s| s.secrets.get(scope, &address, &key)).await
+            self.serve(move |s| s.secrets.get(scope, &address, &key))
+                .await
         }
 
         async fn set(
@@ -435,7 +443,8 @@ impl joy::ui::ui::Host for State {
 
     async fn open_url(&mut self, url: String) -> bool {
         let web = url.starts_with("https://") || url.starts_with("http://");
-        web && self.serve(move |s| Ok(s.ui.open_url(&url)))
+        web && self
+            .serve(move |s| Ok(s.ui.open_url(&url)))
             .await
             .unwrap_or(false)
     }
@@ -456,9 +465,7 @@ impl joy::ui::ui::Host for State {
     }
 
     async fn cancelled(&mut self) -> bool {
-        self.serve(|s| Ok(s.ui.cancelled()))
-            .await
-            .unwrap_or(false)
+        self.serve(|s| Ok(s.ui.cancelled())).await.unwrap_or(false)
     }
 }
 
@@ -472,11 +479,7 @@ impl joy::exec::exec::Host for State {
         let within = self.left();
         let filled = match self.services()?.exec {
             Some(_) => fill_command(&self.grant.commands, &command, &values)?,
-            None => {
-                return Err(
-                    Error::Unavailable("other programs do not run here".into()).into(),
-                )
-            }
+            None => return Err(Error::Unavailable("other programs do not run here".into()).into()),
         };
         self.serve(move |s| match s.exec {
             Some(exec) => exec.run(&filled, stdin.as_deref(), within),
@@ -565,8 +568,10 @@ mod project {
             &mut self,
             since: String,
         ) -> Result<Vec<wit::StatusChange>, WitError> {
-            self.with_project(ItemRights::READ, move |p| Ok(all(p.status_changes(&since)?)))
-                .await
+            self.with_project(ItemRights::READ, move |p| {
+                Ok(all(p.status_changes(&since)?))
+            })
+            .await
         }
 
         async fn milestones(&mut self) -> Result<Vec<wit::Milestone>, WitError> {

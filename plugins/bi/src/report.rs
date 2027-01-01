@@ -21,14 +21,7 @@ pub enum Problem {
 const REMAINING: [&str; 5] = ["new", "open", "in-progress", "review", "deferred"];
 
 /// What `group` counts by.
-pub const FIELDS: [&str; 6] = [
-    "status",
-    "type",
-    "priority",
-    "assignee",
-    "milestone",
-    "tag",
-];
+pub const FIELDS: [&str; 6] = ["status", "type", "priority", "assignee", "milestone", "tag"];
 
 pub fn milestone(project: &Project, clock: &Clock, id: &str) -> Result<Node, Problem> {
     Report::new(project, clock).milestone(id)
@@ -104,10 +97,7 @@ fn names(project: &Project, item: &Item, field: &str) -> Result<Vec<String>, Pro
                 let milestone = project.milestones.iter().find(|m| m.id == *id);
                 milestone.map_or_else(|| id.clone(), |m| m.title.clone())
             };
-            or(
-                item.milestone.iter().map(title).collect(),
-                "No milestone",
-            )
+            or(item.milestone.iter().map(title).collect(), "No milestone")
         }
         "tag" => or(item.tags.clone(), "No tag"),
         _ => {
@@ -307,7 +297,9 @@ impl<'a> Report<'a> {
         }
         let window = Window::last(self.clock, 4, Unit::Week);
         let done = self.done(all, window.from, window.to);
-        let target = target.map(|day| format!(", target {day}")).unwrap_or_default();
+        let target = target
+            .map(|day| format!(", target {day}"))
+            .unwrap_or_default();
         Some(if done == 0 {
             Node::value("Likely done", "–")
                 .with_hint(format!("Nothing done in the last 4 weeks{target}"))
@@ -485,7 +477,9 @@ impl<'a> Report<'a> {
     }
 
     fn changes_of(&self, item: &Item) -> &[(i64, &'a str)] {
-        self.changes.get(item.id.as_str()).map_or(&[], Vec::as_slice)
+        self.changes
+            .get(item.id.as_str())
+            .map_or(&[], Vec::as_slice)
     }
 
     /// When a closed item was closed for the last time, if the log knows it.

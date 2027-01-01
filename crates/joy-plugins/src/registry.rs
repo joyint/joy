@@ -49,7 +49,12 @@ impl Offer {
         let (needs, offers) = version::interfaces(module).ok_or(Mismatch::NoPlugin)?;
         Ok(Offer {
             url: format!("{0}/{1}/{0}.wasm", manifest.id, manifest.version),
-            summary: manifest.readme.lines().next().unwrap_or_default().to_string(),
+            summary: manifest
+                .readme
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
             name: manifest.display,
             id: manifest.id,
             version: manifest.version,
@@ -84,13 +89,18 @@ impl Registry {
 
     pub fn index(&self) -> Result<Index, Error> {
         serde_json::from_slice(&self.read(&format!("{}/{INDEX}", self.address))?).map_err(|e| {
-            Error::Failed(format!("{} has no readable list of plugins: {e}", self.address))
+            Error::Failed(format!(
+                "{} has no readable list of plugins: {e}",
+                self.address
+            ))
         })
     }
 
     /// The plugin's file, which is what the index promised.
     pub fn module(&self, offer: &Offer) -> Result<Vec<u8>, Error> {
-        offer.fits().map_err(|e| Error::Unavailable(e.to_string()))?;
+        offer
+            .fits()
+            .map_err(|e| Error::Unavailable(e.to_string()))?;
         let address = match offer.url.contains("://") {
             true => offer.url.clone(),
             false => format!("{}/{}", self.address, offer.url.trim_start_matches('/')),

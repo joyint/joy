@@ -224,7 +224,11 @@ mod tests {
             "wasi:http/handler@0.3.0",
             "wasi:keyvalue/store@0.2.0",
         ] {
-            assert_eq!(check([import], [PLUGIN]), Err(Mismatch::JoyTooOld), "{import}");
+            assert_eq!(
+                check([import], [PLUGIN]),
+                Err(Mismatch::JoyTooOld),
+                "{import}"
+            );
         }
         assert_eq!(
             check([], ["joy:plugin/plugin@2.0.0"]),

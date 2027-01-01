@@ -33,7 +33,11 @@ pub(crate) fn component(runtime: &Runtime, bytes: &[u8]) -> wasmtime::Result<Com
 }
 
 fn dir() -> Option<PathBuf> {
-    Some(joy_core::store::cache_base_dir()?.join("joy").join("plugins"))
+    Some(
+        joy_core::store::cache_base_dir()?
+            .join("joy")
+            .join("plugins"),
+    )
 }
 
 /// By the module's content, the version of Wasmtime and what it translates for.
@@ -71,9 +75,9 @@ fn is_ours(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = rustix::process::geteuid().as_raw();
     let mine = |path: &Path| {
-        path.symlink_metadata().ok().filter(|found| {
-            found.uid() == me && found.mode() & 0o022 == 0 && !found.is_symlink()
-        })
+        path.symlink_metadata()
+            .ok()
+            .filter(|found| found.uid() == me && found.mode() & 0o022 == 0 && !found.is_symlink())
     };
     path.parent().and_then(mine).is_some_and(|dir| dir.is_dir())
         && mine(path).is_some_and(|file| file.is_file())

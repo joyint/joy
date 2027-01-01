@@ -86,7 +86,10 @@ impl Planner {
 
     pub fn bucket_named(&self, name: &str) -> String {
         let found = self.buckets.iter().find(|(_, n)| n == name);
-        found.unwrap_or_else(|| panic!("the bucket {name}")).0.clone()
+        found
+            .unwrap_or_else(|| panic!("the bucket {name}"))
+            .0
+            .clone()
     }
 
     pub fn asked(&self, what: &str) -> usize {
@@ -119,7 +122,8 @@ impl Planner {
 
     fn login(&mut self, path: &str, form: &str) -> Response {
         let says = |code: &str| {
-            let body = json!({ "error": code, "error_description": format!("{code} it is\r\nTrace") });
+            let body =
+                json!({ "error": code, "error_description": format!("{code} it is\r\nTrace") });
             json_answer(400, &body)
         };
         let grant = |token: &str| {
@@ -137,13 +141,15 @@ impl Planner {
                     "expires_in": 900, "interval": 5,
                 }),
             ),
-            "/token" if form.contains("device_code=device") => match self.device_answers.remove(0) {
-                "ok" => {
-                    self.token = "first".into();
-                    grant("first")
+            "/token" if form.contains("device_code=device") => {
+                match self.device_answers.remove(0) {
+                    "ok" => {
+                        self.token = "first".into();
+                        grant("first")
+                    }
+                    code => says(code),
                 }
-                code => says(code),
-            },
+            }
             "/token" if form.contains("grant_type=refresh_token") => match self.refresh_refused {
                 Some(code) => says(code),
                 None => {

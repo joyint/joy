@@ -16,7 +16,11 @@ fn with_items(count: usize, request_ms: u64) -> Machine {
         ..Machine::new()
     };
     for number in 1..=count {
-        m.add(&format!("TP-{number:04}-AA"), &format!("Item {number}"), "open");
+        m.add(
+            &format!("TP-{number:04}-AA"),
+            &format!("Item {number}"),
+            "open",
+        );
     }
     m
 }
@@ -39,7 +43,10 @@ fn a_large_first_sync_runs_in_parts_and_makes_every_task_once() {
     let m = with_items(130, 300);
     let started = m.clock.get();
     m.call().wake().unwrap();
-    assert!(m.clock.get() - started < 30_000, "a part has its time limit");
+    assert!(
+        m.clock.get() - started < 30_000,
+        "a part has its time limit"
+    );
     let first = m.planner.borrow().tasks.len();
     assert!(first > 0 && first < 130, "{first}");
     assert_eq!(m.shared.borrow().len(), first, "every task is stored");
@@ -47,7 +54,12 @@ fn a_large_first_sync_runs_in_parts_and_makes_every_task_once() {
     assert!(wake_until_done(&m) > 1);
 
     assert_eq!(m.planner.borrow().tasks.len(), 130);
-    assert_eq!(m.planner.borrow().asked("POST https://graph.microsoft.com/v1.0/planner/tasks"), 130);
+    assert_eq!(
+        m.planner
+            .borrow()
+            .asked("POST https://graph.microsoft.com/v1.0/planner/tasks"),
+        130
+    );
 }
 
 #[test]
@@ -118,7 +130,9 @@ fn a_task_whose_link_got_lost_is_found_again() {
 #[test]
 fn a_description_written_halfway_is_not_taken_for_deleted() {
     let m = with_items(1, 10);
-    m.edit("TP-0001-AA", |item| item.description = Some("Careful.".into()));
+    m.edit("TP-0001-AA", |item| {
+        item.description = Some("Careful.".into())
+    });
     m.sync();
     let text = m.shared.borrow()["item/TP-0001-AA"].replace(r#""description":"Careful.","#, "");
     m.shared.borrow_mut().insert("item/TP-0001-AA".into(), text);
@@ -128,7 +142,10 @@ fn a_description_written_halfway_is_not_taken_for_deleted() {
         .values_mut()
         .for_each(|task| task.description.clear());
     m.sync();
-    assert_eq!(m.item("TP-0001-AA").description.as_deref(), Some("Careful."));
+    assert_eq!(
+        m.item("TP-0001-AA").description.as_deref(),
+        Some("Careful.")
+    );
     assert!(m.task("TP-0001-AA").description.starts_with("Careful."));
 }
 
@@ -150,7 +167,11 @@ fn a_throttled_batch_is_asked_again_as_a_whole() {
     let started = m.clock.get();
     m.sync();
     assert!(m.clock.get() - started >= 7_000);
-    assert!(m.shared.borrow().values().all(|link| !link.contains("gone")));
+    assert!(m
+        .shared
+        .borrow()
+        .values()
+        .all(|link| !link.contains("gone")));
 }
 
 #[test]
@@ -158,10 +179,17 @@ fn a_wait_beyond_the_time_of_a_command_ends_it_and_the_next_one_goes_on() {
     let m = with_items(3, 10);
     m.planner.borrow_mut().instead = vec![throttled(3_600)];
     let lines = m.sync();
-    assert!(lines.last().unwrap().starts_with("Microsoft asks to wait until"));
+    assert!(lines
+        .last()
+        .unwrap()
+        .starts_with("Microsoft asks to wait until"));
     let asked = m.planner.borrow().requests.len();
     m.sync();
-    assert_eq!(m.planner.borrow().requests.len(), asked, "nothing is asked before");
+    assert_eq!(
+        m.planner.borrow().requests.len(),
+        asked,
+        "nothing is asked before"
+    );
     m.pass(Duration::from_secs(3_600));
     m.sync();
     assert_eq!(m.planner.borrow().tasks.len(), 3);
@@ -172,7 +200,10 @@ fn a_stopped_command_keeps_what_is_done() {
     let m = with_items(3, 10);
     m.cancelled.set(true);
     let lines = m.sync();
-    assert!(lines.last().unwrap().starts_with("Not finished yet"), "{lines:?}");
+    assert!(
+        lines.last().unwrap().starts_with("Not finished yet"),
+        "{lines:?}"
+    );
     m.cancelled.set(false);
     m.sync();
     assert_eq!(m.planner.borrow().tasks.len(), 3);

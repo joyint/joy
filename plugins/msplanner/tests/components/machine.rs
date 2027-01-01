@@ -189,7 +189,9 @@ impl Machine {
     }
 
     pub fn task_id(&self, item: &str) -> String {
-        self.link(item).unwrap_or_else(|| panic!("a task for {item}")).task
+        self.link(item)
+            .unwrap_or_else(|| panic!("a task for {item}"))
+            .task
     }
 
     pub fn task(&self, item: &str) -> Task {
@@ -299,14 +301,24 @@ fn lay(item: &mut Item, patch: &Patch, denied: &[&str]) {
             })*
         };
     }
-    take!(kind, title, description, status, priority, milestone, assignees);
+    take!(
+        kind,
+        title,
+        description,
+        status,
+        priority,
+        milestone,
+        assignees
+    );
 }
 
 impl Network for Machine {
     fn send(&self, request: &Request) -> Result<Response, Error> {
         self.pass(Duration::from_millis(self.request_ms));
         if self.offline.get() {
-            return Err(Error::Unreachable("graph.microsoft.com does not answer".into()));
+            return Err(Error::Unreachable(
+                "graph.microsoft.com does not answer".into(),
+            ));
         }
         Ok(self.planner.borrow_mut().answer(request))
     }
@@ -352,7 +364,9 @@ impl Secrets for Machine {
     fn secret(&self, address: &str, key: &str) -> Result<Option<String>, Error> {
         self.secrets_read.set(self.secrets_read.get() + 1);
         let secrets = self.secrets.borrow();
-        Ok(secrets.get(&(address.to_string(), key.to_string())).cloned())
+        Ok(secrets
+            .get(&(address.to_string(), key.to_string()))
+            .cloned())
     }
 
     fn set_secret(&self, address: &str, key: &str, value: Option<&str>) -> Result<(), Error> {

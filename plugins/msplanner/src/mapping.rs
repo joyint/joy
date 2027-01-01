@@ -282,7 +282,10 @@ mod tests {
             text,
             "The hinge squeaks.\n\n--- Joy ---\nID: TP-0001-AB\nType: task\nDepends on: TP-0002-CD"
         );
-        assert_eq!(own_description(&text).as_deref(), Some("The hinge squeaks."));
+        assert_eq!(
+            own_description(&text).as_deref(),
+            Some("The hinge squeaks.")
+        );
         assert_eq!(mark_of(&text), Mark::Item("TP-0001-AB".into()));
         let bare = description_for_planner("TP-0001-AB", &values(None));
         assert!(bare.starts_with(JOY_PART), "{bare}");

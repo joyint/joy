@@ -160,7 +160,9 @@ impl Step {
     pub fn label(self, clock: &Clock, start: i64) -> String {
         let local = clock.local(start);
         match self {
-            Step::FourHours if local.time() < NaiveTime::from_hms_opt(4, 0, 0).unwrap_or_default() => {
+            Step::FourHours
+                if local.time() < NaiveTime::from_hms_opt(4, 0, 0).unwrap_or_default() =>
+            {
                 clock.day(start)
             }
             Step::Hour | Step::FourHours => local.format("%H:%M").to_string(),
@@ -254,7 +256,10 @@ impl Window {
         ]
         .into_iter()
         .find_map(|(letter, unit)| Some((text.strip_suffix(letter)?, unit)))?;
-        let count = count.parse::<u32>().ok().filter(|n| (1..=120).contains(n))?;
+        let count = count
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (1..=120).contains(n))?;
         Some(Window::last(clock, count, unit))
     }
 }
@@ -336,7 +341,10 @@ pub(crate) mod tests {
             .iter()
             .map(|(start, _)| Step::FourHours.label(&clock, *start))
             .collect();
-        assert_eq!(labels, ["25 Oct", "04:00", "08:00", "12:00", "16:00", "20:00"]);
+        assert_eq!(
+            labels,
+            ["25 Oct", "04:00", "08:00", "12:00", "16:00", "20:00"]
+        );
         assert!(steps.windows(2).all(|pair| pair[0].1 == pair[1].0));
         assert_eq!((steps[0].0, steps[5].1), (from, to));
     }
@@ -364,7 +372,10 @@ pub(crate) mod tests {
     #[test]
     fn a_single_unit_reads_without_its_number() {
         let window = Window::parse(&clock(), "1d").unwrap();
-        assert_eq!((window.words.as_str(), window.span.as_str()), ("day", "1 day"));
+        assert_eq!(
+            (window.words.as_str(), window.span.as_str()),
+            ("day", "1 day")
+        );
     }
 
     #[test]

@@ -8,8 +8,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use joy_core::auth::{plugin as member, IdentityKeypair};
 use joy_core::auth::issue::Operator;
+use joy_core::auth::{plugin as member, IdentityKeypair};
 use joy_core::host::HostKind;
 use joy_core::init::{init, InitOptions};
 use joy_core::model::item::Capability;
@@ -79,7 +79,11 @@ impl Case {
             person: Some(home.path().join("person")),
             system: Vec::new(),
         };
-        put(&home.path().join("person"), "example", joy_test_plugin::EXAMPLE);
+        put(
+            &home.path().join("person"),
+            "example",
+            joy_test_plugin::EXAMPLE,
+        );
         let person = Arc::new(AtDesk {
             answers: Mutex::new(answers.to_vec()),
             ..AtDesk::default()
@@ -155,7 +159,10 @@ fn a_person_is_asked_once() {
         assert_eq!(chosen.unwrap().found.source, Source::Person);
     }
     assert_eq!(case.asked(), 1);
-    assert!(case.machine.allowed_one("example", HostKind::Background).is_ok());
+    assert!(case
+        .machine
+        .allowed_one("example", HostKind::Background)
+        .is_ok());
 }
 
 #[test]
@@ -174,7 +181,11 @@ fn nobody_is_asked_where_nobody_is_there() {
 #[test]
 fn a_refused_plugin_leaves_its_place_to_the_next() {
     let case = Case::new(&[false, true]);
-    put(&case.home.path().join("here"), "example", joy_test_plugin::EXAMPLE);
+    put(
+        &case.home.path().join("here"),
+        "example",
+        joy_test_plugin::EXAMPLE,
+    );
     let before = case.machine.first("example").unwrap();
     assert_eq!(before.found.source, Source::Project);
     let chosen = case.machine.allowed_one("example", HostKind::Interactive);
@@ -199,7 +210,11 @@ fn a_question_about_a_remote_asks_first() {
         Err(Error::NotAllowed(_))
     ));
     assert_eq!(case.asked(), 1);
-    assert!(case.machine.plugins().iter().all(|p| p.manifest().id != "example"));
+    assert!(case
+        .machine
+        .plugins()
+        .iter()
+        .all(|p| p.manifest().id != "example"));
 }
 
 #[test]
@@ -225,7 +240,10 @@ fn a_person_proves_themself_once_and_the_plugin_writes_for_them() {
         let scope = case.call(&asking).unwrap();
         assert_eq!(scope.caller.member.as_deref(), Some(DEVELOPER));
         let plugin = case.machine.first("example").unwrap().plugin;
-        assert_eq!(run(&plugin, &scope, "create", &[("title", title)]).unwrap(), title);
+        assert_eq!(
+            run(&plugin, &scope, "create", &[("title", title)]).unwrap(),
+            title
+        );
     }
     assert_eq!(case.person.unlocked.load(Ordering::Relaxed), 1);
     let item = &joy_core::items::load_items(&root).unwrap()[0];

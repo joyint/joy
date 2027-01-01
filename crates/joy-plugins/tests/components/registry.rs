@@ -37,10 +37,15 @@ fn sha256(text: &str) -> String {
 fn an_offer_says_what_the_module_is() {
     let _home = Home::new();
     let offer = Offer::of(joy_test_plugin::EXAMPLE).unwrap();
-    assert_eq!((offer.id.as_str(), offer.version.as_str()), ("example", "1.2.3"));
+    assert_eq!(
+        (offer.id.as_str(), offer.version.as_str()),
+        ("example", "1.2.3")
+    );
     assert_eq!(offer.url, "example/1.2.3/example.wasm");
     assert_eq!(offer.summary, "Tries out what a plugin may do.");
-    assert!(offer.offers.contains(&"joy:plugin/plugin@1.0.0".to_string()));
+    assert!(offer
+        .offers
+        .contains(&"joy:plugin/plugin@1.0.0".to_string()));
     offer.fits().unwrap();
 }
 
@@ -67,7 +72,10 @@ fn a_plugin_for_a_newer_joy_is_not_fetched() {
     offer.needs.push("joy:calendar/calendar@1.0.0".into());
     assert_eq!(offer.fits(), Err(Mismatch::JoyTooOld));
     let (server, registry) = registry(offer.clone(), "the file");
-    assert!(matches!(registry.module(&offer), Err(Error::Unavailable(_))));
+    assert!(matches!(
+        registry.module(&offer),
+        Err(Error::Unavailable(_))
+    ));
     assert!(server.seen().is_empty());
 }
 

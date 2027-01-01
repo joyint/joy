@@ -16,7 +16,9 @@ use joy_core::plugins::project_access::CheckoutAccess;
 use joy_core::plugins::Error;
 use joy_core::store::{load_project, save_project};
 
-use crate::plugin_member::{a_project, acting_for, caps, Person, DEVELOPER, MANAGER, PLUGIN, READER};
+use crate::plugin_member::{
+    a_project, acting_for, caps, Person, DEVELOPER, MANAGER, PLUGIN, READER,
+};
 
 const FAR_PAST: &str = "2020-01-01T00:00:00Z";
 const FAR_FUTURE: &str = "2100-01-01T00:00:00Z";

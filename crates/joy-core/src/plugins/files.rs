@@ -202,7 +202,9 @@ impl PluginFiles {
                         });
                         servers.len() - 1
                     });
-                    servers[at].values.insert(key.to_string(), value.to_string());
+                    servers[at]
+                        .values
+                        .insert(key.to_string(), value.to_string());
                 }
                 (None, Some(at)) => {
                     let removed = servers[at].values.remove(key).is_some();
@@ -405,8 +407,9 @@ fn write_text(path: &Path, text: &str) -> Result<(), Error> {
 
 fn make_private_dir(path: &Path) -> Result<(), Error> {
     match path.parent() {
-        Some(dir) => crate::util::private_file::create_private_dir_all(dir)
-            .map_err(|e| unwritable(path, e)),
+        Some(dir) => {
+            crate::util::private_file::create_private_dir_all(dir).map_err(|e| unwritable(path, e))
+        }
         None => Ok(()),
     }
 }

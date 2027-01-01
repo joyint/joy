@@ -127,7 +127,10 @@ fn a_task_completed_in_planner_names_the_member_who_completed_it() {
     assert_eq!(
         *m.changed_by.borrow(),
         vec![
-            ("TP-0001-AA".to_string(), Some("bob@example.com".to_string())),
+            (
+                "TP-0001-AA".to_string(),
+                Some("bob@example.com".to_string())
+            ),
             ("TP-0002-BB".to_string(), None),
         ]
     );
@@ -150,8 +153,14 @@ fn what_the_project_refuses_is_said_and_set_back_in_planner() {
     let lines = m.sync();
 
     let item = m.item("TP-0001-AA");
-    assert_eq!((item.status.as_str(), item.title.as_str()), ("open", "Fix the front door"));
-    assert!(says(&lines, "does not let MS Planner change status"), "{lines:?}");
+    assert_eq!(
+        (item.status.as_str(), item.title.as_str()),
+        ("open", "Fix the front door")
+    );
+    assert!(
+        says(&lines, "does not let MS Planner change status"),
+        "{lines:?}"
+    );
     assert_eq!(m.task("TP-0001-AA").percent, 0);
 }
 
@@ -182,7 +191,10 @@ fn a_change_in_joy_reaches_planner() {
     assert_eq!(task.assigned, ["u-bob"]);
     assert!(task.description.starts_with("Oil, do not replace."));
     assert!(task.description.ends_with("Depends on: TP-0009-ZZ"));
-    assert!(says(&lines, "dave@example.com is not known to Microsoft"), "{lines:?}");
+    assert!(
+        says(&lines, "dave@example.com is not known to Microsoft"),
+        "{lines:?}"
+    );
 
     m.sync();
     assert_eq!(
@@ -201,16 +213,21 @@ fn when_both_sides_changed_a_field_planner_counts_as_later_and_other_fields_stay
         item.title = "Fix the door (Joy)".into();
         item.priority = "high".into();
     });
-    m.planner.borrow_mut().edit(&m.task_id("TP-0001-AA"), |task| {
-        task.title = "Fix the door (Planner)".into();
-    });
+    m.planner
+        .borrow_mut()
+        .edit(&m.task_id("TP-0001-AA"), |task| {
+            task.title = "Fix the door (Planner)".into();
+        });
 
     m.sync();
 
     assert_eq!(m.item("TP-0001-AA").title, "Fix the door (Planner)");
     assert_eq!(m.item("TP-0001-AA").priority, "high");
     let task = m.task("TP-0001-AA");
-    assert_eq!((task.title.as_str(), task.priority), ("Fix the door (Planner)", 3));
+    assert_eq!(
+        (task.title.as_str(), task.priority),
+        ("Fix the door (Planner)", 3)
+    );
 }
 
 #[test]
@@ -228,7 +245,10 @@ fn a_change_made_in_planner_while_joy_writes_is_merged_and_not_overwritten() {
 
     assert_eq!(m.item("TP-0001-AA").title, "Fix the front door");
     let task = m.task("TP-0001-AA");
-    assert_eq!((task.title.as_str(), task.priority), ("Fix the front door", 3));
+    assert_eq!(
+        (task.title.as_str(), task.priority),
+        ("Fix the front door", 3)
+    );
 }
 
 #[test]
@@ -245,7 +265,9 @@ fn a_deletion_in_planner_is_noted_and_the_task_returns_with_the_next_change() {
     m.sync();
     assert!(m.planner.borrow().tasks.is_empty());
 
-    m.edit("TP-0001-AA", |item| item.title = "Fix the door, really".into());
+    m.edit("TP-0001-AA", |item| {
+        item.title = "Fix the door, really".into()
+    });
     m.sync();
     assert!(!m.link("TP-0001-AA").unwrap().gone);
     assert_eq!(m.task("TP-0001-AA").title, "Fix the door, really");
@@ -288,7 +310,10 @@ fn a_task_made_in_planner_becomes_an_item() {
     assert_eq!(item.milestone.as_deref(), Some("TP-MS-01"));
     assert_eq!(item.description.as_deref(), Some("Before the weekend."));
     assert_eq!(item.assignees, ["bob@example.com"]);
-    assert_eq!(m.changed_by.borrow()[0].1.as_deref(), Some("bob@example.com"));
+    assert_eq!(
+        m.changed_by.borrow()[0].1.as_deref(),
+        Some("bob@example.com")
+    );
     assert_eq!(m.task_id(&item.id), task);
     let text = m.task(&item.id).description;
     assert!(text.contains(&format!("ID: {}", item.id)), "{text}");
@@ -323,7 +348,9 @@ fn a_renamed_milestone_takes_its_tasks_along() {
     let m = Machine::new();
     m.milestone("TP-MS-01", "Release 1");
     m.add("TP-0001-AA", "Fix the door", "open");
-    m.edit("TP-0001-AA", |item| item.milestone = Some("TP-MS-01".into()));
+    m.edit("TP-0001-AA", |item| {
+        item.milestone = Some("TP-MS-01".into())
+    });
     m.sync();
     m.milestones.borrow_mut()[0].title = "Spring".into();
     m.sync();
@@ -374,14 +401,21 @@ fn a_colleague_without_the_agreed_values_overwrites_nothing() {
     alice.sync();
 
     let lines = bob.sync();
-    assert!(says(&lines, "has not arrived here through Git yet"), "{lines:?}");
+    assert!(
+        says(&lines, "has not arrived here through Git yet"),
+        "{lines:?}"
+    );
     assert_eq!(alice.task("TP-0001-AA").percent, 100);
     assert_eq!(bob.item("TP-0001-AA").status, "open");
     assert_eq!(bob.link("TP-0001-AA"), None);
 
     bob.pass(MINUTE * 60 * 24);
     bob.sync();
-    assert_eq!(alice.task("TP-0001-AA").percent, 0, "after a day the item stands");
+    assert_eq!(
+        alice.task("TP-0001-AA").percent,
+        0,
+        "after a day the item stands"
+    );
 }
 
 #[test]
@@ -415,7 +449,10 @@ fn only_one_of_two_makes_the_item_of_a_new_task() {
     bob.sync();
 
     assert!(alice.items.borrow().is_empty());
-    assert!(bob.items.borrow().is_empty(), "a claim holds the others back");
+    assert!(
+        bob.items.borrow().is_empty(),
+        "a claim holds the others back"
+    );
     assert!(alice.planner.borrow().tasks[&task]
         .description
         .contains("0000000000000001"));
@@ -572,6 +609,9 @@ fn a_server_in_trouble_changes_nothing_in_joy() {
     let before = (m.items.borrow().clone(), m.shared.borrow().clone());
     m.planner.borrow_mut().instead = vec![error(502, "bad gateway")];
     assert!(matches!(m.call().run("sync"), Err(Error::Unreachable(_))));
-    assert_eq!(before, (m.items.borrow().clone(), m.shared.borrow().clone()));
+    assert_eq!(
+        before,
+        (m.items.borrow().clone(), m.shared.borrow().clone())
+    );
     assert!(m.locks.borrow().is_empty());
 }

@@ -32,12 +32,7 @@ pub trait Storage: Send + Sync {
     fn set(&self, scope: StorageScope, key: &str, value: Option<&str>) -> Result<(), Error>;
     /// The lock is free again when the answer is dropped. `None` when it was
     /// not free in time. [`StorageScope::User`] needs no project.
-    fn lock(
-        &self,
-        scope: StorageScope,
-        key: &str,
-        wait: Duration,
-    ) -> Option<Box<dyn Send + Sync>>;
+    fn lock(&self, scope: StorageScope, key: &str, wait: Duration) -> Option<Box<dyn Send + Sync>>;
 }
 
 /// The plugin's credentials, each for one address.

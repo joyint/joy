@@ -309,13 +309,15 @@ impl core::Repositories for Remote {
         let scope = self.hosting.scope(&self.plugin, asking)?;
         let grant = self.plugin.grant_for(&scope, url);
         let url = url.to_string();
-        let details = self.plugin.repositories_call(grant, QUESTION, move |r, s| {
-            Box::pin(async move {
-                r.joy_repositories_repositories()
-                    .call_inspect(s, &url)
-                    .await
-            })
-        })??;
+        let details = self
+            .plugin
+            .repositories_call(grant, QUESTION, move |r, s| {
+                Box::pin(async move {
+                    r.joy_repositories_repositories()
+                        .call_inspect(s, &url)
+                        .await
+                })
+            })??;
         Ok(core::Details {
             visible: details.visible,
             writable: details.writable,
@@ -328,26 +330,30 @@ impl core::Repositories for Remote {
         let scope = self.hosting.scope(&self.plugin, asking)?;
         let grant = self.plugin.grant_for(&scope, url);
         let (url, path) = (url.to_string(), path.to_string());
-        Ok(self.plugin.repositories_call(grant, QUESTION, move |r, s| {
-            Box::pin(async move {
-                r.joy_repositories_repositories()
-                    .call_read_file(s, &url, &path)
-                    .await
-            })
-        })??)
+        Ok(self
+            .plugin
+            .repositories_call(grant, QUESTION, move |r, s| {
+                Box::pin(async move {
+                    r.joy_repositories_repositories()
+                        .call_read_file(s, &url, &path)
+                        .await
+                })
+            })??)
     }
 
     fn list_files(&self, url: &str, asking: &Asking) -> Result<core::Files, Error> {
         let scope = self.hosting.scope(&self.plugin, asking)?;
         let grant = self.plugin.grant_for(&scope, url);
         let url = url.to_string();
-        let (paths, truncated) = self.plugin.repositories_call(grant, QUESTION, move |r, s| {
-            Box::pin(async move {
-                r.joy_repositories_repositories()
-                    .call_list_files(s, &url)
-                    .await
-            })
-        })??;
+        let (paths, truncated) =
+            self.plugin
+                .repositories_call(grant, QUESTION, move |r, s| {
+                    Box::pin(async move {
+                        r.joy_repositories_repositories()
+                            .call_list_files(s, &url)
+                            .await
+                    })
+                })??;
         Ok(core::Files { paths, truncated })
     }
 
@@ -355,13 +361,15 @@ impl core::Repositories for Remote {
         let scope = self.hosting.scope(&self.plugin, asking)?;
         let grant = self.plugin.grant_for(&scope, url);
         let url = url.to_string();
-        Ok(self.plugin.repositories_call(grant, QUESTION, move |r, s| {
-            Box::pin(async move {
-                r.joy_repositories_repositories()
-                    .call_protected_branches(s, &url)
-                    .await
-            })
-        })??)
+        Ok(self
+            .plugin
+            .repositories_call(grant, QUESTION, move |r, s| {
+                Box::pin(async move {
+                    r.joy_repositories_repositories()
+                        .call_protected_branches(s, &url)
+                        .await
+                })
+            })??)
     }
 
     fn may_create(&self, server: &str, asking: &Asking) -> bool {
@@ -392,13 +400,15 @@ impl core::Repositories for Remote {
         let grant = self.plugin.grant_for(&scope, server);
         let server = server.to_string();
         let (query, page) = (query.map(str::to_string), page.map(str::to_string));
-        let (found, next) = self.plugin.repositories_call(grant, QUESTION, move |r, s| {
-            Box::pin(async move {
-                r.joy_repositories_repositories()
-                    .call_search(s, &server, query.as_deref(), page.as_deref())
-                    .await
-            })
-        })??;
+        let (found, next) = self
+            .plugin
+            .repositories_call(grant, QUESTION, move |r, s| {
+                Box::pin(async move {
+                    r.joy_repositories_repositories()
+                        .call_search(s, &server, query.as_deref(), page.as_deref())
+                        .await
+                })
+            })??;
         Ok(core::Page {
             repositories: found.into_iter().map(Into::into).collect(),
             next,

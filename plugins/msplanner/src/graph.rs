@@ -220,8 +220,7 @@ impl<'a> Graph<'a> {
                 200..=299 => return Ok(answer),
                 401 if !renewed => {
                     renewed = true;
-                    let token =
-                        auth::renew(self.host, self.client_id).map_err(Problem::Stop)?;
+                    let token = auth::renew(self.host, self.client_id).map_err(Problem::Stop)?;
                     self.token.replace(Some(token));
                 }
                 429 | 503 => self.throttled(answer.header("Retry-After"))?,

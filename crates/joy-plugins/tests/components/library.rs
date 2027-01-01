@@ -93,7 +93,10 @@ fn the_project_comes_before_the_person_and_the_person_before_the_system() {
     for place in ["system", "person", "project"] {
         case.put(place, joy_test_plugin::EXAMPLE);
     }
-    assert_eq!(case.sources(), [Source::Project, Source::Person, Source::System]);
+    assert_eq!(
+        case.sources(),
+        [Source::Project, Source::Person, Source::System]
+    );
     assert!(case.library().ids().contains(&"example".to_string()));
 }
 
@@ -125,7 +128,10 @@ fn only_a_file_in_its_own_folder_is_a_plugin() {
         .collect();
     assert_eq!(ids, ["other"]);
     let loaded = library.find("other").remove(0).load();
-    assert!(matches!(loaded, Err(LoadError::Broken(_))), "named otherwise inside");
+    assert!(
+        matches!(loaded, Err(LoadError::Broken(_))),
+        "named otherwise inside"
+    );
     assert!(library.find("../person/other").is_empty());
 }
 
@@ -180,15 +186,27 @@ fn a_permission_is_for_one_file_at_one_place() {
     let rights = none();
     case.put("person", joy_test_plugin::EXAMPLE);
     let found = case.first();
-    assert_eq!(permissions.standing(&found, &rights).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&found, &rights).unwrap(),
+        Standing::Open
+    );
     permissions.answer(&found, &rights, true).unwrap();
-    assert_eq!(permissions.standing(&found, &rights).unwrap(), Standing::Allowed);
+    assert_eq!(
+        permissions.standing(&found, &rights).unwrap(),
+        Standing::Allowed
+    );
 
     case.put("project", joy_test_plugin::EXAMPLE);
-    assert_eq!(permissions.standing(&case.first(), &rights).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&case.first(), &rights).unwrap(),
+        Standing::Open
+    );
     case.library().remove("example").unwrap();
     case.put("person", &in_version("1.2.4"));
-    assert_eq!(permissions.standing(&case.first(), &rights).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&case.first(), &rights).unwrap(),
+        Standing::Open
+    );
 }
 
 #[test]
@@ -200,13 +218,22 @@ fn an_update_of_the_same_maker_keeps_the_permission_unless_it_wants_more() {
     case.put("person", &case.signed("1.2.3"));
     permissions.answer(&case.first(), &rights, true).unwrap();
     case.put("person", &case.signed("1.2.4"));
-    assert_eq!(permissions.standing(&case.first(), &rights).unwrap(), Standing::Allowed);
+    assert_eq!(
+        permissions.standing(&case.first(), &rights).unwrap(),
+        Standing::Allowed
+    );
     let mut more = rights.clone();
     more.items = ItemRights::READ | ItemRights::CHANGE;
     assert!(!within(&more, &rights));
-    assert_eq!(permissions.standing(&case.first(), &more).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&case.first(), &more).unwrap(),
+        Standing::Open
+    );
     case.put("person", &in_version("1.2.5"));
-    assert_eq!(permissions.standing(&case.first(), &rights).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&case.first(), &rights).unwrap(),
+        Standing::Open
+    );
 }
 
 #[test]
@@ -216,9 +243,15 @@ fn a_refusal_holds_until_it_is_forgotten() {
     case.put("person", joy_test_plugin::EXAMPLE);
     let found = case.first();
     permissions.answer(&found, &none(), false).unwrap();
-    assert_eq!(permissions.standing(&found, &none()).unwrap(), Standing::Refused);
+    assert_eq!(
+        permissions.standing(&found, &none()).unwrap(),
+        Standing::Refused
+    );
     permissions.forget(&found).unwrap();
-    assert_eq!(permissions.standing(&found, &none()).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&found, &none()).unwrap(),
+        Standing::Open
+    );
 }
 
 #[test]
@@ -227,9 +260,18 @@ fn whoever_runs_the_machine_allows_signed_plugins_alone() {
     let permissions = Permissions::new().unwrap();
     std::env::set_var("JOY_PLUGINS_ALLOWED", "bi,example");
     case.put("person", joy_test_plugin::EXAMPLE);
-    assert_eq!(permissions.standing(&case.first(), &none()).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&case.first(), &none()).unwrap(),
+        Standing::Open
+    );
     case.put("person", &case.signed("1.2.3"));
-    assert_eq!(permissions.standing(&case.first(), &none()).unwrap(), Standing::Allowed);
+    assert_eq!(
+        permissions.standing(&case.first(), &none()).unwrap(),
+        Standing::Allowed
+    );
     std::env::set_var("JOY_PLUGINS_ALLOWED", "bi");
-    assert_eq!(permissions.standing(&case.first(), &none()).unwrap(), Standing::Open);
+    assert_eq!(
+        permissions.standing(&case.first(), &none()).unwrap(),
+        Standing::Open
+    );
 }

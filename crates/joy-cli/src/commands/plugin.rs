@@ -47,7 +47,12 @@ pub struct Call {
 
 /// The command of the plugin `id`. An id nobody has ends the run like any
 /// other unknown command.
-pub fn read(args: &[String], joy: Command, id: &str, dir: Option<&Path>) -> Result<(ArgMatches, Call)> {
+pub fn read(
+    args: &[String],
+    joy: Command,
+    id: &str,
+    dir: Option<&Path>,
+) -> Result<(ArgMatches, Call)> {
     let start = dir.map(Path::to_path_buf).or_else(|| working_dir(args));
     let root = match start {
         Some(dir) => joy_core::store::find_project_root(&dir),
@@ -127,7 +132,11 @@ fn command_of(id: &str, plugin: &Plugin) -> Result<Command> {
         .arg_required_else_help(true);
     for own in own_commands(plugin)? {
         let mut sub = Command::new(own.name.clone()).about(plain(&own.summary));
-        for field in own.args.iter().filter(|field| !(field.secret && field.required)) {
+        for field in own
+            .args
+            .iter()
+            .filter(|field| !(field.secret && field.required))
+        {
             sub = sub.arg(argument(id, field));
         }
         command = command.subcommand(sub);
@@ -244,7 +253,9 @@ fn config_command(id: &str, fields: &[Field]) -> Command {
     }
     config
         .subcommand(server(
-            Command::new("get").about("Get a setting").arg(key("Setting")),
+            Command::new("get")
+                .about("Get a setting")
+                .arg(key("Setting")),
         ))
         .subcommand(server(
             Command::new("set")
@@ -274,7 +285,10 @@ fn run_command(
 ) -> Result<()> {
     let chosen = machine.allowed_one(id, process_host())?;
     let plugin = &chosen.plugin;
-    let Some(command) = own_commands(plugin)?.into_iter().find(|one| one.name == name) else {
+    let Some(command) = own_commands(plugin)?
+        .into_iter()
+        .find(|one| one.name == name)
+    else {
         bail!("{id} has no command {name}");
     };
     let mut args = Vec::new();
@@ -324,7 +338,10 @@ fn secret(label: &str) -> Result<String> {
         true if process_host() == HostKind::Interactive => {
             super::auth::hidden_line(&format!("{}: ", plain(label)))?
         }
-        true => bail!("{} is asked for at a terminal or read from stdin", plain(label)),
+        true => bail!(
+            "{} is asked for at a terminal or read from stdin",
+            plain(label)
+        ),
         false => {
             let mut line = String::new();
             std::io::stdin().read_line(&mut line)?;
@@ -568,10 +585,29 @@ mod tests {
             field("count", "number", false, false),
         ];
         assert_eq!(
-            parse(&fields, &["2w", "--server", "git.example.com", "--all", "--count", "-3"]).unwrap(),
-            [some("2w"), some("git.example.com"), some("true"), some("-3")]
+            parse(
+                &fields,
+                &[
+                    "2w",
+                    "--server",
+                    "git.example.com",
+                    "--all",
+                    "--count",
+                    "-3"
+                ]
+            )
+            .unwrap(),
+            [
+                some("2w"),
+                some("git.example.com"),
+                some("true"),
+                some("-3")
+            ]
         );
-        assert_eq!(parse(&fields, &["2w"]).unwrap(), [some("2w"), None, None, None]);
+        assert_eq!(
+            parse(&fields, &["2w"]).unwrap(),
+            [some("2w"), None, None, None]
+        );
         assert!(parse(&fields, &[]).is_err());
         assert!(parse(&fields, &["2w", "--count", "many"]).is_err());
     }

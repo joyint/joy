@@ -383,7 +383,10 @@ mod tests {
         ]);
         assert_eq!(
             lines(&node),
-            ["Remaining   15        31 of 46 done", "Cycle time  1.5 days"]
+            [
+                "Remaining   15        31 of 46 done",
+                "Cycle time  1.5 days"
+            ]
         );
     }
 
@@ -467,12 +470,16 @@ mod tests {
             ],
             view: None,
         };
-        assert_eq!(lines(&node), ["NAME     ITEMS", "api         12", "website"]);
+        assert_eq!(
+            lines(&node),
+            ["NAME     ITEMS", "api         12", "website"]
+        );
     }
 
     #[test]
     fn a_text_breaks_between_words() {
-        let node = Node::text("Nothing was done in the last 30 days. The last item was done on 18 Sep.");
+        let node =
+            Node::text("Nothing was done in the last 30 days. The last item was done on 18 Sep.");
         assert_eq!(
             lines(&node),
             [
@@ -494,7 +501,10 @@ mod tests {
         let node = Node::group("Velocity, last 30 days", vec![Node::text("Nothing.")]);
         let text = render(&node, 60);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[1..4].to_vec(), ["Velocity, last 30 days", lines[0], "Nothing."]);
+        assert_eq!(
+            lines[1..4].to_vec(),
+            ["Velocity, last 30 days", lines[0], "Nothing."]
+        );
         assert_eq!(lines[4], lines[0]);
     }
 }
