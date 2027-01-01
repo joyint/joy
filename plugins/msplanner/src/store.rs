@@ -5,7 +5,7 @@
 //! to which item and what both sides last agreed on, and on this machine how
 //! far the sync is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -31,6 +31,10 @@ pub struct Link {
     /// The assignees of `agreed` that Planner does not know.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub absent: Vec<String>,
+    /// The item was encrypted, so `agreed` has neither its title nor its
+    /// description.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encrypted: bool,
 }
 
 /// The links of one plan, by item.
@@ -51,6 +55,23 @@ pub fn links(host: &dyn Host, plan: &str) -> Result<BTreeMap<String, Link>, Erro
 
 pub fn keep_link(host: &dyn Host, item: &str, link: &Link) -> Result<(), Error> {
     write(host, Scope::Shared, &format!("{ITEM}{item}"), link)
+}
+
+/// Takes the title and the description of encrypted items out of the shared
+/// data, whichever plan their task is in.
+pub fn forget_text(host: &dyn Host, encrypted: &BTreeSet<String>) -> Result<(), Error> {
+    for item in encrypted {
+        let Some(mut link) = read::<Link>(host, Scope::Shared, &format!("{ITEM}{item}"))? else {
+            continue;
+        };
+        if !link.encrypted {
+            link.encrypted = true;
+            link.agreed.title.clear();
+            link.agreed.description = None;
+            keep_link(host, item, &link)?;
+        }
+    }
+    Ok(())
 }
 
 /// Times are milliseconds since 1970.

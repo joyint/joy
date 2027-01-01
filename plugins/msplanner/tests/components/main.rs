@@ -5,6 +5,7 @@
 
 joy_test_env::isolate!();
 
+mod encrypted;
 mod machine;
 mod parts;
 mod planner;

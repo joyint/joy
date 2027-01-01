@@ -10,7 +10,7 @@ use chrono::{DateTime, SecondsFormat};
 use crate::auth;
 use crate::graph::{Budget, Graph};
 use crate::host::{Error, Host, Line};
-use crate::store::{forget_account, Rest, State};
+use crate::store::{forget_account, links, Rest, State};
 use crate::sync::{self, End, Report};
 
 /// The setting for everybody: the id of the plan.
@@ -87,6 +87,10 @@ impl Call<'_> {
             value: account,
         }];
         let plan = self.plan().ok();
+        let encrypted = match &plan {
+            Some(plan) => self.encrypted_with_task(plan)?,
+            None => 0,
+        };
         let state = match &plan {
             Some(plan) => State::load(self.host, plan)?,
             None => State::default(),
@@ -106,6 +110,14 @@ impl Call<'_> {
                 asked => moment(asked),
             },
         });
+        if encrypted > 0 {
+            lines.push(Line::Value {
+                label: "Encrypted items with a task",
+                value: format!(
+                    "{encrypted}, not synced any more; their earlier text is still in Planner"
+                ),
+            });
+        }
         if let Some(error) = state.rest.and_then(|rest| rest.error) {
             lines.push(Line::Value {
                 label: "Problem",
@@ -113,6 +125,15 @@ impl Call<'_> {
             });
         }
         Ok(lines)
+    }
+
+    fn encrypted_with_task(&self, plan: &str) -> Result<usize, Error> {
+        let links = links(self.host, plan)?;
+        let encrypted = self.host.encrypted_items()?;
+        Ok(encrypted
+            .iter()
+            .filter(|id| links.get(*id).is_some_and(|link| !link.gone))
+            .count())
     }
 
     fn sync(&self) -> Result<Vec<Line>, Error> {

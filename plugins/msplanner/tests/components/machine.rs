@@ -21,6 +21,7 @@ const START: u64 = 1_800_000_000_000;
 pub struct Machine {
     pub planner: Rc<RefCell<Planner>>,
     pub items: RefCell<BTreeMap<String, Item>>,
+    pub encrypted: RefCell<BTreeMap<String, Item>>,
     pub milestones: RefCell<Vec<Milestone>>,
     pub members: Vec<Member>,
     /// Fields the project does not let the plugin change.
@@ -56,6 +57,7 @@ impl Machine {
         let machine = Machine {
             planner: Rc::default(),
             items: RefCell::default(),
+            encrypted: RefCell::default(),
             milestones: RefCell::default(),
             members: vec![person("alice"), person("bob"), person("dave")],
             denied: Vec::new(),
@@ -144,6 +146,18 @@ impl Machine {
         self.touch();
     }
 
+    pub fn encrypt(&self, id: &str) {
+        let item = self.items.borrow_mut().remove(id).unwrap();
+        self.encrypted.borrow_mut().insert(id.into(), item);
+        self.touch();
+    }
+
+    pub fn decrypt(&self, id: &str) {
+        let item = self.encrypted.borrow_mut().remove(id).unwrap();
+        self.items.borrow_mut().insert(id.into(), item);
+        self.touch();
+    }
+
     pub fn touch(&self) {
         self.writes.set(self.writes.get() + 1);
     }
@@ -205,6 +219,10 @@ impl Project for Machine {
 
     fn items(&self) -> Result<Vec<Item>, Error> {
         Ok(self.items.borrow().values().cloned().collect())
+    }
+
+    fn encrypted_items(&self) -> Result<Vec<String>, Error> {
+        Ok(self.encrypted.borrow().keys().cloned().collect())
     }
 
     fn milestones(&self) -> Result<Vec<Milestone>, Error> {

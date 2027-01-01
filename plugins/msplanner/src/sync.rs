@@ -23,7 +23,7 @@ use crate::mapping::{
     is_open, mark_of, nearest_percent, own_description, percent_for, planner_priority,
     priority_from_planner, status_from_percent, Mark, Values, NO_MILESTONE,
 };
-use crate::store::{keep_link, links, Link, Round, State, User, Users};
+use crate::store::{forget_text, keep_link, links, Link, Round, State, User, Users};
 
 /// For how long a task belongs to whoever claimed it.
 pub const CLAIM_MS: u64 = 10 * 60 * 1000;
@@ -119,6 +119,7 @@ fn run(
         graph,
         state,
         items: BTreeMap::new(),
+        encrypted: BTreeSet::new(),
         links: BTreeMap::new(),
         milestones: Vec::new(),
         members: Vec::new(),
@@ -139,6 +140,7 @@ struct Sync<'a> {
     graph: &'a Graph<'a>,
     state: &'a mut State,
     items: BTreeMap<String, Item>,
+    encrypted: BTreeSet<String>,
     links: BTreeMap<String, Link>,
     milestones: Vec<Milestone>,
     members: Vec<Member>,
@@ -149,6 +151,8 @@ struct Sync<'a> {
 
 impl Sync<'_> {
     fn read_project(&mut self) -> Step {
+        self.encrypted = self.host.encrypted_items()?.into_iter().collect();
+        forget_text(self.host, &self.encrypted)?;
         self.links = links(self.host, &self.state.plan)?;
         self.milestones = self.host.milestones()?;
         self.members = self.host.members()?;
@@ -163,6 +167,27 @@ impl Sync<'_> {
             .into_iter()
             .map(|item| (item.id.clone(), item))
             .collect();
+        self.recall_gone()
+    }
+
+    /// An item without a task that can be read again counts as unchanged.
+    fn recall_gone(&mut self) -> Step {
+        let readable: Vec<(String, Link)> = self
+            .links
+            .iter()
+            .filter(|(_, link)| link.gone && link.encrypted)
+            .filter_map(|(id, link)| {
+                let item = self.items.get(id)?;
+                let mut link = link.clone();
+                link.encrypted = false;
+                link.agreed.title.clone_from(&item.title);
+                link.agreed.description.clone_from(&item.description);
+                Some((id.clone(), link))
+            })
+            .collect();
+        for (id, link) in readable {
+            self.keep(&id, link)?;
+        }
         Ok(())
     }
 
@@ -260,6 +285,7 @@ impl Sync<'_> {
         let paired = self.pairs(&tasks, round.after.as_deref());
         self.state.save(self.host)?;
         paired?;
+        self.tasks_of_encrypted(&tasks)?;
         let named = self.tasks_without_item(&tasks)?;
         self.items_without_task(&named)?;
 
@@ -346,6 +372,27 @@ impl Sync<'_> {
         }
     }
 
+    /// The task of an encrypted item stays as it is; only its deletion is
+    /// noted.
+    fn tasks_of_encrypted(&mut self, tasks: &BTreeMap<String, Task>) -> Step {
+        let unlisted: Vec<(String, Link)> = self
+            .links
+            .iter()
+            .filter(|(id, link)| {
+                !link.gone && self.encrypted.contains(*id) && !tasks.contains_key(&link.task)
+            })
+            .map(|(id, link)| (id.clone(), link.clone()))
+            .collect();
+        for (id, link) in unlisted {
+            self.go_on()?;
+            if self.read_task(&link.task)?.is_none() {
+                self.report.deleted_in_planner += 1;
+                self.keep(&id, Link { gone: true, ..link })?;
+            }
+        }
+        Ok(())
+    }
+
     fn gone(&mut self, id: &str) -> Step {
         let (Some(item), Some(link)) = (self.items.get(id), self.links.get(id)) else {
             return Ok(());
@@ -353,6 +400,7 @@ impl Sync<'_> {
         let link = Link {
             gone: true,
             agreed: Values::of(item),
+            encrypted: false,
             ..link.clone()
         };
         self.report.deleted_in_planner += 1;
@@ -369,11 +417,16 @@ impl Sync<'_> {
                 ));
                 return self.gone(id);
             }
-            let (Some(item), Some(link)) =
+            let (Some(item), Some(mut link)) =
                 (self.items.get(id).cloned(), self.links.get(id).cloned())
             else {
                 return Ok(());
             };
+            if link.encrypted {
+                link.encrypted = false;
+                link.agreed.title.clone_from(&task.title);
+                link.agreed.description = own_description(&details.description);
+            }
             let theirs = self.said_by_planner(&link, &task, &details.description);
             let item = if theirs == link.agreed {
                 item
@@ -406,7 +459,9 @@ impl Sync<'_> {
             .links
             .iter()
             .filter(|(id, link)| {
-                !link.gone && link.task == task && self.items.contains_key(*id)
+                !link.gone
+                    && link.task == task
+                    && (self.items.contains_key(*id) || self.encrypted.contains(*id))
             })
             .map(|(id, _)| id);
         let first = sharing.next()?;
@@ -530,6 +585,7 @@ impl Sync<'_> {
                 .filter(|member| self.user_of(member).is_none())
                 .cloned()
                 .collect(),
+            encrypted: false,
         }
     }
 

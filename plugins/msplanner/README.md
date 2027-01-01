@@ -56,7 +56,7 @@ A change in Joy goes to Planner at once. Planner does not report changes, so the
 | assignees | yes, found by their e-mail address | yes; somebody who is no member stays assigned in Planner alone |
 | id, type, dependencies | below the description, as information | no |
 
-Encrypted items are never synced.
+Encrypted items are never synced. When an item is encrypted after it was synced, the plugin removes its title and description from the project's shared data and leaves its task alone: **the earlier text is still in Planner**, and in the history of the Git repository. `joy msplanner status` says how many items this concerns. Delete the task in Planner if the text must not stay there. When the item is decrypted, the sync goes on, and the title and description in Joy replace those in Planner.
 
 ## New and deleted
 

@@ -87,7 +87,10 @@ pub struct Member {
 pub trait Project {
     /// Changes whenever the project changes.
     fn state_id(&self) -> String;
+    /// Without the encrypted ones.
     fn items(&self) -> Result<Vec<Item>, Error>;
+    /// The ids of the encrypted items.
+    fn encrypted_items(&self) -> Result<Vec<String>, Error>;
     fn milestones(&self) -> Result<Vec<Milestone>, Error>;
     fn members(&self) -> Result<Vec<Member>, Error>;
     fn create_item(&self, patch: &Patch, changed_by: Option<&str>) -> Result<Item, Error>;

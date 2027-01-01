@@ -159,6 +159,10 @@ impl host::Project for Joy {
         Ok(items.into_iter().map(item).collect())
     }
 
+    fn encrypted_items(&self) -> Result<Vec<String>, Error> {
+        project::encrypted_items().map_err(of_joy)
+    }
+
     fn milestones(&self) -> Result<Vec<host::Milestone>, Error> {
         let milestones = project::milestones().map_err(of_joy)?;
         Ok(milestones
