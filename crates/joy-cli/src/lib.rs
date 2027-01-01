@@ -977,7 +977,8 @@ mod tests {
         assert!(parse(&["joy", "roadmap", "-S", "-T", "bug", "-r"]).is_ok());
         assert!(parse(&["joy", "board", "show", "decisions", "-a", "-s", "closed"]).is_ok());
         assert!(parse(&["joy", "board", "show", "ideas"]).is_ok());
-        assert!(parse(&["joy", "ideas"]).is_err());
+        let ideas = parse(&["joy", "ideas"]).unwrap();
+        assert!(matches!(ideas.command, Some(Commands::Plugin(_))));
         assert!(parse(&["joy", "board", "show"]).is_err());
 
         assert!(parse(&["joy", "board", "add", "Mine", "--group", "tag"]).is_ok());

@@ -299,14 +299,20 @@ fn a_refused_field_does_not_hold_back_the_others() {
     let root = dir.path();
     with_plugin(root);
     gate(root, "new -> closed");
+    let mut project = load_project(root).unwrap();
+    project
+        .member_by_key_mut(DEVELOPER)
+        .unwrap()
+        .set_capabilities(caps(&[Capability::Create]));
+    save_project(root, &project).unwrap();
     let item = stored(root, "SH-0001-AA", "A");
-    let written = access(root, READER)
+    let written = access(root, DEVELOPER)
         .update_item(
             &item.id,
             Patch {
                 title: Some("B".into()),
                 status: Some("closed".into()),
-                assignees: Some(vec![READER.into()]),
+                assignees: Some(vec![DEVELOPER.into()]),
                 ..Patch::default()
             },
             None,
@@ -424,7 +430,7 @@ fn a_comment_keeps_its_id() {
     let root = dir.path();
     with_plugin(root);
     let item = stored(root, "SH-0001-AA", "A");
-    let plugin = access(root, READER);
+    let plugin = access(root, DEVELOPER);
     let first = plugin.add_comment(&item.id, "Hello", None).unwrap();
     let second = plugin.add_comment(&item.id, "Hello", None).unwrap();
     assert_ne!(first.id, second.id);

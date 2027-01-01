@@ -180,7 +180,12 @@ mod tests {
 
     #[test]
     fn a_proxy_that_cannot_be_used_is_named_without_its_password() {
-        let error = agent(Some("http://anna:secret@:x"), &Trust::Platform, |c| c).unwrap_err();
+        let error = agent(
+            Some("ftp://anna:secret@proxy.example.com"),
+            &Trust::Platform,
+            |c| c,
+        )
+        .unwrap_err();
         assert!(!error.contains("secret"), "{error}");
     }
 }
