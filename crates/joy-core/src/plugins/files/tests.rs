@@ -166,3 +166,25 @@ fn a_change_of_shared_data_keeps_what_another_process_wrote() {
     assert_eq!(ours.keys(), ["a", "b", "c"]);
     assert_eq!(files.shared_data(&root).unwrap(), ours);
 }
+
+#[test]
+fn a_server_is_listed_for_as_long_as_it_has_a_value() {
+    let home = home();
+    let root = home.path().join("project");
+    let files = files();
+    let set = |key: &str, value: Option<&str>| {
+        files
+            .change_server_value(Layer::Project(&root), "git.example.com", key, value)
+            .unwrap();
+    };
+    set("client_id", Some("1"));
+    set("icon", Some("git"));
+    let listed = files.servers(Some(&root));
+    assert_eq!(listed[0].address, "git.example.com");
+    assert_eq!(listed[0].values["client_id"], "1");
+    set("client_id", None);
+    set("missing", None);
+    assert_eq!(files.servers(Some(&root)).len(), 1);
+    set("icon", None);
+    assert!(files.servers(Some(&root)).is_empty());
+}

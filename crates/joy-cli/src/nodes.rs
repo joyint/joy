@@ -3,9 +3,6 @@
 
 //! Draws what a plugin command answers in the terminal.
 
-// No command prints nodes yet.
-#![allow(dead_code)]
-
 use joy_core::model::item::{ItemType, Status};
 use joy_core::nodes::{Node, Scalar};
 use unicode_width::UnicodeWidthStr;

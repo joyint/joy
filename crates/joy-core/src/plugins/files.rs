@@ -177,6 +177,45 @@ impl PluginFiles {
         })
     }
 
+    /// Sets one value of the server at `address`, which is added when it is
+    /// not listed. `None` removes the value, and with its last value the server.
+    pub fn change_server_value(
+        &self,
+        layer: Layer,
+        address: &str,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), Error> {
+        if matches!(key, "name" | "address") {
+            return Err(Error::Invalid(format!("{key:?} is no setting")));
+        }
+        self.change_settings(layer, |settings| {
+            let mut servers = listed_servers(settings);
+            let at = servers.iter().position(|s| s.address == address);
+            match (value, at) {
+                (Some(value), at) => {
+                    let at = at.unwrap_or_else(|| {
+                        servers.push(Server {
+                            name: address.to_string(),
+                            address: address.to_string(),
+                            values: BTreeMap::new(),
+                        });
+                        servers.len() - 1
+                    });
+                    servers[at].values.insert(key.to_string(), value.to_string());
+                }
+                (None, Some(at)) => {
+                    let removed = servers[at].values.remove(key).is_some();
+                    if removed && servers[at].values.is_empty() {
+                        servers.remove(at);
+                    }
+                }
+                (None, None) => {}
+            }
+            list_servers(settings, &servers);
+        })
+    }
+
     pub fn remove_server(&self, layer: Layer, address: &str) -> Result<(), Error> {
         self.change_settings(layer, |settings| {
             let mut servers = listed_servers(settings);

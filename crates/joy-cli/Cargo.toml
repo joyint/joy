@@ -41,7 +41,7 @@ joy-process = { workspace = true }
 # tag push) goes through libgit2, which without the https and ssh transports
 # answers "unsupported URL protocol", something no person can act on. On unix it
 # pulls vendored OpenSSL into every CLI build and into `cargo install joy-cli`.
-joy-core = { version = "0.25.8", path = "../joy-core", features = ["tutorial", "interactive", "forge-net"] }
+joy-core = { version = "0.25.8", path = "../joy-core", features = ["tutorial", "interactive", "forge-net", "keychain-vendored"] }
 # The forge connectors, linked as LIBRARIES into the `joy-forge` bin
 # above. `joy` itself never calls them: nothing in its call graph
 # references these crates, so the linker drops them from that binary.
@@ -50,6 +50,7 @@ joy-github = { workspace = true }
 joy-gitlab = { workspace = true }
 joy-gitea = { workspace = true }
 tempfile = "3"
+joy-plugins = { workspace = true }
 joy-chat = { version = "0.25.8", path = "../joy-chat" }
 joy-chat-store = { version = "0.25.8", path = "../joy-chat-store" }
 joy-ai = { version = "0.25.8", path = "../joy-ai" }
@@ -81,6 +82,7 @@ axoupdater = { version = "0.10", features = ["blocking"] }
 # Keeps the person's shell and session out of tests. Path only, so a publish
 # drops it.
 joy-test-env = { path = "../joy-test-env" }
+joy-test-plugin = { path = "../joy-test-plugin" }
 # Reading back what joy committed (the signature fields). joy-core
 # already builds this exact git2; the tests just look at the result.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }

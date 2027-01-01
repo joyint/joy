@@ -233,7 +233,7 @@ pub(crate) fn read_chosen_passphrase(prompt: &str) -> Result<String> {
 /// lingering "Passphrase:" does not look like Joy echoed the secret. rpassword
 /// emits CR+LF after the input, so the cursor is below the prompt: move up one
 /// line, to column 0, and clear it.
-fn hidden_line(prompt: &str) -> Result<String> {
+pub(crate) fn hidden_line(prompt: &str) -> Result<String> {
     use std::io::IsTerminal;
     let passphrase = rpassword::prompt_password(prompt)?;
     if std::io::stderr().is_terminal() {
