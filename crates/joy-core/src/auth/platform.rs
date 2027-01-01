@@ -13,9 +13,7 @@
 use super::{vouch, IdentityKeypair, PublicKey};
 use crate::identity::Identity;
 use crate::model::item::Capability;
-use crate::model::project::{
-    Member, MemberCapabilities, MemberFileShape, MemberKind, MemberLayout, Project,
-};
+use crate::model::project::{Member, MemberCapabilities, MemberKind, Project};
 
 /// Where a platform serves its public key: `https://<domain>` and this
 /// path, answering with the hex-encoded Ed25519 key and nothing else.
@@ -25,9 +23,7 @@ pub const KEY_PATH: &str = "/.well-known/joy-platform-key";
 /// member and a job's token: member files that say their type. The error is the
 /// sentence a person reads otherwise.
 pub fn fits(project: &Project) -> Result<(), String> {
-    let in_shape = project.member_layout() == MemberLayout::Files
-        && project.member_file_shape() == MemberFileShape::Identity;
-    if in_shape {
+    if project.members_say_their_type() {
         Ok(())
     } else {
         Err(crate::migrations::needs_an_update(

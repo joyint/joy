@@ -4,11 +4,14 @@ title: Plugin member, delegation and project API
 
 type: story
 
-status: new
+status: in-progress
 
 priority: high
 
 parent: JOY-0320-61
+
+assignees:
+- member: claude
 
 capabilities:
 - plan
@@ -22,6 +25,15 @@ effort: 5
 created_by: claude delegated-by:horst.schwarz@joydev.com
 
 created: 2027-01-01T21:28:33.895152669Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T21:32:07.385238744Z
+  text: 'Plan: 1) member kind plugin with its own module in joy-core auth, signed by a person with manage, project format 7. 2) Issuing a delegation moves from the CLI into joy-core; any member issues one to a plugin for themself, without an expiry. 3) Guard: the rules for AI members apply to plugins; a call through an AI session is held to the smaller rights. 4) Project access in joy-core shaped after the project interface of the WIT, on a project root and an identity, so CLI, desktop and platform use the same code. 5) Member views of the CLI show plugins in a block of their own. Unit and component tests with each step.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-01T21:46:29.124637069Z
+  text: 'Written on feat/wasm-plugins-member: plugin member with project format 7, delegation by every person for themself, guard rules for plugins, project access on a checkout, and the Plugins block in joy project member. Checked: joy-core compiled and 186 unit tests of auth, guard, store, boards and members passed for the member part. Not compiled and not run yet, because the build gate closed: the project access, its component tests, and the changes in joy-cli and joy-chat-store.'
 
 description: Member kind plugin with the next project format, delegation by any member for themself, smaller rights of AI member and plugin, project interface with three-way merge.
 

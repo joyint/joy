@@ -1296,6 +1296,9 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 .member_key(&a.id)
                 .or_else(|| joy_core::privacy::member_key_for_email(project, &a.id))
                 .ok_or_else(|| anyhow::anyhow!("member not found: {}", a.id))?;
+            if project.kind_of(&key) == joy_core::model::project::MemberKind::Plugin {
+                bail!("{key} is a plugin: what it may do is the same in every project");
+            }
             let is_ai = project.is_ai(&key);
             if !is_ai && (level.is_some() || a.project || a.model.is_some()) {
                 bail!("--level, --project and --model are for an AI member");
@@ -1546,7 +1549,13 @@ fn run_member(args: MemberArgs, project: &mut Project, ctx: &mut Context) -> Res
                 Some(derive_acting_keypair(&ctx.root, project, &acting_key)?)
             };
 
-            if project.remove_member(&a.id).is_none() {
+            let plugin = project.kind_of(&a.id) == joy_core::model::project::MemberKind::Plugin;
+            let removed = if plugin {
+                joy_core::auth::plugin::take_out(project, &a.id)
+            } else {
+                project.remove_member(&a.id).is_some()
+            };
+            if !removed {
                 bail!("member not found: {}", a.id);
             }
 
@@ -1669,8 +1678,8 @@ pub(crate) fn derive_acting_keypair(
     Ok(crate::auth_gate::unlock(root, project, member_key)?.keypair)
 }
 
-/// The members in their own blocks: persons, AI members and platforms, each
-/// under its word, an empty block not shown.
+/// The members in their own blocks: persons, AI members, platforms and plugins,
+/// each under its word, an empty block not shown.
 fn print_member_blocks(project: &Project, root: &std::path::Path) {
     use joy_core::model::project::MemberKind;
     let mut first = true;
@@ -1678,6 +1687,7 @@ fn print_member_blocks(project: &Project, root: &std::path::Path) {
         (MemberKind::Person, "Persons"),
         (MemberKind::Ai, "AI members"),
         (MemberKind::Platform, "Platforms"),
+        (MemberKind::Plugin, "Plugins"),
     ] {
         if !project.member_values().any(|member| member.kind == kind) {
             continue;
@@ -1985,14 +1995,15 @@ fn member_auth_status(
     use_emoji: bool,
 ) -> String {
     let is_ai = all_members.is_ai(id);
+    let by_delegation = member.kind.acts_for_a_person();
 
-    // For humans: has passphrase key? For AI: a human registered an
-    // ai_delegations entry, which is the only channel.
-    let has_delegation = is_ai
+    // For humans: has passphrase key? For AI members and plugins: a human
+    // registered a delegation, which is the only channel.
+    let has_delegation = by_delegation
         && all_members
             .member_values()
             .any(|m| m.delegation_to(id).is_some());
-    let has_auth = if is_ai {
+    let has_auth = if by_delegation {
         has_delegation
     } else {
         member.verify_key.is_some()
@@ -2082,7 +2093,7 @@ fn member_auth_status(
     if use_emoji {
         if !has_auth {
             "· ·".to_string()
-        } else if is_ai {
+        } else if by_delegation {
             if has_session {
                 "✓ 🎟️".to_string()
             } else {
@@ -2097,7 +2108,7 @@ fn member_auth_status(
         "--".to_string()
     } else {
         // `tok` = delegation-token channel, `key` = human passphrase key.
-        let kind = if is_ai { "tok" } else { "key" };
+        let kind = if by_delegation { "tok" } else { "key" };
         if has_session {
             color::warning(&format!("{kind}+s"))
         } else {

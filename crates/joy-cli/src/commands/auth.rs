@@ -8,7 +8,7 @@ use chrono::Utc;
 use clap::{Args, Subcommand};
 
 use joy_core::auth::{
-    accept_passphrase, delegation, derive_key, generate_salt, seed as seed_mod, session, token,
+    accept_passphrase, delegation, derive_key, generate_salt, issue, seed as seed_mod, session,
     IdentityKeypair, PublicKey, Salt,
 };
 use joy_core::store;
@@ -1032,215 +1032,32 @@ fn run_token_add(args: TokenAddArgs, user_flag: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// The refusal for an id that is no AI member's: an AI member is known by its
-/// name, so the sentence asks for no prefix.
-fn not_an_ai_member(id: &str) -> String {
-    format!(
-        "{id} is not an AI member: an AI member is known by its name, \
-         for example claude, and a person by an address"
-    )
-}
-
-/// Create a delegation token for `ai_member` issued by the human `operator`.
-/// Returns `(encoded_token, ttl_hours)`.
+/// Create a delegation token for `ai_member` issued by the human `operator`,
+/// whose identity the auth gate opened. Returns `(encoded_token, ttl_hours)`.
 ///
-/// `operator` is either an address a person typed (`joy auth token add --user`)
-/// or their at-rest member key (what identity resolution answers with and `joy
-/// project member add --with-token` passes; in an anonymous project the opaque
-/// `m-<hex>` id). It is resolved to the key first; nothing below looks at the
-/// raw string.
-///
-/// Shared by `joy auth token add` and `joy project member add --with-token`:
-/// one delegation key derivation, project.yaml bookkeeping and session
-/// bootstrap. The caller does the user-facing output.
+/// Shared by `joy auth token add` and `joy project member add --with-token`.
+/// The caller does the user-facing output.
 pub(crate) fn create_delegation_token(
     root: &Path,
     operator: &crate::auth_gate::Unlocked,
     ai_member: &str,
     ttl_hours_override: Option<i64>,
 ) -> Result<(String, i64)> {
-    let project = store::load_project(root)?;
-
-    if !project.is_ai(ai_member) {
-        anyhow::bail!(not_an_ai_member(ai_member));
-    }
-    if !project.has_member_key(ai_member) {
-        anyhow::bail!(
-            "{} is not a registered project member. Run `joy project member add {}`.",
-            ai_member,
-            ai_member
-        );
-    }
-
-    // The operator came through the auth gate already: their at-rest member key
-    // (the opaque id in anonymous mode, which is what sessions, the guard
-    // identity and the attestation are keyed by), the key that signs, and the
-    // seed the delegation derives from.
-    let member_key = operator.member_key.clone();
-    let member = project
-        .member_by_key(&member_key)
-        .ok_or_else(|| anyhow::anyhow!("{} is not a registered project member.", member_key))?;
-    let keypair = &operator.keypair;
-    let identity_seed = operator.seed;
-    let project_id = session::project_id(root)?;
-
-    // Guard: requires manage capability. We construct an explicit Identity from
-    // the resolved member id so that --user takes effect here too (otherwise
-    // resolve_identity would fall back to the git email and refuse the action).
-    let identity = joy_core::identity::Identity {
-        member: member_key.clone().into(),
-        delegated_by: None,
-        authenticated: true,
-        grant: None,
-        job: None,
-    };
-    joy_core::guard::Guard::load(root)?
-        .check(&joy_core::guard::Action::ManageProject, &identity)
-        .enforce(root, "project", &identity)?;
-
-    // The delegation private key is never persisted on disk. Three cases:
-    //   - no project.yaml entry yet -> bootstrap: fresh salt, derive seed,
-    //     register verifier+salt in one write.
-    //   - entry has delegation_salt -> re-derive the seed from the operator's
-    //     identity seed plus the recorded salt; no write; verifier
-    //     double-checked.
-    //   - entry has no delegation_salt (legacy random keypair) -> bail with a
-    //     rotate-first message; the seed is unrecoverable.
-    let token_grant = joy_core::auth::grants::token_grant(member, ai_member);
-    let existing_entry = member.delegation_to(ai_member);
-    let existing_public = existing_entry.map(|e| e.delegation_verifier.clone());
-    let existing_salt = existing_entry.and_then(|e| e.delegation_salt.clone());
-
-    // `delegation_salt_to_persist` is `Some` only when we end up writing a
-    // brand-new project.yaml entry (the bootstrap case). The 32-byte seed comes
-    // back so the caller can embed it in the token.
-    let (delegation_keypair, delegation_seed, delegation_salt_to_persist): (
-        IdentityKeypair,
-        [u8; 32],
-        Option<String>,
-    ) = match (&existing_public, &existing_salt) {
-        (None, _) => {
-            let new_salt = generate_salt();
-            let seed = delegation::derive_delegation_seed(
-                &identity_seed,
-                &new_salt,
-                &project_id,
-                ai_member,
-            );
-            let kp = IdentityKeypair::from_seed(&seed);
-            (kp, seed, Some(new_salt.to_hex()))
-        }
-        (Some(pub_hex), Some(salt_hex)) => {
-            let salt = Salt::from_hex(salt_hex)?;
-            let seed =
-                delegation::derive_delegation_seed(&identity_seed, &salt, &project_id, ai_member);
-            let kp = IdentityKeypair::from_seed(&seed);
-            if kp.public_key().to_hex() != *pub_hex {
-                anyhow::bail!(
-                    "Re-derived delegation key for {m} does not match the public key \
-                     recorded in project.yaml. The salt or your identity may have been \
-                     rotated since this checkout was last updated. Pull the latest \
-                     project.yaml and retry, or run `joy auth delegation rotate {m}` to \
-                     start a fresh delegation.",
-                    m = ai_member
-                );
-            }
-            (kp, seed, None)
-        }
-        (Some(_), None) => {
-            anyhow::bail!(
-                "Cannot issue a new token for {m}.\n  \
-                 Run:  joy auth delegation rotate {m}\n  \
-                 Existing tokens keep working until their TTL expires.",
-                m = ai_member
-            )
-        }
-    };
-
-    let new_entry = delegation_salt_to_persist.is_some();
-    let delegation_salt_hex = delegation_salt_to_persist;
-
     // Tokens are multi-use within a single TTL. Default 24h covers a typical
     // working session; human can override with --ttl.
     const DEFAULT_TOKEN_TTL_HOURS: i64 = 24;
-    let ttl = Some(
-        ttl_hours_override
-            .map(chrono::Duration::hours)
-            .unwrap_or_else(|| chrono::Duration::hours(DEFAULT_TOKEN_TTL_HOURS)),
-    );
-    let token_obj = token::create_token(
-        token::TokenSigningKeys {
-            delegator: keypair,
-            delegation: &delegation_keypair,
-            delegation_seed: &delegation_seed,
-        },
-        token::TokenIssueParams {
-            // The RESOLVED key, never the string the caller handed in:
-            // redemption looks the operator up by this claim and
-            // `delegated_by_at_rest` turns it into the `delegated-by:` of every
-            // committed actor. In open mode the key is the address; in
-            // anonymous mode no address goes into the token.
-            ai_member,
-            human: &member_key,
-            project_id: &project_id,
-            ttl,
-            // What this person allows the AI member right now, so the
-            // grant cannot be dropped behind the token's back.
-            grant: Some(&token_grant),
-            job: None,
-        },
-    );
-
-    // Persist the delegation public key on first issuance. Subsequent issuances
-    // for the same (human, AI) pair produce no project.yaml write since the key
-    // is stable.
-    let mut project_mut = store::load_project(root)?;
-    if new_entry {
-        // Look the operator up by the at-rest KEY resolved at the top, never by
-        // address: in an anonymous project the id is an opaque `m-<hex>` that
-        // no address matcher finds, and a silent miss would print a token that
-        // can never be redeemed. A member not found is an error.
-        let m = project_mut.member_by_key_mut(&member_key).ok_or_else(|| {
-            anyhow::anyhow!(
-                "{} is not a registered project member.",
-                joy_core::member_ref::resolve_str(&member_key)
-            )
-        })?;
-        m.put_delegation(
-            ai_member.to_string(),
-            joy_core::model::project::AiDelegationEntry {
-                delegation_verifier: delegation_keypair.public_key().to_hex(),
-                delegation_salt: delegation_salt_hex.clone(),
-                created: chrono::Utc::now(),
-                rotated: None,
-                grant: None,
-                model: None,
-            },
-        );
-    }
-
-    // Give the AI member its own verify_key so chats wrap for it via the
-    // ordinary member path. The first delegation sets it; later delegators
-    // leave an existing key alone, so the member has one stable wrapping key.
-    // Revocation takeover is the rotate path's job. Set at token issuance so
-    // the key exists when the platform gains the delegation.
-    let ai_verify = delegation_keypair.public_key().to_hex();
-    let set_ai_verify = project_mut
-        .member_by_key(ai_member)
-        .is_some_and(|m| m.verify_key.is_none());
-    if set_ai_verify {
-        if let Some(m) = project_mut.member_by_key_mut(ai_member) {
-            m.verify_key = Some(ai_verify);
-        }
-    }
-
-    if new_entry || set_ai_verify {
-        store::save_project(root, &project_mut)?;
-    }
-
-    let encoded = token::encode_token(&token_obj);
     let hours = ttl_hours_override.unwrap_or(DEFAULT_TOKEN_TTL_HOURS);
-    Ok((encoded, hours))
+    let token = issue::ai_token(
+        root,
+        issue::Operator {
+            member_key: &operator.member_key,
+            keypair: &operator.keypair,
+            seed: &operator.seed,
+        },
+        ai_member,
+        chrono::Duration::hours(hours),
+    )?;
+    Ok((token, hours))
 }
 
 /// `joy auth delegation ls [ai-member]`: list registered delegations. Prints
@@ -1253,7 +1070,7 @@ fn run_delegation_ls(filter_member: Option<&str>) -> Result<()> {
 
     if let Some(m) = filter_member {
         if !project.is_ai(m) {
-            anyhow::bail!(not_an_ai_member(m));
+            anyhow::bail!(issue::not_an_ai_member(m));
         }
     }
 
@@ -1269,6 +1086,9 @@ fn run_delegation_ls(filter_member: Option<&str>) -> Result<()> {
     let mut rows: Vec<Row<'_>> = Vec::new();
     for (operator, member) in project.members() {
         for (ai, entry) in &member.ai_delegations {
+            if project.kind_of(ai) == joy_core::model::project::MemberKind::Plugin {
+                continue;
+            }
             if let Some(filter) = filter_member {
                 if filter != ai {
                     continue;
@@ -1591,7 +1411,7 @@ pub fn run_ai_rotate(member: &str) -> Result<()> {
     let acting = joy_core::identity::acting_human_key(&root)?;
 
     if !project.is_ai(member) {
-        anyhow::bail!(not_an_ai_member(member));
+        anyhow::bail!(issue::not_an_ai_member(member));
     }
     if !project.has_member_key(member) {
         anyhow::bail!(
@@ -1671,22 +1491,4 @@ pub fn run_ai_rotate(member: &str) -> Result<()> {
     joy_core::git_ops::auto_git_post_command(&root, &format!("ai rotate {}", member), &acting);
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// An AI member is known by its name and a person by an address: the
-    /// refusal says that, and asks for no prefix.
-    #[test]
-    fn the_refusal_says_what_an_ai_member_is_known_by() {
-        let refusal = not_an_ai_member("dev@example.com");
-        assert_eq!(
-            refusal,
-            "dev@example.com is not an AI member: an AI member is known by its name, \
-             for example claude, and a person by an address"
-        );
-        assert!(!refusal.contains("must start with"), "{refusal}");
-    }
 }

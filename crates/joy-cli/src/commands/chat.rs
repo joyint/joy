@@ -594,7 +594,11 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             // turn host, so an addressed AI would never answer: refuse instead
             // of sending into the void.
             let project = joy_core::store::load_project(root)?;
-            let members: Vec<String> = project.member_keys().cloned().collect();
+            let members: Vec<String> = project
+                .members()
+                .filter(|(_, m)| m.kind != joy_core::model::project::MemberKind::Plugin)
+                .map(|(key, _)| key.clone())
+                .collect();
             let addressed = joy_chat::mentions::leading_mentions(&text, &members);
             if let Some(ai) = addressed.iter().find(|id| project.is_ai(id)) {
                 anyhow::bail!(

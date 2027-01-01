@@ -8,6 +8,7 @@
 pub mod data;
 pub mod files;
 pub mod project;
+pub mod project_access;
 pub mod remote;
 
 /// Why a question or a change got no result. Every text is one sentence for a

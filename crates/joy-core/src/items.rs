@@ -309,7 +309,7 @@ pub fn jobs_for_item(root: &Path, item_id: &str) -> Result<Vec<Item>, JoyError> 
 /// "CB-0042-A3" -> Some("CB-0042")
 /// "CB-0042"    -> None
 /// "CB-MS-01"   -> None
-fn short_form(full_id: &str) -> Option<&str> {
+pub(crate) fn short_form(full_id: &str) -> Option<&str> {
     let last_dash = full_id.rfind('-')?;
     let suffix = &full_id[last_dash + 1..];
     if suffix.len() != 2 || u8::from_str_radix(suffix, 16).is_err() {

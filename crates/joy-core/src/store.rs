@@ -507,11 +507,12 @@ pub fn parse_project(
 /// 4: a member file says its `type` and keeps the name its member goes by as
 /// the one key under `identity`. 5: a job names its platform or carries a
 /// token. 6: an item is written without `updated`, or says `from` or `until`.
+/// 7: a member is a plugin.
 ///
 /// Raise it whenever a change makes a project unreadable for an older joy, in
 /// any file under `.joy`, or lets that joy read it wrong: it then stops at the
 /// number with one sentence.
-pub const PROJECT_FORMAT: u32 = 6;
+pub const PROJECT_FORMAT: u32 = 7;
 
 const FORMAT_MEMBER_FILES: u32 = 2;
 
@@ -529,6 +530,10 @@ pub const FORMAT_ITEM_UPDATED: u32 = 6;
 /// exists only where member files say their type
 /// ([`crate::auth::platform::fits`]).
 pub const FORMAT_JOB_TOKEN: u32 = 5;
+
+/// The format a project needs while a plugin is a member: a joy before does not
+/// know the type and could not read the project at all.
+pub const FORMAT_PLUGIN_MEMBER: u32 = 7;
 
 /// The `format` a project.yaml says, 1 when it says none.
 fn format_of(value: &serde_yaml_ng::Value) -> u32 {
@@ -716,6 +721,19 @@ pub fn save_project(
         (true, crate::model::project::MemberFileShape::Identity) => {
             said.max(FORMAT_MEMBER_IDENTITY)
         }
+    };
+    let has_plugin = project
+        .member_values()
+        .any(|m| m.kind == crate::model::project::MemberKind::Plugin);
+    if has_plugin && !project.members_say_their_type() {
+        return Err(JoyError::Other(crate::migrations::needs_an_update(
+            "A plugin that changes items",
+        )));
+    }
+    let needed = if has_plugin {
+        needed.max(FORMAT_PLUGIN_MEMBER)
+    } else {
+        needed
     };
     if in_files {
         let ids = crate::member_files::write(root, project.member_map(), shape)?;

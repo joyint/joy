@@ -320,6 +320,7 @@ pub fn effective_participants(
         let project = joy_core::store::load_project(root)?;
         return Ok(project
             .members()
+            .filter(|(_, member)| member.kind != joy_core::model::project::MemberKind::Plugin)
             .map(|(key, _)| joy_core::member_ref::MemberRef::new(key.clone()))
             .collect());
     }
