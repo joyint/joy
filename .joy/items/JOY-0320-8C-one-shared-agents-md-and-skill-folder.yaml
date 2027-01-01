@@ -1,0 +1,40 @@
+id: JOY-0320-8C
+
+title: One shared AGENTS.md and skill folder for all AI tools
+
+type: story
+
+status: new
+
+priority: high
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 5
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-01T23:19:10.174642605Z
+
+description: |-
+  All five AI tools can work from the same project files. Joy writes its instructions once, into AGENTS.md, and the skill once, into .agents/skills/joy/. Claude Code gets a .claude/CLAUDE.md whose Joy block only imports ../AGENTS.md, and its own copy of the skill, because it reads only .claude/skills. Permission settings and agent definitions stay per tool.
+
+  AGENTS.md is extended, never replaced: Joy writes only its marked block and leaves everything around it alone, also when a team keeps its own AGENTS.md in the repository. Such a file is never ignored or taken out of git by Joy.
+
+  joy update moves existing projects over by itself: the Joy blocks in .claude/CLAUDE.md, .qwen/QWEN.md and .github/copilot-instructions.md and the skill copies in .qwen, .vibe and .github go, the new files come. Text that people wrote into these files stays. A file that held nothing but the Joy block is removed.
+
+  Acceptance:
+  - Every one of the five tools finds the Joy instructions exactly once.
+  - joy update on a project of the former layout gives the same files as a fresh joy ai init, a second run changes nothing, and joy update --check names the change before.
+  - Own text above and below the block, in all four files, is byte for byte the same after init, update and reset.
+  - A committed AGENTS.md or copilot-instructions.md stays tracked.
+  - joy ai reset of one tool keeps what the other tools still use; the last one takes the shared files along.
+  - Vibe agent files hold their fields at the top level with values Vibe accepts.
+  - Copilot gets only settings it supports.
+  - Tutorial and help describe the new layout.
+
