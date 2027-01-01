@@ -526,6 +526,84 @@ fn the_cost_before_a_load_is_not_billed_again() {
     }
 }
 
+/// Two turns of five cents each, saved.
+async fn two_turns(agent: &Agent) {
+    let lanes = LaneSet::default();
+    for (turn_id, ids) in [("t1", &["m1"][..]), ("t2", &["m1", "t1", "m2"])] {
+        let out = agent.turn(&lanes, turn("a", turn_id, ids)).await.unwrap();
+        assert_eq!(out.cost_cents, Some(5));
+    }
+    assert_eq!(read_store(&agent.store()).chats["a"].cents, Some(10));
+}
+
+const AFTER_TWO: [&str; 7] = ["m1", "t1", "m2", "t2", "m3", "t3", "m4"];
+
+/// A tool that names no cost before the first answer, whether it counts on or
+/// from zero.
+#[test]
+fn the_first_turn_after_a_restart_is_billed() {
+    for (anew, billed) in [(false, 20), (true, 10)] {
+        run(async {
+            let agent = Agent::new("resume");
+            two_turns(&agent).await;
+            if anew {
+                agent.steer("anew");
+            }
+            let lanes = LaneSet::default();
+            for (turn_id, ids) in [("t3", &AFTER_TWO[..5]), ("t4", &AFTER_TWO[..])] {
+                let out = agent.turn(&lanes, turn("a", turn_id, ids)).await.unwrap();
+                assert_eq!(out.cost_cents, Some(5), "{turn_id}, anew: {anew}");
+            }
+            assert_eq!(read_store(&agent.store()).chats["a"].cents, Some(billed));
+        });
+    }
+}
+
+#[test]
+fn a_session_saved_without_its_cost_starts_at_the_first_value() {
+    run(async {
+        let agent = Agent::new("resume");
+        two_turns(&agent).await;
+        let saved = std::fs::read_to_string(agent.store()).unwrap();
+        let old = saved.replace(",\"cents\":10", "");
+        assert_ne!(old, saved);
+        std::fs::write(agent.store(), old).unwrap();
+        let lanes = LaneSet::default();
+        for (turn_id, ids, cents) in [("t3", &AFTER_TWO[..5], 0), ("t4", &AFTER_TWO[..], 5)] {
+            let out = agent.turn(&lanes, turn("a", turn_id, ids)).await.unwrap();
+            assert_eq!(out.cost_cents, Some(cents), "{turn_id}");
+        }
+        assert_eq!(agent.count("session/new"), 1);
+    });
+}
+
+#[test]
+fn the_spend_cap_holds_in_the_first_turn_after_a_restart() {
+    for anew in [false, true] {
+        run(async {
+            let agent = Agent::new("resume");
+            two_turns(&agent).await;
+            if anew {
+                agent.steer("anew");
+                // more than the turn costs
+                let saved = std::fs::read_to_string(agent.store()).unwrap();
+                let dearer = saved.replace("\"cents\":10", "\"cents\":30");
+                assert_ne!(dearer, saved);
+                std::fs::write(agent.store(), dearer).unwrap();
+            }
+            agent.steer("spend");
+            let capped = TurnRequest {
+                max_price_cents: 15,
+                ..turn("a", "t3", &AFTER_TWO[..5])
+            };
+            let out = agent.turn(&LaneSet::default(), capped).await.unwrap();
+            assert!(out.capped, "anew: {anew}");
+            assert_eq!(ended(&out), "capped");
+            assert_eq!(out.cost_cents, Some(20), "anew: {anew}");
+        });
+    }
+}
+
 #[test]
 fn a_store_nobody_can_read_never_stops_a_chat() {
     let whole = r#"{"version":1,"chats":{"a":{"session":"s-1-1","known":["m1"],"model":null}}}"#;

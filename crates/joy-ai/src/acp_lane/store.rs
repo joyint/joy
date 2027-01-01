@@ -29,6 +29,9 @@ pub struct StoredSession {
     pub known: BTreeSet<String>,
     /// The model set on the session. None: the tool's own.
     pub model: Option<String>,
+    /// The cents billed for the session so far. None: unknown.
+    #[serde(default)]
+    pub cents: Option<u64>,
 }
 
 /// The store at `path`; a missing or broken file, or one of a newer version, is
@@ -80,6 +83,7 @@ mod tests {
             session: id.into(),
             known: BTreeSet::from(["m1".to_string()]),
             model: None,
+            cents: Some(5),
         }
     }
 
@@ -113,6 +117,19 @@ mod tests {
             put(&path, "b", session("s-b"));
             assert_eq!(read_store(&path).chats.keys().collect::<Vec<_>>(), ["b"]);
         }
+    }
+
+    #[test]
+    fn a_session_saved_without_its_cost_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.json");
+        let saved = r#"{"version":1,"chats":{"a":{"session":"s","known":["m1"],"model":null}}}"#;
+        std::fs::write(&path, saved).unwrap();
+        let expected = StoredSession {
+            cents: None,
+            ..session("s")
+        };
+        assert_eq!(take(&path, "a"), Some(expected));
     }
 
     #[test]
