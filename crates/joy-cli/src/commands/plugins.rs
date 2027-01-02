@@ -36,8 +36,8 @@ pub struct PluginsArgs {
 enum PluginsCommand {
     /// List the plugins with their place, vendor and rights
     Ls,
-    /// Install a plugin on this machine
-    Install(IdArgs),
+    /// Install a plugin on this machine, from the registry or from a file
+    Install(InstallArgs),
     /// Remove a plugin from this machine; its settings stay
     Remove(IdArgs),
     /// Update the installed plugins, or only one
@@ -46,6 +46,12 @@ enum PluginsCommand {
     Enable(EnableArgs),
     /// Take a plugin out of the project, or its permission back
     Disable(IdArgs),
+}
+
+#[derive(clap::Args)]
+struct InstallArgs {
+    /// Plugin ID (e.g. msplanner), or a .wasm or ZIP file of a plugin
+    what: String,
 }
 
 #[derive(clap::Args)]
@@ -79,7 +85,7 @@ pub fn run(args: PluginsArgs) -> Result<()> {
     let machine = machine(root)?;
     match args.command {
         PluginsCommand::Ls => ls(&machine, root),
-        PluginsCommand::Install(args) => install(&machine, &args.id),
+        PluginsCommand::Install(args) => install(&machine, &args.what),
         PluginsCommand::Remove(args) => remove(&machine, &args.id),
         PluginsCommand::Update(args) => update(&machine, args.id.as_deref()),
         PluginsCommand::Enable(args) => enable(&machine, root, &args.id, args.force),
@@ -267,8 +273,61 @@ fn offer_of(offers: &[Offer], id: &str) -> Result<Offer> {
     }
 }
 
-fn install(machine: &Machine, id: &str) -> Result<()> {
-    refuse_built_in(id)?;
+/// The file `what` names, where it is a `.wasm` or a ZIP file.
+fn local_file(what: &str) -> Result<Option<PathBuf>> {
+    let path = Path::new(what);
+    let ends = |ending: &str| {
+        path.extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(ending))
+    };
+    if !ends("wasm") && !ends("zip") {
+        return Ok(None);
+    }
+    if !path.is_file() {
+        bail!("{what} is no file");
+    }
+    Ok(Some(path.to_path_buf()))
+}
+
+fn install_file(machine: &Machine, file: &Path) -> Result<()> {
+    let size = std::fs::metadata(file)?.len();
+    if size > joy_plugins::package::LARGEST as u64 {
+        bail!("{} is larger than 16 MB", short_path(file));
+    }
+    let bytes = std::fs::read(file)?;
+    let is_zip = file
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+    let (named, module) = match is_zip {
+        true => {
+            let unpacked = joy_plugins::package::unpack(&bytes).map_err(anyhow::Error::msg)?;
+            (Some(unpacked.id), unpacked.module)
+        }
+        false => (None, bytes),
+    };
+    let offer = Offer::of(&module).map_err(|e| anyhow::anyhow!("{}: {e}", short_path(file)))?;
+    if let Some(named) = named.filter(|named| *named != offer.id) {
+        bail!(
+            "The file is named {named}.wasm, but the plugin in it is called {}.",
+            offer.id
+        );
+    }
+    if semver::Version::parse(&offer.version).is_err() {
+        bail!(
+            "The plugin's version {} is none; it has to look like 1.2.0.",
+            offer.version
+        );
+    }
+    let id = offer.id.clone();
+    refuse_built_in(&id)?;
+    offer
+        .fits()
+        .map_err(|mismatch| anyhow::anyhow!(unfit_line(&id, &mismatch)))?;
+    refuse_installed(machine, &id)?;
+    put(machine, &offer, &module)
+}
+
+fn refuse_installed(machine: &Machine, id: &str) -> Result<()> {
     let here = machine.library().find(id);
     if let Some(found) = here
         .iter()
@@ -279,24 +338,37 @@ fn install(machine: &Machine, id: &str) -> Result<()> {
             place(found)
         );
     }
+    Ok(())
+}
+
+fn put(machine: &Machine, offer: &Offer, module: &[u8]) -> Result<()> {
+    let file = machine.library().put(offer, module)?;
+    let about = format!(
+        "Installed {} {} in {}, vendor {}.",
+        plain(&offer.name),
+        offer.version,
+        short_path(&file),
+        match signature::maker(module, &signature::known()) {
+            Some(maker) => format!("{}, signature valid", signature::shown(maker)),
+            None => "unknown".to_string(),
+        }
+    );
+    say(&offer.id, Some(&offer.version), true, &about)
+}
+
+fn install(machine: &Machine, id: &str) -> Result<()> {
+    if let Some(file) = local_file(id)? {
+        return install_file(machine, &file);
+    }
+    refuse_built_in(id)?;
+    refuse_installed(machine, id)?;
     let registry = registry();
     let offer = offer_of(&registry.index()?.plugins, id)?;
     offer
         .fits()
         .map_err(|mismatch| anyhow::anyhow!(unfit_line(id, &mismatch)))?;
     let module = registry.module(&offer)?;
-    let file = machine.library().put(&offer, &module)?;
-    let about = format!(
-        "Installed {} {} in {}, vendor {}.",
-        plain(&offer.name),
-        offer.version,
-        short_path(&file),
-        match signature::maker(&module, &signature::known()) {
-            Some(maker) => format!("{}, signature valid", signature::shown(maker)),
-            None => "unknown".to_string(),
-        }
-    );
-    say(id, Some(&offer.version), true, &about)
+    put(machine, &offer, &module)
 }
 
 fn remove(machine: &Machine, id: &str) -> Result<()> {
@@ -621,6 +693,19 @@ fn packaged_line(found: &Found, task: PackageTask) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wasm_or_zip_file_is_installed_and_an_id_is_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("example.wasm");
+        std::fs::write(&file, b"x").unwrap();
+        let named = file.to_str().unwrap();
+        assert_eq!(local_file(named).unwrap(), Some(file.clone()));
+        assert_eq!(local_file("msplanner").unwrap(), None);
+        let missing = dir.path().join("none.zip");
+        let error = local_file(missing.to_str().unwrap()).unwrap_err();
+        assert!(error.to_string().ends_with("is no file"), "{error}");
+    }
 
     #[test]
     fn only_a_later_version_is_an_update() {

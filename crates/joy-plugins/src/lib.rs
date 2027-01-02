@@ -23,6 +23,7 @@ mod cache;
 #[cfg(feature = "keychain")]
 pub mod local;
 pub mod net;
+pub mod package;
 mod plugin;
 pub mod registry;
 pub mod rights;

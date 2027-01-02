@@ -90,6 +90,19 @@ state_of_example() {
     [ "$status" -ne 0 ]
 }
 
+@test "a plugin is installed from a file" {
+    run joy plugins install "$EXAMPLE"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Installed Example"* ]]
+    [ -f "$INSTALLED" ]
+    run joy plugins install "$EXAMPLE"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"installed already"* ]]
+    run joy plugins install "$TEST_DIR/none.wasm"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"is no file"* ]]
+}
+
 @test "a file the registry's list does not name is not installed" {
     start_registry
     echo changed >> registry/example/1.2.3/example.wasm
