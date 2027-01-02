@@ -8,10 +8,13 @@
 //! same validation and normalization. The CLI keeps clap parsing, editor flows,
 //! printing and JSON payload shapes.
 
+use std::path::Path;
+
 use anyhow::{bail, Result};
 
 use crate::model::project::{validate_acronym, PrivacyMode};
 use crate::model::Project;
+use crate::plugins::remote::Asking;
 
 /// The keys `joy project get`/`set` know, in display order. Also the
 /// completion source for the CLI's key argument.
@@ -81,6 +84,15 @@ pub fn project_value_tree(root: &std::path::Path, project: &Project) -> serde_js
 /// per-key validation and normalization. The caller persists and prunes
 /// afterwards.
 pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
+    set(project, key, value, &Asking::rootless())
+}
+
+/// [`set_value`] for a checkout, whose own plugins count for `forge` too.
+pub fn set_value_in(root: &Path, project: &mut Project, key: &str, value: &str) -> Result<()> {
+    set(project, key, value, &Asking::in_project(root))
+}
+
+fn set(project: &mut Project, key: &str, value: &str, asking: &Asking) -> Result<()> {
     match key {
         "name" => project.name = value.to_string(),
         "description" => {
@@ -95,7 +107,7 @@ pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
             project.language =
                 crate::model::project::validate_language(value).map_err(|e| anyhow::anyhow!(e))?;
         }
-        "forge" => project.forge = normalize_forge_value(value)?,
+        "forge" => project.forge = normalize_forge_value(value, asking)?,
         "privacy" => match value.trim() {
             "none" => project.set_privacy_non_anonymous(None)?,
             "open" => project.set_privacy_non_anonymous(Some(PrivacyMode::Open))?,
@@ -127,7 +139,7 @@ pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
 /// Normalize a `forge:` value. Empty clears the field (auto-detection at
 /// publish time). `"none"` is an explicit opt-out, stored verbatim. Anything
 /// else must name a plugin for remotes; read-time stays lenient.
-pub fn normalize_forge_value(value: &str) -> Result<Option<String>> {
+fn normalize_forge_value(value: &str, asking: &Asking) -> Result<Option<String>> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Ok(None);
@@ -135,7 +147,7 @@ pub fn normalize_forge_value(value: &str) -> Result<Option<String>> {
     if trimmed == "none" {
         return Ok(Some("none".to_string()));
     }
-    let plugins = crate::plugins::remote::all(&crate::plugins::remote::Asking::rootless());
+    let plugins = crate::plugins::remote::all(asking);
     if plugins.iter().any(|plugin| plugin.id() == trimmed) {
         return Ok(Some(trimmed.to_string()));
     }

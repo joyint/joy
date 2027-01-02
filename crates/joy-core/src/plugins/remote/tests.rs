@@ -147,3 +147,17 @@ fn the_primary_address_comes_first_and_an_unverified_one_never() {
         ["first@example.com", "second@example.com"]
     );
 }
+
+#[test]
+fn a_project_is_set_to_a_plugin_of_its_own() {
+    use crate::project_meta::{set_value, set_value_in};
+    register(Arc::new(Fakes));
+    let root = std::path::Path::new("/projects/shop");
+    let mut project = crate::model::Project::new("Shop".into(), Some("SH".into()));
+
+    let refused = set_value(&mut project, "forge", "of-the-project").unwrap_err();
+    assert!(refused.to_string().contains("one, two, none"), "{refused}");
+    set_value_in(root, &mut project, "forge", "of-the-project").unwrap();
+    assert_eq!(project.forge.as_deref(), Some("of-the-project"));
+    assert!(set_value_in(root, &mut project, "forge", "three").is_err());
+}

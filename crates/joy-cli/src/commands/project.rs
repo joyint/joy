@@ -14,7 +14,7 @@ use joy_core::model::Project;
 // in joy-core::project_meta, shared with the desktop app and platform; this
 // file keeps the CLI-only parts.
 use joy_core::project_meta::{
-    current_scalar_value, is_list_key, project_value_tree, scalar_str, set_value,
+    current_scalar_value, is_list_key, project_value_tree, scalar_str, set_value, set_value_in,
     value_as_optional_string, wildcard_prefix, LIST_KEYS, PROJECT_KEYS,
 };
 use joy_core::store;
@@ -535,7 +535,7 @@ fn set_command(ctx: &Context, project: &mut Project, args: SetArgs) -> Result<()
         },
     };
 
-    set_value(project, key, &value)?;
+    set_value_in(&ctx.root, project, key, &value)?;
     store::save_project(&ctx.root, project)?;
     if key == "acronym" {
         let stored = project.acronym.as_deref().unwrap_or(&value);
