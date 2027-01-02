@@ -28,6 +28,8 @@ pub enum Why {
     Invalid,
     Busy,
     Unreachable,
+    /// The server takes no more requests for a while.
+    TooMany,
     Unavailable,
     Failed,
 }
@@ -103,14 +105,14 @@ impl Refused {
 
     pub fn too_many(server: &str) -> Refused {
         Refused::new(
-            Why::Unreachable,
+            Why::TooMany,
             format!("{server} takes no more requests for a while"),
         )
     }
 
     /// Whether another try may go well without anybody doing anything.
     pub fn passes(&self) -> bool {
-        matches!(self.why, Why::Busy | Why::Unreachable)
+        matches!(self.why, Why::Busy | Why::Unreachable | Why::TooMany)
     }
 }
 
@@ -145,6 +147,7 @@ impl From<Error> for Refused {
             Error::Denied(text) => (Why::Denied, text),
             Error::NeedsSignIn(text) => (Why::SignIn, text),
             Error::Unreachable(text) => (Why::Unreachable, text),
+            Error::TooManyRequests(text) => (Why::TooMany, text),
             Error::NotFound(text) => (Why::NotFound, text),
             Error::Conflict(text) => (Why::Conflict, text),
             Error::Unavailable(text) => (Why::Unavailable, text),
@@ -165,6 +168,7 @@ impl From<Refused> for Error {
             Why::Conflict => Error::Conflict(text),
             Why::Invalid => Error::Invalid(text),
             Why::Busy | Why::Unreachable => Error::Unreachable(text),
+            Why::TooMany => Error::TooManyRequests(text),
             Why::Unavailable => Error::Unavailable(text),
             Why::Failed => Error::Failed(text),
         }
@@ -178,7 +182,7 @@ impl From<Refused> for Refusal {
             Why::Approval => ("needs-approval", LATER),
             Why::Scope | Why::Denied | Why::NotFound => ("no-access", SOON),
             Why::Busy => ("busy", SOON),
-            Why::Unreachable => ("offline", SOON),
+            Why::Unreachable | Why::TooMany => ("offline", SOON),
             Why::Unavailable => ("unavailable", LATER),
             Why::Conflict | Why::Invalid | Why::Failed => ("failed", SOON),
         };
@@ -226,6 +230,18 @@ mod tests {
         assert_eq!(reason(Why::SignIn), "no-sign-in");
         assert_eq!(reason(Why::Unreachable), "offline");
         assert_eq!(reason(Why::Busy), "busy");
+        assert_eq!(reason(Why::TooMany), "offline");
         assert_eq!(reason(Why::Scope), "no-access");
+    }
+
+    #[test]
+    fn too_many_requests_has_an_error_of_its_own() {
+        let refused = Refused::too_many("github.com");
+        assert!(refused.passes());
+        assert!(matches!(Error::from(refused), Error::TooManyRequests(_)));
+        assert_eq!(
+            Refused::from(Error::TooManyRequests("x".into())).why,
+            Why::TooMany
+        );
     }
 }

@@ -328,7 +328,7 @@ fn by_token(token: &str) -> Grant {
 fn not_kept<F: Forge>(site: &Site, refused: Refused) -> Refused {
     let message = match refused.why {
         Why::SignIn => format!("{} did not accept this token", F::DISPLAY),
-        Why::Unreachable => format!(
+        Why::Unreachable | Why::TooMany => format!(
             "{} could not be reached, so this {} token was neither checked nor stored ({})",
             site.name,
             F::DISPLAY,

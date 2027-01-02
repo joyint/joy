@@ -139,7 +139,7 @@ fn of_joy(error: JoyError) -> Error {
     match error {
         JoyError::Denied(text) => Error::Denied(text),
         JoyError::NeedsSignIn(text) => Error::NeedsSignIn(text),
-        JoyError::Unreachable(text) => Error::Unreachable(text),
+        JoyError::Unreachable(text) | JoyError::TooManyRequests(text) => Error::Unreachable(text),
         JoyError::NotFound(text) => Error::NotFound(text),
         JoyError::Conflict(text) => Error::Conflict(text),
         JoyError::Unavailable(text) => Error::Unavailable(text),

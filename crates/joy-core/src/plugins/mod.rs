@@ -29,6 +29,9 @@ pub enum Error {
     Unreachable(String),
     #[error("{0}")]
     NotFound(String),
+    /// The other side takes no more requests for a while.
+    #[error("{0}")]
+    TooManyRequests(String),
     /// Somebody else changed the same thing in between.
     #[error("{0}")]
     Conflict(String),
@@ -58,6 +61,7 @@ impl Error {
             Error::Denied(_) => "denied",
             Error::NeedsSignIn(_) => "needs_sign_in",
             Error::Unreachable(_) => "offline",
+            Error::TooManyRequests(_) => "rate_limited",
             Error::NotFound(_) => "not_found",
             Error::Conflict(_) => "conflict",
             Error::Unavailable(_) => "unavailable",

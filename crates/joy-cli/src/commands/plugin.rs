@@ -303,6 +303,7 @@ impl Refused {
             Some(Error::Denied(_)) => "denied",
             Some(Error::NeedsSignIn(_)) => "needs_sign_in",
             Some(Error::Unreachable(_)) => "offline",
+            Some(Error::TooManyRequests(_)) => "rate_limited",
             Some(Error::Unavailable(_)) => "unsupported",
             _ => "error",
         };

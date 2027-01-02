@@ -502,7 +502,7 @@ fn refusal(error: Error) -> core::Refusal {
         Error::NotAllowed(_) => "not-allowed",
         Error::Denied(_) | Error::NotFound(_) => "no-access",
         Error::NeedsSignIn(_) => "no-sign-in",
-        Error::Unreachable(_) => "offline",
+        Error::Unreachable(_) | Error::TooManyRequests(_) => "offline",
         Error::Unavailable(_) => "unavailable",
         Error::Conflict(_) | Error::Invalid(_) | Error::Failed(_) => "failed",
     };
