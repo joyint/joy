@@ -14,9 +14,9 @@ use crate::accounts::{self, Kept, Tokens};
 use crate::address::server_address;
 use crate::manifest::SERVER;
 use crate::oauth::{self, Grant, Step};
-use crate::pick;
+use crate::pick::{self, Holder};
 use crate::refused::{Answer, Refused, Why};
-use crate::remote::{handles, servers, JOY};
+use crate::remote::{asked_who, handles, servers, JOY};
 use crate::say;
 use crate::site::{Site, Target};
 use crate::tools::{self, Login};
@@ -456,11 +456,16 @@ fn list_accounts<F: Forge>() -> Answer<Node> {
         let mut row = |login: &str, by: &str| {
             rows.push(vec![login.into(), site.name.as_str().into(), by.into()]);
         };
+        let asked = |holder| asked_who::<F>(&site, holder).map(|account| account.login);
         for kept in accounts::kept(&address) {
-            row(&kept.login, JOY);
+            let login = match kept.is_known() {
+                true => kept.login,
+                false => asked(Holder::Own(kept.clone())).unwrap_or(kept.login),
+            };
+            row(&login, JOY);
         }
         if let Some((name, _)) = tools::from_env::<F>(&site) {
-            row("", name);
+            row(&asked(Holder::Env(name)).unwrap_or_default(), name);
         }
         for login in from_tool.iter().filter(|login| login.address == address) {
             row(&login.login, F::TOOL);
@@ -470,7 +475,7 @@ fn list_accounts<F: Forge>() -> Answer<Node> {
         true => Node::text(format!("Nobody is signed in to {}.", F::DISPLAY)),
         false => Node::table(
             "Accounts",
-            &["Account", "Server", "Signed in with"],
+            &["Account", "Server", "Stored in"],
             rows,
             "plain",
         ),

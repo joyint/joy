@@ -1,0 +1,5 @@
+branch: "fix/accounts-table"
+day: 2027-01-02
+checksum: { value: "sha256:f9eeca0bbe60084c727257abb7348343b5e795e7f899628a14444df2e248db8b", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2027-01-02T11:22:32.105Z", events: 1 }
+events:
+- { at: "2027-01-02T11:22:32.105Z", target: "auth", event: auth.session_created, by: "claude delegated-by:horst.schwarz@joydev.com", details: "session created for claude via delegation token" }
