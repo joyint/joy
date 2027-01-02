@@ -350,4 +350,15 @@ mod tests {
             assert_eq!(texts::differences::<Planner>(texts, &[]), [""; 0]);
         }
     }
+
+    #[test]
+    fn the_readmes_list_the_settings_with_their_kind() {
+        let readmes = [
+            (include_str!("../README.md"), false),
+            (include_str!("../README.de.md"), true),
+        ];
+        for (readme, german) in readmes {
+            assert_eq!(texts::table_differences::<Planner>(readme, german), [""; 0]);
+        }
+    }
 }

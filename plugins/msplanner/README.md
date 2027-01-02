@@ -22,10 +22,10 @@ Everybody who wants to sync installs the plugin and signs in. Several people may
 
 ## Settings
 
-| Setting | Meaning | Whose |
-|---------|---------|-------|
-| `plan` | The plan the project is synced with | the same for everybody |
-| `interval` | Minutes between two looks at Planner, 5 if nothing is set | everybody's own |
+| Setting | Meaning | Kind |
+|---------|---------|------|
+| `plan` | The plan the project is synced with, the same for everybody | project |
+| `interval` | Minutes between two looks at Planner, 5 if nothing is set | project, own value |
 
 A change in Joy goes to Planner at once. Planner does not report changes, so they are asked for at the interval.
 

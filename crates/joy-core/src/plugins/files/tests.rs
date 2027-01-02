@@ -37,7 +37,10 @@ fn the_later_layer_wins() {
         Layer::PersonInProject(&root),
     ];
     let value = |expected: &str| {
-        assert_eq!(files.setting_in_force(&all, "pace").as_deref(), Some(expected));
+        assert_eq!(
+            files.setting_in_force(&all, "pace").as_deref(),
+            Some(expected)
+        );
     };
     assert_eq!(files.setting_in_force(&all, "pace"), None);
     files
@@ -89,15 +92,21 @@ fn a_change_keeps_what_else_the_file_holds() {
         .change_setting(Layer::Person, "plan", Some("7"))
         .unwrap();
     assert_eq!(
-        files().setting_in_force(&[Layer::Person], "pace").as_deref(),
+        files()
+            .setting_in_force(&[Layer::Person], "pace")
+            .as_deref(),
         Some("30")
     );
     assert_eq!(
-        files().setting_in_force(&[Layer::Person], "quiet").as_deref(),
+        files()
+            .setting_in_force(&[Layer::Person], "quiet")
+            .as_deref(),
         Some("true")
     );
     assert_eq!(
-        files().setting_in_force(&[Layer::Person], "plan").as_deref(),
+        files()
+            .setting_in_force(&[Layer::Person], "plan")
+            .as_deref(),
         Some("7")
     );
     assert!(path.starts_with(home.path()));

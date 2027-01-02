@@ -22,10 +22,10 @@ Alle, die synchronisieren wollen, installieren das Plugin und melden sich an. Me
 
 ## Einstellungen
 
-| Einstellung | Bedeutung | Für wen |
-|-------------|-----------|---------|
-| `plan` | Der Plan, mit dem das Projekt synchronisiert wird | für alle gleich |
-| `interval` | Minuten zwischen zwei Abfragen bei Planner, 5 ohne eigenen Wert | für jede Person eigen |
+| Einstellung | Bedeutung | Art |
+|-------------|-----------|-----|
+| `plan` | Der Plan, mit dem das Projekt synchronisiert wird, für alle gleich | Projekt |
+| `interval` | Minuten zwischen zwei Abfragen bei Planner, 5 ohne eigenen Wert | Projekt, eigener Wert |
 
 Eine Änderung in Joy geht sofort an Planner. Planner meldet Änderungen nicht, deshalb wird im eingestellten Abstand danach gefragt.
 

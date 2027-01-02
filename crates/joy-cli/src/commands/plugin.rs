@@ -461,6 +461,9 @@ fn secret(label: &str) -> Result<String> {
 struct Setting {
     key: String,
     label: String,
+    /// Where the value lives: `global` or `project`, with `own value` and
+    /// `per server` where they apply.
+    kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     server: Option<String>,
     /// The value in force; of a secret nothing is shown.
@@ -521,9 +524,9 @@ fn typed(key: &str, kind: &str, value: &str) -> Result<String> {
         "number" => number(value)
             .map(str::to_string)
             .map_err(|e| anyhow::anyhow!("'{value}' is not valid for '{key}': {e}")),
-        "bool" if !matches!(value, "true" | "false") => bail!(
-            "'{value}' is not valid for '{key}': expected true or false"
-        ),
+        "bool" if !matches!(value, "true" | "false") => {
+            bail!("'{value}' is not valid for '{key}': expected true or false")
+        }
         _ => Ok(value.to_string()),
     }
 }
@@ -594,6 +597,7 @@ fn settings_of(chosen: &Chosen, root: Option<&Path>, fields: &[Field]) -> Result
         let setting = |server: Option<String>, set: Option<String>| Setting {
             key: field.key.clone(),
             label: field.label.clone(),
+            kind: kind_in_words(field),
             server,
             default: set.is_none(),
             value: match field.secret {
@@ -616,6 +620,20 @@ fn settings_of(chosen: &Chosen, root: Option<&Path>, fields: &[Field]) -> Result
     Ok(settings)
 }
 
+fn kind_in_words(field: &Field) -> String {
+    let mut words = vec![match field.scope {
+        FieldScope::Global => "global",
+        FieldScope::Project => "project",
+    }];
+    if field.personal {
+        words.push("own value");
+    }
+    if field.per_server {
+        words.push("per server");
+    }
+    words.join(", ")
+}
+
 fn show(id: &str, settings: Vec<Setting>) -> Result<()> {
     if output::is_json() {
         return output::emit(settings);
@@ -635,7 +653,8 @@ fn show(id: &str, settings: Vec<Setting>) -> Result<()> {
             false => String::new(),
         };
         println!("{}{note}", color::key_value(&name, &value, 24));
-        println!("  {}", color::inactive(&plain(&setting.label)));
+        let about = format!("{} ({})", plain(&setting.label), setting.kind);
+        println!("  {}", color::inactive(&about));
     }
     println!("{}", color::separator());
     Ok(())
@@ -667,6 +686,28 @@ mod tests {
             .iter()
             .map(|field| given(field, &matches).unwrap())
             .collect())
+    }
+
+    #[test]
+    fn a_setting_says_its_kind_in_words() {
+        let mut field = Field {
+            key: "plan".into(),
+            label: "Plan".into(),
+            kind: "text".into(),
+            scope: FieldScope::Project,
+            personal: false,
+            per_server: false,
+            required: false,
+            secret: false,
+            default_value: None,
+        };
+        assert_eq!(kind_in_words(&field), "project");
+        field.personal = true;
+        assert_eq!(kind_in_words(&field), "project, own value");
+        field.scope = FieldScope::Global;
+        field.personal = false;
+        field.per_server = true;
+        assert_eq!(kind_in_words(&field), "global, per server");
     }
 
     fn some(text: &str) -> Option<String> {

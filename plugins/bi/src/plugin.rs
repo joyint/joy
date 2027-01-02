@@ -171,4 +171,15 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_readmes_list_no_setting_as_there_is_none() {
+        let readmes = [
+            (include_str!("../README.md"), false),
+            (include_str!("../README.de.md"), true),
+        ];
+        for (readme, german) in readmes {
+            assert_eq!(texts::table_differences::<Bi>(readme, german), [""; 0]);
+        }
+    }
 }

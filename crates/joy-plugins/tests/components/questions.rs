@@ -19,10 +19,7 @@ fn remote_plugin(change: impl FnOnce(&mut Option<Scope>)) -> Arc<dyn RemotePlugi
     let plugin = example();
     let mut scope = Some(scope(&plugin));
     change(&mut scope);
-    let hosting = Example {
-        plugin,
-        scope,
-    };
+    let hosting = Example { plugin, scope };
     Remotes::new(Arc::new(hosting))
         .list(&Asking::rootless())
         .remove(0)

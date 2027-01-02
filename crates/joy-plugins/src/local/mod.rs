@@ -93,7 +93,11 @@ impl Files {
     /// or does not say.
     fn declared(&self, key: &str) -> Option<Field> {
         let plugin = self.plugin.as_ref()?;
-        plugin.settings().ok()?.into_iter().find(|field| field.key == key)
+        plugin
+            .settings()
+            .ok()?
+            .into_iter()
+            .find(|field| field.key == key)
     }
 }
 

@@ -329,7 +329,10 @@ forges:
             ]),
         }]
     );
-    assert!(PluginFiles::new("github").unwrap().servers_in(Layer::Person).is_empty());
+    assert!(PluginFiles::new("github")
+        .unwrap()
+        .servers_in(Layer::Person)
+        .is_empty());
     let config = std::fs::read_to_string(store::global_config_path()).unwrap();
     assert_eq!(config, "ca:\n  bundle: /etc/example/ca.pem\n");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), yaml);

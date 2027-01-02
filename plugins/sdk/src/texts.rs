@@ -67,6 +67,76 @@ impl Texts {
     }
 }
 
+/// The kind of a setting in words, as the settings table of a README and
+/// `joy <plugin> config` say it.
+pub fn kind_in_words(field: &crate::plugin::Field, german: bool) -> String {
+    use crate::plugin::FieldScope;
+    let (scope, own, per_server) = match german {
+        true => (
+            match field.scope {
+                FieldScope::Global => "global",
+                FieldScope::Project => "Projekt",
+            },
+            "eigener Wert",
+            "je Server",
+        ),
+        false => (
+            match field.scope {
+                FieldScope::Global => "global",
+                FieldScope::Project => "project",
+            },
+            "own value",
+            "per server",
+        ),
+    };
+    let mut words = vec![scope];
+    if field.personal {
+        words.push(own);
+    }
+    if field.per_server {
+        words.push(per_server);
+    }
+    words.join(", ")
+}
+
+/// Where the table under the settings heading of a README (rows of the form
+/// `| `key` | meaning | kind |`) differs from the plugin's own settings. Empty when they agree. A plugin
+/// without settings has no table.
+pub fn table_differences<P: Plugin>(readme: &str, german: bool) -> Vec<String> {
+    let mut wanted: std::collections::BTreeMap<String, String> = P::settings()
+        .iter()
+        .map(|field| (field.key.clone(), kind_in_words(field, german)))
+        .collect();
+    let heading = match german {
+        true => "## Einstellungen",
+        false => "## Settings",
+    };
+    let table = readme
+        .lines()
+        .skip_while(|line| line.trim() != heading)
+        .skip(1)
+        .take_while(|line| !line.starts_with('#'));
+    let mut found = Vec::new();
+    for line in table.filter(|line| line.starts_with("| `")) {
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        let (Some(key), Some(kind)) = (cells.first(), cells.last()) else {
+            continue;
+        };
+        let key = key.trim_matches('`');
+        match wanted.remove(key) {
+            Some(say) if say == *kind => {}
+            Some(say) => found.push(format!("{key} is {say}, the table says {kind}")),
+            None => found.push(format!("{key} is in the table and no setting")),
+        }
+    }
+    found.extend(
+        wanted
+            .keys()
+            .map(|key| format!("{key} is not in the table")),
+    );
+    found
+}
+
 /// What a file of texts lacks and what it has too much, for a test of the
 /// plugin. `choices` are the keys whose values the plugin itself fixes.
 ///
