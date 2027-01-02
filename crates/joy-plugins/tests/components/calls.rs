@@ -193,7 +193,7 @@ fn a_lock_ends_with_the_call_that_took_it() {
 
 #[test]
 fn a_persons_setting_wins_over_the_projects() {
-    use joy_plugins::local::{change_setting, Files};
+    use joy_plugins::local::{change_setting, Files, ValueFor};
 
     let home = Home::new();
     let root = home.path().join("project");
@@ -204,14 +204,30 @@ fn a_persons_setting_wins_over_the_projects() {
     let read = || run(&plugin, &scope, "setting", &[("key", "view")]).unwrap();
 
     assert_eq!(read(), "");
-    PluginFiles::new("example")
-        .unwrap()
-        .change_setting(Layer::Project(&root), "view", Some("all"))
-        .unwrap();
+    change_setting(
+        &plugin,
+        Some(&root),
+        "view",
+        None,
+        ValueFor::Everybody,
+        Some("all"),
+    )
+    .unwrap();
     assert_eq!(read(), "all");
-    change_setting(&plugin, Some(&root), "view", None, Some("mine")).unwrap();
+    assert!(root
+        .join(".joy/plugins/example/config.defaults.yaml")
+        .exists());
+    change_setting(
+        &plugin,
+        Some(&root),
+        "view",
+        None,
+        ValueFor::Me,
+        Some("mine"),
+    )
+    .unwrap();
     assert_eq!(read(), "mine");
-    change_setting(&plugin, Some(&root), "view", None, None).unwrap();
+    change_setting(&plugin, Some(&root), "view", None, ValueFor::Me, None).unwrap();
     assert_eq!(read(), "all");
 
     let server = Server {
@@ -231,7 +247,7 @@ fn a_persons_setting_wins_over_the_projects() {
 
 #[test]
 fn the_declaration_alone_decides_which_layer_counts() {
-    use joy_plugins::local::{change_setting, Files};
+    use joy_plugins::local::{change_setting, Files, ValueFor};
 
     let home = Home::new();
     let root = home.path().join("project");
@@ -259,10 +275,18 @@ fn the_declaration_alone_decides_which_layer_counts() {
     files.change_server(Layer::Project(&root), &listed).unwrap();
     assert_eq!(run(&plugin, &scope, "servers", &[]).unwrap(), "");
 
-    change_setting(&plugin, None, "server", None, Some("https://two.example")).unwrap();
+    change_setting(
+        &plugin,
+        None,
+        "server",
+        None,
+        ValueFor::Me,
+        Some("https://two.example"),
+    )
+    .unwrap();
     assert_eq!(read("server"), "https://two.example");
     assert!(!root.join(".joy/plugins/example/config.yaml").exists());
-    let refused = change_setting(&plugin, None, "view", None, Some("x"));
+    let refused = change_setting(&plugin, None, "view", None, ValueFor::Me, Some("x"));
     assert!(matches!(refused, Err(Error::Unavailable(_))), "{refused:?}");
 }
 

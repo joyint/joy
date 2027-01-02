@@ -16,7 +16,7 @@ use joy_core::guard::Action;
 use joy_core::host::{process_host, HostKind};
 use joy_core::plugins::Error;
 use joy_core::vcs::contact::host_of;
-use joy_plugins::local::{change_setting, is_shared, Chosen, Files, Keychain, Machine};
+use joy_plugins::local::{change_setting, is_shared, Chosen, Files, Keychain, Machine, ValueFor};
 use joy_plugins::rights::writes_items;
 use joy_plugins::services::Config;
 use joy_plugins::{Argument, Command as PluginCommand, Field, FieldScope, Hosting, Plugin};
@@ -560,14 +560,18 @@ fn set(
         };
         Keychain::new(id, &chosen.found.holder(), root)?.set_for_server(&address, key, value)?;
     } else {
-        let shared = is_shared(field);
+        let whom = match field.personal || field.scope == FieldScope::Global {
+            true => ValueFor::Me,
+            false => ValueFor::Everybody,
+        };
+        let shared = is_shared(field, whom);
         if shared {
             let Some(root) = root else {
                 bail!("{key} is set for a project, and no project is open here");
             };
             crate::auth_gate::enforce_at(root, &Action::ManageProject, "project")?;
         }
-        change_setting(&chosen.plugin, root, key, server, value)?;
+        change_setting(&chosen.plugin, root, key, server, whom, value)?;
         if let (true, Some(root)) = (shared, root) {
             let person = joy_core::identity::resolve_identity(root)?;
             joy_core::git_ops::auto_git_post_command(

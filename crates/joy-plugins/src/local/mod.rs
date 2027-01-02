@@ -206,21 +206,52 @@ fn read_layers<'a>(field: &Field, root: Option<&'a Path>) -> Vec<Layer<'a>> {
     }
 }
 
-/// Whether the value of this setting is shared through the project's Git.
-pub fn is_shared(field: &Field) -> bool {
-    field.scope == FieldScope::Project && !field.personal
+/// For whom a setting's value is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueFor {
+    /// The project's value, the same for everybody and versioned with the
+    /// project. Only a project setting has one.
+    Everybody,
+    /// The person's own value: over the project's for a project setting that
+    /// allows it, the one value on this machine for a global one.
+    Me,
 }
 
-/// Changes one setting where its declaration says it lives: global ones in the
-/// machine's file, project ones in the project's, personal ones of a project in
-/// the person's own file there. Nothing else decides, and a global setting
-/// never touches the repository. `server` names the server of a setting declared
-/// per server.
+/// Whether a value written for `whom` is shared through the project's Git.
+pub fn is_shared(field: &Field, whom: ValueFor) -> bool {
+    layer_for(field, whom).is_ok_and(|layer| layer == LayerOf::Project)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayerOf {
+    Person,
+    Project,
+    PersonInProject,
+}
+
+fn layer_for(field: &Field, whom: ValueFor) -> Result<LayerOf, Error> {
+    match (field.scope, whom) {
+        (FieldScope::Global, _) => Ok(LayerOf::Person),
+        (FieldScope::Project, ValueFor::Everybody) => Ok(LayerOf::Project),
+        (FieldScope::Project, ValueFor::Me) if field.personal => Ok(LayerOf::PersonInProject),
+        (FieldScope::Project, ValueFor::Me) => Err(Error::Invalid(format!(
+            "{} is the same for everybody in the project, so nobody sets it for themselves",
+            field.key
+        ))),
+    }
+}
+
+/// Changes one setting where its declaration says it lives: a global one in the
+/// machine's file and never in a repository, a project one in the project's
+/// files. `whom` chooses between the project's value for everybody and the
+/// person's own value where the declaration has both; the other is refused.
+/// `server` names the server of a setting declared per server.
 pub fn change_setting(
     plugin: &Plugin,
     root: Option<&Path>,
     key: &str,
     server: Option<&str>,
+    whom: ValueFor,
     value: Option<&str>,
 ) -> Result<(), Error> {
     let field = plugin
@@ -237,13 +268,62 @@ pub fn change_setting(
         (false, Some(_)) => return Err(Error::Invalid(format!("{key} belongs to no server"))),
         (false, None) => {}
     }
-    let layer = match (field.scope, root) {
-        (FieldScope::Global, _) => Layer::Person,
-        (FieldScope::Project, None) => {
-            return Err(Error::Unavailable("no project is open".into()));
-        }
-        (FieldScope::Project, Some(root)) if field.personal => Layer::PersonInProject(root),
-        (FieldScope::Project, Some(root)) => Layer::Project(root),
+    let kind = layer_for(&field, whom)?;
+    let layer = match (kind, root) {
+        (LayerOf::Person, _) => Layer::Person,
+        (_, None) => return Err(Error::Unavailable("no project is open".into())),
+        (LayerOf::Project, Some(root)) => Layer::Project(root),
+        (LayerOf::PersonInProject, Some(root)) => Layer::PersonInProject(root),
     };
     files.change_setting(layer, key, value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(scope: FieldScope, personal: bool) -> Field {
+        Field {
+            key: "view".into(),
+            label: "View".into(),
+            kind: "text".into(),
+            scope,
+            personal,
+            per_server: false,
+            required: false,
+            secret: false,
+            default_value: None,
+        }
+    }
+
+    #[test]
+    fn the_declaration_allows_and_the_caller_chooses_for_whom() {
+        use FieldScope::{Global, Project};
+        let value = |field: &Field, whom| layer_for(field, whom).map(|kind| kind as u8);
+        let (both, shared, global) = (
+            field(Project, true),
+            field(Project, false),
+            field(Global, true),
+        );
+        assert_eq!(
+            value(&both, ValueFor::Everybody),
+            Ok(LayerOf::Project as u8)
+        );
+        assert_eq!(
+            value(&both, ValueFor::Me),
+            Ok(LayerOf::PersonInProject as u8)
+        );
+        assert_eq!(
+            value(&shared, ValueFor::Everybody),
+            Ok(LayerOf::Project as u8)
+        );
+        assert!(value(&shared, ValueFor::Me).is_err());
+        assert_eq!(
+            value(&global, ValueFor::Everybody),
+            Ok(LayerOf::Person as u8)
+        );
+        assert_eq!(value(&global, ValueFor::Me), Ok(LayerOf::Person as u8));
+        assert!(is_shared(&both, ValueFor::Everybody) && !is_shared(&both, ValueFor::Me));
+        assert!(!is_shared(&global, ValueFor::Me));
+    }
 }
