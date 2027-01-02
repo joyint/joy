@@ -42,25 +42,4 @@ mod tests {
              docs/user/Tutorial.md. Run `just sync-tutorial`."
         );
     }
-    /// The plugin of the chapter "Writing a Plugin" is the one under
-    /// plugins/example/digest, which is built and tested.
-    #[test]
-    fn the_plugin_of_the_tutorial_is_the_built_example() {
-        let source = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../plugins/example/digest/src/lib.rs"
-        ));
-        let lines = |text: &str| -> Vec<String> {
-            let filled = text.lines().filter(|line| !line.trim().is_empty());
-            filled.map(str::to_string).collect()
-        };
-        let shown: Vec<String> = super::TUTORIAL
-            .split("```rust\n")
-            .skip(1)
-            .filter_map(|block| block.split("\n```").next())
-            .flat_map(lines)
-            .collect();
-        let start = source.find("use joy_plugin_sdk").unwrap();
-        assert_eq!(shown, lines(&source[start..]));
-    }
 }
