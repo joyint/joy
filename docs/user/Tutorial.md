@@ -1259,7 +1259,7 @@ Allow? (y/N)
 - **Commands** lists the programs on your machine it may start, with all their arguments.
 - **Environment** and **Identity** appear only when a plugin reads environment variables, or tells joy who you are.
 
-`joy plugins enable <ID>` asks the same question right away. Your answer counts on this machine, for this file at this place. joy asks again when an update wants more rights, when the file moves, and after every change of a file whose vendor is unknown.
+`joy plugins enable <ID>` asks the same question right away. `--force` allows it without the question, and only a member who may manage the project can use it. Your answer counts on this machine, for this file at this place. joy asks again when an update wants more rights, when the file moves, and after every change of a file whose vendor is unknown.
 
 If you say no, the plugin does not run, and joy does not ask again by itself. `joy plugins enable <ID>` does.
 
@@ -1302,7 +1302,12 @@ joy msplanner config set interval 15   # change one
 joy msplanner config set interval none # take your value back
 ```
 
-A setting belongs either to the project or to you. A project setting is the same for everybody, and changing it needs the `manage` capability. It lies in `.joy/plugins/<ID>/config.defaults.yaml` and is committed. Your own setting lies in `.joy/plugins/<ID>/config.yaml`, which Git ignores. Set one outside a project and it goes to `~/.config/joy/plugins/<ID>/config.yaml` and counts for every project where you set nothing else.
+Every setting is one of two kinds, and the plugin says which. `joy <PLUGIN> config` shows the kind of each.
+
+- A **global** setting is yours on this machine and the same in every project. It lies in `~/.config/joy/plugins/<ID>/config.yaml`. Setting it needs no project and no capability, and it writes nothing into a repository. A server's client ID is of this kind.
+- A **project** setting belongs to one project. It is the same for everybody, lies in `.joy/plugins/<ID>/config.defaults.yaml` and is committed, and changing it needs the `manage` capability. Where a plugin marks it as your own value, it lies in `.joy/plugins/<ID>/config.yaml` instead, which Git ignores.
+
+Only the place of its kind counts: a value in another file is not read. An AI member never sets a global setting.
 
 A secret is never typed into the command: leave the value out, and joy asks for it. Passwords and tokens are kept in the keychain of your system, not in these files.
 
@@ -1317,7 +1322,7 @@ joy looks in this order and takes the first file it finds:
 | You | `~/.local/share/joy/plugins/<ID>/<ID>.wasm`, on Windows `%LOCALAPPDATA%\joy\plugins\<ID>\<ID>.wasm` |
 | System | `/usr/lib/joy/plugins`, or the place your package manager uses |
 
-Directory and file carry the plugin's ID. To use a plugin you got as a file, put it at one of these places:
+Where your own copy and a system copy come from the same vendor, the newer version counts. Directory and file carry the plugin's ID. To use a plugin you got as a file, install it with `joy plugins install <FILE>`, or put it at one of these places:
 
 ```sh
 mkdir -p ~/.local/share/joy/plugins/digest
@@ -1358,7 +1363,7 @@ Signed in to github.com as anna.
 
 You can open the address on any other machine too. Where a server has no such code, your browser opens and comes back to joy by itself.
 
-On your own server joy is not registered. `login` then asks for an access token, which you create in your account there. To sign in through the browser instead, register an application for joy on the server and tell the plugin its client ID:
+On your own server joy is not registered. `login` then asks for an access token, which you create in your account there. To sign in through the browser instead, register an application for joy on the server and tell the plugin its client ID. It is a global setting, so it needs no project and no capability:
 
 ```sh
 joy gitlab config set client-id <CLIENT_ID> --server https://git.example.com
