@@ -35,5 +35,9 @@ comments:
   date: 2027-01-01T22:35:14.742581036Z
   text: 'Written on feat/wasm-plugins-forges, not yet compiled or tested: GitHub, GitLab and Gitea as plugins on one shared crate, the takeover of old sign-ins and servers, joy-core and the CLI on the neutral traits, component and end-to-end tests. Open: build, clippy and all tests; the host has to let a server''s own API, token and device addresses be reached (crates/joy-plugins/src/plugin.rs, granted).'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T02:00:55.927611327Z
+  text: 'Built: the plugins github, gitlab and gitea on one shared crate, the takeover of sign-ins and servers, joy''s own callers on the neutral traits. Tested: lint, 1699 unit tests of joy and 104 of the plugins, 161 + 63 component tests, 223 end-to-end tests in Rust, 37 of the release recipes. The shell end-to-end tests passed up to 559 of 758, then the time limit of the test machine ended the run; the release and forge setting files passed in a run of their own. Open: the remaining shell files, the install group, and the whole set once more on the merged state.'
+
 description: The three forges become modules embedded in joy; joy-forge, joy forge and forges.yaml go; existing sign-ins and settings are taken over.
 
