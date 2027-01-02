@@ -2774,6 +2774,7 @@ dependencies = [
 name = "joy-test-plugin"
 version = "0.25.8"
 dependencies = [
+ "base64ct",
  "git2",
  "joy-core",
  "joy-forge-fake",
@@ -2781,6 +2782,7 @@ dependencies = [
  "joy-process",
  "joy-test-env",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
