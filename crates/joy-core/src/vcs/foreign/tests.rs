@@ -1323,8 +1323,28 @@ fn of_the_own_job_only_comments_and_the_question_are_taken() {
                 "  feedback: awaited\n  result_branch: main\n",
             ),
     );
-    moved(world.take());
+    let took = world.take_with();
+    moved(took.taken);
+    assert_eq!(took.left_out, [JOB_FILE]);
     assert_eq!(world.landed(JOB_FILE), ROUND_JOB);
+}
+
+#[test]
+fn each_change_of_the_own_job_that_is_not_taken_is_left_out() {
+    for (from, to) in [
+        ("status: in-progress", "status: closed"),
+        ("title: Harbour work", "title: Mine"),
+        ("job:\n", "description: Mine\n\njob:\n"),
+    ] {
+        let world = World::new();
+        world.change(JOB_FILE, from, to);
+        world.leaves_out(JOB_FILE);
+    }
+    let world = World::new();
+    let renamed = ".joy/jobs/RD-JOB-0001-23-mine.yaml";
+    std::fs::rename(world.items().join(JOB_FILE), world.items().join(renamed)).unwrap();
+    world.change(renamed, "title: Harbour work", "title: Mine");
+    world.leaves_out(renamed);
 }
 
 #[test]
@@ -1342,13 +1362,15 @@ fn foreign_and_edited_comments_of_the_own_job_are_left_out() {
         "job:\n",
         "- author: anna@example.com\n  date: 2027-01-01T23:59:00Z\n  text: Blue\n\njob:\n  feedback: received\n",
     );
-    assert_eq!(world.take(), Taken::Unchanged);
+    world.leaves_out(JOB_FILE);
     world.change(
         JOB_FILE,
         "job:\n",
         "- author: claude\n  date: 2027-01-01T23:59:30Z\n  text: Done\n\njob:\n",
     );
-    moved(world.take());
+    let took = world.take_with();
+    moved(took.taken);
+    assert_eq!(took.left_out, [JOB_FILE]);
     let job = world.job();
     let texts: Vec<_> = job.comments.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(texts, ["Started the work", "Which colour?", "Done"]);

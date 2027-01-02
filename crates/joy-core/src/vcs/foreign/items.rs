@@ -151,8 +151,12 @@ pub(super) fn accept(
         match known.job.as_ref().filter(|(own, _)| own == before) {
             Some((own, start)) => {
                 let Some(item) = parsed(&new) else { continue };
-                if let Some(text) = own_job(&text_of(repo, *start)?, &item, rights.member)? {
+                let (text, whole) = own_job(&text_of(repo, *start)?, &item, rights.member)?;
+                if let Some(text) = text {
                     files.insert(own.clone(), Some(text.into_bytes()));
+                }
+                if !whole {
+                    left_out.add(path);
                 }
             }
             None => {
@@ -448,8 +452,9 @@ fn actor(by: &str) -> &str {
 }
 
 /// The job file as it started, with what its member may add: new comments of
-/// its own, and that an answer is awaited.
-fn own_job(old: &str, new: &Item, member: &str) -> Result<Option<String>, Stop> {
+/// its own, and that an answer is awaited. None when it adds nothing. False
+/// when `new` has any other change.
+fn own_job(old: &str, new: &Item, member: &str) -> Result<(Option<String>, bool), Stop> {
     let mut item: Item = serde_yaml_ng::from_str(old)
         .map_err(|_| anyhow::anyhow!("the job file of the start commit cannot be read"))?;
     let own = |comment: &Comment| actor(comment.author.id()) == member;
@@ -466,18 +471,32 @@ fn own_job(old: &str, new: &Item, member: &str) -> Result<Option<String>, Stop> 
     let feedback = |item: &Item| item.job.as_ref().and_then(|j| j.feedback);
     let asks = feedback(new) == Some(JobFeedback::Awaited)
         && feedback(&item) != Some(JobFeedback::Awaited);
-    if added.is_empty() && !asks {
-        return Ok(None);
-    }
+    let adds = !added.is_empty() || asks;
     item.comments.extend(added);
     if let Some(job) = item.job.as_mut().filter(|_| asks) {
         job.feedback = Some(JobFeedback::Awaited);
     }
+    let whole = same_item(&item, new);
+    if !adds {
+        return Ok((None, whole));
+    }
     serde_yaml_ng::to_value(&item)
         .map_err(anyhow::Error::from)
         .and_then(|doc| Ok(crate::items::item_file_text(doc)?))
-        .map(Some)
+        .map(|text| (Some(text), whole))
         .map_err(Stop::from)
+}
+
+/// Whether both say the same, whatever the order of their comments.
+fn same_item(one: &Item, other: &Item) -> bool {
+    let plain = |item: &Item| {
+        let mut item = item.clone();
+        item.comments
+            .sort_by(|a, b| (a.date, a.author.id()).cmp(&(b.date, b.author.id())));
+        (item.updated, item.updated_by) = Default::default();
+        item
+    };
+    plain(one) == plain(other)
 }
 
 struct Log {
