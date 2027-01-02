@@ -115,8 +115,9 @@ pub fn app_session_preamble() -> &'static str {
 /// this one.
 pub const MANAGED_AGENT_MARK: &str = "joy:managed";
 
-/// The tools Vibe offers under its own names for what an agent may do. The
-/// skill tool only loads instructions, so every agent has it.
+/// The tools Vibe offers under its own names for what an agent may do. Every
+/// agent has the skill tool, which only loads instructions, and the shell, which
+/// runs `joy`.
 fn vibe_tools(agent: &serde_json::Value) -> Vec<&'static str> {
     let mut out = Vec::new();
     let allowed = agent["permissions"]["allowed"].as_array();
@@ -126,14 +127,13 @@ fn vibe_tools(agent: &serde_json::Value) -> Vec<&'static str> {
             "search" | "grep" => "grep",
             "write" => "write_file",
             "edit" => "edit",
-            "bash" | "test" => "bash",
             _ => continue,
         };
         if !out.contains(&tool) {
             out.push(tool);
         }
     }
-    out.push("skill");
+    out.extend(["bash", "skill"]);
     out
 }
 
@@ -560,6 +560,7 @@ mod tests {
                 .map(|v| v.as_str().unwrap())
                 .collect();
             assert!(tools.iter().all(|t| TOOLS.contains(t)), "{name}: {tools:?}");
+            assert!(tools.contains(&"bash"), "{name}: {tools:?}");
             let denied = agent["permissions"]["denied"].as_array().unwrap();
             for (permission, tool) in [("write", "write_file"), ("edit", "edit")] {
                 if denied.iter().any(|d| d.as_str() == Some(permission)) {
