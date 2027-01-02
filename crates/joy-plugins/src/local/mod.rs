@@ -42,6 +42,15 @@ pub struct Files {
     built_in: bool,
 }
 
+/// The variable that turns the values plugins ship with them off: set to `off`
+/// by a host that is not somebody's own computer.
+const BUILT_IN_VALUES: &str = "JOY_BUILT_IN_VALUES";
+
+/// Whether built-in values count, given the value of [`BUILT_IN_VALUES`].
+fn built_in_counts(value: Option<&str>) -> bool {
+    value != Some("off")
+}
+
 impl Files {
     /// `root` is the open project. Without the plugin itself nobody can say
     /// where a setting lives, so none of them counts.
@@ -51,7 +60,7 @@ impl Files {
             root: root.map(Path::to_path_buf),
             plugin: None,
             shared: Mutex::new(None),
-            built_in: true,
+            built_in: built_in_counts(std::env::var(BUILT_IN_VALUES).ok().as_deref()),
         })
     }
 
@@ -355,6 +364,14 @@ mod tests {
             default_value: None,
             built_in: Vec::new(),
         }
+    }
+
+    #[test]
+    fn built_in_values_count_unless_the_host_says_off() {
+        assert!(built_in_counts(None));
+        assert!(built_in_counts(Some("on")));
+        assert!(built_in_counts(Some("")));
+        assert!(!built_in_counts(Some("off")));
     }
 
     #[test]

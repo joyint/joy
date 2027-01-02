@@ -160,6 +160,7 @@ A `default` holds everywhere, on a platform too. A built-in value, written
 `global("region").built_in("eu")`, is the maker's own and holds only on a
 person's computer where they set none; joy resolves it, so the plugin just asks
 for the key, and on a platform an administrator has to set the value first.
+A host that is not a person's own computer starts joy with `JOY_BUILT_IN_VALUES=off`, and then joy treats these values as missing, just as on a platform.
 
 A plugin can tell how it stands for a project. Export `State` with
 `export_state!` and answer `state::ready("Signed in.")`,
