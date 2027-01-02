@@ -18,7 +18,6 @@ use std::path::Path;
 
 const CLAUDE_INSTRUCTIONS: &str = ".claude/CLAUDE.md";
 
-/// Claude Code skips `AGENTS.md` where it finds a file of its own.
 const CLAUDE_IMPORT: &str = "@../AGENTS.md";
 
 const CLAUDE_SKILL: &str = ".claude/skills/joy";
@@ -557,8 +556,6 @@ pub fn write_if_changed(root: &Path, path: &Path, content: &str) -> Result<bool,
         fs::create_dir_all(parent)?;
     }
     fs::write(path, content)?;
-    // No `auto_git_add`: these files are ignored or a team's own, and a refresh
-    // stages neither.
     let _ = root;
     Ok(true)
 }

@@ -323,7 +323,7 @@ impl Dir {
     }
 
     /// Removes `entry` and all it holds. Directories further down are moved up
-    /// before they are emptied, so depth costs no descriptors.
+    /// before they are emptied.
     pub(super) fn remove(&self, entry: &OsStr) -> Result<(), Stop> {
         self.remove_all(entry)
             .map_err(|e| Stop::Failed(anyhow::Error::new(e).context("a copy could not be removed")))

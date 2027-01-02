@@ -34,8 +34,7 @@ use tree::Files;
 const CODE: &str = "worktree";
 const ITEMS: &str = "joywork";
 
-/// Where below `.joy` of `joywork` a job writes. joy puts a new file beside the
-/// old one and renames it, so these are whole directories.
+/// The directories below `.joy` of `joywork` a job writes in.
 pub const WRITTEN: [&str; 3] = ["items", "jobs", "logs"];
 
 pub struct CopyPlan<'a> {
@@ -338,8 +337,7 @@ fn fill(from: &Repository, into: &Path, name: &str, branch: &str, start: Oid) ->
     Ok(())
 }
 
-/// The work tree is written as the objects have it: a take-over reads it back
-/// without filters.
+/// Writes the work tree as the objects have it, without filters.
 fn check_out(repo: &Repository, branch: &str) -> Result<(), Stop> {
     let mut how = git2::build::CheckoutBuilder::new();
     how.force().disable_filters(true);

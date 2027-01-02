@@ -391,8 +391,6 @@ fn auto_sync_repo() {
         return;
     }
 
-    // Before anything is written, so the sync's commit also carries what lazy
-    // activation changes.
     let due = joy_core::store::load_config().auto_sync && recorded.as_deref() != Some(current);
     let before = due.then(|| joy_core::update::before(&root));
 
