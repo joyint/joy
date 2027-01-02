@@ -173,7 +173,7 @@ Between releases, `.github/workflows/nightly.yml` builds the current `main` for 
 
 Conventional commits: `type(scope): description`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`. Scopes: `core`, `cli`, `ai`, `docs`.
 
-Every commit subject references at least one Joy item id (for example `JOY-0042-AB`), or `[no-item]` for infrastructure commits with no logical backlog item. A `commit-msg` hook enforces this. No emoji.
+Every commit subject references at least one Joy item id (for example `JOY-0042-AB`), or `[no-item]` for infrastructure commits with no logical backlog item. A `commit-msg` hook enforces this, and `just lint-commits` checks the commits of a branch against `main` (`just lint-commits <base>` for another base). No emoji.
 
 AI members end delegated commits with this trailer:
 

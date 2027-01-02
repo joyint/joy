@@ -68,6 +68,8 @@ joy/
 
 The CLI and the Tauri app operate on a local `.joy/` directory through `joy-core` as a Rust library, reading and writing the files directly. Synchronisation is Git: the data is versioned YAML carried as Git history and travels with the repository's push and pull (see `JOY-01CC-94 - ADR: Git as sync backend` for the rationale); forge sign-in and forge API calls go through the `joy-forge` connector. The `joy` CLI does not talk to the platform; the platform runs `joy-core` on its own checkout of the same repository.
 
+Every host says once, at its entry point, who is behind the process (`joy-core/src/host.rs`): `Interactive` (a person at the terminal or in the app), `Background` (a hook, a worker, a server; the default) or `Delegated` (a live delegation session, also in a terminal). Only an interactive host is asked a question. For the other two the host key question is not installed: an unknown host key is refused, and the refusal names the fingerprint, the `known_hosts` file and the line to add.
+
 ## Security
 
 - **Credentials and configuration.** Secrets live in `credentials.yaml` (gitignored, `0600`); settings live in `config.yaml` (committed). Both exist at a global level (`~/.config/joy/`) and a project level (`.joy/`), with project values overriding global ones.
