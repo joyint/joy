@@ -9,9 +9,9 @@ use std::path::Path;
 
 use git2::{ObjectType, Oid, Repository, Tree};
 
-use super::place::{unreadable_at, Budget, Dir, Kind};
+use super::place::{Budget, Dir, Kind};
 use super::tree::is_blob;
-use super::{git, ItemRights, Stop};
+use super::{git, ItemRights, LeftOut, Stop};
 use crate::event_log::{files, EventType};
 use crate::model::item::{Comment, Item, ItemType, JobFeedback};
 
@@ -31,105 +31,146 @@ pub(super) struct Accepted {
     pub(super) files: BTreeMap<String, Option<Vec<u8>>>,
     /// Log lines about commands joy itself denied; they stay out.
     pub(super) denied: usize,
+    pub(super) left_out: LeftOut,
 }
 
-fn refused(path: &str, why: &str) -> Stop {
-    Stop::refused(Some(Path::new(path)), why)
+impl Accepted {
+    pub(super) fn nothing_of(path: &str) -> Self {
+        let mut left_out = LeftOut::default();
+        left_out.add(path);
+        Self {
+            files: BTreeMap::new(),
+            denied: 0,
+            left_out,
+        }
+    }
+}
+
+fn joy_tree<'r>(repo: &'r Repository, start: &Tree<'_>) -> Result<Tree<'r>, Stop> {
+    match start.get_name(".joy") {
+        Some(entry) => repo.find_tree(entry.id()).map_err(git),
+        None => Err(anyhow::anyhow!("the start commit has no .joy").into()),
+    }
+}
+
+/// What `joy`, a `.joy` directory, has other than the tree it started as, in
+/// the order of the paths.
+fn changes_of(
+    repo: &Repository,
+    joy: &Dir,
+    old: &Tree<'_>,
+    budget: &mut Budget,
+    left_out: &mut LeftOut,
+) -> Result<Vec<Change>, Stop> {
+    for (rule, _) in crate::init::GITIGNORE_BASE_ENTRIES {
+        repo.add_ignore_rule(rule).map_err(git)?;
+    }
+    let mut compare = Compare {
+        repo,
+        budget,
+        changes: Vec::new(),
+        left_out,
+    };
+    compare.dir(joy, ".joy", Some(old), 0)?;
+    let mut changes = compare.changes;
+    changes.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(changes)
+}
+
+/// Names what the working tree of the code has changed below `.joy`.
+pub(super) fn left_over(
+    repo: &Repository,
+    worktree: &Dir,
+    start: &Tree<'_>,
+    budget: &mut Budget,
+    left_out: &mut LeftOut,
+) -> Result<(), Stop> {
+    if start.get_name(".joy").is_none() {
+        return Ok(());
+    }
+    let Ok(joy) = worktree.dir(OsStr::new(".joy")) else {
+        left_out.add(".joy");
+        return Ok(());
+    };
+    let old = joy_tree(repo, start)?;
+    for change in changes_of(repo, &joy, &old, budget, left_out)? {
+        left_out.add(change.path);
+    }
+    Ok(())
 }
 
 pub(super) fn accept(
     repo: &Repository,
-    joywork: &Dir,
+    joy: &Dir,
     start: &Tree<'_>,
     base: &str,
     rights: &ItemRights,
 ) -> Result<Accepted, Stop> {
-    for (rule, _) in crate::init::GITIGNORE_BASE_ENTRIES {
-        repo.add_ignore_rule(rule).map_err(git)?;
-    }
-    let old = match start.get_name(".joy") {
-        Some(entry) => repo.find_tree(entry.id()).map_err(git)?,
-        None => return Err(anyhow::anyhow!("the start commit has no .joy").into()),
-    };
-    let joy = joywork
-        .dir(OsStr::new(".joy"))
-        .map_err(|e| unreadable_at(Some(Path::new(".joy")), e))?;
-    let mut changes = Vec::new();
-    compare(
-        repo,
-        &joy,
-        ".joy",
-        Some(&old),
-        0,
-        &mut Budget::new(),
-        &mut changes,
-    )?;
-
+    let old = joy_tree(repo, start)?;
+    let mut left_out = LeftOut::default();
+    let changes = changes_of(repo, joy, &old, &mut Budget::new(), &mut left_out)?;
     let known = Known::read(repo, &old, rights)?;
-    let mut accepted = Accepted {
-        files: BTreeMap::new(),
-        denied: 0,
-    };
-    let mut written: BTreeMap<String, String> = BTreeMap::new();
-    let mut gone = Vec::new();
-    for change in changes {
-        let path = change.path;
-        let Some(new) = change.new else {
-            gone.push(path);
+    let mut files = BTreeMap::new();
+    let mut denied = 0;
+    let mut written: BTreeMap<String, Vec<(String, Vec<u8>)>> = BTreeMap::new();
+    let mut gone = BTreeSet::new();
+    for Change { path, old, new } in changes {
+        let Some(new) = new else {
+            gone.insert(path);
             continue;
         };
         if files::is_writer_path(&path) {
-            let old = change.old.map(|id| text_of(repo, id)).transpose()?;
-            let (text, denied) = log_file(&path, old.as_deref(), &new, base, rights, &known)?;
-            accepted.denied += denied;
-            if let Some(text) = text {
-                accepted.files.insert(path, Some(text.into_bytes()));
+            let old = old.map(|id| text_of(repo, id)).transpose()?;
+            let log = log_file(&path, old.as_deref(), &new, base, rights, &known)?;
+            denied += log.denied;
+            if log.foreign {
+                left_out.add(path.as_str());
+            }
+            if let Some(text) = log.text {
+                files.insert(path, Some(text.into_bytes()));
             }
             continue;
         }
-        let id = if is_item_file(&path, "items") {
-            let id = known.scope_item(&path, &new)?;
-            accepted.files.insert(path.clone(), Some(new));
-            id
-        } else if is_item_file(&path, "jobs") {
-            let item = parsed(&path, &new)?;
-            if item.id != rights.job {
-                return Err(refused(&path, "is no file of this job"));
-            }
-            let (own, id) = known
-                .job
-                .as_ref()
-                .ok_or_else(|| refused(&path, "is no file the job started with"))?;
-            if let Some(text) = own_job(&text_of(repo, *id)?, &item, rights.member)? {
-                accepted.files.insert(own.clone(), Some(text.into_bytes()));
-            }
-            item.id
-        } else {
-            return Err(refused(&path, "is no file a job may change"));
-        };
-        if written.insert(id, path.clone()).is_some() {
-            return Err(refused(&path, "is a second file of the same item"));
+        match known.item_of(&path, &new, rights.job) {
+            Some(id) => written.entry(id).or_default().push((path, new)),
+            None => left_out.add(path),
         }
     }
-    for (id, path) in &written {
-        let before = known.paths.get(id);
-        if before.is_some_and(|b| b != path && !gone.contains(b)) {
-            return Err(refused(path, "is a second file of the same item"));
+    for (id, mut found) in written {
+        let before = &known.paths[&id];
+        let at = match found.iter().position(|(path, _)| path == before) {
+            None if !gone.contains(before) => None,
+            at => Some(at.unwrap_or(0)),
+        };
+        let taken = at.map(|at| found.remove(at));
+        for (path, _) in found {
+            left_out.add(path);
+        }
+        let Some((path, new)) = taken else { continue };
+        gone.remove(before);
+        match known.job.as_ref().filter(|(own, _)| own == before) {
+            Some((own, start)) => {
+                let Some(item) = parsed(&new) else { continue };
+                if let Some(text) = own_job(&text_of(repo, *start)?, &item, rights.member)? {
+                    files.insert(own.clone(), Some(text.into_bytes()));
+                }
+            }
+            None => {
+                if path != *before {
+                    files.insert(before.clone(), None);
+                }
+                files.insert(path, Some(new));
+            }
         }
     }
     for path in gone {
-        let moved = known
-            .paths
-            .iter()
-            .any(|(id, p)| *p == path && written.contains_key(id));
-        if !moved {
-            return Err(refused(&path, "was deleted"));
-        }
-        if known.job.as_ref().is_none_or(|(own, _)| *own != path) {
-            accepted.files.entry(path).or_insert(None);
-        }
+        left_out.add(path);
     }
-    Ok(accepted)
+    Ok(Accepted {
+        files,
+        denied,
+        left_out,
+    })
 }
 
 fn is_item_file(path: &str, dir: &str) -> bool {
@@ -146,103 +187,123 @@ fn text_of(repo: &Repository, id: Oid) -> Result<String, Stop> {
         .map_err(|_| anyhow::anyhow!("a file of the start commit is no text").into())
 }
 
-fn parsed(path: &str, bytes: &[u8]) -> Result<Item, Stop> {
-    let text = std::str::from_utf8(bytes).map_err(|_| refused(path, "is no text"))?;
-    serde_yaml_ng::from_str(text).map_err(|_| refused(path, "is no item file"))
+fn parsed(bytes: &[u8]) -> Option<Item> {
+    serde_yaml_ng::from_str(std::str::from_utf8(bytes).ok()?).ok()
 }
 
-/// The differences between a directory and the tree it started as. Links,
-/// devices and the like count as a difference unless git ignores them.
-fn compare(
-    repo: &Repository,
-    dir: &Dir,
-    at: &str,
-    old: Option<&Tree<'_>>,
-    depth: usize,
-    budget: &mut Budget,
-    changes: &mut Vec<Change>,
-) -> Result<(), Stop> {
-    if depth > DEPTH {
-        return Err(refused(at, "is nested too deep"));
-    }
-    let mut seen = BTreeSet::new();
-    for name in dir.names(budget)? {
-        let Some(text) = name.to_str() else {
-            return Err(refused(at, "holds a name that is no text"));
-        };
-        let path = format!("{at}/{text}");
-        let before = old.and_then(|t| t.get_name(text));
-        let kind = dir
-            .kind(&name)
-            .map_err(|e| unreadable_at(Some(Path::new(&path)), e))?;
-        if before.is_none() {
-            let asked = match kind {
-                Kind::Dir => format!("{path}/"),
-                _ => path.clone(),
-            };
-            if repo.is_path_ignored(Path::new(&asked)).map_err(git)? {
-                continue;
-            }
+struct Compare<'a> {
+    repo: &'a Repository,
+    budget: &'a mut Budget,
+    changes: Vec<Change>,
+    left_out: &'a mut LeftOut,
+}
+
+impl Compare<'_> {
+    /// The differences between a directory and the tree it started as. What is
+    /// neither a directory nor a readable file is left out, unless git ignores
+    /// it.
+    fn dir(
+        &mut self,
+        dir: &Dir,
+        at: &str,
+        old: Option<&Tree<'_>>,
+        depth: usize,
+    ) -> Result<(), Stop> {
+        if depth > DEPTH {
+            self.left_out.add(at);
+            return Ok(());
         }
-        let blob = before
-            .as_ref()
-            .filter(|b| b.kind() == Some(ObjectType::Blob))
-            .map(|b| b.id());
-        match kind {
-            Kind::Dir if blob.is_none() => {
-                let below = before
-                    .as_ref()
-                    .map(|b| repo.find_tree(b.id()))
-                    .transpose()
-                    .map_err(git)?;
-                let inner = dir
-                    .dir(&name)
-                    .map_err(|e| unreadable_at(Some(Path::new(&path)), e))?;
-                compare(
-                    repo,
-                    &inner,
-                    &path,
-                    below.as_ref(),
-                    depth + 1,
-                    budget,
-                    changes,
-                )?;
-            }
-            Kind::File { .. } if before.is_none() || blob.is_some() => {
-                let fault = |e| unreadable_at(Some(Path::new(&path)), e);
-                let (file, len) = dir.file(&name).map_err(fault)?;
-                budget.bytes(len)?;
-                let same = match blob {
-                    Some(id) => is_blob(repo, id, file, len)?,
-                    None => false,
+        let mut seen = BTreeSet::new();
+        for name in dir.names(self.budget)? {
+            let Some(text) = name.to_str() else {
+                self.left_out
+                    .add(format!("{at}/{}", name.to_string_lossy()));
+                continue;
+            };
+            seen.insert(text.to_string());
+            let path = format!("{at}/{text}");
+            let before = old.and_then(|t| t.get_name(text));
+            let Ok(kind) = dir.kind(&name) else {
+                self.left_out.add(path);
+                continue;
+            };
+            if before.is_none() {
+                let asked = match kind {
+                    Kind::Dir => format!("{path}/"),
+                    _ => path.clone(),
                 };
-                if !same {
-                    changes.push(Change {
-                        new: Some(dir.read(&name, FILE).map_err(fault)?),
-                        old: blob,
-                        path: path.clone(),
-                    });
+                if self.repo.is_path_ignored(Path::new(&asked)).map_err(git)? {
+                    continue;
                 }
             }
-            _ => return Err(refused(&path, "is no regular file")),
-        }
-        seen.insert(text.to_string());
-    }
-    for entry in old.into_iter().flat_map(|t| t.iter()) {
-        let name = entry.name().unwrap_or_default();
-        if !seen.contains(name) {
-            let path = format!("{at}/{name}");
-            if entry.kind() != Some(ObjectType::Blob) {
-                return Err(refused(&path, "was deleted"));
+            let blob = before
+                .as_ref()
+                .filter(|b| b.kind() == Some(ObjectType::Blob))
+                .map(|b| b.id());
+            match kind {
+                Kind::Dir if blob.is_none() => {
+                    let below = before
+                        .as_ref()
+                        .map(|b| self.repo.find_tree(b.id()))
+                        .transpose()
+                        .map_err(git)?;
+                    match dir.dir(&name) {
+                        Ok(inner) => self.dir(&inner, &path, below.as_ref(), depth + 1)?,
+                        Err(_) => self.left_out.add(path),
+                    }
+                }
+                Kind::File { .. } if before.is_none() || blob.is_some() => {
+                    self.file(dir, &name, path, blob)?
+                }
+                _ => self.left_out.add(path),
             }
-            changes.push(Change {
-                path,
-                old: Some(entry.id()),
-                new: None,
-            });
         }
+        for entry in old.into_iter().flat_map(|t| t.iter()) {
+            let name = entry.name().unwrap_or_default();
+            if seen.contains(name) {
+                continue;
+            }
+            let path = format!("{at}/{name}");
+            if entry.kind() == Some(ObjectType::Blob) {
+                self.changes.push(Change {
+                    path,
+                    old: Some(entry.id()),
+                    new: None,
+                });
+            } else {
+                self.left_out.add(path);
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    fn file(
+        &mut self,
+        dir: &Dir,
+        name: &OsStr,
+        path: String,
+        old: Option<Oid>,
+    ) -> Result<(), Stop> {
+        let Ok((file, len)) = dir.file(name) else {
+            self.left_out.add(path);
+            return Ok(());
+        };
+        self.budget.bytes(len)?;
+        if let Some(id) = old {
+            if is_blob(self.repo, id, file, len)? {
+                return Ok(());
+            }
+        }
+        match dir.read(name, FILE) {
+            Ok(new) => self.changes.push(Change {
+                path,
+                old,
+                new: Some(new),
+            }),
+            Err(_) => self.left_out.add(path),
+        }
+        Ok(())
+    }
 }
 
 /// What the start commit says: the job, its scope, and all that lies below it.
@@ -265,7 +326,7 @@ impl Known {
                 }
                 continue;
             }
-            let Ok(item) = parsed(&path, blob.content()) else {
+            let Some(item) = parsed(blob.content()) else {
                 continue;
             };
             if let Some(parent) = item.parent {
@@ -304,7 +365,7 @@ impl Known {
         for (name, id) in blobs(repo, joy, "jobs")? {
             let path = format!(".joy/jobs/{name}");
             let blob = repo.find_blob(id).map_err(git)?;
-            if parsed(&path, blob.content()).is_ok_and(|item| item.id == rights.job) {
+            if parsed(blob.content()).is_some_and(|item| item.id == rights.job) {
                 paths.insert(rights.job.to_string(), path.clone());
                 job = Some((path, id));
             }
@@ -317,30 +378,31 @@ impl Known {
         })
     }
 
-    /// The id of an allowed item whose new content `bytes` is.
-    fn scope_item(&self, path: &str, bytes: &[u8]) -> Result<String, Stop> {
+    /// The id of the item the job may change whose new content `bytes` is.
+    fn item_of(&self, path: &str, bytes: &[u8], job: &str) -> Option<String> {
+        if is_item_file(path, "jobs") {
+            let item = parsed(bytes)?;
+            return (item.id == job && self.job.is_some()).then_some(item.id);
+        }
+        if !is_item_file(path, "items") {
+            return None;
+        }
         let name = path.rsplit('/').next().unwrap_or_default();
-        let foreign = || refused(path, "is no item of this job");
         if joy_crypt::zone::looks_like_blob(bytes) {
             return self
                 .allowed
                 .iter()
                 .find(|id| names_id(name, id) && self.paths.contains_key(*id))
-                .cloned()
-                .ok_or_else(foreign);
+                .cloned();
         }
-        let item = parsed(path, bytes)?;
+        let item = parsed(bytes)?;
         let was = self.paths.iter().find(|(_, p)| *p == path);
         let fits = item.item_type != ItemType::Job
             && names_id(name, &item.id)
             && self.allowed.contains(&item.id)
             && self.paths.contains_key(&item.id)
             && was.is_none_or(|(id, _)| *id == item.id);
-        if fits {
-            Ok(item.id)
-        } else {
-            Err(foreign())
-        }
+        fits.then_some(item.id)
     }
 
     fn may_log(&self, job: &str, target: &str) -> bool {
@@ -418,8 +480,15 @@ fn own_job(old: &str, new: &Item, member: &str) -> Result<Option<String>, Stop> 
         .map_err(Stop::from)
 }
 
-/// A writer file with the new lines that are allowed, written anew, and how
-/// many denied commands were left out.
+struct Log {
+    /// The file with the new lines that are allowed, when there are any.
+    text: Option<String>,
+    /// Lines about commands joy itself denied.
+    denied: usize,
+    /// Whether anything else was left out.
+    foreign: bool,
+}
+
 fn log_file(
     path: &str,
     old: Option<&str>,
@@ -427,8 +496,15 @@ fn log_file(
     base: &str,
     rights: &ItemRights,
     known: &Known,
-) -> Result<(Option<String>, usize), Stop> {
-    let text = std::str::from_utf8(new).map_err(|_| refused(path, "is no text"))?;
+) -> Result<Log, Stop> {
+    let mut log = Log {
+        text: None,
+        denied: 0,
+        foreign: true,
+    };
+    let Ok(text) = std::str::from_utf8(new) else {
+        return Ok(log);
+    };
     let new = files::split(text);
     let day = path.split('/').nth(2).unwrap_or_default();
     let started;
@@ -442,7 +518,7 @@ fn log_file(
             if head != (new.header.first(), new.header.get(1))
                 || !new.events.starts_with(&old.events)
             {
-                return Err(refused(path, "has an old line that changed"));
+                return Ok(log);
             }
             (*branch, (*day).to_string(), old.events)
         }
@@ -451,44 +527,54 @@ fn log_file(
             (started.as_str(), format!("day: {day}"), Vec::new())
         }
     };
-    let before = events.len();
-    let mut denied = 0;
+    log.foreign = false;
     let mut lines = Vec::new();
-    for line in new.events.iter().skip(before) {
-        if line.len() > LINE {
-            return Err(refused(path, "has a line that is too long"));
+    for line in new.events.iter().skip(events.len()) {
+        match own_line(line, day, rights, known) {
+            Line::Own(line) => lines.push(line),
+            Line::Denied => log.denied += 1,
+            Line::Foreign => log.foreign = true,
         }
-        let fields: BTreeMap<String, String> = files::parse_fields(line)
-            .filter(|fields| fields.len() <= 5)
-            .map(|fields| fields.into_iter().collect())
-            .ok_or_else(|| refused(path, "has a line joy does not write"))?;
-        let get = |key: &str| fields.get(key).map(String::as_str);
-        let (Some(at), Some(target), Some(event), Some(by)) =
-            (get("at"), get("target"), get("event"), get("by"))
-        else {
-            return Err(refused(path, "has a line joy does not write"));
-        };
-        let details = get("details");
-        let whole = fields.len() == 4 + usize::from(details.is_some());
-        let Some(kind) = EventType::parse(event).filter(|_| whole && at.starts_with(day)) else {
-            return Err(refused(path, "has a line joy does not write"));
-        };
-        if actor(by) != rights.member {
-            return Err(refused(path, "has a line of another member"));
-        }
-        if kind == EventType::GuardDenied {
-            denied += 1;
-            continue;
-        }
-        if !known.may_log(rights.job, target) {
-            return Err(refused(path, "has a line about something else"));
-        }
-        lines.push(files::writer_line(at, target, event, by, details));
     }
-    if lines.is_empty() {
-        return Ok((None, denied));
+    if !lines.is_empty() {
+        events.extend(lines.iter().map(String::as_str));
+        log.text = Some(files::render_writer(branch_line, &day_line, &events));
     }
-    events.extend(lines.iter().map(String::as_str));
-    let text = files::render_writer(branch_line, &day_line, &events);
-    Ok((Some(text), denied))
+    Ok(log)
+}
+
+enum Line {
+    Own(String),
+    Denied,
+    Foreign,
+}
+
+fn own_line(line: &str, day: &str, rights: &ItemRights, known: &Known) -> Line {
+    if line.len() > LINE {
+        return Line::Foreign;
+    }
+    let Some(fields) = files::parse_fields(line).filter(|fields| fields.len() <= 5) else {
+        return Line::Foreign;
+    };
+    let fields: BTreeMap<String, String> = fields.into_iter().collect();
+    let get = |key: &str| fields.get(key).map(String::as_str);
+    let (Some(at), Some(target), Some(event), Some(by)) =
+        (get("at"), get("target"), get("event"), get("by"))
+    else {
+        return Line::Foreign;
+    };
+    let details = get("details");
+    let whole = fields.len() == 4 + usize::from(details.is_some());
+    match EventType::parse(event) {
+        Some(kind) if whole && at.starts_with(day) && actor(by) == rights.member => {
+            if kind == EventType::GuardDenied {
+                Line::Denied
+            } else if known.may_log(rights.job, target) {
+                Line::Own(files::writer_line(at, target, event, by, details))
+            } else {
+                Line::Foreign
+            }
+        }
+        _ => Line::Foreign,
+    }
 }

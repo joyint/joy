@@ -23,7 +23,6 @@ pub(super) struct Files<'a> {
     /// A repository of our own whose working tree receives the ignore and
     /// attribute files met on the way, so git's rules are asked there.
     pub(super) rules: &'a Repository,
-    pub(super) with_joy: bool,
     pub(super) budget: Budget,
 }
 
@@ -52,7 +51,7 @@ impl Files<'_> {
             move |_: git2::Error| Stop::refused(Some(&path), "has a name git does not take")
         };
         for name in dir.names(&mut self.budget)? {
-            if named(&name, ".git") || (depth == 0 && !self.with_joy && named(&name, ".joy")) {
+            if named(&name, ".git") || (depth == 0 && named(&name, ".joy")) {
                 continue;
             }
             let path = at.join(&name);
@@ -91,7 +90,7 @@ impl Files<'_> {
             tree.insert(name.as_os_str(), id, mode)
                 .map_err(refuse(&path))?;
         }
-        if depth == 0 && !self.with_joy {
+        if depth == 0 {
             for kept in old.into_iter().flat_map(|t| t.iter()) {
                 let name = OsStr::from_bytes(kept.name_bytes());
                 if named(name, ".joy") {

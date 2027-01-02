@@ -21,7 +21,7 @@ const LINK: usize = 4096;
 
 pub(super) enum Kind {
     Dir,
-    File { len: u64, exec: bool },
+    File { exec: bool },
     Link,
     Other,
 }
@@ -187,7 +187,6 @@ impl Dir {
             libc::S_IFDIR => Kind::Dir,
             libc::S_IFLNK => Kind::Link,
             libc::S_IFREG => Kind::File {
-                len: u64::try_from(stat.st_size).unwrap_or(u64::MAX),
                 exec: stat.st_mode & libc::S_IXUSR != 0,
             },
             _ => Kind::Other,

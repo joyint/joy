@@ -128,6 +128,12 @@ impl World {
     }
 
     fn take_code(&self) -> Taken {
+        let took = self.take_code_with();
+        assert!(took.left_out.is_empty(), "{took:?}");
+        took.taken
+    }
+
+    fn take_code_with(&self) -> Took {
         let quarantine = self.dir.path().join("quarantine");
         let taken = take_branch(
             &self.repo(),
@@ -143,6 +149,12 @@ impl World {
     }
 
     fn take(&self) -> Taken {
+        let took = self.take_with();
+        assert!(took.left_out.is_empty(), "{took:?}");
+        took.taken
+    }
+
+    fn take_with(&self) -> Took {
         let scope = [EPIC.to_string(), TASK.to_string()];
         let rights = ItemRights {
             job: JOB,
@@ -151,10 +163,7 @@ impl World {
         };
         let before = self.state();
         let checked = check_items(&self.repo(), &self.copy(), &self.facts, &rights).unwrap();
-        assert_eq!(self.state(), before);
-        if let Some(refused) = checked {
-            return refused;
-        }
+        assert_eq!((checked, self.state()), (None, before));
         take_items(
             &self.repo(),
             &self.copy(),
@@ -188,16 +197,17 @@ impl World {
         serde_yaml_ng::from_str(&self.landed(JOB_FILE)).unwrap()
     }
 
-    fn refuses(&self, path: &str) {
-        match self.take() {
-            Taken::Refused { path: named, .. } => assert_eq!(named.as_deref(), Some(path)),
-            other => panic!("not refused: {other:?}"),
-        }
+    /// Nothing but `path` was changed, and it is left out.
+    fn leaves_out(&self, path: &str) {
+        let before = self.state();
+        let took = self.take_with();
+        assert_eq!((took.taken, self.state()), (Taken::Unchanged, before));
+        assert_eq!(took.left_out, [path]);
     }
 
     fn refuses_code(&self) -> String {
         let before = self.state();
-        let Taken::Refused { why, .. } = self.take_code() else {
+        let Taken::Refused { why, .. } = self.take_code_with().taken else {
             panic!("not refused");
         };
         assert_eq!(self.state(), before);
@@ -274,28 +284,36 @@ fn work_an_ordinary_round(world: &World) {
 // --- making a copy
 
 #[test]
-fn a_copy_holds_nothing_of_other_branches() {
+fn a_copy_is_the_whole_repository_and_shares_nothing_with_it() {
+    use std::os::unix::fs::MetadataExt;
     let world = World::new();
     let repo = Repository::open(world.repo()).unwrap();
     let main = repo.head().unwrap().peel_to_commit().unwrap();
     repo.branch("other", &main, false).unwrap();
     repo.set_head("refs/heads/other").unwrap();
-    put(&world.repo(), "other.txt", "of another job\n");
-    let foreign = commit_all(&world.repo(), "other");
+    put(&world.repo(), "other.txt", "of another branch\n");
+    let other = commit_all(&world.repo(), "other");
+    repo.tag_lightweight("v1", &repo.find_object(other, None).unwrap(), false)
+        .unwrap();
     repo.set_head("refs/heads/main").unwrap();
     repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
         .unwrap();
     std::fs::remove_dir_all(world.copy()).unwrap();
     world.make(None).unwrap();
-    for part in [world.code(), world.items()] {
-        assert!(!objects(&part).contains(&foreign));
+    for (part, branch) in [(world.code(), BRANCH), (world.items(), "main")] {
+        assert!(objects(&part).is_superset(&objects(&world.repo())));
         let copy = Repository::open(&part).unwrap();
-        assert!(copy.remotes().unwrap().is_empty());
-        assert_eq!(copy.references().unwrap().count(), 1);
+        assert_eq!(copy.head().unwrap().shorthand().unwrap(), branch);
+        for name in ["refs/remotes/origin/other", "refs/tags/v1"] {
+            assert_eq!(copy.refname_to_id(name).unwrap(), other, "{name}");
+        }
         assert!(!part.join(".git/objects/info/alternates").exists());
-        assert!(!part.join(".git/FETCH_HEAD").exists());
+        let id = main.id().to_string();
+        let file = format!(".git/objects/{}/{}", &id[..2], &id[2..]);
+        assert_eq!(std::fs::metadata(part.join(file)).unwrap().nlink(), 1);
         assert!(copy.statuses(None).unwrap().is_empty());
         assert!(part.join("src/crane.txt").exists());
+        assert!(!part.join("other.txt").exists());
     }
 }
 
@@ -485,26 +503,74 @@ fn a_copy_makes_the_branch_and_an_unchanged_one_no_commit() {
 }
 
 #[test]
-fn item_state_in_a_commit_is_refused() {
+fn item_state_in_a_commit_is_left_out_and_the_rest_arrives() {
     for path in [OTHER_FILE, ".JOY/project.yaml"] {
         let world = World::new();
+        put(&world.code(), "one.txt", "1");
+        let one = commit_all(&world.code(), "one");
         put(&world.code(), path, "id: RD-0004-75\n");
-        commit_all(&world.code(), "state");
-        std::fs::remove_file(world.code().join(path)).unwrap();
-        commit_all(&world.code(), "back");
-        let Taken::Refused { path: named, .. } = world.take_code() else {
-            panic!("not refused");
-        };
-        assert_eq!(named.as_deref(), Some(path));
+        commit_all(&world.code(), "only state");
+        put(&world.code(), path, "id: RD-0004-76\n");
+        put(&world.code(), "two.txt", "2");
+        commit_all(&world.code(), "two");
+        let took = world.take_code_with();
+        assert_eq!(took.left_out, [path]);
+        let tip = moved(took.taken);
+        let repo = Repository::open(world.repo()).unwrap();
+        let two = repo.find_commit(Oid::from_str(&tip).unwrap()).unwrap();
+        assert_eq!(two.message().unwrap(), "two");
+        assert_eq!(two.author().email().unwrap(), "tool@example.com");
+        assert_eq!(two.parent_id(0).unwrap(), one);
+        assert!(world.tree_path(&tip, "two.txt").is_some());
+        assert_eq!(
+            world.tree_path(&tip, ".joy"),
+            world.tree_path(&world.facts.code_start, ".joy")
+        );
+        assert!(world.tree_path(&tip, ".JOY").is_none());
+
+        let mut world = world;
+        world.facts.code_start = tip;
+        world.facts = world.make(Some(&world.facts)).unwrap();
+        assert_eq!(world.take_code(), Taken::Unchanged);
     }
 }
 
 #[test]
-fn item_state_left_over_in_the_code_stays_out() {
+fn a_merge_of_a_branch_of_the_project_keeps_what_that_branch_has() {
+    let world = World::new();
+    put(
+        &world.repo(),
+        OTHER_FILE,
+        &START[4].1.replace("new", "open"),
+    );
+    let main = commit_all(&world.repo(), "meanwhile");
+    std::fs::remove_dir_all(world.code()).unwrap();
+    let facts = world.make(Some(&world.facts)).unwrap();
+    let world = World { facts, ..world };
+    put(&world.code(), "one.txt", "1");
+    let one = commit_all(&world.code(), "one");
+    let copy = Repository::open(world.code()).unwrap();
+    let [one, main] = [one, main].map(|id| copy.find_commit(id).unwrap());
+    let mut index = copy.merge_commits(&one, &main, None).unwrap();
+    let tree = copy.find_tree(index.write_tree_to(&copy).unwrap()).unwrap();
+    let who = Signature::now("Tool", "tool@example.com").unwrap();
+    let merge = copy
+        .commit(Some("HEAD"), &who, &who, "merge", &tree, &[&one, &main])
+        .unwrap();
+    copy.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+    assert_eq!(moved(world.take_code()), merge.to_string());
+}
+
+#[test]
+fn item_state_left_over_in_the_code_is_left_out() {
     let world = World::new();
     put(&world.code(), OTHER_FILE, "id: RD-0004-75\n");
     std::fs::remove_file(world.code().join(TASK_FILE)).unwrap();
-    assert_eq!(world.take_code(), Taken::Unchanged);
+    let took = world.take_code_with();
+    assert_eq!(took.taken, Taken::Unchanged);
+    assert_eq!(took.left_out, [TASK_FILE, OTHER_FILE]);
+    assert!(!world.code().exists());
 }
 
 #[test]
@@ -570,18 +636,19 @@ fn a_git_file_or_link_in_place_of_the_repository_is_refused() {
 }
 
 #[test]
-fn links_in_place_of_the_copy_are_refused() {
+fn a_link_in_place_of_a_part_of_the_copy_is_not_followed() {
     for part in [CODE, ITEMS] {
         let world = World::new();
+        put(&world.code(), "one.txt", "1");
+        world.work(CHILD_FILE, ROUND_CHILD);
         let away = world.dir.path().join("away");
         std::fs::rename(world.copy().join(part), &away).unwrap();
         symlink(&away, world.copy().join(part)).unwrap();
-        let taken = if part == CODE {
-            world.take_code()
+        if part == CODE {
+            world.refuses_code();
         } else {
-            world.take()
-        };
-        assert!(matches!(taken, Taken::Refused { .. }), "{taken:?}");
+            world.leaves_out("joywork/.joy");
+        }
     }
 }
 
@@ -666,7 +733,7 @@ fn a_pipe_is_left_out_and_does_not_hang() {
         .status()
         .unwrap()
         .success());
-    world.refuses(".joy/items/pipe.yaml");
+    world.leaves_out(".joy/items/pipe.yaml");
 }
 
 #[test]
@@ -675,6 +742,13 @@ fn the_index_of_a_foreign_pack_is_not_used() {
     put(&world.code(), "one.txt", "1");
     let one = commit_all(&world.code(), "one");
     let packs = world.code().join(".git/objects/pack");
+    let copy = Repository::open(world.code()).unwrap();
+    let mut pack = copy.packbuilder().unwrap();
+    pack.insert_recursive(one, None).unwrap();
+    pack.write(&packs, 0o644).unwrap();
+    let id = one.to_string();
+    let loose = world.code().join(".git/objects").join(&id[..2]);
+    std::fs::remove_file(loose.join(&id[2..])).unwrap();
     let mut seen = 0;
     for entry in std::fs::read_dir(&packs).unwrap() {
         let path = entry.unwrap().path();
@@ -847,11 +921,11 @@ fn a_changed_parent_does_not_widen_the_scope() {
         "type: task\n",
         "type: task\n\nparent: RD-0001-E9\n",
     );
-    world.refuses(OTHER_FILE);
+    world.leaves_out(OTHER_FILE);
 }
 
 #[test]
-fn what_is_no_part_of_the_job_is_refused() {
+fn what_is_no_part_of_the_job_is_left_out() {
     let task = START[3].1;
     let new = task
         .replace(TASK, "RD-0005-AA")
@@ -871,34 +945,34 @@ fn what_is_no_part_of_the_job_is_refused() {
     ] {
         let world = World::new();
         world.work(path, text);
-        world.refuses(path);
+        world.leaves_out(path);
     }
 }
 
 #[test]
-fn deleting_is_refused() {
+fn deleting_is_left_out() {
     for path in [TASK_FILE, OTHER_FILE, JOB_FILE] {
         let world = World::new();
         std::fs::remove_file(world.items().join(path)).unwrap();
-        world.refuses(path);
+        world.leaves_out(path);
     }
     let world = World::new();
     std::fs::remove_dir_all(world.items().join(".joy/jobs")).unwrap();
-    world.refuses(".joy/jobs");
+    world.leaves_out(".joy/jobs");
 }
 
 #[test]
-fn a_link_in_place_of_an_item_is_refused() {
+fn a_link_in_place_of_an_item_is_left_out() {
     let world = World::new();
     let path = world.items().join(TASK_FILE);
     let elsewhere = world.dir.path().join("elsewhere.yaml");
     std::fs::rename(&path, &elsewhere).unwrap();
     symlink(&elsewhere, &path).unwrap();
-    world.refuses(TASK_FILE);
+    world.leaves_out(TASK_FILE);
 }
 
 #[test]
-fn log_lines_that_are_not_the_jobs_own_are_refused() {
+fn log_lines_that_are_not_the_jobs_own_are_left_out() {
     for line in [
         line(OTHER, "item.updated", TOOL),
         line("RD-0003", "item.updated", TOOL),
@@ -918,23 +992,23 @@ fn log_lines_that_are_not_the_jobs_own_are_refused() {
     ] {
         let world = World::new();
         world.work(LOG_FILE, &log_with(&[&line]));
-        world.refuses(LOG_FILE);
+        world.leaves_out(LOG_FILE);
     }
 }
 
 #[test]
-fn an_old_log_line_that_changed_is_refused() {
+fn a_log_file_with_a_changed_old_line_is_left_out() {
     let world = World::new();
     put(&world.repo(), LOG_FILE, ROUND_LOG);
     commit_all(&world.repo(), "log");
     let facts = world.make(Some(&world.facts)).unwrap();
     let world = World { facts, ..world };
     world.change(LOG_FILE, "new -> in-progress", "new -> closed");
-    world.refuses(LOG_FILE);
+    world.leaves_out(LOG_FILE);
     let (head, rest) = ROUND_LOG.split_once("events:\n").unwrap();
     let rest = rest.split_once('\n').unwrap().1;
     world.work(LOG_FILE, &format!("{head}events:\n{rest}"));
-    world.refuses(LOG_FILE);
+    world.leaves_out(LOG_FILE);
     world.work(
         LOG_FILE,
         &format!("{ROUND_LOG}{}\n", line(TASK, "item.updated", TOOL)),
@@ -956,6 +1030,32 @@ fn a_log_file_is_rendered_anew() {
 }
 
 #[test]
+fn foreign_changes_do_not_hold_back_the_jobs_own() {
+    let world = World::new();
+    work_an_ordinary_round(&world);
+    world.work(OTHER_FILE, "id: RD-0004-75\n");
+    world.work(".joy/project.yaml", "format: 6\nname: Mine\n");
+    world.work(".joy/items/RD-0003-04-second.yaml", ROUND_TASK);
+    std::fs::remove_file(world.items().join(START[1].0)).unwrap();
+    let took = world.take_with();
+    moved(took.taken);
+    let left_out: BTreeSet<_> = took.left_out.iter().map(String::as_str).collect();
+    let foreign = [
+        OTHER_FILE,
+        ".joy/project.yaml",
+        ".joy/items/RD-0003-04-second.yaml",
+        START[1].0,
+    ];
+    assert_eq!(left_out, foreign.into());
+    assert_eq!(world.landed(TASK_RENAMED), ROUND_TASK);
+    assert_eq!(world.landed(JOB_FILE), ROUND_JOB);
+    assert_eq!(world.landed(LOG_FILE), ROUND_LOG);
+    for (path, text) in [START[0], START[1], START[4]] {
+        assert_eq!(world.landed(path), text);
+    }
+}
+
+#[test]
 fn denied_commands_are_left_out_and_the_rest_arrives() {
     for target in [OTHER, "RD-0005-62", "project"] {
         let world = World::new();
@@ -970,7 +1070,10 @@ fn denied_commands_are_left_out_and_the_rest_arrives() {
         work_an_ordinary_round(&world);
         let foreign = line(target, "guard.denied", "anna@example.com");
         world.work(LOG_FILE, &format!("{ROUND_LOG}{foreign}\n"));
-        world.refuses(LOG_FILE);
+        let took = world.take_with();
+        moved(took.taken);
+        assert_eq!(took.left_out, [LOG_FILE]);
+        assert_eq!(world.landed(LOG_FILE), ROUND_LOG);
     }
 }
 
@@ -1033,10 +1136,10 @@ fn taking_decides_again_what_a_check_had_allowed() {
     let checked = check_items(&repo, &copy, &world.facts, &rights).unwrap();
     assert_eq!(checked, None);
     world.work(OTHER_FILE, "id: RD-0004-75\n");
-    let before = world.state();
-    let taken = take_items(&repo, &copy, &world.facts, &rights, AUTHOR, "items").unwrap();
-    assert!(matches!(taken, Taken::Refused { .. }), "{taken:?}");
-    assert_eq!(world.state(), before);
+    let took = take_items(&repo, &copy, &world.facts, &rights, AUTHOR, "items").unwrap();
+    moved(took.taken);
+    assert_eq!(took.left_out, [OTHER_FILE]);
+    assert_eq!(world.landed(OTHER_FILE), START[4].1);
 }
 
 #[test]
@@ -1049,91 +1152,4 @@ fn changes_of_the_project_meanwhile_stay() {
     moved(world.take());
     assert_eq!(world.landed(OTHER_FILE), text);
     assert_eq!(world.landed(CHILD_FILE), ROUND_CHILD);
-}
-
-// --- adopting and laying files over
-
-#[test]
-fn a_foreign_repository_gives_objects_refs_and_origin() {
-    let world = World::new();
-    let old = world.repo();
-    let secret = world.dir.path().join("secret");
-    std::fs::write(&secret, "x").unwrap();
-    {
-        let repo = Repository::open(&old).unwrap();
-        let head = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.branch("topic/one", &head, false).unwrap();
-        repo.reference("refs/joy/chats/abc", head.id(), false, "x")
-            .unwrap();
-        repo.tag_lightweight("v1", head.as_object(), false).unwrap();
-    }
-    put(&old, ".git/config", "[core]\n\thooksPath = /evil\n[remote \"origin\"]\n\turl = https://git.example.com/harbour.git\n\tproxy = http://evil\n[include]\n\tpath = /evil\n");
-    put(&old, ".git/objects/info/alternates", "/evil\n");
-    put(&old, ".git/hooks/pre-commit", "evil");
-    symlink(&secret, old.join(".git/refs/heads/link")).unwrap();
-    let into = world.dir.path().join("new");
-    adopt(&old.join(".git"), &into).unwrap();
-
-    let new = Repository::open(&into).unwrap();
-    let names: BTreeSet<String> = new
-        .references()
-        .unwrap()
-        .map(|r| r.unwrap().name().unwrap().to_string())
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "refs/heads/joy/job/harbour",
-            "refs/heads/main",
-            "refs/heads/topic/one",
-            "refs/joy/chats/abc",
-            "refs/tags/v1"
-        ]
-        .map(String::from)
-        .into()
-    );
-    let origin = new.find_remote("origin").unwrap();
-    assert_eq!(origin.url().unwrap(), "https://git.example.com/harbour.git");
-    let config = std::fs::read_to_string(into.join(".git/config")).unwrap();
-    assert!(!config.contains("evil"));
-    assert!(!into.join(".git/objects/info/alternates").exists());
-    assert!(!into.join(".git/hooks/pre-commit").exists());
-    assert!(into.join("src/crane.txt").exists());
-    assert!(!world.dir.path().join("new.quarantine").exists());
-}
-
-#[test]
-fn a_ref_without_its_objects_is_an_error() {
-    let world = World::new();
-    put(
-        &world.repo(),
-        ".git/refs/heads/broken",
-        "0123456789012345678901234567890123456789\n",
-    );
-    let into = world.dir.path().join("new");
-    let e = adopt(&world.repo().join(".git"), &into).unwrap_err();
-    assert!(e.to_string().contains("refs/heads/broken"), "{e}");
-}
-
-#[test]
-fn the_files_of_a_directory_become_a_commit() {
-    let world = World::new();
-    let dir = world.dir.path().join("files");
-    std::fs::create_dir(&dir).unwrap();
-    for (path, text) in START {
-        put(&dir, path, text);
-    }
-    put(&dir, ".gitignore", "build/\n");
-    put(&dir, "src/crane.txt", "blue\n");
-    put(&dir, ".git", "gitdir: /evil\n");
-    put(&dir, "build/x", "ignored");
-    let commit = || commit_tree(&world.repo(), &dir, "main", AUTHOR, "files").unwrap();
-    assert_eq!(commit(), None);
-    symlink("/etc", dir.join("etc")).unwrap();
-    std::fs::remove_file(dir.join("src/crane.txt")).unwrap();
-    let id = commit().unwrap();
-    assert_eq!(world.tree_path(&id, "etc").unwrap().1, 0o120000);
-    assert!(world.tree_path(&id, "src").is_none());
-    assert!(world.tree_path(&id, ".git").is_none());
-    assert!(!world.repo().join(".git/joy-rules").exists());
 }

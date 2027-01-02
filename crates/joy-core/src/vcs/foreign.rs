@@ -15,11 +15,13 @@ mod tree;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{Oid, Repository, Signature};
+use git2::{Commit, Oid, Repository, Signature, Tree};
 use serde::{Deserialize, Serialize};
 
 use super::forge;
@@ -29,6 +31,10 @@ use tree::Files;
 
 const CODE: &str = "worktree";
 const ITEMS: &str = "joywork";
+
+/// Where below `.joy` of `joywork` a job writes. joy puts a new file beside the
+/// old one and renames it, so these are whole directories.
+pub const WRITTEN: [&str; 3] = ["items", "jobs", "logs"];
 
 pub struct CopyPlan<'a> {
     pub repo: &'a Path,
@@ -52,12 +58,41 @@ pub enum Taken {
     Refused { path: Option<String>, why: String },
 }
 
+/// What came of a take-over, and the paths that were not the job's to change:
+/// they are left out. Of very many only the first are named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Took {
+    pub taken: Taken,
+    pub left_out: Vec<String>,
+}
+
 /// Whose item changes are taken: the job's own member, for the job and the
 /// items of its scope.
 pub struct ItemRights<'a> {
     pub job: &'a str,
     pub member: &'a str,
     pub scope: &'a [String],
+}
+
+const NAMED: usize = 100;
+
+#[derive(Default)]
+struct LeftOut(Vec<String>);
+
+impl LeftOut {
+    fn add(&mut self, path: impl Into<String>) {
+        let path = path.into();
+        if self.0.len() < NAMED && !self.0.contains(&path) {
+            self.0.push(path);
+        }
+    }
+
+    fn with(self, taken: Taken) -> Took {
+        Took {
+            taken,
+            left_out: self.0,
+        }
+    }
 }
 
 /// Why a take-over ends early: the copy holds what is not taken, or something
@@ -91,14 +126,14 @@ fn git(e: git2::Error) -> Stop {
     Stop::Failed(anyhow::anyhow!("git: {}", e.message()))
 }
 
-fn taken(result: Result<Taken, Stop>) -> anyhow::Result<Taken> {
+fn taken(result: Result<Took, Stop>) -> anyhow::Result<Took> {
     match result {
-        Err(Stop::Refused(path, why)) => Ok(Taken::Refused {
+        Err(Stop::Refused(path, why)) => Ok(LeftOut::default().with(Taken::Refused {
             path: path.map(|p| p.to_string_lossy().into_owned()),
             why,
-        }),
+        })),
         Err(Stop::Failed(e)) => Err(e),
-        Ok(taken) => Ok(taken),
+        Ok(took) => Ok(took),
     }
 }
 
@@ -150,20 +185,30 @@ fn make(plan: &CopyPlan, into: &Path, known: Option<&CopyFacts>) -> Result<CopyF
     })
 }
 
-/// A repository of its own at `into/name` with `start` and what it needs.
+/// A full copy of the repository at `into/name`, as `git clone --no-hardlinks`
+/// makes it, with `branch` at `start` checked out.
 fn fill(from: &Repository, into: &Path, name: &str, branch: &str, start: Oid) -> Result<(), Stop> {
     let fresh = into.join(format!(".{name}.new"));
     remove(&fresh)?;
-    let copy = init(&fresh, branch)?;
-    send(from, &copy, &[start], None)?;
+    let source = from
+        .workdir()
+        .and_then(Path::to_str)
+        .ok_or_else(|| anyhow::anyhow!("the path of the project is no text"))?;
+    let mut later = git2::build::CheckoutBuilder::new();
+    later.dry_run();
+    let copy = git2::build::RepoBuilder::new()
+        .clone_local(git2::build::CloneLocal::NoLinks)
+        .with_checkout(later)
+        .clone(source, &fresh)
+        .map_err(git)?;
     copy.reference(
         &format!("refs/heads/{branch}"),
         start,
-        false,
+        true,
         "joy-vcs: copy",
     )
     .map_err(git)?;
-    check_out(&copy, branch, true)?;
+    check_out(&copy, branch)?;
     drop(copy);
     let place = into.join(name);
     remove(&place)?;
@@ -173,9 +218,9 @@ fn fill(from: &Repository, into: &Path, name: &str, branch: &str, start: Oid) ->
 
 /// The work tree is written as the objects have it: a take-over reads it back
 /// without filters.
-fn check_out(repo: &Repository, branch: &str, raw: bool) -> Result<(), Stop> {
+fn check_out(repo: &Repository, branch: &str) -> Result<(), Stop> {
     let mut how = git2::build::CheckoutBuilder::new();
-    how.force().disable_filters(raw);
+    how.force().disable_filters(true);
     repo.set_head(&format!("refs/heads/{branch}"))
         .and_then(|()| repo.checkout_head(Some(&mut how)))
         .map_err(git)
@@ -190,23 +235,12 @@ fn init(at: &Path, branch: &str) -> Result<Repository, Stop> {
     Repository::init_opts(at, &options).map_err(git)
 }
 
-/// Sends `tips` with what they need beyond `have`, and nothing else. libgit2's
-/// local transport always sends every branch, so the pack is built here.
-fn send(from: &Repository, into: &Repository, tips: &[Oid], have: Option<Oid>) -> Result<(), Stop> {
+/// Sends the commit `tip` with what it needs beyond `have`, and nothing else.
+fn send(from: &Repository, into: &Repository, tip: Oid, have: Oid) -> Result<(), Stop> {
     let mut walk = from.revwalk().map_err(git)?;
     let mut pack = from.packbuilder().map_err(git)?;
-    for tip in tips {
-        let object = from.find_object(*tip, None).map_err(git)?;
-        if object.as_commit().is_none() {
-            pack.insert_recursive(*tip, None).map_err(git)?;
-        }
-        if let Ok(commit) = object.peel_to_commit() {
-            walk.push(commit.id()).map_err(git)?;
-        }
-    }
-    if let Some(have) = have {
-        walk.hide(have).map_err(git)?;
-    }
+    walk.push(tip).map_err(git)?;
+    walk.hide(have).map_err(git)?;
     pack.insert_walk(&mut walk).map_err(git)?;
     if pack.object_count() == 0 {
         return Ok(());
@@ -293,10 +327,10 @@ fn signature(repo: &Path, author: (&str, &str)) -> Result<Signature<'static>, St
     Signature::now(&name, &email).map_err(git)
 }
 
-/// Takes the commits and the left-over files of `worktree` onto the branch.
-/// `quarantine` is a place of our own that is gone afterwards. When left-over
-/// files were committed, `worktree` lacks that commit and is removed, so the
-/// next [`make_copy`] makes it anew.
+/// Takes the commits and the left-over files of `worktree` onto the branch,
+/// without what they change below `.joy`. `quarantine` is a place of our own
+/// that is gone afterwards. When `worktree` is no longer what the branch has, it
+/// is removed, so the next [`make_copy`] makes it anew.
 pub fn take_branch(
     repo: &Path,
     copy: &Path,
@@ -304,7 +338,7 @@ pub fn take_branch(
     quarantine: &Path,
     author: (&str, &str),
     message: &str,
-) -> anyhow::Result<Taken> {
+) -> anyhow::Result<Took> {
     let result = branch_taken(repo, copy, facts, quarantine, author, message);
     let cleared = remove(quarantine);
     let result = taken(result)?;
@@ -319,7 +353,8 @@ fn branch_taken(
     quarantine: &Path,
     author: (&str, &str),
     message: &str,
-) -> Result<Taken, Stop> {
+) -> Result<Took, Stop> {
+    let mut left_out = LeftOut::default();
     let repo = ours(repo_dir)?;
     let start = start_of(&facts.code_start)?;
     let refname = format!("refs/heads/{}", facts.branch);
@@ -336,27 +371,33 @@ fn branch_taken(
     let held = Quarantine::new(quarantine)?;
     let mut budget = Budget::new();
     held.take_objects(&foreign, &mut budget)?;
-    held.holds(tip, None)?;
+    held.holds(tip)?;
     if tip != start && !held.repo.graph_descendant_of(tip, start).unwrap_or(false) {
         return Err(Stop::refused(
             None,
             "the branch no longer holds the commit it started from",
         ));
     }
-    keeps_joy(&held.repo, start, tip)?;
+    let own = without_joy(&repo, &held.repo, start, tip, &mut left_out)?;
     held.take_excludes(&foreign)?;
 
-    let before = held.repo.find_commit(tip).map_err(git)?;
+    let before = held.repo.find_commit(own).map_err(git)?;
     let old = before.tree().map_err(git)?;
     let mut files = Files {
         into: &held.repo,
         rules: &held.repo,
-        with_joy: false,
         budget,
     };
     let tree = files
         .tree(&worktree, Path::new(""), Some(&old), 0)?
         .ok_or_else(|| anyhow::anyhow!("the working tree gave no tree"))?;
+    items::left_over(
+        &held.repo,
+        &worktree,
+        &old,
+        &mut files.budget,
+        &mut left_out,
+    )?;
     let left_over = tree != old.id();
     let new = if left_over {
         let who = signature(repo_dir, author)?;
@@ -365,7 +406,7 @@ fn branch_taken(
             .commit(None, &who, &who, message, &tree, &[&before])
             .map_err(git)?
     } else {
-        tip
+        own
     };
 
     if repo.refname_to_id(&refname).ok() != Some(start) {
@@ -374,57 +415,130 @@ fn branch_taken(
             "the branch moved in the project while the round ran",
         ));
     }
-    if new == start {
-        return Ok(Taken::Unchanged);
-    }
-    send(&held.repo, &repo, &[new], Some(start))?;
-    repo.reference_matching(&refname, new, true, start, "joy-vcs: take a copy")
-        .map_err(git)?;
-    if left_over {
+    let taken = if new == start {
+        Taken::Unchanged
+    } else {
+        send(&held.repo, &repo, new, start)?;
+        repo.reference_matching(&refname, new, true, start, "joy-vcs: take a copy")
+            .map_err(git)?;
+        Taken::Moved {
+            tip: new.to_string(),
+        }
+    };
+    if new != tip || !left_out.0.is_empty() {
         copy.remove(OsStr::new(CODE))?;
     }
-    Ok(Taken::Moved {
-        tip: new.to_string(),
-    })
+    Ok(left_out.with(taken))
 }
 
-/// Every new commit has the `.joy` of the start commit, in any spelling.
-fn keeps_joy(repo: &Repository, start: Oid, tip: Oid) -> Result<(), Stop> {
-    let joy = |commit: Oid| -> Result<_, Stop> {
-        let tree = repo
-            .find_commit(commit)
-            .and_then(|c| c.tree())
-            .map_err(git)?;
-        let held: Vec<_> = tree
-            .iter()
-            .filter(|e| e.name_bytes().eq_ignore_ascii_case(b".joy"))
-            .map(|e| (e.name_bytes().to_vec(), e.id(), e.filemode_raw()))
-            .collect();
-        Ok((tree, held))
-    };
-    let (old_tree, old) = joy(start)?;
-    let mut walk = repo.revwalk().map_err(git)?;
+/// `tip` with no change of its new commits below `.joy`, in any spelling: each
+/// has the `.joy` of a commit it follows. A commit without such a change stays
+/// what it is.
+fn without_joy(
+    project: &Repository,
+    held: &Repository,
+    start: Oid,
+    tip: Oid,
+    left_out: &mut LeftOut,
+) -> Result<Oid, Stop> {
+    let first = held
+        .find_commit(start)
+        .and_then(|c| c.tree())
+        .map_err(git)?;
+    let mut walk = held.revwalk().map_err(git)?;
+    walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE)
+        .map_err(git)?;
     walk.push(tip).map_err(git)?;
     walk.hide(start).map_err(git)?;
+    let mut became: BTreeMap<Oid, Oid> = BTreeMap::new();
     for id in walk {
-        let (tree, new) = joy(id.map_err(git)?)?;
-        if new == old {
+        let id = id.map_err(git)?;
+        if project.find_commit(id).is_ok() {
             continue;
         }
-        let diff = repo
-            .diff_tree_to_tree(Some(&old_tree), Some(&tree), None)
+        let commit = held.find_commit(id).map_err(git)?;
+        let parents = commit
+            .parent_ids()
+            .map(|parent| held.find_commit(*became.get(&parent).unwrap_or(&parent)))
+            .collect::<Result<Vec<_>, _>>()
             .map_err(git)?;
-        let path = diff
-            .deltas()
-            .flat_map(|d| [d.new_file().path_bytes(), d.old_file().path_bytes()])
-            .flatten()
-            .find(|p| p.len() >= 4 && p[..4].eq_ignore_ascii_case(b".joy"))
-            .map(|p| String::from_utf8_lossy(p).into_owned())
-            .unwrap_or_else(|| ".joy".to_string());
-        return Err(Stop::refused(
-            Some(Path::new(&path)),
-            "is item state and was changed by a commit of the job branch",
-        ));
+        let mut before = parents
+            .iter()
+            .map(Commit::tree)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(git)?;
+        if before.is_empty() {
+            before.push(first.clone());
+        }
+        let mut tree = commit.tree().map_err(git)?;
+        let own = before.iter().all(|b| joy_of(b) != joy_of(&tree));
+        if own {
+            changed_joy(held, &before[0], &tree, left_out)?;
+            tree = with_joy_of(held, &tree, &before[0])?;
+            if parents.len() == 1 && tree.id() == before[0].id() {
+                became.insert(id, parents[0].id());
+                continue;
+            }
+        } else if commit.parent_ids().eq(parents.iter().map(Commit::id)) {
+            continue;
+        }
+        let message = String::from_utf8_lossy(commit.message_raw_bytes()).into_owned();
+        let parents: Vec<&Commit> = parents.iter().collect();
+        let (author, committer) = (commit.author(), commit.committer());
+        let new = held
+            .commit(None, &author, &committer, &message, &tree, &parents)
+            .map_err(git)?;
+        became.insert(id, new);
+    }
+    Ok(*became.get(&tip).unwrap_or(&tip))
+}
+
+fn is_joy(name: &[u8]) -> bool {
+    name.eq_ignore_ascii_case(b".joy")
+}
+
+fn joy_of(tree: &Tree<'_>) -> Vec<(Vec<u8>, Oid, i32)> {
+    tree.iter()
+        .filter(|e| is_joy(e.name_bytes()))
+        .map(|e| (e.name_bytes().to_vec(), e.id(), e.filemode_raw()))
+        .collect()
+}
+
+fn with_joy_of<'r>(
+    repo: &'r Repository,
+    tree: &Tree<'_>,
+    other: &Tree<'_>,
+) -> Result<Tree<'r>, Stop> {
+    let mut builder = repo.treebuilder(Some(tree)).map_err(git)?;
+    for (name, _, _) in joy_of(tree) {
+        builder.remove(OsStr::from_bytes(&name)).map_err(git)?;
+    }
+    for (name, id, mode) in joy_of(other) {
+        builder
+            .insert(OsStr::from_bytes(&name), id, mode)
+            .map_err(git)?;
+    }
+    let id = builder.write().map_err(git)?;
+    repo.find_tree(id).map_err(git)
+}
+
+fn changed_joy(
+    repo: &Repository,
+    old: &Tree<'_>,
+    new: &Tree<'_>,
+    left_out: &mut LeftOut,
+) -> Result<(), Stop> {
+    let diff = repo
+        .diff_tree_to_tree(Some(old), Some(new), None)
+        .map_err(git)?;
+    for delta in diff.deltas() {
+        let path = delta.new_file().path_bytes();
+        let Some(path) = path.or(delta.old_file().path_bytes()) else {
+            continue;
+        };
+        if is_joy(path.split(|b| *b == b'/').next().unwrap_or_default()) {
+            left_out.add(String::from_utf8_lossy(path));
+        }
     }
     Ok(())
 }
@@ -438,7 +552,7 @@ pub fn check_items(
     rights: &ItemRights,
 ) -> anyhow::Result<Option<Taken>> {
     let result = ours(repo).and_then(|repo| item_changes(&repo, copy, facts, rights).map(drop));
-    match taken(result.map(|()| Taken::Unchanged))? {
+    match taken(result.map(|()| LeftOut::default().with(Taken::Unchanged)))?.taken {
         refused @ Taken::Refused { .. } => Ok(Some(refused)),
         _ => Ok(None),
     }
@@ -454,15 +568,19 @@ fn item_changes<'r>(
         .find_commit(start_of(&facts.items_start)?)
         .map_err(git)?;
     let tree = start.tree().map_err(git)?;
-    let joywork = Dir::open(copy)
-        .and_then(|dir| dir.dir(OsStr::new(ITEMS)))
-        .map_err(|e| unreadable_at(Some(Path::new(ITEMS)), e))?;
-    let accepted = items::accept(repo, &joywork, &tree, &facts.base, rights)?;
+    let joy = Dir::open(copy)
+        .map_err(|e| unreadable_at(None, e))?
+        .dir(OsStr::new(ITEMS))
+        .and_then(|joywork| joywork.dir(OsStr::new(".joy")));
+    let accepted = match joy {
+        Ok(joy) => items::accept(repo, &joy, &tree, &facts.base, rights)?,
+        Err(_) => items::Accepted::nothing_of(&format!("{ITEMS}/.joy")),
+    };
     Ok((start, accepted))
 }
 
-/// Takes the item changes of `joywork` onto the base branch, which `repo` has
-/// checked out.
+/// Takes the item changes of `joywork` that are the job's onto the base branch,
+/// which `repo` has checked out.
 pub fn take_items(
     repo: &Path,
     copy: &Path,
@@ -470,7 +588,7 @@ pub fn take_items(
     rights: &ItemRights,
     author: (&str, &str),
     message: &str,
-) -> anyhow::Result<Taken> {
+) -> anyhow::Result<Took> {
     taken(items_taken(repo, copy, facts, rights, author, message))
 }
 
@@ -481,7 +599,7 @@ fn items_taken(
     rights: &ItemRights,
     author: (&str, &str),
     message: &str,
-) -> Result<Taken, Stop> {
+) -> Result<Took, Stop> {
     let repo = ours(repo_dir)?;
     let head = repo.head().map_err(git)?;
     if head.shorthand().ok() != Some(facts.base.as_str()) {
@@ -496,7 +614,7 @@ fn items_taken(
         );
     }
     if accepted.files.is_empty() {
-        return Ok(Taken::Unchanged);
+        return Ok(accepted.left_out.with(Taken::Unchanged));
     }
 
     let mut index = git2::Index::new().map_err(git)?;
@@ -531,7 +649,7 @@ fn items_taken(
     let cleared = reference.delete();
     let tip = landed?;
     cleared.map_err(git)?;
-    Ok(Taken::Moved { tip })
+    Ok(accepted.left_out.with(Taken::Moved { tip }))
 }
 
 fn file_entry(path: &str, id: Oid) -> git2::IndexEntry {
@@ -561,92 +679,4 @@ pub fn renew_items(repo: &Path, copy: &Path, facts: &CopyFacts) -> anyhow::Resul
         Ok(start.to_string())
     };
     renew().map_err(Stop::into_error)
-}
-
-/// A new repository at `into` from a foreign `.git`: objects through a
-/// quarantine, refs as plain text, the address of origin and nothing else of
-/// its settings. Its branch is checked out. A ref whose objects are not all
-/// there is an error.
-pub fn adopt(old_git: &Path, into: &Path) -> anyhow::Result<()> {
-    let mut quarantine = into.as_os_str().to_os_string();
-    quarantine.push(".quarantine");
-    let quarantine = PathBuf::from(quarantine);
-    let result = adopted(old_git, into, &quarantine);
-    let cleared = remove(&quarantine);
-    result.and(cleared).map_err(Stop::into_error)
-}
-
-fn adopted(old_git: &Path, into: &Path, quarantine: &Path) -> Result<(), Stop> {
-    let old = Dir::open(old_git).map_err(|e| unreadable_at(Some(old_git), e))?;
-    let held = Quarantine::new(quarantine)?;
-    let mut budget = Budget::new();
-    held.take_objects(&old, &mut budget)?;
-    let refs = quarantine::all_refs(&old, &mut budget)?;
-    let head = quarantine::head_of(&old);
-    let repo = init(into, head.as_deref().unwrap_or("main"))?;
-    for (name, tip) in &refs {
-        held.holds_any(*tip)
-            .map_err(|_| anyhow::anyhow!("the objects of {name} are not all there"))?;
-    }
-    let tips: Vec<Oid> = refs.values().copied().collect();
-    send(&held.repo, &repo, &tips, None)?;
-    for (name, tip) in &refs {
-        repo.reference(name, *tip, false, "joy-vcs: adopt")
-            .map_err(git)?;
-    }
-    if let Some(url) = quarantine::origin_of(&old) {
-        repo.remote("origin", &url).map_err(git)?;
-    }
-    if let Some(head) = head.filter(|h| refs.contains_key(&format!("refs/heads/{h}"))) {
-        check_out(&repo, &head, false)?;
-    }
-    held.close()
-}
-
-/// The files of `dir` as a commit on `branch`, links as links; none when
-/// nothing differs. What git ignores stays out.
-pub fn commit_tree(
-    repo: &Path,
-    dir: &Path,
-    branch: &str,
-    author: (&str, &str),
-    message: &str,
-) -> anyhow::Result<Option<String>> {
-    tree_committed(repo, dir, branch, author, message).map_err(Stop::into_error)
-}
-
-fn tree_committed(
-    repo_dir: &Path,
-    dir: &Path,
-    branch: &str,
-    author: (&str, &str),
-    message: &str,
-) -> Result<Option<String>, Stop> {
-    let repo = ours(repo_dir)?;
-    let refname = format!("refs/heads/{branch}");
-    let before = repo
-        .find_reference(&refname)
-        .and_then(|r| r.peel_to_commit())
-        .map_err(git)?;
-    let old = before.tree().map_err(git)?;
-    let files = Dir::open(dir).map_err(|e| unreadable_at(Some(dir), e))?;
-    let rules = Quarantine::new(&repo.path().join("joy-rules"))?;
-    let tree = Files {
-        into: &repo,
-        rules: &rules.repo,
-        with_joy: true,
-        budget: Budget::new(),
-    }
-    .tree(&files, Path::new(""), Some(&old), 0);
-    rules.close()?;
-    let tree = tree?.ok_or_else(|| anyhow::anyhow!("the directory gave no tree"))?;
-    if tree == old.id() {
-        return Ok(None);
-    }
-    let who = signature(repo_dir, author)?;
-    let tree = repo.find_tree(tree).map_err(git)?;
-    let commit = repo
-        .commit(Some(&refname), &who, &who, message, &tree, &[&before])
-        .map_err(git)?;
-    Ok(Some(commit.to_string()))
 }
