@@ -200,7 +200,7 @@ The same holds for `joy gitlab` and `joy gitea`. Do not retry any of them and do
 
 ### No question is put to you
 
-joy raises no question of its own at a `Background` host (a hook, a worker, a server) or at a `Delegated` one: only an interactive host may be asked. Its host key question is not installed for the other two, so a host key this machine has never seen is refused instead of asked about, and the refusal names the fingerprint, the `known_hosts` file and the line to add. The published host keys of the public forges are accepted without a file.
+joy never asks you a question. A host key this machine has never seen is refused, and the refusal names the fingerprint, the `known_hosts` file and the line to add. The published host keys of the public forges are accepted without a file.
 
 ### When a contact fails
 
@@ -215,7 +215,7 @@ The words you will meet, and what to say about each:
 
 ## Capabilities and gates
 
-Your capabilities (what kind of work you are allowed to do) and your one interaction level are shown by `joy project member show <YOUR-MEMBER-ID>`: what the project allows you, what the person you act for allows, and what comes out. The `joy project` member table is the compact overview for all members. A `joy` command you hold no capability for is refused. **A refusal is a hard stop.** Surface it to the user, do not activity a workaround.
+Your capabilities (what kind of work you are allowed to do) and your one interaction level are shown by `joy project member show <YOUR-MEMBER-ID>`: what the project allows you, what the person you act for allows, and what comes out. The `joy project` member table is the compact overview for all members. A `joy` command you hold no capability for is refused. **A refusal is a hard stop.** Surface it to the user, do not look for a workaround.
 
 Status transitions may be restricted by per-project gates. `joy project` shows the workflow diagram and the list of configured gates. When a gate blocks an AI-initiated transition, the CLI refuses with a clear message. Tell the user and stop; do not search for another path.
 
@@ -241,15 +241,7 @@ Item-shortcut commands map to the transitions:
 - `joy defer <ID>`: any active state to deferred.
 - `joy reopen <ID>`: closed or deferred back to open/new.
 
-### Why `open` exists, and approve
-
-`start` works straight from `new`, so a solo user never needs the `open` step. `open` earns its place with gates: a team can put a triage gate on `new -> open` so items must be approved before work starts. This matters most for AI-generated items: a gate with `allow_ai: false` on `new -> open` means an AI can create items (`new`) but a human must `approve` them into the backlog before anyone (including the AI) starts work. So `joy approve` is the explicit human triage step, not ceremony for its own sake.
-
-Gates are how transitions are tightened; see [Capabilities and gates](#capabilities-and-gates). By default every transition is open and Joy only warns, never blocks.
-
-### Why this workflow
-
-Joy ships exactly one intentionally minimal workflow, not a templated or selectable set. More states mean more upkeep and more decisions; well-meant over-modelling quickly becomes an effort trap. Instead of adding states, teams tighten individual transitions with gates: one process with dimmers. This is a deliberate design choice (see `docs.vision`), not a default to be reconfigured.
+`joy start` works straight from `new`. Where a gate on `new -> open` keeps AI members out, you can create an item, but a person approves it (`joy approve <ID>`) before you start work on it. Wait for that, even though joy refuses your `joy start` only where `new -> in-progress` is gated too. See [Capabilities and gates](#capabilities-and-gates). Without a gate every transition is open, and joy warns but does not block.
 
 ## Item lifecycle commands
 
@@ -277,7 +269,7 @@ Run `joy <command> --help` for the full surface.
 
 Types: `epic`, `story`, `task`, `bug`, `rework`, `decision`, `idea`, `job` (see [Jobs](#jobs)).
 
-Priorities: `critical`, `high`, `medium`, `low`.
+Priorities: `extreme`, `critical`, `high`, `medium`, `low`.
 
 Effort, both numeric and t-shirt size accepted: `1=xxs`, `2=xs`, `3=s`, `4=m`, `5=l`, `6=xl`, `7=xxl`.
 
