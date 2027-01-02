@@ -563,6 +563,9 @@ pub fn core_items() -> Vec<Box<dyn UpdateItem>> {
 /// The checkout as it stood before a sync.
 pub struct Before {
     picture: std::collections::BTreeMap<String, String>,
+    /// Untracked files that `.gitignore` hides only until the sync takes their
+    /// entry out of the managed block.
+    hidden: std::collections::BTreeSet<String>,
     /// The joy version this clone was last synced with, read before the
     /// sync stamps its own.
     marker: Option<String>,
@@ -571,6 +574,10 @@ pub struct Before {
 pub fn before(root: &Path) -> Before {
     Before {
         picture: crate::vcs::forge::checkout_picture(root),
+        hidden: crate::vcs::forge::untracked_under(
+            root,
+            crate::migrations::ai_tools::retired_gitignore_entries(),
+        ),
         marker: init::last_sync_version(root),
     }
 }
@@ -580,8 +587,8 @@ pub struct Changed {
     /// The paths the sync changed that joy commits.
     pub paths: Vec<String>,
     /// The paths the sync changed that joy leaves to the person: files outside
-    /// joy's directory that already had uncommitted changes, which joy's commit
-    /// must not take along.
+    /// joy's directory that already had uncommitted changes or were ignored,
+    /// which joy's commit must not take along.
     pub left: Vec<String>,
     /// The joy version the clone was synced with before, `None` when it
     /// never was.
@@ -602,6 +609,7 @@ pub fn changed_since(root: &Path, before: &Before) -> Changed {
         match before.picture.get(&path) {
             Some(held) if *held == holds => {}
             Some(_) if !path.starts_with(&joys_own) => changed.left.push(path),
+            None if before.hidden.contains(&path) => changed.left.push(path),
             _ => changed.paths.push(path),
         }
     }

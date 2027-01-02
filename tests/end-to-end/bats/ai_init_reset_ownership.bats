@@ -37,8 +37,9 @@ setup_fake_ai_tools() {
 
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null
 
-    [ -f .qwen/skills/joy/SKILL.md ]
-    grep -q "<!-- joy:start -->" .qwen/QWEN.md
+    [ -f .agents/skills/joy/SKILL.md ]
+    grep -q "<!-- joy:start -->" AGENTS.md
+    [ "$(cat .qwen/QWEN.md)" = "# user-managed QWEN.md, no joy block" ]
 }
 
 @test "joy ai init configures Copilot even when copilot-instructions.md already exists" {
@@ -51,7 +52,8 @@ setup_fake_ai_tools() {
     joy ai init --passphrase "$TEST_PASSPHRASE" </dev/null 2>/dev/null
 
     [ -d .github/agents ]
-    grep -q "<!-- joy:start -->" .github/copilot-instructions.md
+    grep -q "<!-- joy:start -->" AGENTS.md
+    [ "$(cat .github/copilot-instructions.md)" = "# user-managed copilot-instructions, no joy block" ]
 }
 
 @test "joy ai reset --tool claude preserves user-owned files in .claude/" {
@@ -77,7 +79,7 @@ setup_fake_ai_tools() {
     joy ai reset --tool qwen --force 2>/dev/null
 
     [ -f .qwen/my-notes.txt ]
-    [ ! -d .qwen/skills/joy ]
+    [ ! -d .qwen/agents ]
 }
 
 @test "joy ai reset --tool vibe preserves user-owned files in .vibe/" {
@@ -91,7 +93,7 @@ setup_fake_ai_tools() {
     joy ai reset --tool vibe --force 2>/dev/null
 
     [ -f .vibe/data.json ]
-    [ ! -d .vibe/skills/joy ]
+    [ ! -d .vibe/agents ]
 }
 
 @test "joy ai reset strips joy-block from CLAUDE.md but keeps user content" {

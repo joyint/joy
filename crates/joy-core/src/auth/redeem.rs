@@ -108,6 +108,27 @@ pub fn redeem_ai_session(
     project_id: &str,
     token_str: &str,
 ) -> Result<RedeemedSession, JoyError> {
+    redeem(project, project_id, token_str, None)
+}
+
+/// As [`redeem_ai_session`], with a session that lasts as long as the token.
+pub fn redeem_ai_session_for_token_life(
+    project: &Project,
+    project_id: &str,
+    token_str: &str,
+) -> Result<RedeemedSession, JoyError> {
+    redeem(project, project_id, token_str, Some(UNBOUNDED))
+}
+
+/// The life of a session whose token does not expire.
+const UNBOUNDED: chrono::Duration = chrono::Duration::days(36_500);
+
+fn redeem(
+    project: &Project,
+    project_id: &str,
+    token_str: &str,
+    ttl: Option<chrono::Duration>,
+) -> Result<RedeemedSession, JoyError> {
     let Checked {
         token: delegation,
         claims,
@@ -161,7 +182,7 @@ pub fn redeem_ai_session(
         &ephemeral_keypair,
         &ai_member,
         project_id,
-        None,
+        ttl,
         &delegation_entry.delegation_verifier,
         claims.expires,
         session::Delegator {
@@ -285,6 +306,49 @@ mod tests {
             },
         ));
         assert!(redeem_ai_session(&project, PID, &bogus).is_err());
+    }
+
+    #[test]
+    fn a_session_lasts_a_day_or_as_long_as_its_token() {
+        let (project, seed, delegator) = project_with_delegation();
+        let delegation = IdentityKeypair::from_seed(&seed);
+        let issue = |ttl| {
+            let token = create_token(
+                TokenSigningKeys {
+                    delegator: &delegator,
+                    delegation: &delegation,
+                    delegation_seed: &seed,
+                },
+                TokenIssueParams {
+                    ai_member: AI,
+                    human: HUMAN,
+                    project_id: PID,
+                    ttl,
+                    grant: None,
+                    job: None,
+                },
+            );
+            (token.claims.expires, encode_token(&token))
+        };
+        let days = |expires: chrono::DateTime<chrono::Utc>| {
+            (expires - chrono::Utc::now() + chrono::Duration::minutes(1)).num_days()
+        };
+        let life = |redeemed: RedeemedSession| redeemed.token.claims.expires;
+
+        let (expires, month) = issue(Some(chrono::Duration::days(30)));
+        let day = redeem_ai_session(&project, PID, &month).unwrap();
+        assert_eq!(days(life(day)), 1);
+        let whole = redeem_ai_session_for_token_life(&project, PID, &month).unwrap();
+        assert_eq!(Some(life(whole)), expires);
+
+        let (_, endless) = issue(None);
+        let day = redeem_ai_session(&project, PID, &endless).unwrap();
+        assert_eq!(days(life(day)), 1);
+        let whole = redeem_ai_session_for_token_life(&project, PID, &endless).unwrap();
+        assert!(days(life(whole)) >= 36_500);
+
+        let (_, ended) = issue(Some(chrono::Duration::hours(-1)));
+        assert!(redeem_ai_session_for_token_life(&project, PID, &ended).is_err());
     }
 
     #[test]

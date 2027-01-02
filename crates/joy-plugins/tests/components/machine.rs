@@ -225,11 +225,12 @@ fn a_question_about_a_remote_asks_first() {
         Err(Error::NotAllowed(_))
     ));
     assert_eq!(case.asked(), 1);
-    assert!(case
-        .machine
-        .plugins()
-        .iter()
-        .all(|p| p.manifest().id != "example"));
+    let example = |plugins: Vec<Arc<joy_plugins::Plugin>>| {
+        let mut ids = plugins.iter().map(|plugin| &plugin.manifest().id);
+        ids.any(|id| id == "example")
+    };
+    assert!(!example(case.machine.plugins()));
+    assert!(example(case.machine.refused()));
 }
 
 #[test]

@@ -63,6 +63,13 @@ impl RemotePlugins for Fakes {
         }
         plugins
     }
+
+    fn refused(&self, _: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
+        vec![Arc::new(Fake {
+            id: "three",
+            server: "git.example.net",
+        })]
+    }
 }
 
 fn remotes(url: &str) -> Vec<(String, String)> {
@@ -112,6 +119,40 @@ fn a_project_brings_plugins_of_its_own() {
         assert_eq!(chosen(forge, &here).as_deref(), Some("of-the-project"));
         assert_eq!(chosen(forge, &Asking::rootless()), None);
     }
+}
+
+#[test]
+fn a_refused_plugin_is_told_apart_from_none() {
+    register(Arc::new(Fakes));
+    let asking = Asking::rootless();
+    let url = "https://git.example.net:8443/acme/api.git";
+    let theirs = remotes(url);
+    assert!(responsible(None, &theirs, &asking).is_none());
+    for forge in [None, Some("three")] {
+        let refused = refused_for(forge, &theirs, &asking).unwrap();
+        assert_eq!(refused.id(), "three");
+    }
+    let elsewhere = remotes("https://git.example.org/acme/api.git");
+    assert!(refused_for(None, &elsewhere, &asking).is_none());
+
+    use crate::vcs::{contact::ContactDirection, resolver};
+    for (url, refused) in [(url, true), (elsewhere[0].1.as_str(), false)] {
+        resolver::host_facts(url, None, HostKind::Background, ContactDirection::Push);
+        let host = crate::vcs::contact::host_of(url);
+        assert_eq!(resolver::plugin_not_allowed(&host, url), refused, "{url}");
+    }
+}
+
+#[test]
+fn a_project_names_no_refused_plugin_as_its_forge() {
+    register(Arc::new(Fakes));
+    let mut project = crate::model::project::Project::new("Shop".into(), None);
+    let mut said = |forge| {
+        let refused = crate::project_meta::set_value(&mut project, "forge", forge);
+        refused.unwrap_err().to_string()
+    };
+    assert!(said("three").contains("`joy plugins enable three` allows it"));
+    assert!(said("four").contains("unsupported forge 'four'"));
 }
 
 #[test]

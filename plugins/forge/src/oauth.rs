@@ -423,7 +423,13 @@ fn ended(site: &Site, word: &str, said: &str) -> Refused {
             sentence(word, said)
         ),
     };
-    Refused::new(Why::Denied, text)
+    let why = match word {
+        "expired_token" => Why::SignIn,
+        "invalid_scope" => Why::Scope,
+        "device_flow_disabled" => Why::Unavailable,
+        _ => Why::Denied,
+    };
+    Refused::new(why, text)
 }
 
 fn sentence(word: &str, said: &str) -> String {
@@ -531,6 +537,16 @@ mod tests {
         crate::site::target::<crate::testing::Sample>("https://forge.example.com", &[])
             .unwrap()
             .site
+    }
+
+    #[test]
+    fn how_a_sign_in_ended_decides_what_helps() {
+        let site = site();
+        let why = |word| ended(&site, word, "").why;
+        assert_eq!(why("expired_token"), Why::SignIn);
+        assert_eq!(why("access_denied"), Why::Denied);
+        assert_eq!(why("invalid_scope"), Why::Scope);
+        assert_eq!(why("device_flow_disabled"), Why::Unavailable);
     }
 
     #[test]

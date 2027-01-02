@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use crate::embedded::{self, EmbeddedFile};
 use crate::error::JoyError;
 use crate::host::HostKind;
+use crate::managed_block::{Markers, INSTRUCTIONS};
+use crate::migrations::ai_tools;
 use crate::model::project::{derive_acronym, Project};
 use crate::plugins::remote::{self, Asking};
 use crate::store;
@@ -532,15 +534,10 @@ pub const GITIGNORE_BASE_ENTRIES: &[(&str, &str)] = &[
 pub const TOOL_GITIGNORE_ENTRIES: &[(&str, &[(&str, &str)])] = &[
     ("claude", &[(".claude/", "Claude Code")]),
     ("qwen", &[(".qwen/", "Qwen Code")]),
-    (
-        "vibe",
-        &[(".vibe/", "Mistral Vibe"), ("AGENTS.md", "Mistral Vibe")],
-    ),
+    ("vibe", &[(".vibe/", "Mistral Vibe")]),
     (
         "agy",
         &[
-            (".agents/skills/joy/SKILL.md", "Google Antigravity"),
-            (".agents/skills/joy/setup.md", "Google Antigravity"),
             (
                 ".agents/agents/joy-conceiver/agent.md",
                 "Google Antigravity",
@@ -559,28 +556,30 @@ pub const TOOL_GITIGNORE_ENTRIES: &[(&str, &[(&str, &str)])] = &[
             ),
         ],
     ),
-    (
-        "copilot",
-        &[
-            (".github/copilot-instructions.md", "GitHub Copilot"),
-            (".github/copilot/", "GitHub Copilot"),
-            (".github/agents/", "GitHub Copilot"),
-            (".github/skills/", "GitHub Copilot"),
-            // Entry for leftover `.github/prompts/` files, so they do not show
-            // as untracked before a reset clears them.
-            (".github/prompts/", "GitHub Copilot"),
-        ],
-    ),
+    ("copilot", &[(".github/agents/", "GitHub Copilot")]),
 ];
 
+/// The skill every tool except Claude Code reads.
+pub const SHARED_SKILL_FILES: &[(&str, &str)] = &[
+    (".agents/skills/joy/SKILL.md", "shared skill"),
+    (".agents/skills/joy/setup.md", "shared skill"),
+];
+
+/// The instructions every tool reads. Hidden from git by
+/// [`hide_generated_instructions`], not by the block.
+pub const SHARED_INSTRUCTIONS: &str = "AGENTS.md";
+
 /// The full, fixed set of entries in the joy-managed `.gitignore` block: the
-/// base entries plus the ignore entries for every known AI tool. What a project
-/// with an AI member carries.
+/// base entries plus the ignore entries for every known AI tool, their shared
+/// skill and what a former layout may have left. What a project with an AI
+/// member carries.
 pub fn managed_gitignore_entries() -> Vec<(&'static str, &'static str)> {
     let mut entries = GITIGNORE_BASE_ENTRIES.to_vec();
+    entries.extend_from_slice(SHARED_SKILL_FILES);
     for (_tool_id, tool_entries) in TOOL_GITIGNORE_ENTRIES {
         entries.extend_from_slice(tool_entries);
     }
+    entries.extend_from_slice(ai_tools::leftover_gitignore_entries());
     entries
 }
 
@@ -620,79 +619,151 @@ fn block_has_tool_entry(root: &Path) -> bool {
     let Ok(content) = store_fs::read_to_string(root.join(".gitignore")) else {
         return false;
     };
-    let Some((_, rest)) = content.split_once(GITIGNORE_BLOCK_START) else {
+    let Some(block) = GITIGNORE_BLOCK.body(&content) else {
         return false;
     };
-    let block = rest.split(GITIGNORE_BLOCK_END).next().unwrap_or(rest);
-    block.lines().any(|line| {
-        TOOL_GITIGNORE_ENTRIES
-            .iter()
-            .flat_map(|(_, entries)| entries.iter())
-            .any(|(path, _)| *path == line.trim())
+    let base: Vec<&str> = GITIGNORE_BASE_ENTRIES.iter().map(|(p, _)| *p).collect();
+    let tools = managed_gitignore_entries();
+    block.lines().map(str::trim).any(|line| {
+        (tools.iter().any(|(path, _)| *path == line) && !base.contains(&line))
+            || ai_tools::retired_gitignore_entries().contains(&line)
     })
 }
 
 /// Update the joy-managed block in .gitignore with the given entries.
 /// Each entry is (path, comment). Replaces the block if it exists, appends otherwise.
 pub fn update_gitignore_block(root: &Path, entries: &[(&str, &str)]) -> Result<(), JoyError> {
-    let gitignore_path = root.join(".gitignore");
-
-    let mut lines = String::new();
-    for (path, _comment) in entries {
-        lines.push_str(path);
-        lines.push('\n');
+    let path = root.join(".gitignore");
+    if put_block(&path, &block_body(entries))? {
+        crate::git_ops::auto_git_add(root, &[".gitignore"]);
     }
-    let block = format!(
-        "{}\n{}{}",
-        GITIGNORE_BLOCK_START, lines, GITIGNORE_BLOCK_END
-    );
+    Ok(())
+}
 
-    let content = if gitignore_path.is_file() {
-        let existing =
-            store_fs::read_to_string(&gitignore_path).map_err(|e| JoyError::ReadFile {
-                path: gitignore_path.clone(),
-                source: e,
-            })?;
-        if existing.contains(GITIGNORE_BLOCK_START) && existing.contains(GITIGNORE_BLOCK_END) {
-            let start = existing.find(GITIGNORE_BLOCK_START).unwrap();
-            let end = existing.find(GITIGNORE_BLOCK_END).unwrap() + GITIGNORE_BLOCK_END.len();
-            let mut updated = String::new();
-            updated.push_str(&existing[..start]);
-            updated.push_str(&block);
-            updated.push_str(&existing[end..]);
-            updated
-        } else {
-            let trimmed = existing.trim_end();
-            if trimmed.is_empty() {
-                format!("{}\n", block)
-            } else {
-                format!("{}\n\n{}\n", trimmed, block)
-            }
-        }
-    } else {
-        format!("{}\n", block)
-    };
+const GITIGNORE_BLOCK: Markers = Markers {
+    start: GITIGNORE_BLOCK_START,
+    end: GITIGNORE_BLOCK_END,
+};
 
-    // Idempotency: skip write + auto-stage when content already matches.
-    if gitignore_path.is_file() {
-        if let Ok(existing) = store_fs::read_to_string(&gitignore_path) {
-            if existing == content {
-                return Ok(());
-            }
-        }
+fn block_body(entries: &[(&str, &str)]) -> String {
+    let paths: Vec<&str> = entries.iter().map(|(path, _)| *path).collect();
+    paths.join("\n")
+}
+
+/// Write the managed block into the ignore file at `path`. Answers whether the
+/// file changed.
+fn put_block(path: &Path, body: &str) -> Result<bool, JoyError> {
+    let existing = read_ignore_file(path)?;
+    let content = GITIGNORE_BLOCK.put(&existing, body);
+    if content == existing {
+        return Ok(false);
     }
-
-    store_fs::write(&gitignore_path, &content).map_err(|e| JoyError::WriteFile {
-        path: gitignore_path,
+    store_fs::write(path, &content).map_err(|e| JoyError::WriteFile {
+        path: path.to_path_buf(),
         source: e,
     })?;
-    crate::git_ops::auto_git_add(root, &[".gitignore"]);
+    Ok(true)
+}
+
+fn read_ignore_file(path: &Path) -> Result<String, JoyError> {
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    store_fs::read_to_string(path).map_err(|e| JoyError::ReadFile {
+        path: path.to_path_buf(),
+        source: e,
+    })
+}
+
+/// Whether the managed `.gitignore` block is what [`ensure_gitignore`] would
+/// write.
+pub fn gitignore_is_current(root: &Path) -> bool {
+    let Ok(content) = read_ignore_file(&root.join(".gitignore")) else {
+        return false;
+    };
+    match expected_gitignore_entries(root) {
+        Some(entries) => GITIGNORE_BLOCK.is_current(&content, &block_body(&entries)),
+        None => GITIGNORE_BLOCK.body(&content).is_some(),
+    }
+}
+
+/// Keep generated instruction files out of commits without hiding a team's own:
+/// a file that holds nothing but joy's block goes into the exclude file of this
+/// clone, every other one does not.
+pub fn hide_generated_instructions(root: &Path) -> Result<(), JoyError> {
+    if let Some((path, body)) = wanted_exclude(root)? {
+        if body.is_empty() {
+            let own = GITIGNORE_BLOCK.take_out(&read_ignore_file(&path)?);
+            store_fs::write(&path, own).map_err(|e| JoyError::WriteFile { path, source: e })?;
+        } else {
+            if let Some(dir) = path.parent() {
+                store_fs::create_dir_all(dir).map_err(|e| JoyError::CreateDir {
+                    path: dir.to_path_buf(),
+                    source: e,
+                })?;
+            }
+            put_block(&path, &body)?;
+        }
+    }
     Ok(())
+}
+
+/// Whether [`hide_generated_instructions`] has nothing to do.
+pub fn generated_instructions_are_hidden(root: &Path) -> bool {
+    matches!(wanted_exclude(root), Ok(None))
+}
+
+fn instruction_files() -> impl Iterator<Item = &'static str> {
+    std::iter::once(SHARED_INSTRUCTIONS).chain(ai_tools::former_instruction_files().iter().copied())
+}
+
+/// The clone's exclude file and the block it should carry, `None` when it is
+/// as it should be. Entries of other projects in the same repository stay.
+fn wanted_exclude(root: &Path) -> Result<Option<(PathBuf, String)>, JoyError> {
+    let files: Vec<&str> = instruction_files().collect();
+    let Some((path, below)) = crate::vcs::forge::exclude_file(root, &files) else {
+        return Ok(None);
+    };
+    let existing = read_ignore_file(&path)?;
+    let held: Vec<String> = GITIGNORE_BLOCK
+        .body(&existing)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    let mut wanted = held.clone();
+    for (file, rel) in files.iter().zip(below) {
+        let entry = format!("/{}", escape_pattern(&rel));
+        let generated = store_fs::read_to_string(root.join(file))
+            .is_ok_and(|text| INSTRUCTIONS.is_all_of(&text));
+        if !generated {
+            wanted.retain(|line| *line != entry);
+        } else if !wanted.contains(&entry) {
+            wanted.push(entry);
+        }
+    }
+    Ok((wanted != held).then(|| (path, wanted.join("\n"))))
+}
+
+/// `path` as a pattern that matches only itself.
+fn escape_pattern(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '\\' | '*' | '?' | '[') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Bring the managed `.gitignore` block to what this project should carry,
 /// see [`expected_gitignore_entries`]. It never takes a tool entry out.
 pub fn ensure_gitignore(root: &Path) -> Result<(), JoyError> {
+    if instruction_files().any(|file| root.join(file).is_file()) {
+        hide_generated_instructions(root)?;
+    }
     match expected_gitignore_entries(root) {
         Some(entries) => update_gitignore_block(root, &entries),
         None => Ok(()),
@@ -1204,8 +1275,15 @@ mod tests {
         assert_eq!(block_lines(dir.path()), paths(&full));
 
         let repo = git2::Repository::open(dir.path()).unwrap();
-        for file in [".claude/settings.json", "AGENTS.md", ".github/copilot/x"] {
+        for file in [
+            ".claude/settings.json",
+            ".agents/skills/joy/SKILL.md",
+            ".github/agents/x",
+        ] {
             assert!(repo.is_path_ignored(file).unwrap(), "{file} is not ignored");
+        }
+        for file in ["AGENTS.md", ".github/copilot-instructions.md"] {
+            assert!(!repo.is_path_ignored(file).unwrap(), "{file} is ignored");
         }
     }
 
@@ -1232,6 +1310,36 @@ mod tests {
         let full = managed_gitignore_entries();
         let dir = project_with_block(WITHOUT_AI, &full);
         assert_eq!(block_after_activation(dir.path()), paths(&full));
+    }
+
+    #[test]
+    fn activation_replaces_the_entries_of_a_former_block() {
+        for former in ["AGENTS.md", ".github/skills/"] {
+            let dir = project_with_block(WITHOUT_AI, &[(former, "")]);
+            assert_eq!(
+                block_after_activation(dir.path()),
+                paths(&managed_gitignore_entries())
+            );
+        }
+    }
+
+    #[test]
+    fn a_linked_worktree_hides_its_generated_instructions() {
+        let dir = project_with_block(WITH_AI, &managed_gitignore_entries());
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let who = git2::Signature::now("Dev", "dev@example.com").unwrap();
+        let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap());
+        repo.commit(Some("HEAD"), &who, &who, "seed", &tree.unwrap(), &[])
+            .unwrap();
+        let other = tempdir().unwrap();
+        let place = other.path().join("second");
+        repo.worktree("second", &place, None).unwrap();
+
+        std::fs::write(place.join("AGENTS.md"), INSTRUCTIONS.put("", "x")).unwrap();
+        hide_generated_instructions(&place).unwrap();
+        assert!(generated_instructions_are_hidden(&place));
+        let second = git2::Repository::open(&place).unwrap();
+        assert!(second.is_path_ignored("AGENTS.md").unwrap());
     }
 
     #[test]

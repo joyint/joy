@@ -139,3 +139,23 @@ run the installer"
     [[ "$output" == *"Signed out of github.test as alice-login"* ]]
     teardown_fake
 }
+
+@test "a refused sign-in answers with a state word under --json" {
+    start_fake_forge
+    point_forge_at_fake github.test github
+
+    run -1 --separate-stderr joy github login --server github.test --json </dev/null
+    [ "$(jq -r '.data.state' <<< "$output")" = "needs_sign_in" ]
+    [ "$(jq -r '.data.host' <<< "$output")" = "github.test" ]
+    [[ "$(jq -r '.data.message' <<< "$output")" == *"--token-stdin"* ]]
+    run -1 --separate-stderr joy github logout --json
+    [ "$(jq -r '.data.state' <<< "$output")" = "error" ]
+
+    joy plugins disable github
+    run -1 --separate-stderr joy github login --server github.test --json </dev/null
+    [ "$(jq -r '.data.state' <<< "$output")" = "plugin_not_allowed" ]
+    [ "$(jq -r '.data.action' <<< "$output")" = "run \`joy plugins enable github\`" ]
+    run -1 joy project set forge github
+    [[ "$output" == *"GitHub is not allowed on this machine"* ]]
+    teardown_fake
+}

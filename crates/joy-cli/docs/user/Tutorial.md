@@ -481,8 +481,24 @@ This does four things:
 
 1. Checks if your project has the Vision, Architecture, and Contributing docs (offers to create templates if missing).
 2. Bootstraps your authentication inline if `joy auth init` has not run yet, so the whole setup is one passphrase.
-3. Detects your installed AI tools (Claude Code, Qwen Code, Mistral Vibe, Google Antigravity's `agy`, GitHub Copilot CLI) and writes their instructions (`.claude/CLAUDE.md`, `.qwen/QWEN.md`, shared `AGENTS.md`, `.github/copilot-instructions.md`) plus the `/joy` skill where the tool supports skills. Antigravity discovers the skill at `.agents/skills/joy/SKILL.md` and its Joy capability agents under `.agents/agents/joy-*/agent.md`.
+3. Detects your installed AI tools (Claude Code, Qwen Code, Mistral Vibe, Google Antigravity's `agy`, GitHub Copilot CLI) and writes the files they read (see below).
 4. Registers each detected tool as an AI member under the tool's name (`claude`, `qwen`, `vibe`, ...), with what the project allows it signed by you.
+
+All tools share one set of instructions and one `/joy` skill; only settings and agent definitions are per tool:
+
+| File | Read by |
+|------|---------|
+| `AGENTS.md`, the block between `<!-- joy:start -->` and `<!-- joy:end -->` | all tools |
+| `.agents/skills/joy/` | all tools except Claude Code |
+| `.claude/CLAUDE.md`, a block that imports `AGENTS.md`, and `.claude/skills/joy/` | Claude Code |
+| `.claude/`, `.qwen/`, `.vibe/`: settings and agents | the tool of that name |
+| `.github/agents/`, `.agents/agents/joy-*/`: agents | GitHub Copilot, Google Antigravity |
+
+These files are made in each checkout and stay out of your commits through the block joy manages in `.gitignore`. `AGENTS.md` can also be yours: joy only adds its block below your text and never changes the rest. As long as the file holds nothing but the block, joy lists it in `.git/info/exclude` of this clone; once it holds text of yours, Git shows it and you decide whether to commit it. A committed `AGENTS.md` or `.github/copilot-instructions.md` stays committed.
+
+A project set up by an older joy moves to this layout with the next `joy update`: the blocks in `.qwen/QWEN.md` and `.github/copilot-instructions.md` and the skill copies in `.qwen/`, `.vibe/` and `.github/` go, your own text in those files stays. `joy update --check` names what would move.
+
+GitHub Copilot has no project setting that allows `joy` commands in advance. It asks the first time, or you start it with `--allow-tool 'shell(joy:*)'`.
 
 The generated instructions point agents at `joy ai tutorial` and tell them to use the `member`, `session_env`, and `delegated_by` fields returned by token redemption. No tool-specific identity or co-author attribution is required in shared instructions. `joy ai tutorial` covers the CLI surface, authentication, the item lifecycle, commit conventions, and minimum hygiene rules; together with the project's authoritative docs, that is everything the AI needs.
 
@@ -492,7 +508,7 @@ GitHub Copilot needs no special handling any more, in the editor or out of it. `
 joy ai init --tool copilot
 ```
 
-If `agy` is not on your shell's PATH (for example, you only use the Antigravity editor), configure it explicitly with `joy ai init --tool agy`. It registers the member `agy`. The shared root `AGENTS.md` contains no tool identity; each agent uses the member and delegator returned by its own token redemption. Resetting one of Antigravity or Vibe keeps that block while the other still uses it.
+If `agy` is not on your shell's PATH (for example, you only use the Antigravity editor), configure it explicitly with `joy ai init --tool agy`. It registers the member `agy`. The shared root `AGENTS.md` contains no tool identity; each agent uses the member and delegator returned by its own token redemption. `joy ai reset --tool <name>` keeps the shared block and skill while another tool still uses them; resetting the last one takes them along.
 
 To add one AI member by itself, ready to work with one passphrase entry:
 
@@ -940,8 +956,8 @@ joy update --json                # Same, machine-readable envelope
 What the refresh changed goes into one commit that carries those files
 and nothing else. At a terminal joy asks first, `Commit Joy project
 updates? [Y/n]`; with `--force`, and wherever there is no terminal, it
-commits right away. A file outside `.joy/` that you had already changed
-is left to you and named. With `workflow.auto-git: off` joy commits
+commits right away. A file outside `.joy/` that you had already changed,
+or that `.gitignore` hid until then, is left to you and named. With `workflow.auto-git: off` joy commits
 nothing.
 
 The in-repo refresh runs when the binary is at least as new as the
@@ -961,7 +977,7 @@ joy 0.15.0: synced this repo (previous marker: 0.14.2), committed as 3f2a1b9.
 ```
 
 If the file mentioned alongside that line is your AI tool's instruction
-file (CLAUDE.md, copilot-instructions.md, QWEN.md, AGENTS.md), re-read it; the
+file (`AGENTS.md`), re-read it; the
 in-context copy may now be stale. To opt out per project, set
 `auto-sync: false` in `.joy/config.yaml`; `joy update` then becomes
 the only path that touches in-repo state.

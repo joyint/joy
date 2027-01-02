@@ -281,6 +281,18 @@ impl Machine {
         })
     }
 
+    /// The plugins for remotes.
+    fn remote_ids(&self) -> Vec<String> {
+        let mut ids = self.library.ids();
+        ids.retain(|id| {
+            let found = self.library.find(id);
+            found
+                .iter()
+                .any(|one| one.parts().is_ok_and(|parts| parts.remote))
+        });
+        ids
+    }
+
     /// The file `plugin` was loaded from.
     fn chosen(&self, plugin: &Plugin) -> Option<Chosen> {
         self.library
@@ -312,16 +324,17 @@ impl Machine {
 
 impl Hosting for Machine {
     fn plugins(&self) -> Vec<Arc<Plugin>> {
-        self.library
-            .ids()
-            .iter()
-            .filter(|id| {
-                let found = self.library.find(id);
-                found
-                    .iter()
-                    .any(|one| one.parts().is_ok_and(|parts| parts.remote))
-            })
+        let ids = self.remote_ids();
+        ids.iter()
             .filter_map(|id| Some(self.first(id).ok()?.plugin))
+            .collect()
+    }
+
+    fn refused(&self) -> Vec<Arc<Plugin>> {
+        let ids = self.remote_ids();
+        ids.iter()
+            .filter(|id| matches!(self.first(id), Err(Error::NotAllowed(_))))
+            .filter_map(|id| self.library.find(id).iter().find_map(|one| one.load().ok()))
             .collect()
     }
 
@@ -370,10 +383,7 @@ fn project_at(asking: &Asking) -> Option<&Path> {
 }
 
 fn refused(manifest: &Manifest) -> Error {
-    Error::NotAllowed(format!(
-        "the plugin {} is not allowed on this machine; `joy plugins enable {}` allows it",
-        manifest.display, manifest.id
-    ))
+    Error::refused(&manifest.display, &manifest.id)
 }
 
 fn not_allowed_yet(manifest: &Manifest) -> Error {

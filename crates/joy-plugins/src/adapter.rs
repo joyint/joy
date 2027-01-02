@@ -26,6 +26,11 @@ pub trait Hosting: Send + Sync {
     /// The plugins to ask, in this order.
     fn plugins(&self) -> Vec<Arc<Plugin>>;
 
+    /// The plugins for remotes the person has refused. None of them is asked.
+    fn refused(&self) -> Vec<Arc<Plugin>> {
+        Vec::new()
+    }
+
     /// What the person has allowed the plugin already. Nobody is asked now.
     fn allowed(&self, plugin: &Plugin, asking: &Asking) -> Option<Scope>;
 
@@ -50,12 +55,9 @@ impl Remotes {
     pub fn new(hosting: Arc<dyn Hosting>) -> Remotes {
         Remotes { hosting }
     }
-}
 
-impl core::RemotePlugins for Remotes {
-    fn list(&self, _: &Asking) -> Vec<Arc<dyn core::RemotePlugin>> {
-        self.hosting
-            .plugins()
+    fn remotes(&self, plugins: Vec<Arc<Plugin>>) -> Vec<Arc<dyn core::RemotePlugin>> {
+        plugins
             .into_iter()
             .filter(|plugin| plugin.parts().remote)
             .map(|plugin| {
@@ -65,6 +67,16 @@ impl core::RemotePlugins for Remotes {
                 }) as Arc<dyn core::RemotePlugin>
             })
             .collect()
+    }
+}
+
+impl core::RemotePlugins for Remotes {
+    fn list(&self, _: &Asking) -> Vec<Arc<dyn core::RemotePlugin>> {
+        self.remotes(self.hosting.plugins())
+    }
+
+    fn refused(&self, _: &Asking) -> Vec<Arc<dyn core::RemotePlugin>> {
+        self.remotes(self.hosting.refused())
     }
 }
 

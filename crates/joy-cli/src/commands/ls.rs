@@ -168,17 +168,6 @@ struct LockedRow {
     zone: String,
 }
 
-/// Detect terminal width: crossterm -> COLUMNS env var -> 80.
-fn terminal_width() -> usize {
-    if let Ok((cols, _)) = crossterm::terminal::size() {
-        return cols as usize;
-    }
-    std::env::var("COLUMNS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(80)
-}
-
 /// Truncate a string to `max_len` display columns, appending "..." if truncated.
 pub(crate) fn truncate_title(s: &str, max_len: usize) -> String {
     if display_width(s) <= max_len {
@@ -223,7 +212,7 @@ fn print_table(
     extras: &ExtraColumns,
     locked: &[items::LockedItem],
 ) {
-    let term_width = terminal_width();
+    let term_width = color::terminal_width();
 
     let col_raw = |header: &str, f: &dyn Fn(&Item) -> String| -> usize {
         items
@@ -563,7 +552,7 @@ fn print_table(
         println!("{line}");
     }
 
-    let w = terminal_width();
+    let w = color::terminal_width();
     println!("{}", color::label(&"-".repeat(w)));
     let total = items.len() + locked.len();
     println!("{}", color::label(&color::plural(total, "item")));
@@ -611,7 +600,7 @@ fn expand_with_ancestors<'a>(
 }
 
 fn print_tree_by_parent(items: &[&Item], all_items: &[Item]) {
-    let term_width = terminal_width();
+    let term_width = color::terminal_width();
 
     let (expanded, context_ids) = expand_with_ancestors(items, all_items);
     let primary_count = items.len();

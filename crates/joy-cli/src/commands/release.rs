@@ -415,11 +415,11 @@ fn publish(args: PublishArgs) -> Result<()> {
     say(&format!("Pushing to {remote}..."));
     // A refused push says the state, the plain sentence and the one next step,
     // in `--json` mode as the envelope this command's caller reads.
-    let host = crate::contact_report::host_of_checkout(&ctx.root);
+    let remote = crate::contact_report::remote_of_checkout(&ctx.root);
     git.push(&ctx.root, &remote)
-        .map_err(|e| crate::contact_report::Refusal::of(&host, &e).fail())?;
+        .map_err(|e| crate::contact_report::Refusal::of(&remote, &e).fail())?;
     git.push_tag(&ctx.root, &remote, &version)
-        .map_err(|e| crate::contact_report::Refusal::of(&host, &e).fail())?;
+        .map_err(|e| crate::contact_report::Refusal::of(&remote, &e).fail())?;
     say(&format!("Pushed {version} to {remote}."));
 
     let markdown_notes = releases::render_release_markdown(&release);
