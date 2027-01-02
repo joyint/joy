@@ -306,7 +306,8 @@ pub trait Repositories: Send + Sync {
 
 /// The plugins a host has, in the order they are asked.
 pub trait RemotePlugins: Send + Sync {
-    fn list(&self) -> Vec<Arc<dyn RemotePlugin>>;
+    /// Those that apply where `asking` comes from: a project can bring its own.
+    fn list(&self, asking: &Asking) -> Vec<Arc<dyn RemotePlugin>>;
 }
 
 static REGISTERED: RwLock<Option<Arc<dyn RemotePlugins>>> = RwLock::new(None);
@@ -317,21 +318,23 @@ pub fn register(plugins: Arc<dyn RemotePlugins>) {
     *REGISTERED.write().unwrap_or_else(|e| e.into_inner()) = Some(plugins);
 }
 
-pub fn all() -> Vec<Arc<dyn RemotePlugin>> {
+pub fn all(asking: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
     let registered = REGISTERED.read().unwrap_or_else(|e| e.into_inner()).clone();
-    registered.map(|plugins| plugins.list()).unwrap_or_default()
+    registered
+        .map(|plugins| plugins.list(asking))
+        .unwrap_or_default()
 }
 
-pub fn by_id(id: &str) -> Option<Arc<dyn RemotePlugin>> {
+pub fn by_id(id: &str, asking: &Asking) -> Option<Arc<dyn RemotePlugin>> {
     let id = id.trim();
-    all()
+    all(asking)
         .into_iter()
         .find(|plugin| plugin.id().eq_ignore_ascii_case(id))
 }
 
 /// Every plugin that handles `url`; the person chooses when there are several.
 pub fn handling(url: &str, asking: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
-    all()
+    all(asking)
         .into_iter()
         .filter(|plugin| plugin.handles(url, asking))
         .collect()
@@ -350,12 +353,12 @@ pub fn responsible(
         .map(|(_, url)| crate::vcs::ssh_config::dialled_url(url))
         .collect();
     if let Some(id) = forge {
-        let plugin = by_id(id)?;
+        let plugin = by_id(id, asking)?;
         let handled = urls.iter().find(|url| plugin.handles(url, asking));
         let url = handled.or(urls.first())?.clone();
         return Some((plugin, url));
     }
-    all().into_iter().find_map(|plugin| {
+    all(asking).into_iter().find_map(|plugin| {
         let url = urls.iter().find(|url| plugin.handles(url, asking))?.clone();
         Some((plugin, url))
     })

@@ -23,7 +23,9 @@ fn remote_plugin(change: impl FnOnce(&mut Option<Scope>)) -> Arc<dyn RemotePlugi
         plugin: Arc::new(plugin),
         scope,
     };
-    Remotes::new(Arc::new(hosting)).list().remove(0)
+    Remotes::new(Arc::new(hosting))
+        .list(&Asking::rootless())
+        .remove(0)
 }
 
 #[test]

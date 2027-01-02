@@ -45,7 +45,7 @@ impl Remotes {
 }
 
 impl core::RemotePlugins for Remotes {
-    fn list(&self) -> Vec<Arc<dyn core::RemotePlugin>> {
+    fn list(&self, _: &Asking) -> Vec<Arc<dyn core::RemotePlugin>> {
         self.hosting
             .plugins()
             .into_iter()
