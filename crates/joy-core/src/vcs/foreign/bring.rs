@@ -45,6 +45,9 @@ enum Rule {
 
 type Entry = Option<(Oid, i32)>;
 
+/// Name, content and mode.
+type Named = (OsString, Oid, i32);
+
 enum Text {
     Blob(Oid),
     Own(Vec<u8>),
@@ -425,7 +428,7 @@ impl<'r> Bring<'r> {
         old: Option<&Tree<'_>>,
         new: Option<&Tree<'_>>,
     ) -> Result<(), Stop> {
-        let mut changed: BTreeMap<String, [Option<(OsString, Oid, i32)>; 2]> = BTreeMap::new();
+        let mut changed: BTreeMap<String, [Option<Named>; 2]> = BTreeMap::new();
         for (side, tree, other) in [(0, old, new), (1, new, old)] {
             for name in names_of(tree) {
                 let Some((id, mode)) = entry(tree, &name).filter(|e| !is_tree(Some(*e))) else {
@@ -458,11 +461,11 @@ impl<'r> Bring<'r> {
         &mut self,
         dir: &Dir,
         at: &Path,
-        was: Option<(OsString, Oid, i32)>,
-        wanted: Option<(OsString, Oid, i32)>,
+        was: Option<Named>,
+        wanted: Option<Named>,
         added: Option<&OsString>,
     ) -> Result<(), Stop> {
-        let entry = |side: &Option<(OsString, Oid, i32)>| side.as_ref().map(|s| (s.1, s.2));
+        let entry = |side: &Option<Named>| side.as_ref().map(|s| (s.1, s.2));
         let old_name = was.as_ref().map(|s| s.0.clone());
         let stands = match &old_name {
             Some(name) => kind(Some(dir), name, &at.join(name))?.is_some(),
@@ -541,7 +544,7 @@ fn merged(path: &Path, base: &[u8], theirs: &[u8], mine: &[u8]) -> Option<Vec<u8
     Some(crate::items::merged_file_text(path.to_str()?, text).into_bytes())
 }
 
-fn at<'p>(root: &'p Dir, path: &Path, make: bool) -> io::Result<Option<Dir>> {
+fn at(root: &Dir, path: &Path, make: bool) -> io::Result<Option<Dir>> {
     let mut dir = root.again()?;
     for part in path.iter() {
         dir = match dir.dir(part) {
