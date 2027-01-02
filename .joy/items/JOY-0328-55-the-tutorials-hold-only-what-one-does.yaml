@@ -37,5 +37,9 @@ comments:
   date: 2027-01-02T01:46:01.643890591Z
   text: 'Scope kept to the two lists: text outside them is back as it was. That includes what the tutorial says about joy ai rotate, which does not match the code and is reported.'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T01:51:02.885605328Z
+  text: 'Result, second part: joy ai rotate described as the code does it (your own delegation only), members'' addresses in .joy/members/, a neutral example address.'
+
 description: joy tutorial and joy ai tutorial describe operating joy and nothing else. Background, file formats and the inside of joy are on the website; what concerns this repository is in CONTRIBUTING.md and ARCHITECTURE.md. Commands, options and settings named in both tutorials exist. What is planned is not in the tutorials.
 

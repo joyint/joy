@@ -525,7 +525,7 @@ joy project member add my-assistant    # manual entry for an AI joy cannot detec
 When an AI runs a Joy command, it authenticates with the delegation token you handed it; the token tells the CLI which AI member is acting and which human delegated. There is no `--author` flag, and the AI does not need to repeat its identity per call. The event log traces accountability back to that human:
 
 ```
-[claude delegated-by:horst@joydev.com]
+[claude delegated-by:you@example.com]
 ```
 
 An AI member does what it is allowed and nothing else: an action whose capability it does not hold is refused, not just warned about. And **AI members never hold `manage`** (adding members, changing capabilities, modifying project settings). Management stays with people.
@@ -803,8 +803,8 @@ You cannot remove yourself; Joy prints the project's other manage members so you
 
 ### Anonymous privacy mode
 
-By default a project is `open`: each member entry in `.joy/project.yaml`
-carries the member's e-mail in cleartext. A project can instead run
+By default a project is `open`: the files under `.joy/members/` carry
+each member's e-mail in cleartext. A project can instead run
 `anonymous`, where no e-mail or name is written to the versioned files.
 
 ```bash
@@ -868,7 +868,7 @@ export JOY_SESSION=<session_env>
 
 When both are set, `--session` wins. Tokens are multi-use within their TTL (default 24h); each redemption produces an independent session so the AI can run from multiple shells against the same delegation.
 
-If you suspect a delegation keypair has been compromised, rotate it. All prior tokens for that AI immediately become invalid:
+If you suspect a delegation keypair has been compromised, rotate it. All tokens you issued for that AI before become invalid at once:
 
 ```sh
 joy ai rotate claude
@@ -1121,13 +1121,12 @@ joy crypt revoke  claude --zone customer-x    # take the access back
 **Rotation when something looks off:**
 
 ```sh
-joy ai rotate claude   # nuclear: every operator's delegation for claude is gone
+joy ai rotate claude   # your delegation to claude gets a new key
 ```
 
-Per-operator rotation - kills your outstanding tokens for one AI
-without touching teammates' delegations - is `joy auth delegation
-rotate <ai>`. `joy ai rotate <ai>` is the project-wide nuclear:
-every operator's delegation for that AI is gone.
+All tokens you issued for claude before are invalid then; the tokens of
+your teammates stay as they are. `joy auth delegation rotate claude`
+does the same. Grant claude its zones again and issue a new token.
 
 **No separate Crypt recovery.** Crypt access is tied to your Auth
 identity. As long as you can recover your identity via
