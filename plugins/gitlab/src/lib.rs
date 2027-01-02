@@ -345,6 +345,16 @@ export_forge!(GitLab);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use joy_plugin_sdk::plugin::Host;
+
+    #[test]
+    fn the_public_server_is_a_right_by_name() {
+        let hosts = joy_plugin_forge::manifest::describe::<GitLab>("1.0.0")
+            .rights
+            .hosts;
+        let named = |host: &Host| matches!(host, Host::Name(name) if name == "gitlab.com");
+        assert!(hosts.iter().any(named));
+    }
 
     #[test]
     fn only_gitlab_itself_is_known_by_its_name() {

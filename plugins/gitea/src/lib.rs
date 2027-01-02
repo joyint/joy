@@ -298,6 +298,16 @@ export_forge!(Gitea);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use joy_plugin_sdk::plugin::Host;
+
+    #[test]
+    fn the_public_server_is_a_right_by_name() {
+        let hosts = joy_plugin_forge::manifest::describe::<Gitea>("1.0.0")
+            .rights
+            .hosts;
+        let named = |host: &Host| matches!(host, Host::Name(name) if name == "codeberg.org");
+        assert!(hosts.iter().any(named));
+    }
 
     #[test]
     fn a_made_up_address_names_the_login() {

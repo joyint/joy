@@ -78,6 +78,9 @@ STANDIN
     W="$T/work"
     cd "$W"
     git init -q -b main
+    # the plugins' modules as an earlier build left them
+    mkdir -p plugins/target/wasm32-wasip2/release
+    for id in github gitlab gitea; do : > "plugins/target/wasm32-wasip2/release/$id.wasm"; done
     echo 0.0.1 > .release-test-version
     git add -A && git commit -q -m "the repository under test [no-item]"
     git tag -a v0.0.1 -m "the last release"

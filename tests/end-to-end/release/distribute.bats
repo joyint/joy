@@ -41,6 +41,10 @@ STANDIN
 version_of() { awk -v name="\"$1\"" '$1 == "name" && $3 == name { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock; }
 case "$1" in
     pkgid) echo "path+file:///x#$(version_of "${@: -1}")" ;;
+    # the modules of the plugins joy-plugins carries
+    build)
+        mkdir -p plugins/target/wasm32-wasip2/release crates/joy-plugins/embedded
+        while [ $# -gt 0 ]; do [ "$1" != -p ] || : > "plugins/target/wasm32-wasip2/release/$2.wasm"; shift; done ;;
     publish)
         crate="${@: -1}"
         [ "$crate" != "$(cat "$FAKE/fails" 2>/dev/null)" ] || { echo "error: the upload failed" >&2; exit 1; }
