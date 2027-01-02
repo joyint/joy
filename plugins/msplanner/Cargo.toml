@@ -24,4 +24,5 @@ serde_json = { workspace = true }
 joy-plugin-sdk = { workspace = true }
 
 [dev-dependencies]
+joy-plugin-sdk = { workspace = true }
 joy-test-env = { path = "../../crates/joy-test-env" }

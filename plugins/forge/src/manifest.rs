@@ -21,7 +21,7 @@ pub fn describe<F: Forge>(version: &str) -> Manifest {
         id: F::ID.to_string(),
         display: F::DISPLAY.to_string(),
         version: version.to_string(),
-        summary: F::SUMMARY.to_string(),
+        summary: F::texts().summary(),
         rights: Rights {
             hosts: named.chain(own).collect(),
             items: ItemRights::empty(),
@@ -33,25 +33,26 @@ pub fn describe<F: Forge>(version: &str) -> Manifest {
 }
 
 pub fn settings<F: Forge>() -> Vec<Field> {
+    let field = |key, kind| field(key, F::texts().setting(key), kind);
     let mut fields = vec![
-        field(CLIENT_ID, "Client ID", "text"),
-        field(CLIENT_SECRET, "Client secret", "text"),
-        field(SCOPES, "Scopes", "text"),
-        field(API, "API address", "server"),
-        field(AUTHORIZE, "Authorize address", "server"),
-        field(TOKEN, "Token address", "server"),
+        field(CLIENT_ID, "text"),
+        field(CLIENT_SECRET, "text"),
+        field(SCOPES, "text"),
+        field(API, "server"),
+        field(AUTHORIZE, "server"),
+        field(TOKEN, "server"),
     ];
     fields[1].secret = true;
     if F::PATHS.device.is_some() {
-        fields.push(field(DEVICE, "Device address", "server"));
+        fields.push(field(DEVICE, "server"));
     }
     fields
 }
 
-fn field(key: &str, label: &str, kind: &str) -> Field {
+fn field(key: &str, label: String, kind: &str) -> Field {
     Field {
         key: key.to_string(),
-        label: label.to_string(),
+        label,
         kind: kind.to_string(),
         scope: FieldScope::Server,
         personal: false,

@@ -18,7 +18,8 @@ use joy_plugin_forge::{export_forge, Alias, Forge, NewRepository, Reach, Who};
 use joy_plugin_sdk::http::{self, encode, Response};
 use joy_plugin_sdk::remote::{Access, Account, MailAddress};
 use joy_plugin_sdk::repositories::{Details, Repository};
-use joy_plugin_sdk::{exec, Error};
+use joy_plugin_sdk::texts::Texts;
+use joy_plugin_sdk::{exec, texts, Error};
 use serde_json::{json, Value};
 
 const PAGE: usize = 100;
@@ -33,7 +34,6 @@ struct GitLab;
 impl Forge for GitLab {
     const ID: &'static str = "gitlab";
     const DISPLAY: &'static str = "GitLab";
-    const SUMMARY: &'static str = "Sign in to GitLab and see your projects.";
     const HOSTS: &'static [&'static str] = &["gitlab.com", "*.gitlab.com"];
     const ENV: &'static [&'static str] = &["GITLAB_TOKEN"];
     const COMMANDS: &'static [&'static str] = &[LIST, HELPER];
@@ -49,6 +49,10 @@ impl Forge for GitLab {
         token: "/oauth/token",
         device: Some("/oauth/authorize_device"),
     };
+
+    fn texts() -> &'static Texts {
+        texts!()
+    }
 
     fn scopes(access: Access) -> &'static str {
         match access {
@@ -460,5 +464,15 @@ mod tests {
         assert!(repository(&project(20)).unwrap().read_only);
         let found = repository(&project(30)).unwrap();
         assert!(!found.read_only && found.private);
+    }
+
+    #[test]
+    fn the_texts_are_complete_in_every_language() {
+        for texts in [
+            include_str!("../texts.json"),
+            include_str!("../texts.de.json"),
+        ] {
+            assert_eq!(texts::differences::<Exported>(texts, &[]), [""; 0]);
+        }
     }
 }

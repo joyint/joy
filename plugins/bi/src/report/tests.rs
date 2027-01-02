@@ -412,12 +412,13 @@ fn every_offered_value_gives_a_report() {
     for (id, _) in offered {
         milestone(&project, &clock, &id).unwrap();
     }
-    for (value, label) in windows() {
-        assert_eq!(Window::parse(&clock, &value).unwrap().span, label);
-        velocity(&project, &clock, &value).unwrap();
+    for value in WINDOWS {
+        let label = joy_plugin_sdk::texts!().choice("window", value);
+        assert_eq!(Window::parse(&clock, value).unwrap().span, label);
+        velocity(&project, &clock, value).unwrap();
     }
-    for (field, _) in fields() {
-        group(&project, &field).unwrap();
+    for field in FIELDS {
+        group(&project, field).unwrap();
     }
 }
 

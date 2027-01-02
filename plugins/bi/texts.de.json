@@ -1,0 +1,43 @@
+{
+  "summary": "Berichte über Milestones, Tempo und offene Arbeit.",
+  "commands": {
+    "milestone": {
+      "summary": "Fortschritt, Burndown und voraussichtliches Ende eines Milestones",
+      "args": {
+        "id": "Milestone"
+      }
+    },
+    "velocity": {
+      "summary": "Erledigte Items in einem Zeitraum wie 48h, 30d, 2w oder 3m",
+      "args": {
+        "window": "Zeitraum"
+      }
+    },
+    "report": {
+      "summary": "Das Projekt in den letzten 8 Wochen"
+    },
+    "group": {
+      "summary": "Offene Items nach einem Feld",
+      "args": {
+        "field": "Feld"
+      }
+    }
+  },
+  "choices": {
+    "window": {
+      "48h": "48 Stunden",
+      "1w": "1 Woche",
+      "2w": "2 Wochen",
+      "1m": "1 Monat",
+      "3m": "3 Monate"
+    },
+    "field": {
+      "status": "Status",
+      "type": "Typ",
+      "priority": "Priorität",
+      "assignee": "Zugewiesen an",
+      "milestone": "Milestone",
+      "tag": "Tag"
+    }
+  }
+}

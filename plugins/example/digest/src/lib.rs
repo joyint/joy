@@ -6,7 +6,7 @@
 use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::plugin::*;
 use joy_plugin_sdk::project::Item;
-use joy_plugin_sdk::{config, http, project, secrets, ui, Error};
+use joy_plugin_sdk::{config, http, project, secrets, texts, ui, Error};
 
 const LIMIT: usize = 10;
 
@@ -18,7 +18,7 @@ impl Plugin for Digest {
             id: "digest".into(),
             display: "Digest".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            summary: "Lists the open items and sends them to your server.".into(),
+            summary: texts!().summary(),
             rights: Rights {
                 hosts: vec![Host::Setting("server".into())],
                 items: ItemRights::READ,
@@ -28,42 +28,37 @@ impl Plugin for Digest {
     }
 
     fn commands() -> Vec<Command> {
-        let command = |name: &str, summary: &str, args| Command {
+        let command = |name: &str, args| Command {
             name: name.into(),
-            summary: summary.into(),
+            summary: texts!().command(name),
             args,
         };
+        let kind = field("type", texts!().arg("show", "type"), "choice");
         vec![
-            command(
-                "show",
-                "List the open items",
-                vec![field("type", "Only items of this type", "choice")],
-            ),
-            command("login", "Store the access token of your server", vec![]),
-            command("logout", "Remove the access token", vec![]),
-            command("send", "Send the open items to your server", vec![]),
+            command("show", vec![kind]),
+            command("login", vec![]),
+            command("logout", vec![]),
+            command("send", vec![]),
         ]
     }
 
     fn settings() -> Vec<Field> {
         vec![
-            field("server", "The server that takes the digest", "server"),
+            field("server", texts!().setting("server"), "server"),
             Field {
                 default_value: Some(LIMIT.to_string()),
-                ..field("limit", "How many items to show", "number")
+                ..field("limit", texts!().setting("limit"), "number")
             },
         ]
     }
 
     fn choices(key: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
-        let values: &[(&str, &str)] = match key.as_str() {
-            "type" => &[("story", "Stories"), ("task", "Tasks"), ("bug", "Bugs")],
+        let values: &[&str] = match key.as_str() {
+            "type" => &["story", "task", "bug"],
             _ => &[],
         };
-        let owned = values
-            .iter()
-            .map(|(v, label)| (v.to_string(), label.to_string()));
-        Ok(owned.collect())
+        let label = |value: &&str| (value.to_string(), texts!().choice(&key, value));
+        Ok(values.iter().map(label).collect())
     }
 
     fn check(key: String, value: String) -> Result<(), Error> {
@@ -151,10 +146,10 @@ fn limit(set: Option<String>) -> Result<usize, Error> {
     }
 }
 
-fn field(key: &str, label: &str, kind: &str) -> Field {
+fn field(key: &str, label: String, kind: &str) -> Field {
     Field {
         key: key.into(),
-        label: label.into(),
+        label,
         kind: kind.into(),
         scope: FieldScope::User,
         personal: true,
@@ -176,5 +171,15 @@ mod tests {
         assert_eq!(limit(Some("3".into())).unwrap(), 3);
         assert!(limit(Some("0".into())).is_err());
         assert!(limit(Some("many".into())).is_err());
+    }
+
+    #[test]
+    fn the_texts_are_complete_in_every_language() {
+        for texts in [
+            include_str!("../texts.json"),
+            include_str!("../texts.de.json"),
+        ] {
+            assert_eq!(texts::differences::<Digest>(texts, &["type"]), [""; 0]);
+        }
     }
 }

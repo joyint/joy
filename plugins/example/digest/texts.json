@@ -1,0 +1,31 @@
+{
+  "summary": "Lists the open items and sends them to your server.",
+  "settings": {
+    "server": "The server that takes the digest",
+    "limit": "How many items to show"
+  },
+  "commands": {
+    "show": {
+      "summary": "List the open items",
+      "args": {
+        "type": "Only items of this type"
+      }
+    },
+    "login": {
+      "summary": "Store the access token of your server"
+    },
+    "logout": {
+      "summary": "Remove the access token"
+    },
+    "send": {
+      "summary": "Send the open items to your server"
+    }
+  },
+  "choices": {
+    "type": {
+      "story": "Stories",
+      "task": "Tasks",
+      "bug": "Bugs"
+    }
+  }
+}

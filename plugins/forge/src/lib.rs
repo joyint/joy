@@ -28,6 +28,7 @@ use joy_plugin_sdk::http::Response;
 use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::remote::{Access, Account, MailAddress, Release};
 use joy_plugin_sdk::repositories::{Details, Repository};
+use joy_plugin_sdk::texts::Texts;
 use joy_plugin_sdk::{ui, Error};
 
 use accounts::Tokens;
@@ -76,7 +77,6 @@ pub trait Forge: 'static {
     const ID: &'static str;
     const DISPLAY: &'static str;
     /// One short line on what the plugin does.
-    const SUMMARY: &'static str;
     /// The servers the plugin reaches without a setting.
     const HOSTS: &'static [&'static str];
     /// The environment variables that may hold a token.
@@ -103,6 +103,9 @@ pub trait Forge: 'static {
 
     /// Whether the host is this kind of server by its name alone.
     fn knows(host: &str) -> bool;
+
+    /// The plugin's own texts.
+    fn texts() -> &'static Texts;
 
     /// Where the API of the server at `address` is.
     fn api(address: &str) -> String;
@@ -197,7 +200,7 @@ macro_rules! export_forge {
                 }
 
                 fn commands() -> Vec<Command> {
-                    $crate::commands::list()
+                    $crate::commands::list::<$forge>()
                 }
 
                 fn settings() -> Vec<Field> {
@@ -318,6 +321,8 @@ macro_rules! export_forge {
 
 #[cfg(test)]
 pub(crate) mod testing {
+    use std::sync::LazyLock;
+
     use super::*;
 
     /// A kind of server that exists only here.
@@ -326,7 +331,6 @@ pub(crate) mod testing {
     impl Forge for Sample {
         const ID: &'static str = "sample";
         const DISPLAY: &'static str = "Sample";
-        const SUMMARY: &'static str = "";
         const HOSTS: &'static [&'static str] = &["forge.example.com"];
         const ENV: &'static [&'static str] = &["SAMPLE_TOKEN"];
         const COMMANDS: &'static [&'static str] = &[];
@@ -342,6 +346,11 @@ pub(crate) mod testing {
             token: "/token",
             device: Some("/device"),
         };
+
+        fn texts() -> &'static Texts {
+            static NONE: LazyLock<Texts> = LazyLock::new(|| Texts::new("{}"));
+            &NONE
+        }
 
         fn scopes(access: Access) -> &'static str {
             match access {

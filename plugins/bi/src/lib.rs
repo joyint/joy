@@ -7,7 +7,7 @@
 #[cfg(test)]
 joy_test_env::isolate!();
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod plugin;
 pub mod project;
 pub mod report;

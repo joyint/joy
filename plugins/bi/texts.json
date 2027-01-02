@@ -1,0 +1,43 @@
+{
+  "summary": "Reports on milestones, pace and remaining work.",
+  "commands": {
+    "milestone": {
+      "summary": "Progress, burndown and likely end of a milestone",
+      "args": {
+        "id": "Milestone"
+      }
+    },
+    "velocity": {
+      "summary": "Items done in a window such as 48h, 30d, 2w or 3m",
+      "args": {
+        "window": "Window"
+      }
+    },
+    "report": {
+      "summary": "The project over the last 8 weeks"
+    },
+    "group": {
+      "summary": "Remaining items by a field",
+      "args": {
+        "field": "Field"
+      }
+    }
+  },
+  "choices": {
+    "window": {
+      "48h": "48 hours",
+      "1w": "1 week",
+      "2w": "2 weeks",
+      "1m": "1 month",
+      "3m": "3 months"
+    },
+    "field": {
+      "status": "status",
+      "type": "type",
+      "priority": "priority",
+      "assignee": "assignee",
+      "milestone": "milestone",
+      "tag": "tag"
+    }
+  }
+}
