@@ -111,8 +111,8 @@ pub fn place(found: &Found) -> String {
 
 pub fn vendor(found: &Found) -> String {
     match (&found.maker, &found.file) {
-        (Some(maker), Some(_)) => format!("{maker}, signature valid"),
-        (Some(maker), None) => maker.clone(),
+        (Some(maker), Some(_)) => format!("{}, signature valid", signature::shown(maker)),
+        (Some(maker), None) => signature::shown(maker).to_string(),
         (None, _) => "unknown".to_string(),
     }
 }
@@ -332,6 +332,13 @@ Example 1.2.3
   Identity     tells joy who you are
 "
         );
+    }
+
+    #[test]
+    fn a_built_in_plugin_names_its_company_as_vendor() {
+        let (_home, machine) = example();
+        let chosen = machine.first("github").unwrap();
+        assert_eq!(vendor(&chosen.found), "Joydev GmbH");
     }
 
     #[test]

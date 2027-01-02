@@ -128,7 +128,10 @@ fn row(machine: &Machine, members: Option<&[String]>, found: &Found) -> Result<R
             Source::System => "system",
         },
         file: found.file.clone(),
-        vendor: found.maker.clone(),
+        vendor: found
+            .maker
+            .as_deref()
+            .map(|maker| signature::shown(maker).to_string()),
         rights: None,
         permission: None,
         member: None,
@@ -289,7 +292,7 @@ fn install(machine: &Machine, id: &str) -> Result<()> {
         offer.version,
         short_path(&file),
         match signature::maker(&module, &signature::known()) {
-            Some(maker) => format!("{maker}, signature valid"),
+            Some(maker) => format!("{}, signature valid", signature::shown(maker)),
             None => "unknown".to_string(),
         }
     );

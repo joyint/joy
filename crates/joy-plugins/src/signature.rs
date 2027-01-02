@@ -14,8 +14,17 @@ const HEAD: &[u8] = b"\x00\x4e\x0djoy:signature";
 /// The makers joy knows, each with the public half of its key in hex.
 const KNOWN: &[(&str, &str)] = &[];
 
-/// Who ships the built-in plugins.
+/// Who ships the built-in plugins. The name keys the permissions and the
+/// credentials kept for them, so it does not change; people read [`shown`].
 pub const JOYINT: &str = "Joyint";
+
+/// The name of `maker` as people read it.
+pub fn shown(maker: &str) -> &str {
+    match maker == JOYINT {
+        true => "Joydev GmbH",
+        false => maker,
+    }
+}
 
 /// Somebody whose signature counts.
 pub struct Maker {
@@ -110,6 +119,13 @@ mod tests {
             wasmparser::Payload::CustomSection(own)
                 if own.name() == "joy:signature" && own.data().len() == SIGNATURE
         )));
+    }
+
+    #[test]
+    fn the_shipper_is_read_as_its_company_and_kept_under_its_key() {
+        assert_eq!(shown(JOYINT), "Joydev GmbH");
+        assert_eq!(shown("Example"), "Example");
+        assert_eq!(JOYINT, "Joyint");
     }
 
     #[test]
