@@ -98,6 +98,9 @@ impl Desk {
             std::env::remove_var(name);
             std::env::remove_var(name.to_uppercase());
         }
+        let programs = home.path().join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        std::env::set_var("PATH", &programs);
         let anna = Arc::new(Anna::default());
         let places = Places {
             project: None,

@@ -189,8 +189,7 @@ pub fn signed_in(desk: &Desk, forge: &FakeForge, token: &str) -> String {
 fn a_sign_in_answers_its_state_its_login_its_source_and_where_it_is_kept() {
     let desk = Desk::new();
     let (_server, forge) = Server::start("ghp_1");
-    let said: serde_json::Value =
-        serde_json::from_str(&signed_in(&desk, &forge, "ghp_1")).unwrap();
+    let said: serde_json::Value = serde_json::from_str(&signed_in(&desk, &forge, "ghp_1")).unwrap();
     let values: Vec<(String, String)> = said["children"]
         .as_array()
         .unwrap()
@@ -801,12 +800,11 @@ fn a_sign_in_of_gh_is_named_with_the_command_that_ends_it() {
 
     let desk = Desk::new();
     let programs = desk.path().join("programs");
-    std::fs::create_dir(&programs).unwrap();
     let gh = programs.join("gh");
     let hosts = r#"{"hosts":{"git.example.com":[{"login":"anna","active":true}]}}"#;
     std::fs::write(&gh, format!("#!/bin/sh\necho '{hosts}'\n")).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::env::set_var("PATH", format!("{}:/usr/bin:/bin", programs.display()));
+    std::env::set_var("PATH", &programs);
 
     let said = desk.run("github", "logout", &[("server", "https://git.example.com")]);
 

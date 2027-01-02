@@ -298,6 +298,14 @@ pub(crate) mod tests {
         ] {
             std::env::set_var(name, home.path());
         }
+        std::env::set_var("USERPROFILE", home.path());
+        let programs = home.path().join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        std::env::set_var("PATH", &programs);
+        for name in ["http_proxy", "https_proxy", "all_proxy"] {
+            std::env::remove_var(name);
+            std::env::remove_var(name.to_uppercase());
+        }
         home
     }
 

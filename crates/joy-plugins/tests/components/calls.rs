@@ -24,7 +24,13 @@ fn a_module_says_who_it_is_and_what_it_wants() {
     assert!(manifest.rights.vouches_identity);
     assert!(plugin.parts().remote && plugin.parts().repositories && plugin.parts().wake);
     assert_eq!(plugin.commands().unwrap()[0].name, "get");
-    assert!(plugin.settings().unwrap().is_empty());
+    let keys: Vec<String> = plugin
+        .settings()
+        .unwrap()
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+    assert_eq!(keys, ["view", "server"]);
 }
 
 #[test]
@@ -117,7 +123,13 @@ fn items_are_read_and_written_as_far_as_allowed() {
 #[cfg(unix)]
 #[test]
 fn only_the_named_command_runs_and_no_shell_reads_it() {
-    let _home = Home::new();
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = Home::new();
+    let programs = home.path().join("programs");
+    let echo = programs.join("echo");
+    std::fs::write(&echo, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n").unwrap();
+    std::fs::set_permissions(&echo, std::fs::Permissions::from_mode(0o700)).unwrap();
     let plugin = example();
     let mut scope = scope(&plugin);
     let said = run(&plugin, &scope, "exec", &[("name", "$HOME; ls")]).unwrap();

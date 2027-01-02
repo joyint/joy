@@ -39,6 +39,9 @@ impl Home {
             std::env::remove_var(name);
             std::env::remove_var(name.to_uppercase());
         }
+        let programs = dir.path().join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        std::env::set_var("PATH", &programs);
         std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         for level in [git2::ConfigLevel::ProgramData, git2::ConfigLevel::System] {
             // SAFETY: one process per case, and nothing has read git config yet.

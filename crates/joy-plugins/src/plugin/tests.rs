@@ -49,6 +49,10 @@ fn run_short(command: &'static str) -> (Result<(), Ended>, bool) {
     }
     std::env::set_var("LOCALAPPDATA", home.path());
     std::env::set_var("APPDATA", home.path());
+    std::env::set_var("USERPROFILE", home.path());
+    let programs = home.path().join("programs");
+    std::fs::create_dir(&programs).unwrap();
+    std::env::set_var("PATH", &programs);
     let plugin = Plugin::load(joy_test_plugin::EXAMPLE).unwrap();
     let (asked, was_asked) = channel();
     let files = Arc::new(Files::new("example", None).unwrap());
