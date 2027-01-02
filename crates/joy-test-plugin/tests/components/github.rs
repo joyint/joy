@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use joy_core::host::HostKind;
+use joy_core::plugins::files::PluginFiles;
 use joy_core::plugins::remote::{Access, Asking, NewRepository, Release};
 use joy_core::plugins::Error;
 use joy_forge_fake::{Call, FakeForge, Reply};
@@ -570,6 +571,30 @@ fn signing_out_needs_a_server_or_all_of_them() {
     assert!(!signed_in(&first) && !signed_in(&second));
     let said = desk.run("github", "logout", &[("all", "true")]).unwrap();
     assert!(said.contains("Nobody is signed in to GitHub"), "{said}");
+}
+
+#[test]
+fn the_accounts_are_listed_by_name_where_only_the_token_was_kept() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    signed_in(&desk, &forge, "ghp_1");
+    let list = format!("accounts {}", forge.base());
+    PluginFiles::new("github")
+        .unwrap()
+        .change_local_data(None, &list, None)
+        .unwrap();
+    std::env::set_var("GH_ENTERPRISE_TOKEN", "ghp_1");
+
+    let shown = desk.run("github", "accounts", &[]).unwrap();
+
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    let logins: Vec<&str> = shown["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[0].as_str().unwrap())
+        .collect();
+    assert_eq!(logins, ["anna", "anna"], "{shown}");
 }
 
 #[test]
