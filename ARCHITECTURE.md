@@ -10,7 +10,7 @@ For the product vision and data model see [VISION.md](./VISION.md); for conventi
 
 ## Technology Stack
 
-Rust (edition 2021, latest stable toolchain), built as the `joy` binary and its forge connector `joy-forge`. Key libraries by role: **clap** (CLI and shell completion), **serde** + **serde_yaml_ng** (YAML for `.joy/` files, JSON for machine output), **git2** (every Git and forge contact, no git process), **thiserror** (typed errors in library crates) and **anyhow** (CLI error propagation), **insta** (snapshot tests). The exact, current versions are in [`Cargo.toml`](./Cargo.toml); this document does not restate them.
+Rust (edition 2021, latest stable toolchain), built as the `joy` binary. Key libraries by role: **clap** (CLI and shell completion), **serde** + **serde_yaml_ng** (YAML for `.joy/` files, JSON for machine output), **git2** (every Git and forge contact, no git process), **thiserror** (typed errors in library crates) and **anyhow** (CLI error propagation), **insta** (snapshot tests). The exact, current versions are in [`Cargo.toml`](./Cargo.toml); this document does not restate them.
 
 ### Versioning Policy
 
@@ -21,20 +21,22 @@ Dependencies are pinned to their current stable major.minor. Stable minor releas
 The MIT-licensed crates (`crates/`); the two the others build on:
 
 - **joy-core** - the shared foundation. Data model (`model/`), YAML storage and project-root detection (`store.rs`), item and milestone logic with collision-safe IDs and dependency-cycle detection (`items.rs`, `milestones.rs`), status workflow and capability gates (`guard.rs`), identity and delegation auth (`identity.rs`, `member_id.rs`, `members_file.rs`, `auth/`), client-side encryption usage (`crypt.rs`; the implementation is the separate [crypt](https://github.com/joyint/crypt) project), VCS and forge integration (`vcs/`, `git_ops.rs`), the append-only audit log (`event_log.rs`), embedded-file sync (`embedded.rs`), templating (`templates.rs`), and schema migrations (`migrations/`). Jyn's `jyn-core` depends on this crate and extends `Item` with recurrence.
-- **joy-cli** - the `joy` binary: CLI commands (`commands/`, clap), semantic colour output, shell completion, and forge and release helpers; and the `joy-forge` connector binary.
+- **joy-cli** - the `joy` binary: CLI commands (`commands/`, clap), semantic colour output, shell completion, and forge and release helpers.
 
-Beside them: **joy-model** (member references and interaction levels, shared with the browser build), **joy-ai** (AI tool setup and the turn engine), **joy-chat** and **joy-chat-store** (the sealed chats and their Git storage), **joy-forge-net** with **joy-github**, **joy-gitlab** and **joy-gitea** (the forges `joy-forge` carries), **joy-bi** (the reference plugin), **joy-telemetry**, **joy-process**, and for tests only **joy-test-env** and **joy-forge-fake**.
+Beside them: **joy-model** (member references and interaction levels, shared with the browser build), **joy-ai** (AI tool setup and the turn engine), **joy-chat** and **joy-chat-store** (the sealed chats and their Git storage), **joy-plugins** (runs plugins, which are WebAssembly modules, with the rights a person allowed), **joy-telemetry**, **joy-process**, and for tests only **joy-test-env**, **joy-test-plugin** and **joy-forge-fake**.
+
+The plugins themselves are a workspace of their own, `plugins/`, built for `wasm32-wasip2`: the SDK (`sdk`), **github**, **gitlab** and **gitea** with what they share (`forge`), **bi**, **msplanner** and an example. Their interfaces are the WIT files in `crates/joy-plugins/wit`.
 
 AI members use Joy the way humans do: an AI agent (for example Claude Code) invokes the `joy` CLI for its work on the item store - `joy show`, `joy ls`, `joy add`, `joy comment` - and `joy-core` governs those calls exactly as it governs a human caller (capabilities, status gates and `allow_ai`, signed delegation, and the audit log). The agent's execution sandbox and orchestration, and the platform's server side, live in the separate, commercially licensed platform and app projects.
 
 **The limit on a person's own machine.** These checks hold for callers that go through the `joy` CLI. They do not protect against a program that runs as the same operating-system user as the person. Such a program can read the session file of a signed-in person (for the lifetime of a session it holds the identity seed, so that chats open without asking for the passphrase again), it can write a session file of its own, and it can edit the YAML files under `.joy/` directly. Joy does not claim to prevent that. What makes such an act visible is the audit: a change without its guard entry in the log is what the planned Judge, a separate auditor, reports; and on a platform the server and the forge decide what is accepted. The log files under `.joy/logs/` carry a checksum each and flush files name the one before them with its checksum, so `joy log verify` finds a line changed by hand; whoever can write the files can also compute new checksums, so this shows mistakes and careless edits, and proving more is the Judge's part. Each clone writes its own log file per branch and UTC day (the name is computed from the branch, the machine and the folder), so the log merges without a conflict; `joy log flush` folds closed days into one immutable file per day, and when an item last changed is derived from the log rather than kept in the item file.
 
-For Antigravity, `joy ai init` detects the `agy` launcher and generates a project skill in `.agents/skills/joy/` plus namespaced capability agents in `.agents/agents/joy-*/`. Antigravity and Vibe share a tool-neutral root `AGENTS.md`; authentication, not this shared file, determines each agent's Joy identity.
+`joy ai init` writes one set of instructions for all AI tools: joy's block in the root `AGENTS.md` and the skill in `.agents/skills/joy/`. Claude Code skips `AGENTS.md` where it finds an instruction file of its own and reads skills only from `.claude/skills/`, so it gets a block in `.claude/CLAUDE.md` that imports `AGENTS.md` and a copy of the skill. Settings and agent definitions stay per tool. The instructions name no tool; authentication determines each agent's Joy identity. The block is managed by `managed_block.rs`, which leaves every byte around it alone. A generated `AGENTS.md` is hidden through the clone's `info/exclude`, never through `.gitignore`, so a team's own is not. Former layouts are known only to `migrations/ai_tools`, which runs with the refresh of each tool because these files differ per checkout.
 
 ```mermaid
 graph TD
     CORE[joy-core<br/>data model, storage, status + gates,<br/>identity/auth, vcs/forge, audit log]
-    CLI[joy-cli<br/>joy and joy-forge binaries]
+    CLI[joy-cli<br/>the joy binary]
     JYN[jyn-core<br/>external: extends Item with recurrence]
     APP[app<br/>external: Tauri app]
 
@@ -53,7 +55,7 @@ joy/
 ├── README.md  VISION.md  ARCHITECTURE.md  CONTRIBUTING.md  SECURITY.md
 ├── crates/
 │   ├── joy-core/           # shared library (data model, storage, auth, vcs, guard)
-│   ├── joy-cli/            # the `joy` and `joy-forge` binaries
+│   ├── joy-cli/            # the `joy` binary
 │   ├── joy-ai/             # AI tool setup, turn engine
 │   └── ...                 # the crates listed above
 ├── docs/                   # public, longer-form docs (e.g. user/Tutorial.md)
@@ -64,7 +66,9 @@ joy/
 
 ## Sync and Data Flow
 
-The CLI and the Tauri app operate on a local `.joy/` directory through `joy-core` as a Rust library, reading and writing the files directly. Synchronisation is Git: the data is versioned YAML carried as Git history and travels with the repository's push and pull (see `JOY-01CC-94 - ADR: Git as sync backend` for the rationale); forge sign-in and forge API calls go through the `joy-forge` connector. The `joy` CLI does not talk to the platform; the platform runs `joy-core` on its own checkout of the same repository.
+The CLI and the Tauri app operate on a local `.joy/` directory through `joy-core` as a Rust library, reading and writing the files directly. Synchronisation is Git: the data is versioned YAML carried as Git history and travels with the repository's push and pull (see `JOY-01CC-94 - ADR: Git as sync backend` for the rationale); forge sign-in and forge API calls go through the plugins **github**, **gitlab** and **gitea**, which are part of joy. The `joy` CLI does not talk to the platform; the platform runs `joy-core` on its own checkout of the same repository.
+
+Every host says once, at its entry point, who is behind the process (`joy-core/src/host.rs`): `Interactive` (a person at the terminal or in the app), `Background` (a hook, a worker, a server; the default) or `Delegated` (a live delegation session, also in a terminal). Only an interactive host is asked a question. For the other two the host key question is not installed: an unknown host key is refused, and the refusal names the fingerprint, the `known_hosts` file and the line to add.
 
 ## Security
 

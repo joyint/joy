@@ -1,0 +1,12 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:wake@1.0.0;
+
+interface wake {
+  use joy:types/types@1.0.0.{error};
+
+  /// Called about once a second while the project is open, never while the last
+  /// call still runs. A plugin with nothing to do answers at once.
+  wake: func() -> result<_, error>;
+}

@@ -145,6 +145,11 @@ impl DirEntry {
     pub fn file_type(&self) -> Result<FileType> {
         self.inner.file_type()
     }
+
+    /// Size and times of the entry itself, never of what a link points to.
+    pub fn metadata(&self) -> Result<std::fs::Metadata> {
+        self.inner.metadata()
+    }
 }
 
 /// An access that does not follow a link in the last place of `path`.

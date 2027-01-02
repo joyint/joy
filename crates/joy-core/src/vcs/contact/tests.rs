@@ -38,6 +38,7 @@ fn evidence(
         host: host.to_string(),
         proxy: None,
         org_wall: None,
+        plugin_not_allowed: false,
     }
 }
 
@@ -62,6 +63,7 @@ fn every_state_has_a_word_and_an_old_word() {
         (Failure::NoPushRights, "no_push_rights", "denied"),
         (Failure::NeedsHostTrust, "needs_host_trust", "denied"),
         (Failure::ScopeMissing, "scope_missing", "denied"),
+        (Failure::PluginNotAllowed, "plugin_not_allowed", "denied"),
         (Failure::PluginMissing, "plugin_missing", "error"),
         (Failure::PluginOutdated, "plugin_outdated", "error"),
         (Failure::TlsUntrusted, "tls_untrusted", "error"),
@@ -311,6 +313,7 @@ fn a_proxy_407_names_the_proxy_and_the_two_texts_differ() {
             host: "github.com".to_string(),
             proxy: None,
             org_wall: None,
+            plugin_not_allowed: false,
         }
         .through_proxy("proxy.acme.example:8080")
     };
@@ -597,7 +600,7 @@ fn a_404_is_never_offline() {
         v.sentence
     );
 
-    // Where the connector found the wall, the same 404 is the wall, and
+    // Where the plugin found the wall, the same 404 is the wall, and
     // the page an owner acts on travels with it.
     let mut walled = https_fetch(
         error(
@@ -639,6 +642,46 @@ fn a_404_is_never_offline() {
         v.sentence
     );
     assert_ne!(v.failure, Failure::Offline);
+}
+
+#[test]
+fn a_plugin_without_permission_is_allowed_and_not_signed_in_to() {
+    let refused = |message: &str, credential| {
+        let mut one = https_fetch(
+            error(Code::GenericError, Class::Http, message),
+            "github.com",
+        );
+        one.credential = credential;
+        one.token_worked_before = false;
+        one.plugin_not_allowed = true;
+        classify(&one)
+    };
+    for message in [
+        "unexpected http status code: 401",
+        "unexpected http status code: 404",
+        "too many redirects or authentication replays",
+    ] {
+        assert_eq!(
+            refused(message, CredentialSource::NonePresented),
+            Failure::PluginNotAllowed,
+            "{message}"
+        );
+    }
+    // The machine's own helper had a login, and the server refused that one.
+    assert_eq!(
+        refused(
+            "unexpected http status code: 401",
+            CredentialSource::HelperPresented
+        ),
+        Failure::NeedsSignIn
+    );
+    assert_eq!(
+        refused(
+            "unexpected http status code: 503",
+            CredentialSource::NonePresented
+        ),
+        Failure::Offline
+    );
 }
 
 #[test]
@@ -748,7 +791,7 @@ fn the_oracle_is_asked_once_per_host_and_decides_the_github_403() {
     );
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     // The call is limited, not the verdict: inside the strike window the
-    // connector is not asked again AND its answer still stands.
+    // plugin is not asked again AND its answer still stands.
     for _ in 0..5 {
         assert_eq!(classify(&forbidden()), Failure::NeedsOrgApproval);
     }
@@ -818,28 +861,6 @@ fn the_rate_limit_sentence_carries_the_wait_when_there_is_one() {
     assert_eq!(
         rate_limited_sentence("github.com", Duration::from_secs(20)),
         "GitHub is rate limiting us, retrying in 1 minute."
-    );
-}
-
-#[test]
-fn the_connectors_answers_are_states() {
-    assert_eq!(
-        classify_plugin(&PluginEvidence::Missing),
-        Failure::PluginMissing
-    );
-    assert_eq!(
-        classify_plugin(&PluginEvidence::Outdated),
-        Failure::PluginOutdated
-    );
-    assert_eq!(
-        classify_plugin(&PluginEvidence::ScopeMissing),
-        Failure::ScopeMissing
-    );
-    assert_eq!(
-        classify_plugin(&PluginEvidence::NeedsSso {
-            url: Some("https://github.com/orgs/acme/sso".into())
-        }),
-        Failure::NeedsSso
     );
 }
 
@@ -983,38 +1004,6 @@ fn libgit2s_own_words_never_become_a_contacts_sentence() {
 }
 
 #[test]
-fn a_connector_answer_carries_its_sentence_and_its_action() {
-    let sso = PluginEvidence::NeedsSso {
-        url: Some("https://github.com/orgs/acme/sso".into()),
-    };
-    let v = plugin_verdict(&sso, "github.com");
-    assert_eq!(v.failure, Failure::NeedsSso);
-    assert_eq!(
-        v.sentence,
-        "Your organisation requires single sign-on for this login."
-    );
-    assert_eq!(v.next_step.as_deref(), Some("open the sign-on page"));
-    assert_eq!(
-        v.action.as_deref(),
-        Some("https://github.com/orgs/acme/sso")
-    );
-    assert!(v.detail.is_empty(), "no libgit2 was involved");
-
-    let e = plugin_failed(&PluginEvidence::Missing, "github.com");
-    assert_eq!(failure_of(&e), Failure::PluginMissing);
-    assert_eq!(
-        e.to_string(),
-        "The GitHub connector is missing on this machine. (repair)"
-    );
-    // a connector that answered `scope_missing` says WHAT it does not
-    // allow, in the own words
-    assert_eq!(
-        plugin_verdict(&PluginEvidence::ScopeMissing, "gitlab.com").sentence,
-        "Your GitLab sign in does not allow creating projects."
-    );
-}
-
-#[test]
 fn the_button_is_a_label_and_the_instruction_is_behind_it() {
     let v = verdict(&https_fetch(
         error(
@@ -1041,6 +1030,7 @@ fn the_button_is_a_label_and_the_instruction_is_behind_it() {
         Failure::NeedsSso,
         Failure::NeedsHostTrust,
         Failure::ScopeMissing,
+        Failure::PluginNotAllowed,
         Failure::PluginMissing,
         Failure::PluginOutdated,
         Failure::TlsUntrusted,

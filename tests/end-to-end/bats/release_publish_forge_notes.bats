@@ -4,7 +4,7 @@
 # failed after pushing) and carries only the installer section. The notes must
 # land anyway, above what is there, and a second run must not repeat them.
 #
-# The release verb speaks REST through the connector's HTTP client, so the forge
+# The plugin speaks REST, so the forge
 # boundary is the fake API and gh only a source of a TOKEN. The fake is
 # STATEFUL: what a PATCH writes, the next GET reports, so idempotence is
 # observed as the forge would show it.
@@ -15,7 +15,7 @@ load forge_fake
 # A project with a real remote, so publish reaches the forge step instead of
 # dying at git push.
 #
-# The remote URL is a GitHub one, which tells the connector which repository the
+# The remote URL is a GitHub one, which tells the plugin which repository the
 # release belongs to; git's `pushurl` sends the push to a local bare repository,
 # so nothing leaves the machine.
 setup_publishable_project() {
@@ -89,9 +89,8 @@ run the installer"
     start_fake_forge
     point_forge_at_fake github.test github
     : > "$FAKE_FORGE_DIR/release_body"
-    # No gh and no curl exist at all: the PATH holds only joy (with the
-    # connector beside it) and the few tools this case needs, so a gh or curl on
-    # the developer's machine cannot answer for the connector.
+    # No gh and no curl exist at all: the PATH holds only joy and the few tools this case needs, so a gh or curl on
+    # the developer's machine cannot answer for the plugin.
     mkdir -p "$TEST_DIR/min-bin"
     for tool in git grep; do
         ln -sf "$(command -v "$tool")" "$TEST_DIR/min-bin/$tool"
@@ -109,5 +108,56 @@ run the installer"
     PATH="$SAVED_PATH"
     grep -q "POST /repos/example/demo/releases" "$FAKE_FORGE_DIR/calls"
     grep -q "Bearer gho_only-in-the-environment" "$FAKE_FORGE_DIR/authorization"
+    teardown_fake
+}
+
+@test "the release goes to origin, whatever other remote comes first" {
+    setup_publishable_project
+    git remote add backup "https://github.test/example/backup.git"
+    install_forge_stub ""
+
+    run -0 joy release publish --forge github
+    grep -q "POST /repos/example/demo/releases" "$FAKE_FORGE_DIR/calls"
+    run -1 grep -q "/repos/example/backup/releases" "$FAKE_FORGE_DIR/calls"
+    teardown_fake
+}
+
+@test "a token from stdin signs in, and signing out names a server or all" {
+    start_fake_forge
+    point_forge_at_fake github.test github
+
+    run -1 joy github login --server github.test </dev/null
+    [[ "$output" == *"--token-stdin"* ]]
+    run -0 joy github login --server github.test --token-stdin --for create <<< "ghp_from-stdin"
+    [[ "$output" == *"Signed in to github.test as alice-login"* ]]
+    [[ "$output" != *"ghp_from-stdin"* ]]
+    grep -q "Bearer ghp_from-stdin" "$FAKE_FORGE_DIR/authorization"
+
+    run -1 joy github logout
+    [[ "$output" == *"--server"*"--all"* ]]
+    run -0 joy github logout --all
+    [[ "$output" == *"Signed out of github.test as alice-login"* ]]
+    teardown_fake
+}
+
+@test "a refused sign-in answers with a state word under --json" {
+    start_fake_forge
+    point_forge_at_fake github.test github
+
+    run -1 --separate-stderr joy github login --server github.test --json </dev/null
+    [ "$(jq -r '.data.state' <<< "$output")" = "needs_sign_in" ]
+    [ "$(jq -r '.data.host' <<< "$output")" = "github.test" ]
+    [[ "$(jq -r '.data.message' <<< "$output")" == *"--token-stdin"* ]]
+    run -1 --separate-stderr joy github logout --json
+    [ "$(jq -r '.data.state' <<< "$output")" = "error" ]
+
+    unset JOY_PLUGINS_ALLOWED
+    joy plugins disable github
+    run -1 --separate-stderr joy github login --server github.test --json </dev/null
+    [ "$(jq -r '.data.state' <<< "$output")" = "plugin_not_allowed" ]
+    [ "$(jq -r '.data.action' <<< "$output")" = "run \`joy plugins enable github\`" ]
+    joy init --name "Test" >/dev/null
+    run -1 joy project set forge github
+    [[ "$output" == *"GitHub is not allowed on this machine"* ]]
     teardown_fake
 }

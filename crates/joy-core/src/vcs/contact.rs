@@ -59,6 +59,8 @@ pub enum Failure {
     NeedsHostTrust,
     /// The login is valid but was granted too little access.
     ScopeMissing,
+    /// The plugin for this host has no permission from the person yet.
+    PluginNotAllowed,
     /// The forge connector binary is not on this machine.
     PluginMissing,
     /// The connector on this machine speaks an older protocol.
@@ -93,6 +95,7 @@ impl Failure {
                 | Failure::NoPushRights
                 | Failure::NeedsHostTrust
                 | Failure::ScopeMissing
+                | Failure::PluginNotAllowed
         )
     }
 
@@ -107,6 +110,7 @@ impl Failure {
             Failure::NoPushRights => "no_push_rights",
             Failure::NeedsHostTrust => "needs_host_trust",
             Failure::ScopeMissing => "scope_missing",
+            Failure::PluginNotAllowed => "plugin_not_allowed",
             Failure::PluginMissing => "plugin_missing",
             Failure::PluginOutdated => "plugin_outdated",
             Failure::TlsUntrusted => "tls_untrusted",
@@ -130,6 +134,7 @@ impl Failure {
             | Failure::NoPushRights
             | Failure::NeedsHostTrust
             | Failure::ScopeMissing
+            | Failure::PluginNotAllowed
             | Failure::Denied => "denied",
             Failure::PluginMissing
             | Failure::PluginOutdated
@@ -155,12 +160,11 @@ impl Failure {
             Failure::NeedsHostTrust => {
                 format!("This machine has never seen the host key of {host}.")
             }
-            // Reached when the connector answers `scope_missing` to a verb that
-            // creates a project, the one verb whose scope set is wider than the
-            // sync set.
+            // Only creating a project needs more than the sync set.
             Failure::ScopeMissing => {
                 format!("Your {forge} sign in does not allow creating projects.")
             }
+            Failure::PluginNotAllowed => format!("The plugin for {forge} is not allowed yet."),
             Failure::PluginMissing => format!("The {forge} connector is missing on this machine."),
             Failure::PluginOutdated => {
                 format!("The {forge} connector on this machine is too old.")
@@ -194,6 +198,7 @@ impl Failure {
             Failure::NeedsSso => Some("open the sign-on page"),
             Failure::NeedsHostTrust => Some("show the fingerprint"),
             Failure::ScopeMissing => Some("sign in again with wider access"),
+            Failure::PluginNotAllowed => Some("allow the plugin"),
             Failure::PluginMissing => Some("repair"),
             Failure::PluginOutdated => Some("show how to replace it"),
             Failure::TlsUntrusted => Some("show what to do"),
@@ -266,7 +271,7 @@ pub enum ContactDirection {
 pub enum CredentialSource {
     /// Nothing: an anonymous contact.
     NonePresented,
-    /// A forge access token (the platform's, or the connector's).
+    /// A forge access token (the platform's, or a plugin's).
     TokenPresented,
     /// A credential the machine's helper handed out.
     HelperPresented,
@@ -297,12 +302,15 @@ pub struct ContactEvidence {
     /// joy configured one; `None` otherwise. Not the forge host: a 407 names
     /// this machine, never [`ContactEvidence::host`].
     pub proxy: Option<String>,
-    /// What the CONNECTOR said before the contact: `Some` means the token is
+    /// What the plugin said before the contact: `Some` means the token is
     /// good, the login is the right one and the organisation has not approved
-    /// Joy, with the approval page where named. Only the connector can tell
+    /// Joy, with the approval page where named. Only the plugin can tell
     /// that wall from "not this login". A bare 404 may never name a wall: a
     /// renamed, deleted or out of scope repository answers it too.
     pub org_wall: Option<super::resolver::OrgWall>,
+    /// The plugin for this remote gave no credential because the person has not
+    /// allowed it.
+    pub plugin_not_allowed: bool,
 }
 
 impl ContactEvidence {
@@ -323,6 +331,7 @@ impl ContactEvidence {
             credential,
             token_worked_before: token_worked_before(&host),
             org_wall: super::resolver::org_wall(&host, url),
+            plugin_not_allowed: super::resolver::plugin_not_allowed(&host, url),
             host,
             proxy: None,
         }
@@ -439,8 +448,7 @@ pub enum HostFamily {
 
 static FAMILIES: Mutex<Option<HashMap<String, HostFamily>>> = Mutex::new(None);
 
-/// Teach joy what software a self hosted host runs (the connector reads
-/// `forges.yaml`). Without an entry the family is guessed from the host name:
+/// Teach joy what software a self hosted host runs. Without an entry the family is guessed from the host name:
 /// right for the three public forges and the usual `gitlab.<company>` and
 /// `git.<company>`.
 pub fn set_host_family(host: &str, family: HostFamily) {
@@ -510,7 +518,7 @@ pub enum OracleAnswer {
     Denied,
 }
 
-/// The hook the connector fills with `GET /rate_limit`. Asked ONLY when this
+/// The hook for the forge's own `GET /rate_limit`. Asked ONLY when this
 /// module's conditions hold: status exactly 403 or 429, transport https, a
 /// GitHub host, at most once per host per strike window.
 pub trait RateLimitOracle: Send + Sync {
@@ -705,6 +713,14 @@ struct Decision {
     action: Option<String>,
 }
 
+/// A login is missing, or the plugin that would give one has no permission.
+fn no_login(ev: &ContactEvidence) -> Decision {
+    plain(match ev.plugin_not_allowed && !ev.credential.is_some() {
+        true => Failure::PluginNotAllowed,
+        false => Failure::NeedsSignIn,
+    })
+}
+
 /// A state that says everything about itself.
 fn plain(failure: Failure) -> Decision {
     Decision {
@@ -811,7 +827,7 @@ fn decide(ev: &ContactEvidence) -> Decision {
     // and it says so itself (http.c:439-440). A login is what is
     // missing, not a refusal of one.
     if message.contains(REPLAY_SENTENCE) {
-        return plain(Failure::NeedsSignIn);
+        return no_login(ev);
     }
 
     if code == Code::Timeout
@@ -822,7 +838,7 @@ fn decide(ev: &ContactEvidence) -> Decision {
     }
 
     // An https 401 that libgit2 turned into GIT_EAUTH itself. Under a wall the
-    // connector named, that 401 is the wall and not a missing login: the person
+    // plugin named, that 401 is the wall and not a missing login: the person
     // IS signed in, so telling them to sign in again is wrong.
     if code == Code::Auth && ev.transport == Transport::Https {
         return match &ev.org_wall {
@@ -830,7 +846,7 @@ fn decide(ev: &ContactEvidence) -> Decision {
                 action: wall.url.clone(),
                 ..plain(Failure::NeedsOrgApproval)
             },
-            None => plain(Failure::NeedsSignIn),
+            None => no_login(ev),
         };
     }
 
@@ -838,7 +854,7 @@ fn decide(ev: &ContactEvidence) -> Decision {
 }
 
 fn decide_by_status(ev: &ContactEvidence, family: HostFamily, status: u16) -> Decision {
-    // The connector already asked the forge who this token is and what the
+    // The plugin already asked the forge who this token is and what the
     // organisation does with it. Where it found the wall, the forge's refusal
     // of THIS repository is that wall, whichever number it wears: 404 (GitHub
     // hides what a token may not see), 403 with the restriction named, or 401
@@ -853,7 +869,9 @@ fn decide_by_status(ev: &ContactEvidence, family: HostFamily, status: u16) -> De
         }
     }
     match status {
-        401 => plain(Failure::NeedsSignIn),
+        401 => no_login(ev),
+        // A server hides what nobody may see who is not signed in.
+        403 | 404 if no_login(ev).failure == Failure::PluginNotAllowed => no_login(ev),
         429 => {
             // The wait comes from the plugin on GitHub only, otherwise from the
             // strike table: STRIKE_LASTS, the same window `run` sets when it
@@ -902,7 +920,7 @@ fn decide_by_status(ev: &ContactEvidence, family: HostFamily, status: u16) -> De
                 },
                 // GitLab's failed authentication ban sends no header and cannot
                 // be cleared by signing in: the wait comes from GitLab's
-                // documentation and the connector is NOT asked.
+                // documentation and the plugin is NOT asked.
                 (HostFamily::GitLabCom, _) | (HostFamily::GitLabSelfManaged, _) => Decision {
                     failure: Failure::RateLimited,
                     wait: gitlab_ban_wait(family),
@@ -918,7 +936,7 @@ fn decide_by_status(ev: &ContactEvidence, family: HostFamily, status: u16) -> De
         }
         // A 404 to a fetch is a missing repository, and a token that
         // authenticated on this host does not make it a wall. The wall has its
-        // own evidence: the connector names it, with the page an owner acts on.
+        // own evidence: the plugin names it, with the page an owner acts on.
         404 if ev.direction == ContactDirection::Fetch => Decision {
             failure: Failure::Error,
             wait: None,
@@ -974,68 +992,12 @@ fn proxy_auth(ev: &ContactEvidence, message: &str) -> Decision {
 }
 
 /// Whether this failure gets ONE cache invalidation and one re-ask of the
-/// connector: a token that worked before was presented and the host asks for a
+/// plugin: a token that worked before was presented and the host asks for a
 /// login. Anything else is a sign in, and joy re-asks at most once.
 pub fn wants_token_refresh(evidence: &ContactEvidence) -> bool {
     classify(evidence) == Failure::NeedsSignIn
         && evidence.credential == CredentialSource::TokenPresented
         && evidence.token_worked_before
-}
-
-/// What the forge connector said, in its own words. The runner
-/// produces this; the mapping to a state lives here with the rest
-/// of the table.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PluginEvidence {
-    /// The binary is not there, or it could not be started.
-    Missing,
-    /// It answered protocol 1 to a protocol 2 verb.
-    Outdated,
-    ScopeMissing,
-    /// It answered `needs_sso`; the URL from the `X-GitHub-SSO` header
-    /// is the action.
-    NeedsSso {
-        url: Option<String>,
-    },
-}
-
-pub fn classify_plugin(evidence: &PluginEvidence) -> Failure {
-    match evidence {
-        PluginEvidence::Missing => Failure::PluginMissing,
-        PluginEvidence::Outdated => Failure::PluginOutdated,
-        PluginEvidence::ScopeMissing => Failure::ScopeMissing,
-        PluginEvidence::NeedsSso { .. } => Failure::NeedsSso,
-    }
-}
-
-/// [`classify_plugin`] with the words and the action, so a connector answer
-/// reaches a surface like a libgit2 failure. The `X-GitHub-SSO` URL of a
-/// `needs_sso` answer is the action; `host` names the forge the connector
-/// answered for.
-pub fn plugin_verdict(evidence: &PluginEvidence, host: &str) -> Verdict {
-    let failure = classify_plugin(evidence);
-    Verdict {
-        failure,
-        sentence: failure.sentence(host),
-        next_step: failure.next_step().map(str::to_string),
-        guidance: failure.guidance().map(str::to_string),
-        action: match evidence {
-            PluginEvidence::NeedsSso { url } => url.clone(),
-            _ => None,
-        },
-        wait: None,
-        // no libgit2 was involved: the connector's answer is the whole
-        // evidence, and it is already said in plain words
-        detail: String::new(),
-    }
-}
-
-/// One connector answer as the error joy carries upwards, the way
-/// [`failed`] does it for a libgit2 failure.
-pub fn plugin_failed(evidence: &PluginEvidence, host: &str) -> anyhow::Error {
-    // A connector's own answer never carries the token-refresh evidence: there
-    // is no token here that a 401 could have refused.
-    error_of(plugin_verdict(evidence, host), false)
 }
 
 /// The sources joy tried, as `source: outcome` parts joined by "; ", for
@@ -1788,7 +1750,7 @@ fn note_credential_worked(host: &str) {
         .is_none();
     // The file is written once per host per process: the map above
     // answers every contact after it, so a 1 Hz poll writes nothing
-    // (the rule for the connector, held for the state file too).
+    // (the rule for the plugins, held for the state file too).
     if first {
         super::resolver::note_token_worked(host, super::resolver::TokenProof::Contact);
     }

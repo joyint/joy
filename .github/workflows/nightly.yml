@@ -83,8 +83,8 @@ jobs:
           echo "dist ran successfully"
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
-      # The shape a person unpacks, as release.yml checks it: joy and the
-      # connector in every archive.
+      # The shape a person unpacks, as release.yml checks it: joy in every
+      # archive.
       - name: Check the archive shape
         if: ${{ steps.decide.outputs.build == 'true' }}
         shell: bash
@@ -93,7 +93,7 @@ jobs:
           missing=$(jq -r '
             .artifacts | to_entries[]
             | select(.value.kind == "executable-zip") | . as $archive
-            | (["joy", "joy-forge"] - [$archive.value.assets[].name])
+            | (["joy"] - [$archive.value.assets[].name])
             | select(length > 0)
             | "\($archive.key) is missing \(join(", "))"' plan-dist-manifest.json)
           if [ -n "$missing" ]; then
@@ -193,7 +193,7 @@ jobs:
         run: |
           $dir = "target/${{ join(matrix.targets, '_') }}/dist"
           $failed = $false
-          foreach ($name in @("joy.exe", "joy-forge.exe")) {
+          foreach ($name in @("joy.exe")) {
             $path = Join-Path $dir $name
             if (-not (Test-Path $path)) {
               Write-Host "::error::$path is missing, the archive would ship without it"
@@ -214,9 +214,9 @@ jobs:
         run: |
           dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
       # The macOS binaries are NOT Developer ID signed here. They are ad hoc
-      # signed, so to the macOS keychain a nightly connector is a different
+      # signed, so to the macOS keychain a nightly joy is a different
       # program from the released one (see release.yml) and asks again for a
-      # stored forge token.
+      # stored sign-in.
       - id: cargo-dist
         name: Post-build
         shell: bash

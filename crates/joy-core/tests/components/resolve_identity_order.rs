@@ -4,22 +4,20 @@
 //! `resolve_identity`'s order: a delegation session, then the person signed in
 //! at this terminal, then git config (repository before global), then the forge
 //! account, and nothing else. ONE test in its own process: HOME, libgit2's
-//! config paths, the plugin search directories and JOY_SESSION are process
-//! state. Unix only: step 4's stub connector is a shell script.
+//! config paths, the registered plugins and JOY_SESSION are process state. Unix only: the home directory is HOME there.
 
 #![cfg(unix)]
 
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use joy_core::auth::redeem::redeem_ai_session;
 use joy_core::auth::token::{create_token, encode_token, TokenIssueParams, TokenSigningKeys};
 use joy_core::auth::{session, IdentityKeypair};
-use joy_core::forge_plugins;
 use joy_core::identity::{acting_member_key, resolve_identity};
 use joy_core::init::{init, InitOptions};
 use joy_core::model::project::{AiDelegationEntry, Member, MemberCapabilities};
+
+use crate::remote_plugin;
 
 /// A machine with no git identity anywhere: no global config, no XDG config, no
 /// system config, and a working directory outside every repository.
@@ -125,41 +123,6 @@ fn found(root: &Path, founder: &str) {
         ..InitOptions::new(root.to_path_buf())
     })
     .unwrap();
-}
-
-fn stub(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    {
-        let mut file = std::fs::File::create(&path).expect("write the stub");
-        file.write_all(body.as_bytes()).expect("write the stub");
-        file.flush().expect("flush the stub");
-    }
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("make the stub executable");
-    path
-}
-
-/// A minimal protocol 2 connector body: `claims_json` and `identity_json`
-/// are the raw answers to those two verbs, so one template serves both
-/// the step 4 match and the "nobody signed in" negative case.
-fn plugin_stub(claims_json: &str, identity_json: &str) -> String {
-    let template = r#"#!/bin/sh
-if [ "$1" = version ]; then
-  echo '{"protocol":2,"plugin":"test stub","forges":["github","gitlab","gitea"]}'
-  exit 0
-fi
-shift
-verb="$1"
-shift
-case "$verb" in
-  claims) echo '__CLAIMS__' ;;
-  identity) echo '__IDENTITY__' ;;
-  *) echo '{}' ;;
-esac
-"#;
-    template
-        .replace("__CLAIMS__", claims_json)
-        .replace("__IDENTITY__", identity_json)
 }
 
 /// Register a live, redeemable AI delegation from `human` to `ai` and return
@@ -398,21 +361,11 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
     forget_the_global_git_config(home.path());
 
     // Step 5: neither local nor global names a member; the forge account for
-    // the remote's host does. The stub plays the connector and shadows any real
-    // gh/glab/tea backed plugin: `set_plugin_dirs` is searched before PATH.
+    // the remote's host does.
     let repo = git2::Repository::open(root).unwrap();
     repo.remote("origin", "git@github.example.com:o/r.git")
         .unwrap();
-    let plugins = tempfile::tempdir().unwrap();
-    let stub_path = stub(
-        plugins.path(),
-        forge_plugins::COMBINED_BINARY,
-        &plugin_stub(
-            r#"{"claims":true}"#,
-            r#"{"known":true,"login":"dana","user_id":"1","emails":["dana@example.com"]}"#,
-        ),
-    );
-    forge_plugins::set_plugin_dirs(vec![plugins.path().to_path_buf()]);
+    remote_plugin::signed_in("dana", &["dana@example.com"]);
     add_member(root, "dana@example.com");
     assert_eq!(
         resolve_identity(root).unwrap().member.id(),
@@ -423,11 +376,7 @@ fn the_order_after_joy_02ae_1a_and_its_two_failure_shapes() {
     // Failure shape: git config and the forge account name nobody the project
     // knows. A read command works with an empty member; a write asks for one,
     // naming the git config the person can set.
-    stub(
-        stub_path.parent().unwrap(),
-        forge_plugins::COMBINED_BINARY,
-        &plugin_stub(r#"{"claims":true}"#, r#"{"known":false}"#),
-    );
+    remote_plugin::signed_out();
     assert_eq!(
         resolve_identity(root).unwrap().member.id(),
         "",

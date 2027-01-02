@@ -232,6 +232,7 @@ pub mod bound;
 pub mod certificates;
 pub mod contact;
 pub mod credential_helper;
+pub mod foreign;
 pub mod forge;
 pub mod known_hosts;
 pub mod maintenance;

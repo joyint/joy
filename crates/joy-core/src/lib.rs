@@ -18,7 +18,6 @@ pub mod embedded;
 pub mod error;
 pub mod event_log;
 pub mod filter;
-pub mod forge_plugins;
 pub mod fortune;
 pub mod git_ops;
 pub mod guard;
@@ -29,6 +28,7 @@ pub mod items;
 pub mod job_lifecycle;
 #[cfg(feature = "keychain")]
 pub mod keychain;
+pub mod managed_block;
 pub mod member_files;
 pub mod member_id;
 pub mod member_ref;
@@ -37,6 +37,7 @@ pub mod merge;
 pub mod migrations;
 pub mod milestones;
 pub mod model;
+pub mod plugins;
 pub mod privacy;
 pub mod project_meta;
 pub mod redact;
@@ -54,6 +55,8 @@ pub mod vcs;
 pub mod version_bump;
 pub mod version_files;
 pub mod when;
+
+pub use joy_model::{forge_secrets, nodes};
 
 /// The ONE process-wide TLS trust decision. No single CA setting exists: Linux
 /// verifies against OpenSSL's default paths (which git2's openssl-probe fills,
@@ -123,14 +126,36 @@ pub fn apply_ca_decision(decision: vcs::proxy::CaDecision) {
 }
 
 /// What this machine's configuration says about CA locations before anything is
-/// applied: the two `forges.yaml` keys, then the two git config keys, judged
-/// against the certificate store this build talks to.
+/// applied: joy's own config, the two `forges.yaml` keys, then the two git
+/// config keys, judged against the certificate store this build talks to.
 pub fn ca_locations() -> vcs::proxy::CaDecision {
-    let mut entries = vcs::proxy::forges_yaml_ca(&forges_file());
-    if let Ok(config) = git2::Config::open_default() {
+    ca_locations_at(None)
+}
+
+/// [`ca_locations`] with the git config of the repository at `root`.
+pub fn ca_locations_at(root: Option<&std::path::Path>) -> vcs::proxy::CaDecision {
+    let mut entries = vcs::proxy::config_ca(&personal_ca());
+    for entry in vcs::proxy::forges_yaml_ca(&forges_file()) {
+        if !entries.iter().any(|known| known.kind == entry.kind) {
+            entries.push(entry);
+        }
+    }
+    if let Some(config) = vcs::proxy::git_config_at(root) {
         entries.extend(vcs::proxy::git_config_ca(&config));
     }
     vcs::proxy::ca_decision(entries, vcs::proxy::TrustStore::of_this_build())
+}
+
+/// The `ca` section of the person's own config, which a project cannot set.
+fn personal_ca() -> model::config::CaConfig {
+    #[derive(Default, serde::Deserialize)]
+    struct Personal {
+        #[serde(default)]
+        ca: model::config::CaConfig,
+    }
+    store::read_yaml::<Personal>(&store::global_config_path())
+        .unwrap_or_default()
+        .ca
 }
 
 /// `~/.config/joy/forges.yaml` (Windows: `%APPDATA%\joy\forges.yaml`),

@@ -1,0 +1,21 @@
+[package]
+name = "joy-plugin-forge"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "What the plugins for GitHub, GitLab and Gitea share: sign-in, accounts, servers and answers"
+publish = false
+
+[dependencies]
+base64ct = { version = "1", features = ["alloc"] }
+chrono = { workspace = true, features = ["now"] }
+joy-plugin-sdk = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { version = "0.10", default-features = false }
+wasip2 = "2.0.2"
+
+[dev-dependencies]
+joy-test-env = { path = "../../crates/joy-test-env" }

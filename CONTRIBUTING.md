@@ -117,7 +117,7 @@ against the release build:
 
 | Group | Needs |
 |---|---|
-| `rust` | Rust; starts `joy` and `joy-forge`, forge servers on the loopback interface |
+| `rust` | Rust; starts `joy`, forge servers on the loopback interface |
 | `bats` | bats, python3; drives `joy` from a shell against a fake forge |
 | `install` | installs joy as a customer does. Windows: winget. Elsewhere: the installer script, fresh and as `joy update`, against a local release; on Linux also nfpm, dpkg-deb, rpm (builds and checks the .deb and .rpm) |
 | `release` | bats, jq; `just release` and `just distribute` against a local `origin`, joy, cargo, gh and crates.io stood in |
@@ -173,7 +173,7 @@ Between releases, `.github/workflows/nightly.yml` builds the current `main` for 
 
 Conventional commits: `type(scope): description`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`. Scopes: `core`, `cli`, `ai`, `docs`.
 
-Every commit subject references at least one Joy item id (for example `JOY-0042-AB`), or `[no-item]` for infrastructure commits with no logical backlog item. A `commit-msg` hook enforces this. No emoji.
+Every commit subject references at least one Joy item id (for example `JOY-0042-AB`), or `[no-item]` for infrastructure commits with no logical backlog item. A `commit-msg` hook enforces this, and `just lint-commits` checks the commits of a branch against `main` (`just lint-commits <base>` for another base). No emoji.
 
 AI members end delegated commits with this trailer:
 

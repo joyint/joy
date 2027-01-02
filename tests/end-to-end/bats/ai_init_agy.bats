@@ -77,7 +77,7 @@ load setup
 
     joy ai reset --tool agy --force
     grep -q '<!-- joy:start -->' AGENTS.md
-    [ -f .vibe/skills/joy/SKILL.md ]
+    [ -f .agents/skills/joy/SKILL.md ]
     joy ai reset --tool vibe --force
     [ ! -f AGENTS.md ]
 }

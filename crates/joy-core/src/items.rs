@@ -309,7 +309,7 @@ pub fn jobs_for_item(root: &Path, item_id: &str) -> Result<Vec<Item>, JoyError> 
 /// "CB-0042-A3" -> Some("CB-0042")
 /// "CB-0042"    -> None
 /// "CB-MS-01"   -> None
-fn short_form(full_id: &str) -> Option<&str> {
+pub(crate) fn short_form(full_id: &str) -> Option<&str> {
     let last_dash = full_id.rfind('-')?;
     let suffix = &full_id[last_dash + 1..];
     if suffix.len() != 2 || u8::from_str_radix(suffix, 16).is_err() {
@@ -730,7 +730,7 @@ fn parse_plaintext_crypt_zone(bytes: &[u8]) -> Option<String> {
 }
 
 /// Atomic write: temp file in the same directory, fsync, rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), JoyError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), JoyError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     store_fs::create_dir_all(parent).map_err(|e| JoyError::CreateDir {
         path: parent.to_path_buf(),

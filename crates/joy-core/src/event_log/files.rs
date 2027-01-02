@@ -268,7 +268,7 @@ fn flush_line(line: &Line) -> String {
 
 /// The fields of one `- { k: v, … }` line, or None when it is not one
 /// joy wrote. Values are a double-quoted scalar or a bare word.
-fn parse_fields(line: &str) -> Option<Vec<(String, String)>> {
+pub(crate) fn parse_fields(line: &str) -> Option<Vec<(String, String)>> {
     let inner = line.trim().strip_prefix("- {")?.strip_suffix('}')?.trim();
     let mut out = Vec::new();
     let mut rest = inner;
@@ -314,12 +314,12 @@ fn field<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a str> {
 }
 
 /// A file split into its header lines and the lines after `events:`.
-struct Parts<'a> {
-    header: Vec<&'a str>,
-    events: Vec<&'a str>,
+pub(crate) struct Parts<'a> {
+    pub(crate) header: Vec<&'a str>,
+    pub(crate) events: Vec<&'a str>,
 }
 
-fn split(text: &str) -> Parts<'_> {
+pub(crate) fn split(text: &str) -> Parts<'_> {
     let mut header = Vec::new();
     let mut events = Vec::new();
     let mut in_events = false;
@@ -369,7 +369,7 @@ fn flush_checksum(day_line: &str, events: &[String]) -> String {
     format!("sha256:{}", sha256_hex(text.as_bytes()))
 }
 
-fn render_writer(branch_line: &str, day_line: &str, events: &[&str]) -> String {
+pub(crate) fn render_writer(branch_line: &str, day_line: &str, events: &[&str]) -> String {
     let last = events.last().and_then(|l| parse_fields(l));
     let by = last
         .as_ref()

@@ -12,12 +12,16 @@
 //! - [`project_yaml`], [`item_yaml`], [`board_yaml`]: pure on-read transforms
 //!   of the parsed YAML.
 //! - [`repo`]: filesystem-aware one-shot reconciles at sync time.
+//! - [`ai_tools`]: reconciles of the files joy writes for an AI tool, run with
+//!   the refresh of each tool.
 //! - [`ai_member_name`]: how an AI member's name is read, in every file, chat,
 //!   token and typed word.
 //! - [`m_2026_10_member_files`]: members from project.yaml into files; needs a
 //!   person's key, so not applied on read or sync.
 //! - [`m_2026_10_member_identity`]: member files of joy 0.23 into format 4
 //!   (`type`, `identity`); run right after the one before in the same update.
+//! - [`m_2027_01_forge_accounts`]: the sign-ins and servers of the forge
+//!   connector on this machine into the plugins; run when a host starts.
 //!
 //! A migration a person must say yes to (it changes what an older joy can read
 //! and is signed with their key) is reached only through [`waiting`],
@@ -33,10 +37,12 @@ use crate::error::JoyError;
 /// typed in: THE one way, for every crate and every host.
 pub use joy_model::migrations::ai_member_name;
 
+pub mod ai_tools;
 pub mod board_yaml;
 pub mod item_yaml;
 pub mod m_2026_10_member_files;
 pub mod m_2026_10_member_identity;
+pub mod m_2027_01_forge_accounts;
 pub mod project_yaml;
 pub mod repo;
 

@@ -162,7 +162,7 @@ pub fn enforce(root: &Path, action: &Action, target: &str) -> Result<(), JoyErro
 
 #[derive(Debug, Clone)]
 pub struct GateConfig {
-    /// Whether AI members are allowed to perform this transition.
+    /// Whether AI members and plugins are allowed to perform this transition.
     pub allow_ai: bool,
 }
 
@@ -240,6 +240,28 @@ impl Guard {
         self.judge(action, identity)
     }
 
+    /// [`Guard::check_at`] for a write of `plugin` that an AI member's session
+    /// asked for: both have to be allowed it, and both act for the same person.
+    /// The AI session keeps its job.
+    pub fn check_through(
+        &self,
+        action: &Action,
+        target: &str,
+        plugin: &Identity,
+        caller: &Identity,
+    ) -> Verdict {
+        if caller.person() != plugin.person() {
+            return Verdict::Deny(format!(
+                "{} and the plugin {} do not act for the same person",
+                caller.member, plugin.member
+            ));
+        }
+        match self.check_at(action, target, caller) {
+            Verdict::Deny(reason) => Verdict::Deny(reason),
+            _ => self.check_at(action, target, plugin),
+        }
+    }
+
     /// The jobs of the project, where this guard knows where it lies.
     fn jobs(&self) -> Vec<Item> {
         self.root
@@ -311,6 +333,67 @@ impl Guard {
         }
     }
 
+    /// What a plugin member may do for the person who delegated to it: its own
+    /// capabilities, within the gates that hold for AI members, and of what
+    /// manages items only what the person may do themself. A milestone it
+    /// creates for a person who may manage.
+    fn plugin_verdict(&self, action: &Action, plugin: &Member, identity: &Identity) -> Verdict {
+        let name = identity.member.id();
+        if !identity.authenticated {
+            return Verdict::Deny(format!(
+                "the plugin {name} acts only with a person's delegation"
+            ));
+        }
+        if let Err(reason) = crate::auth::vouch::verify_plugin(&self.project, name, plugin) {
+            return Verdict::Deny(reason);
+        }
+        let person = identity
+            .delegated_by
+            .as_ref()
+            .and_then(|by| self.project.member_by_key(by.id()))
+            .filter(|person| {
+                person.kind == MemberKind::Person && person.delegation_to(name).is_some()
+            });
+        let Some(person) = person else {
+            return Verdict::Deny(format!(
+                "nobody in this project has delegated to the plugin {name} for this"
+            ));
+        };
+        if let Some(gate) = self.closed_gate(action) {
+            return Verdict::Deny(format!(
+                "plugin {name} blocked by gate on {gate} (allow_ai: false)"
+            ));
+        }
+        let required = action.required_capability();
+        let by_the_person = matches!(action, Action::ManageMilestone);
+        if !by_the_person && !plugin.has_capability(&required) {
+            return Verdict::Deny(format!(
+                "the plugin {name} does not have '{required}' capability"
+            ));
+        }
+        if required.is_management() && !person.has_capability(&required) {
+            return Verdict::Deny(format!(
+                "{} does not have '{required}' capability, so the plugin {name} does not have it \
+                 for them either",
+                identity.person()
+            ));
+        }
+        Verdict::Allow
+    }
+
+    /// The gate that closes this status step to everybody but a person, if one
+    /// does.
+    fn closed_gate(&self, action: &Action) -> Option<String> {
+        let Action::ChangeStatus { from, to } = action else {
+            return None;
+        };
+        let key = format!("{} -> {}", status_str(from), status_str(to));
+        self.gates
+            .get(&key)
+            .is_some_and(|gate| !gate.allow_ai)
+            .then_some(key)
+    }
+
     /// Check an action where no target is at hand. A member held to what it
     /// writes ([`Guard::check_at`]) is refused: without a target nothing says
     /// the write is theirs to make.
@@ -354,6 +437,10 @@ impl Guard {
                 ));
             }
         };
+
+        if member.kind == MemberKind::Plugin {
+            return self.plugin_verdict(action, member, identity);
+        }
 
         // A job is under its assignee's control: starting it and handing it to
         // review are the assignee's, whoever else holds the jobs capability;
@@ -405,16 +492,11 @@ impl Guard {
             }
 
             // Configurable gates (e.g. allow_ai: false on review->closed)
-            if let Action::ChangeStatus { from, to } = action {
-                let key = format!("{} -> {}", status_str(from), status_str(to));
-                if let Some(gate) = self.gates.get(&key) {
-                    if !gate.allow_ai {
-                        return Verdict::Deny(format!(
-                            "AI member {} blocked by gate on {} (allow_ai: false)",
-                            identity.member, key
-                        ));
-                    }
-                }
+            if let Some(key) = self.closed_gate(action) {
+                return Verdict::Deny(format!(
+                    "AI member {} blocked by gate on {} (allow_ai: false)",
+                    identity.member, key
+                ));
             }
 
             // Two job steps are a person's, always: approving (new -> open),

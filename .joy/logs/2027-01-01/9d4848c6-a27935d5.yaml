@@ -1,0 +1,8 @@
+branch: "feat/wasm-plugins-bi"
+day: 2027-01-01
+checksum: { value: "sha256:e25b3975298189d4199b5f3ccfc9e6bdad5d3910fd4c4f075172b9e0da51c2ed", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2027-01-01T22:13:17.090Z", events: 4 }
+events:
+- { at: "2027-01-01T21:44:28.679Z", target: "JOY-0325-6A", event: item.status_changed, by: "claude delegated-by:horst.schwarz@joydev.com", details: "new -> in-progress" }
+- { at: "2027-01-01T21:44:28.697Z", target: "JOY-0325-6A", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }
+- { at: "2027-01-01T21:51:40.191Z", target: "project", event: guard.denied, by: "claude delegated-by:horst.schwarz@joydev.com", details: "AI member claude cannot perform manage actions" }
+- { at: "2027-01-01T22:13:17.090Z", target: "JOY-0325-6A", event: comment.added, by: "claude delegated-by:horst.schwarz@joydev.com" }

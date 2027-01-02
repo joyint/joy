@@ -8,21 +8,23 @@
 //! answers `ok` or `ng` per ref. No network or forge needed.
 //!
 //! Own process, since it arranges process state (HOME, `SSH_AUTH_SOCK` so the
-//! ssh probe finds nothing as on a Windows desktop, connector search path,
-//! joy's state file, the throttle's gap table). Unix only: the connector stub
-//! is a shell script.
+//! ssh probe finds nothing as on a Windows desktop, the registered plugin,
+//! joy's state file, the throttle's gap table).
 
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use joy_core::forge_plugins;
 use joy_core::host::HostKind;
+use joy_core::plugins::remote::{
+    self, Access, Account, Asking, Credential, Refusal, Release, RemotePlugin, RemotePlugins,
+    Repositories,
+};
+use joy_core::plugins::Error;
 use joy_core::vcs::contact;
 use joy_core::vcs::forge::{self, Auth};
 use joy_core::vcs::resolver::{self, HostMemory, TransportState};
@@ -395,48 +397,183 @@ fn refs_of(forge: &Path) -> Vec<(String, git2::Oid)> {
     .collect()
 }
 
-/// A home with no agent and no key file, joy's own state file inside it, and a
-/// connector that claims the test host.
-struct Machine {
-    _home: tempfile::TempDir,
-    root: PathBuf,
-    /// Every connector call, one argv per line, so a case can read what
-    /// really went over the wire and how often.
-    argv: PathBuf,
-    /// The PATH this process had before the case emptied it.
-    path: Option<std::ffi::OsString>,
+/// What the plugin says when it is asked for a credential.
+#[derive(Clone)]
+enum Says {
+    Token {
+        secret: String,
+        proven: bool,
+    },
+    Refuses {
+        reason: String,
+        next_step: Option<String>,
+    },
 }
 
-impl Machine {
-    /// The calls of one verb the connector really answered. The first
-    /// word of an argv is the forge id of the combined binary, the
-    /// second is the verb.
-    fn calls(&self, verb: &str) -> Vec<String> {
-        std::fs::read_to_string(&self.argv)
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| {
-                line.split_whitespace()
-                    .nth(1)
-                    .is_some_and(|second| second == verb)
+impl Says {
+    fn token(secret: &str) -> Says {
+        Says::Token {
+            secret: secret.to_string(),
+            proven: true,
+        }
+    }
+
+    fn refuses(reason: &str) -> Says {
+        Says::Refuses {
+            reason: reason.to_string(),
+            next_step: None,
+        }
+    }
+}
+
+/// One question for a credential.
+#[derive(Clone, Debug)]
+struct Asked {
+    access: Access,
+    renew: bool,
+    asking: Asking,
+}
+
+/// A plugin that handles every remote, names one address for all of them and
+/// keeps what it was asked.
+struct Plugin {
+    page: String,
+    says: Mutex<Says>,
+    renewed: Mutex<Option<Says>>,
+    /// How many of the next questions it answers with `busy`.
+    busy: AtomicUsize,
+    asked: Mutex<Vec<Asked>>,
+    pages: AtomicUsize,
+}
+
+impl Plugin {
+    fn say(&self, says: Says) {
+        *self.says.lock().expect("says") = says;
+    }
+
+    fn say_when_renewing(&self, says: Says) {
+        *self.renewed.lock().expect("renewed") = Some(says);
+    }
+
+    fn asked(&self) -> Vec<Asked> {
+        self.asked.lock().expect("asked").clone()
+    }
+}
+
+impl RemotePlugin for Plugin {
+    fn id(&self) -> &str {
+        "github"
+    }
+    fn display(&self) -> &str {
+        "GitHub"
+    }
+    fn handles(&self, _: &str, _: &Asking) -> bool {
+        true
+    }
+    fn servers(&self, _: &Asking) -> Vec<remote::Server> {
+        Vec::new()
+    }
+    fn accounts(&self, _: &str, _: &Asking) -> Result<Vec<Account>, Error> {
+        Ok(Vec::new())
+    }
+    fn credential(
+        &self,
+        _: &str,
+        access: Access,
+        renew: bool,
+        asking: &Asking,
+    ) -> Result<Credential, Refusal> {
+        self.asked.lock().expect("asked").push(Asked {
+            access,
+            renew,
+            asking: asking.clone(),
+        });
+        let busy = self
+            .busy
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
             })
-            .map(str::to_string)
+            .is_ok();
+        let renewed = self.renewed.lock().expect("renewed").clone();
+        let says = match renewed {
+            _ if busy => Says::refuses("busy"),
+            Some(renewed) if renew => renewed,
+            _ => self.says.lock().expect("says").clone(),
+        };
+        match says {
+            Says::Token { secret, proven } => Ok(Credential {
+                username: "x-access-token".to_string(),
+                secret,
+                proven,
+                ttl_s: 300,
+            }),
+            Says::Refuses { reason, next_step } => Err(Refusal {
+                message: reason.clone(),
+                reason,
+                next_step,
+                ttl_s: 0,
+            }),
+        }
+    }
+    fn web_url(&self, _: &str, _: &Asking) -> Option<String> {
+        self.pages.fetch_add(1, Ordering::SeqCst);
+        Some(self.page.clone())
+    }
+    fn account(&self, _: &str, _: &Asking) -> Result<Account, Error> {
+        Err(Error::NeedsSignIn("not signed in".to_string()))
+    }
+    fn own_keys(&self, _: &str, _: &[String], _: &Asking) -> Vec<String> {
+        Vec::new()
+    }
+    fn recognise_address(&self, _: &str, _: &Asking) -> Option<String> {
+        None
+    }
+    fn publish_release(&self, _: &str, _: &Release, _: &Asking) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
+    fn repositories(&self) -> Option<&dyn Repositories> {
+        None
+    }
+}
+
+struct Registered(Option<Arc<Plugin>>);
+
+impl RemotePlugins for Registered {
+    fn list(&self, _: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
+        self.0
+            .iter()
+            .map(|plugin| plugin.clone() as Arc<dyn RemotePlugin>)
             .collect()
     }
 }
 
-fn machine(twin: &str, token: &str) -> Machine {
-    machine_with(Some((twin, token)))
+/// A home with no agent and no key file and joy's own state file inside it.
+struct Machine {
+    _home: tempfile::TempDir,
+    root: PathBuf,
 }
 
-/// The same machine with no connector installed anywhere: no claim, no token,
-/// and therefore no twin. Together with the empty home this is a desktop that
-/// is signed in to nothing at all.
-fn machine_without_a_connector() -> Machine {
+/// The machine and the plugin that handles every remote: it holds `token` and
+/// names `twin` as the repository's address.
+fn machine(twin: &str, token: &str) -> (Machine, Arc<Plugin>) {
+    let plugin = Arc::new(Plugin {
+        page: twin.trim_end_matches(".git").to_string(),
+        says: Mutex::new(Says::token(token)),
+        renewed: Mutex::new(None),
+        busy: AtomicUsize::new(0),
+        asked: Mutex::new(Vec::new()),
+        pages: AtomicUsize::new(0),
+    });
+    (machine_with(Some(plugin.clone())), plugin)
+}
+
+/// The same machine with no plugin: no token, and therefore no twin. Together
+/// with the empty home this is a desktop that is signed in to nothing at all.
+fn machine_without_a_plugin() -> Machine {
     machine_with(None)
 }
 
-fn machine_with(connector: Option<(&str, &str)>) -> Machine {
+fn machine_with(plugin: Option<Arc<Plugin>>) -> Machine {
     let home = tempfile::tempdir().expect("tempdir");
     std::env::set_var("HOME", home.path());
     std::env::set_var("USERPROFILE", home.path());
@@ -445,91 +582,16 @@ fn machine_with(connector: Option<(&str, &str)>) -> Machine {
     resolver::set_state_file(Some(home.path().join("forge-state.json")));
     resolver::invalidate_all_facts();
     contact::set_gaps("127.0.0.1=0,joy-test.invalid=0,default=0");
-
-    let bin = home.path().join("bin");
-    std::fs::create_dir_all(&bin).expect("bin");
-    let argv = home.path().join("argv.log");
-    std::env::set_var("JOY_STUB_ARGV", &argv);
-    let path = std::env::var_os("PATH");
-    let Some((twin, token)) = connector else {
-        // No connector on any of the three search paths: the
-        // registered directories, the executable's own and PATH.
-        std::env::set_var("PATH", &bin);
-        forge_plugins::set_plugin_dirs(vec![bin]);
-        return Machine {
-            root: home.path().to_path_buf(),
-            argv,
-            path,
-            _home: home,
-        };
-    };
-    let stub = bin.join(forge_plugins::COMBINED_BINARY);
-    std::fs::write(
-        &stub,
-        format!(
-            r#"#!/bin/sh
-if [ -n "$JOY_STUB_ARGV" ]; then
-  echo "$@" >> "$JOY_STUB_ARGV"
-fi
-if [ "$1" = "version" ]; then
-  echo '{{"protocol":2,"plugin":"joy-forge 0.21.0","forges":["github","gitlab","gitea"]}}'
-  exit 0
-fi
-shift
-verb="$1"
-case "$verb" in
-  claims) echo '{{"claims":true}}' ;;
-  web-url) echo '{{"known":true,"https_url":"{twin}"}}' ;;
-  token)
-    # A case that needs another token answer says so; the default is the
-    # one a signed in machine gives. R2's `--renew` (operator rule
-    # 2026-09-30) asks the SAME question with the one flag added, and a
-    # case proving the retry leg answers it a token of its own.
-    shift
-    renewed=""
-    for arg in "$@"; do
-      if [ "$arg" = "--renew" ]; then renewed=1; fi
-    done
-    if [ -n "$JOY_STUB_ALWAYS_BUSY" ]; then
-      # gap 3 (operator rule 2026-09-30): the own busy answer, as if
-      # this door had already waited its own lock bound and still saw
-      # the entry expired.
-      echo '{{"known":false,"reason":"busy"}}'
-    elif [ -n "$JOY_STUB_BUSY_ONCE_MARKER" ] && [ ! -e "$JOY_STUB_BUSY_ONCE_MARKER" ]; then
-      # busy exactly once: the marker file this call leaves behind is
-      # what makes the SECOND ask (the resolver's one extra ask, gap 3)
-      # answer normally, proving the lock holder only needed the one
-      # chance the rule promises it.
-      touch "$JOY_STUB_BUSY_ONCE_MARKER"
-      echo '{{"known":false,"reason":"busy"}}'
-    elif [ -n "$renewed" ] && [ -n "$JOY_STUB_RENEWED_TOKEN_JSON" ]; then
-      echo "$JOY_STUB_RENEWED_TOKEN_JSON"
-    elif [ -n "$JOY_STUB_TOKEN_JSON" ]; then
-      echo "$JOY_STUB_TOKEN_JSON"
-    else
-      echo '{{"known":true,"host":"127.0.0.1","login":"scotty-work","token":"{token}","username":"x-access-token","source":"keychain","chose_by":"only"}}'
-    fi
-    ;;
-  *) echo '{{"known":false}}' ;;
-esac
-"#
-        ),
-    )
-    .expect("write the stub");
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    forge_plugins::set_plugin_dirs(vec![bin]);
-
+    remote::register(Arc::new(Registered(plugin)));
     Machine {
         root: home.path().to_path_buf(),
-        argv,
-        path,
         _home: home,
     }
 }
 
 impl Drop for Machine {
     fn drop(&mut self) {
-        forge_plugins::set_plugin_dirs(Vec::new());
+        remote::register(Arc::new(Registered(None)));
         resolver::set_state_file(None);
         resolver::invalidate_all_facts();
         contact::set_gaps("");
@@ -538,21 +600,11 @@ impl Drop for Machine {
         // a GitHub host with a fixed oracle would read another case's forge.
         contact::clear_host_families();
         contact::clear_oracle();
-        std::env::remove_var("JOY_STUB_ARGV");
-        std::env::remove_var("JOY_STUB_TOKEN_JSON");
-        std::env::remove_var("JOY_STUB_RENEWED_TOKEN_JSON");
-        std::env::remove_var("JOY_STUB_ALWAYS_BUSY");
-        std::env::remove_var("JOY_STUB_BUSY_ONCE_MARKER");
         // What a credential achieved on this host is process state and a state
         // file row, like the throttle's gaps and the transport memory: a case
         // that taught it puts it back, or the next case inherits a token that
         // worked.
         contact::forget_token_worked("127.0.0.1");
-        match self.path.take() {
-            Some(path) => std::env::set_var("PATH", path),
-            None => std::env::remove_var("PATH"),
-        }
-        let _ = &self.root;
     }
 }
 
@@ -636,7 +688,7 @@ fn a_push_over_the_twin_updates_the_tracking_ref_and_leaves_git_config_alone() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
 
     let checkout = tmp.path().join("checkout");
     let tip = checkout_ahead(&checkout, &forge_dir, "ssh://git@127.0.0.1/forge.git", base);
@@ -695,7 +747,7 @@ fn a_ref_the_forge_rejected_fails_the_push_with_the_forge_s_own_sentence() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Rejected("non-fast-forward"));
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
 
     let checkout = tmp.path().join("checkout");
     checkout_ahead(&checkout, &forge_dir, "ssh://git@127.0.0.1/forge.git", base);
@@ -737,7 +789,7 @@ fn a_remembered_ssh_failure_sends_the_next_push_to_the_twin() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
     // A machine that DOES hold an ssh credential would stay on ssh
     // without this row; the row is the whole difference.
     resolver::remember("127.0.0.1", HostMemory::new(TransportState::SshFailed));
@@ -758,7 +810,7 @@ fn a_remembered_ssh_failure_sends_the_next_push_to_the_twin() {
 }
 
 /// A host whose memory says `ssh-worked` never goes to the twin, whatever
-/// tokens exist. The connector holds a token and names the twin, and the twin
+/// tokens exist. The plugin holds a token and names the twin, and the twin
 /// is never dialled: the counting server answers nothing at all.
 #[test]
 fn a_host_that_ssh_worked_for_is_never_taken_to_the_twin() {
@@ -767,7 +819,7 @@ fn a_host_that_ssh_worked_for_is_never_taken_to_the_twin() {
     let forge_dir = tmp.path().join("forge.git");
     forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, plugin) = machine(&server.url("forge.git"), "a-token");
     resolver::remember(
         "joy-test.invalid",
         HostMemory::new(TransportState::SshWorked),
@@ -793,8 +845,8 @@ fn a_host_that_ssh_worked_for_is_never_taken_to_the_twin() {
         "the twin was never dialled, and a token existed the whole time"
     );
     assert!(
-        machine.calls("token").is_empty(),
-        "and no connector was asked for a credential the contact would not use"
+        plugin.asked().is_empty(),
+        "and no plugin was asked for a credential the contact would not use"
     );
     drop(machine);
 }
@@ -808,7 +860,7 @@ fn a_host_that_ssh_worked_for_is_never_taken_to_the_twin() {
 fn a_refusal_from_an_earlier_operation_writes_no_row_for_this_one() {
     let _serial = lock();
     let tmp = tempfile::tempdir().expect("tempdir");
-    let machine = machine_without_a_connector();
+    let machine = machine_without_a_plugin();
 
     let checkout = tmp.path().join("checkout");
     let repo = git2::Repository::init(&checkout).expect("init");
@@ -868,7 +920,7 @@ fn the_named_states_read_through_a_contact_over_the_twin() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
 
     let checkout = tmp.path().join("checkout");
     checkout_ahead(&checkout, &forge_dir, "ssh://git@127.0.0.1/forge.git", base);
@@ -941,7 +993,7 @@ fn a_twin_that_answered_403_is_not_followed_by_the_ssh_leg() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
     with_a_readable_key(&machine.root);
     // The `ssh-failed` row, and a machine that HAS something to offer over ssh,
     // which makes the plan two legs long.
@@ -988,18 +1040,18 @@ fn a_twin_that_answered_403_is_not_followed_by_the_ssh_leg() {
 
 /// The forge token is asked from the plugin per host, not per contact: a 1 Hz
 /// chat poll must not spawn a plugin or a .NET GCM process per contact. The
-/// login the project pinned travels on every connector call as `--login`. The
+/// login the project pinned travels on every question as its account. The
 /// pin lives in the per project app state file, never in `project.yaml`, which
 /// is committed and synced to the forge and would publish one person's work
 /// account.
 #[test]
-fn the_connector_is_asked_once_per_host_and_carries_the_project_s_pinned_login() {
+fn the_plugin_is_asked_once_per_host_and_carries_the_project_s_pinned_login() {
     let _serial = lock();
     let tmp = tempfile::tempdir().expect("tempdir");
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, plugin) = machine(&server.url("forge.git"), "a-token");
 
     let checkout = tmp.path().join("checkout");
     checkout_ahead(&checkout, &forge_dir, "ssh://git@127.0.0.1/forge.git", base);
@@ -1018,10 +1070,10 @@ fn the_connector_is_asked_once_per_host_and_carries_the_project_s_pinned_login()
     );
 
     forge::push(&checkout, &Auth::local(HostKind::Background)).expect("push");
-    // A second operation on the same host IN THE SAME DIRECTION: the connector
+    // A second operation on the same host IN THE SAME DIRECTION: the plugin
     // answered once and its answer is what this one reads.
     forge::push(&checkout, &Auth::local(HostKind::Background)).expect("push again");
-    // One in the other direction is a different question: `--for read` may be
+    // One in the other direction is a different question: a read may be
     // answered by a login that may not push, so the write scoped answer is not
     // replayed for it.
     let advertised = forge::ls_remote_refs(
@@ -1032,40 +1084,36 @@ fn the_connector_is_asked_once_per_host_and_carries_the_project_s_pinned_login()
     .expect("ls-remote");
     assert!(advertised.contains_key("refs/heads/main"));
 
-    let tokens = machine.calls("token");
+    let asked = plugin.asked();
     assert_eq!(
-        tokens.len(),
+        asked.len(),
         2,
-        "asked per host and per direction, never per contact: {tokens:?}"
+        "asked per host and per direction, never per contact: {asked:?}"
     );
-    for call in &tokens {
-        assert!(
-            call.contains("--login scotty-work"),
-            "the pin travels on the call: {call}"
+    for question in &asked {
+        assert_eq!(
+            question.asking.account.as_deref(),
+            Some("scotty-work"),
+            "the pin travels on the question"
         );
-        assert!(
-            call.contains("--host-kind background"),
-            "and so does the host kind: {call}"
+        assert_eq!(
+            question.asking.host,
+            HostKind::Background,
+            "and so does the host kind"
         );
     }
     assert_eq!(
-        tokens
-            .iter()
-            .filter(|call| call.contains("--for write"))
-            .count(),
+        asked.iter().filter(|q| q.access == Access::Write).count(),
         1,
-        "a push asks for a login that may write, once for both pushes: {tokens:?}"
+        "a push asks for a login that may write, once for both pushes: {asked:?}"
     );
     assert_eq!(
-        tokens
-            .iter()
-            .filter(|call| call.contains("--for read"))
-            .count(),
+        asked.iter().filter(|q| q.access == Access::Read).count(),
         1,
-        "and a fetch asks for its own: {tokens:?}"
+        "and a fetch asks for its own: {asked:?}"
     );
     assert_eq!(
-        machine.calls("web-url").len(),
+        plugin.pages.load(Ordering::SeqCst),
         2,
         "the twin's address rides with the answer, once per direction"
     );
@@ -1082,7 +1130,7 @@ fn the_probe_runs_on_the_transport_that_carries_the_credential() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
 
     let checkout = tmp.path().join("checkout");
     checkout_ahead(&checkout, &forge_dir, "ssh://git@127.0.0.1/forge.git", base);
@@ -1106,7 +1154,7 @@ fn a_machine_with_no_credential_at_all_is_needs_sign_in_and_never_no_push_rights
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine_without_a_connector();
+    let machine = machine_without_a_plugin();
 
     let checkout = tmp.path().join("checkout");
     checkout_ahead(&checkout, &forge_dir, "ssh://git@127.0.0.1/forge.git", base);
@@ -1137,7 +1185,7 @@ fn a_chat_push_sets_the_chat_tracking_ref_to_what_the_forge_now_holds() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
 
     let checkout = tmp.path().join("checkout");
     let tip = checkout_ahead(&checkout, &forge_dir, "ssh://git@127.0.0.1/forge.git", base);
@@ -1174,13 +1222,13 @@ fn a_chat_push_sets_the_chat_tracking_ref_to_what_the_forge_now_holds() {
 /// the configured ones (remote.c:2995-2997), so libgit2 writes the tracking ref
 /// and the engine writes nothing.
 #[test]
-fn a_configured_https_remote_uses_the_connector_s_token_in_one_contact() {
+fn a_configured_https_remote_uses_the_plugin_s_token_in_one_contact() {
     let _serial = lock();
     let tmp = tempfile::tempdir().expect("tempdir");
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
 
     let checkout = tmp.path().join("checkout");
     let tip = checkout_ahead(&checkout, &forge_dir, &server.url("forge.git"), base);
@@ -1202,9 +1250,9 @@ fn a_configured_https_remote_uses_the_connector_s_token_in_one_contact() {
     drop(machine);
 }
 
-/// A 401 for a token that worked before (connector answer
-/// `"source":"keychain"`, authenticated on the FIRST contact of a process) asks
-/// the connector for one renewal through `--renew` and runs the SAME leg again,
+/// A 401 for a token that worked before (one
+/// the plugin calls proven, on the FIRST contact of a process) asks
+/// the plugin for one renewal and runs the SAME leg again,
 /// instead of failing `needs_sign_in`. The forge refuses one specific password
 /// only; the renewed token is another it takes.
 #[test]
@@ -1215,11 +1263,8 @@ fn a_401_for_a_token_that_worked_before_renews_once_and_retries_the_same_leg() {
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
     server.revoke_token("stale-token");
-    let machine = machine(&server.url("forge.git"), "stale-token");
-    std::env::set_var(
-        "JOY_STUB_RENEWED_TOKEN_JSON",
-        r#"{"known":true,"host":"127.0.0.1","login":"scotty-work","token":"renewed-token","username":"x-access-token","source":"keychain","chose_by":"only"}"#,
-    );
+    let (machine, plugin) = machine(&server.url("forge.git"), "stale-token");
+    plugin.say_when_renewing(Says::token("renewed-token"));
 
     let checkout = tmp.path().join("checkout");
     let tip = checkout_ahead(&checkout, &forge_dir, &server.url("forge.git"), base);
@@ -1234,11 +1279,7 @@ fn a_401_for_a_token_that_worked_before_renews_once_and_retries_the_same_leg() {
         1,
         "the SAME leg's second contact is the one that lands, not a second leg"
     );
-    let renewals = machine
-        .calls("token")
-        .into_iter()
-        .filter(|line| line.contains("--renew"))
-        .count();
+    let renewals = plugin.asked().iter().filter(|q| q.renew).count();
     assert_eq!(
         renewals, 1,
         "at most one refresh per lock holder: the retry asks for a renewal once, not per contact"
@@ -1259,11 +1300,8 @@ fn a_401_the_renewal_does_not_cure_still_ends_in_needs_sign_in() {
     // Both the original AND the renewed password are refused: a refresh that
     // granted a token the forge still will not take.
     server.revoke_token("stale-token");
-    let machine = machine(&server.url("forge.git"), "stale-token");
-    std::env::set_var(
-        "JOY_STUB_RENEWED_TOKEN_JSON",
-        r#"{"known":true,"host":"127.0.0.1","login":"scotty-work","token":"still-no-good","username":"x-access-token","source":"keychain","chose_by":"only"}"#,
-    );
+    let (machine, plugin) = machine(&server.url("forge.git"), "stale-token");
+    plugin.say_when_renewing(Says::token("still-no-good"));
     server.revoke_token("still-no-good");
 
     let checkout = tmp.path().join("checkout");
@@ -1284,8 +1322,8 @@ fn a_401_the_renewal_does_not_cure_still_ends_in_needs_sign_in() {
     drop(machine);
 }
 
-/// A transport failure DURING the renewal (the connector's `reason: "offline"`
-/// answer to `--renew`) never reads as `needs_sign_in`: it is joy's or the
+/// A transport failure DURING the renewal (the plugin refuses it with
+/// `offline`) never reads as `needs_sign_in`: it is joy's or the
 /// wire's failure, not the forge's refusal, so the person reads that the forge
 /// could not be reached.
 #[test]
@@ -1296,13 +1334,8 @@ fn a_transport_failure_during_the_renewal_reads_as_offline_not_needs_sign_in() {
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
     server.revoke_token("stale-token");
-    let machine = machine(&server.url("forge.git"), "stale-token");
-    // The connector's own answer for this case: `--renew` was asked and the
-    // refresh itself could not be completed.
-    std::env::set_var(
-        "JOY_STUB_RENEWED_TOKEN_JSON",
-        r#"{"known":false,"reason":"offline"}"#,
-    );
+    let (machine, plugin) = machine(&server.url("forge.git"), "stale-token");
+    plugin.say_when_renewing(Says::refuses("offline"));
 
     let checkout = tmp.path().join("checkout");
     checkout_ahead(&checkout, &forge_dir, &server.url("forge.git"), base);
@@ -1323,16 +1356,13 @@ fn a_transport_failure_during_the_renewal_reads_as_offline_not_needs_sign_in() {
 }
 
 /// `busy` is not "nobody is signed in": the door already waited its lock bound
-/// once. The resolver asks ONE more time (the connector's own wait is the
-/// bound), so a holder that finished meanwhile is read correctly. The stub
-/// answers busy once and leaves a marker, so a token in the answer proves the
-/// second ask.
+/// once. The resolver asks ONE more time (the plugin's own wait is the
+/// bound), so a holder that finished meanwhile is read correctly.
 #[test]
 fn a_busy_answer_that_clears_on_the_one_extra_ask_is_read_correctly() {
     let _serial = lock();
-    let machine = machine("https://127.0.0.1/never-dialled.git", "good-token");
-    let marker = machine.root.join("busy-once.marker");
-    std::env::set_var("JOY_STUB_BUSY_ONCE_MARKER", &marker);
+    let (machine, plugin) = machine("https://127.0.0.1/never-dialled.git", "good-token");
+    plugin.busy.store(1, Ordering::SeqCst);
 
     let started = std::time::Instant::now();
     let facts = resolver::host_facts(
@@ -1345,8 +1375,8 @@ fn a_busy_answer_that_clears_on_the_one_extra_ask_is_read_correctly() {
         facts.token.is_some(),
         "a holder that finished by the one extra ask is not an absent token"
     );
-    assert!(marker.exists(), "the stub was asked twice");
-    // the stub answers at once, so the resolver adds no wait of its own
+    assert_eq!(plugin.asked().len(), 2, "the plugin was asked twice");
+    // the plugin answers at once, so the resolver adds no wait of its own
     assert!(
         started.elapsed() < std::time::Duration::from_secs(5),
         "no blind wait between the two asks: {:?}",
@@ -1358,13 +1388,13 @@ fn a_busy_answer_that_clears_on_the_one_extra_ask_is_read_correctly() {
 /// Still `busy` after the one extra ask: the call learnt nothing and caches
 /// NOTHING. A cached `no-login` style absence would send the next contact out
 /// with no credential and read a stuck lock as "nobody is signed in"; the next
-/// ask must reach the connector again at once.
+/// ask must reach the plugin again at once.
 #[test]
 fn a_busy_answer_that_never_clears_is_never_cached_as_an_absence() {
     let _serial = lock();
-    let machine = machine("https://127.0.0.1/never-dialled.git", "good-token");
+    let (machine, plugin) = machine("https://127.0.0.1/never-dialled.git", "good-token");
     let remote = "https://127.0.0.1/owner/repo.git";
-    std::env::set_var("JOY_STUB_ALWAYS_BUSY", "1");
+    plugin.busy.store(usize::MAX, Ordering::SeqCst);
 
     let started = std::time::Instant::now();
     let facts = resolver::host_facts(
@@ -1380,7 +1410,7 @@ fn a_busy_answer_that_never_clears_is_never_cached_as_an_absence() {
         started.elapsed()
     );
 
-    std::env::remove_var("JOY_STUB_ALWAYS_BUSY");
+    plugin.busy.store(0, Ordering::SeqCst);
     let started = std::time::Instant::now();
     let facts = resolver::host_facts(
         remote,
@@ -1390,7 +1420,7 @@ fn a_busy_answer_that_never_clears_is_never_cached_as_an_absence() {
     );
     assert!(
         facts.token.is_some(),
-        "nothing was cached as an absence, so the very next ask reaches the connector again"
+        "nothing was cached as an absence, so the very next ask reaches the plugin again"
     );
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
@@ -1400,10 +1430,15 @@ fn a_busy_answer_that_never_clears_is_never_cached_as_an_absence() {
     drop(machine);
 }
 
-/// The token answer of a connector that reads a FOREIGN CLI's
-/// credential: joy never validated it, so it proves nothing on its own
-/// and the state file has to carry the fact.
-const FOREIGN_TOKEN: &str = r#"{"known":true,"host":"127.0.0.1","login":"scotty-work","token":"a-token","username":"x-access-token","source":"gh","chose_by":"only"}"#;
+/// What a plugin says that passes on a credential another tool holds: nobody
+/// checked it, so it proves nothing on its own and the state file has to carry
+/// the fact.
+fn unproven_token() -> Says {
+    Says::Token {
+        secret: "a-token".to_string(),
+        proven: false,
+    }
+}
 
 /// Write the row another joy process left behind: a credential
 /// authenticated on this host, minutes ago, in a command that has long
@@ -1425,8 +1460,8 @@ fn another_process_signed_in(home: &Path, host: &str) {
 /// A one shot CLI command makes exactly ONE contact, so "a credentialed contact
 /// to this host has already succeeded" can never hold if the fact lives in a
 /// process local map. It lives in joy's state file, so the row fires on the
-/// FIRST contact of a process. The connector answers a credential read from
-/// `gh`, which joy never validated: only the state file can answer.
+/// FIRST contact of a process. The plugin passes on a credential of another
+/// tool, which joy never validated: only the state file can answer.
 ///
 /// The row is the PUSH row: a push refused where the read worked is "you can
 /// read this and not write it". A fetch 404 is not: this remote is not an
@@ -1439,8 +1474,8 @@ fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
-    std::env::set_var("JOY_STUB_TOKEN_JSON", FOREIGN_TOKEN);
+    let (machine, plugin) = machine(&server.url("forge.git"), "a-token");
+    plugin.say(unproven_token());
     another_process_signed_in(&machine.root, "127.0.0.1");
     contact::set_host_family("127.0.0.1", contact::HostFamily::GitHub);
 
@@ -1459,7 +1494,7 @@ fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
     assert_eq!(
         contact::failure_of(&missing),
         contact::Failure::Error,
-        "no connector named a wall here: {missing}"
+        "no plugin named a wall here: {missing}"
     );
     assert!(
         missing
@@ -1486,6 +1521,7 @@ fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
         host: "127.0.0.1".to_string(),
         proxy: None,
         org_wall: None,
+        plugin_not_allowed: false,
     });
     assert_eq!(refused, contact::Failure::NoPushRights);
     drop(machine);
@@ -1500,8 +1536,8 @@ fn a_404_stays_a_missing_repository_where_no_token_ever_authenticated() {
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
-    std::env::set_var("JOY_STUB_TOKEN_JSON", FOREIGN_TOKEN);
+    let (machine, plugin) = machine(&server.url("forge.git"), "a-token");
+    plugin.say(unproven_token());
     contact::set_host_family("127.0.0.1", contact::HostFamily::GitHub);
 
     let checkout = tmp.path().join("checkout");
@@ -1530,18 +1566,17 @@ fn a_404_stays_a_missing_repository_where_no_token_ever_authenticated() {
     drop(machine);
 }
 
-/// The connector's answer says when it validated the token. An entry of its own
-/// vault was checked with `identity` before it went in, so the first contact of
+/// The plugin's answer says when the server accepted the token before, so the first contact of
 /// a fresh process knows a token for this host is good, and the state file
 /// carries it to the next process.
 #[test]
-fn a_token_the_connector_validated_counts_at_once_and_is_written_down() {
+fn a_token_the_plugin_calls_proven_counts_at_once_and_is_written_down() {
     let _serial = lock();
     let tmp = tempfile::tempdir().expect("tempdir");
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, _) = machine(&server.url("forge.git"), "a-token");
     contact::set_host_family("127.0.0.1", contact::HostFamily::GitHub);
 
     let checkout = tmp.path().join("checkout");
@@ -1574,26 +1609,24 @@ fn a_token_the_connector_validated_counts_at_once_and_is_written_down() {
     drop(machine);
 }
 
-/// Where the CONNECTOR found an organisation wall, the forge's refusal of that
+/// Where the PLUGIN found an organisation wall, the forge's refusal of that
 /// repository is that wall, and the approval page travels with it. Both numbers
 /// GitHub answers are proved: 404 for a private repository a token may not see,
 /// and the 401 the unauthenticated twin gets with no credential. Neither reads
 /// as "sign in".
 #[test]
-fn a_wall_the_connector_named_is_the_verdict_for_this_repository() {
+fn a_wall_the_plugin_named_is_the_verdict_for_this_repository() {
     let _serial = lock();
     let tmp = tempfile::tempdir().expect("tempdir");
     let forge_dir = tmp.path().join("forge.git");
     let base = forge_repository(&forge_dir);
     let server = serve(forge_dir.clone(), Answer::Ok);
-    let machine = machine(&server.url("forge.git"), "a-token");
+    let (machine, plugin) = machine(&server.url("forge.git"), "a-token");
     let approval = "https://github.com/organizations/acme/settings/oauth_application_policy";
-    std::env::set_var(
-        "JOY_STUB_TOKEN_JSON",
-        format!(
-            r#"{{"known":false,"reason":"needs_org_approval","message":"Your organisation must approve Joy for this repository.","action":"{approval}"}}"#
-        ),
-    );
+    plugin.say(Says::Refuses {
+        reason: "needs-approval".to_string(),
+        next_step: Some(approval.to_string()),
+    });
     contact::set_host_family("127.0.0.1", contact::HostFamily::GitHub);
 
     let checkout = tmp.path().join("checkout");

@@ -1,0 +1,53 @@
+id: JOY-0328-55
+
+title: The tutorials hold only what one does with joy
+
+type: story
+
+status: in-progress
+
+priority: high
+
+assignees:
+- member: claude
+
+capabilities:
+- plan
+
+- implement
+
+- review
+
+effort: 3
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T01:32:42.134089050Z
+
+comments:
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T01:32:53.402816490Z
+  text: 'Plan: compare each part that is not about operating joy with its page on the website and with the code; add there what is missing, then shorten both tutorials. Correct the commands, settings and lists that do not match joy. Mirror on the website in an item of its own. The hygiene and commit rules stay in joy ai tutorial, because the files of joy ai init refer to them there.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T01:44:41.506630651Z
+  text: 'Result: both tutorials hold only operating joy; the background is on the website, the host kinds in ARCHITECTURE.md, the commit check in CONTRIBUTING.md. Wrong commands, settings, the directory tree, the effect of joy ai rotate and the approval gate corrected. The hygiene and commit rules stay in joy ai tutorial. Tutorial tests, format check and comment guard pass; every command checked against the help.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T01:46:01.643890591Z
+  text: 'Scope kept to the two lists: text outside them is back as it was. That includes what the tutorial says about joy ai rotate, which does not match the code and is reported.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T01:51:02.885605328Z
+  text: 'Result, second part: joy ai rotate described as the code does it (your own delegation only), members'' addresses in .joy/members/, a neutral example address.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T02:00:52.508211478Z
+  text: 'Result, third part: joy stages its files by default and commits only with workflow.auto-git commit; the Copilot file by its real name; project.defaults.yaml is not committed; joy reopen goes back to open.'
+
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T03:45:11.894561670Z
+  text: 'Result: the example plugin digest has a README in English and German, an image and an icon. Packed as the website page says, the platform''s package reader accepts it.'
+
+description: joy tutorial and joy ai tutorial describe operating joy and nothing else. Background, file formats and the inside of joy are on the website; what concerns this repository is in CONTRIBUTING.md and ARCHITECTURE.md. Commands, options and settings named in both tutorials exist. What is planned is not in the tutorials.
+

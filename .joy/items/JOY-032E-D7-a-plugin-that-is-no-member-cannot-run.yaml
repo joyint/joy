@@ -1,0 +1,23 @@
+id: JOY-032E-D7
+
+title: A plugin that is no member cannot run its read-only commands
+
+type: bug
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.237853634Z
+
+description: 'crates/joy-plugins/src/local/machine.rs refuses every command of a plugin with create or change rights until a manager has added it, also commands that only read. Expected: read-only access for such a call.'
+

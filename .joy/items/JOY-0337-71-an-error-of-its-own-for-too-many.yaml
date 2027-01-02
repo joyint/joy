@@ -1,0 +1,23 @@
+id: JOY-0337-71
+
+title: An error of its own for too many requests
+
+type: rework
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.769837326Z
+
+description: The plugin interface reports a rate limit as "not reachable". The platform therefore recognises it by the end of the plugin's sentence, which breaks with any new wording. To be settled before the interface is published.
+

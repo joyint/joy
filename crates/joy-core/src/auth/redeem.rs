@@ -10,7 +10,7 @@
 use crate::auth::session::{self, SessionToken};
 use crate::auth::{token, IdentityKeypair, PublicKey};
 use crate::error::JoyError;
-use crate::model::project::Project;
+use crate::model::project::{AiDelegationEntry, Project};
 
 /// Everything a caller needs to persist the session and hand its handle to a
 /// joy CLI.
@@ -29,15 +29,24 @@ pub struct RedeemedSession {
     pub delegated_by: String,
 }
 
-/// Validate `token_str` against `project` and build an AI session: dual
-/// signature, expiry, project, AI-member registration, ephemeral keypair. A
-/// `crypt` token's delegation key travels in `JOY_SESSION`. Touches neither
-/// disk nor the event log.
-pub fn redeem_ai_session(
-    project: &Project,
+/// A delegation token that holds against the project as it stands.
+pub(super) struct Checked<'a> {
+    pub token: token::DelegationToken,
+    pub claims: token::DelegationClaims,
+    /// The delegator's entry the token was issued under.
+    pub entry: &'a AiDelegationEntry,
+    /// The member the token is for, by its key in the project.
+    pub member: String,
+}
+
+/// Validate `token_str` against `project`: the delegator a member with a key,
+/// their delegation standing, both signatures, project and expiry, and the
+/// member it is for registered.
+pub(super) fn check<'a>(
+    project: &'a Project,
     project_id: &str,
     token_str: &str,
-) -> Result<RedeemedSession, JoyError> {
+) -> Result<Checked<'a>, JoyError> {
     let delegation = token::decode_token(token_str)?;
 
     // `delegated_by` is the raw git e-mail or the at-rest member key (the app's
@@ -76,12 +85,61 @@ pub fn redeem_ai_session(
     // The member the token is for. Its signatures are checked over the claims
     // as they stand, so a token that names the legacy form of an AI member ends
     // here.
-    let ai_member = project.member_key(&claims.ai_member).ok_or_else(|| {
+    let member = project.member_key(&claims.ai_member).ok_or_else(|| {
         JoyError::AuthFailed(format!(
             "AI member {} is not registered in this project",
             claims.ai_member
         ))
     })?;
+    Ok(Checked {
+        token: delegation,
+        claims,
+        entry: delegation_entry,
+        member,
+    })
+}
+
+/// Validate `token_str` against `project` and build an AI session: dual
+/// signature, expiry, project, AI-member registration, ephemeral keypair. A
+/// `crypt` token's delegation key travels in `JOY_SESSION`. Touches neither
+/// disk nor the event log.
+pub fn redeem_ai_session(
+    project: &Project,
+    project_id: &str,
+    token_str: &str,
+) -> Result<RedeemedSession, JoyError> {
+    redeem(project, project_id, token_str, None)
+}
+
+/// As [`redeem_ai_session`], with a session that lasts as long as the token.
+pub fn redeem_ai_session_for_token_life(
+    project: &Project,
+    project_id: &str,
+    token_str: &str,
+) -> Result<RedeemedSession, JoyError> {
+    redeem(project, project_id, token_str, Some(UNBOUNDED))
+}
+
+/// The life of a session whose token does not expire.
+const UNBOUNDED: chrono::Duration = chrono::Duration::days(36_500);
+
+fn redeem(
+    project: &Project,
+    project_id: &str,
+    token_str: &str,
+    ttl: Option<chrono::Duration>,
+) -> Result<RedeemedSession, JoyError> {
+    let Checked {
+        token: delegation,
+        claims,
+        entry: delegation_entry,
+        member: ai_member,
+    } = check(project, project_id, token_str)?;
+    if !project.is_ai(&ai_member) {
+        return Err(JoyError::AuthFailed(format!(
+            "{ai_member} is not an AI member, so there is no session for it"
+        )));
+    }
 
     // Ephemeral per-session keypair: its private half rides only in JOY_SESSION
     // and proves possession; its public half is recorded in the claims.
@@ -119,12 +177,12 @@ pub fn redeem_ai_session(
 
     // Record the delegating human in the signed claims. Bound the session to
     // the token expiry.
-    let delegated_by_at_rest = crate::privacy::delegated_by_at_rest(project, human);
+    let delegated_by_at_rest = crate::privacy::delegated_by_at_rest(project, &claims.delegated_by);
     let token_obj = session::create_session_for_ai(
         &ephemeral_keypair,
         &ai_member,
         project_id,
-        None,
+        ttl,
         &delegation_entry.delegation_verifier,
         claims.expires,
         session::Delegator {
@@ -150,7 +208,7 @@ pub fn redeem_ai_session(
 mod tests {
     use super::*;
     use crate::auth::token::{create_token, encode_token, TokenIssueParams, TokenSigningKeys};
-    use crate::model::project::{AiDelegationEntry, Member, MemberCapabilities};
+    use crate::model::project::{Member, MemberCapabilities};
 
     const AI: &str = "claude";
     const HUMAN: &str = "human@example.com";
@@ -248,6 +306,49 @@ mod tests {
             },
         ));
         assert!(redeem_ai_session(&project, PID, &bogus).is_err());
+    }
+
+    #[test]
+    fn a_session_lasts_a_day_or_as_long_as_its_token() {
+        let (project, seed, delegator) = project_with_delegation();
+        let delegation = IdentityKeypair::from_seed(&seed);
+        let issue = |ttl| {
+            let token = create_token(
+                TokenSigningKeys {
+                    delegator: &delegator,
+                    delegation: &delegation,
+                    delegation_seed: &seed,
+                },
+                TokenIssueParams {
+                    ai_member: AI,
+                    human: HUMAN,
+                    project_id: PID,
+                    ttl,
+                    grant: None,
+                    job: None,
+                },
+            );
+            (token.claims.expires, encode_token(&token))
+        };
+        let days = |expires: chrono::DateTime<chrono::Utc>| {
+            (expires - chrono::Utc::now() + chrono::Duration::minutes(1)).num_days()
+        };
+        let life = |redeemed: RedeemedSession| redeemed.token.claims.expires;
+
+        let (expires, month) = issue(Some(chrono::Duration::days(30)));
+        let day = redeem_ai_session(&project, PID, &month).unwrap();
+        assert_eq!(days(life(day)), 1);
+        let whole = redeem_ai_session_for_token_life(&project, PID, &month).unwrap();
+        assert_eq!(Some(life(whole)), expires);
+
+        let (_, endless) = issue(None);
+        let day = redeem_ai_session(&project, PID, &endless).unwrap();
+        assert_eq!(days(life(day)), 1);
+        let whole = redeem_ai_session_for_token_life(&project, PID, &endless).unwrap();
+        assert!(days(life(whole)) >= 36_500);
+
+        let (_, ended) = issue(Some(chrono::Duration::hours(-1)));
+        assert!(redeem_ai_session_for_token_life(&project, PID, &ended).is_err());
     }
 
     #[test]

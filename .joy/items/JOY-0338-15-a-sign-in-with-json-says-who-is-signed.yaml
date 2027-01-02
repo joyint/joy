@@ -1,0 +1,23 @@
+id: JOY-0338-15
+
+title: A sign-in with --json says who is signed in
+
+type: rework
+
+status: new
+
+priority: low
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.828196106Z
+
+description: joy github login --json answers with one sentence. joy forge login --json gave the state, the login, the source and where it is stored.
+

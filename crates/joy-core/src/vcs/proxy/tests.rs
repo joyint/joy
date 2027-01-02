@@ -85,11 +85,8 @@ fn a_port_that_is_not_a_port_matches_nothing() {
     assert!(no_proxy_matches("acme.example", 443, "acme.example:0443"));
 }
 
-/// Every row carries the answer the rule requires, because an identity would
-/// also hold if both sides were wrong. The identity is asserted in
-/// `joy_forge_net::proxy`'s corpus; this crate may not depend on it (cycle).
 #[test]
-fn the_engine_and_the_connector_share_one_matcher() {
+fn no_proxy_answers_every_shape_of_an_entry() {
     for (host, port, list, expected) in [
         ("acme.example", 443u16, "*", true),
         ("acme.example", 443, "*.acme.example", true),

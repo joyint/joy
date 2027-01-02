@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Joydev GmbH (joydev.com)
 # SPDX-License-Identifier: MIT
-# The end-to-end test of the Windows install: winget installs joy, joy.exe and
-# joy-forge.exe answer, and winget removes it again.
+# The end-to-end test of the Windows install: winget installs joy, joy.exe
+# answers, and winget removes it again.
 #
 #   tests/end-to-end/install/winget.sh
 #
@@ -42,17 +42,11 @@ if out="$(winget install --id "$ID" "${QUIET[@]}" --accept-package-agreements 2>
     # files are looked up in Packages.
     packages="$(cygpath -u "${LOCALAPPDATA:?}")/Microsoft/WinGet/Packages"
     joy="$(find "$packages" -path "*${ID}_*" -name joy.exe 2>/dev/null | head -1)"
-    forge="$(find "$packages" -path "*${ID}_*" -name joy-forge.exe 2>/dev/null | head -1)"
     if [ -n "$joy" ] && version="$("$joy" --version 2>&1)" &&
        printf '%s\n' "$tags" | grep -qx "v${version##* }"; then
         ok "winget installs a released joy and joy.exe answers ($version)"
     else
         fail "winget installs a released joy and joy.exe answers" "joy.exe: '${joy:-none}', --version: '${version:-}'"
-    fi
-    if [ -n "$forge" ] && "$forge" version >/dev/null 2>&1; then
-        ok "joy-forge.exe is installed beside joy.exe and answers"
-    else
-        fail "joy-forge.exe is installed beside joy.exe and answers" "joy-forge.exe: '${forge:-none}'"
     fi
     if winget uninstall --id "$ID" "${QUIET[@]}" >/dev/null 2>&1 &&
        ! winget list --id "$ID" "${QUIET[@]}" >/dev/null 2>&1; then

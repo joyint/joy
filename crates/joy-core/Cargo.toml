@@ -100,27 +100,11 @@ keyring = { version = "3.6", default-features = false, optional = true, features
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# The runner's process group kill is proved by asking whether a
-# grandchild is still alive, which is `kill(pid, 0)` and nothing else.
-[target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"
-
 # Git for Windows writes its install path into its own registry keys
 # (install.iss:157-162), which is where a credential helper lives on Windows;
 # bindings only, same crate as joy-process.
-#
-# Also the job object: Windows has no process group to signal, so the connector
-# runner puts every child into a job object and ends it. `Win32_Security` and
-# `Win32_System_Threading` are needed because its signatures name
-# `SECURITY_ATTRIBUTES` and `IO_COUNTERS`.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_JobObjects",
-    "Win32_System_Registry",
-    "Win32_System_Threading",
-] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [features]
 # Shared tutorial / markdown rendering and interactive chapter browsing,
@@ -146,20 +130,14 @@ forge-net = ["git2/https", "git2/ssh", "git2/vendored-openssl"]
 # (`store_fs`). Hardening for a host that serves several repositories; off by
 # default.
 confined-store = []
-# The three connector verbs that need a person at the machine (`login`,
-# `logout`, token paste). OFF by default so a build that must never sign in does
-# not carry them: `forge_plugins::interactive` compiles only with it, and the
-# platform asks for `forge-net` alone. joy-cli enables it; `just
-# guard-interactive` keeps the platform manifest from doing so.
-interactive = []
-# `keychain`: the one door to the operating system's credential store. The
-# connector and the desktop turn it on, the platform does not.
+# `keychain`: the one door to the operating system's credential store. joy-cli
+# and the desktop turn it on, the platform does not.
 keychain = ["dep:keyring"]
 # The same door with libdbus compiled in. `vendored` is how the Linux store
 # links: `linux-native-sync-persistent` reaches the Secret Service through
-# libdbus, and without it the connector needs libdbus-1-dev to build and
+# libdbus, and without it joy needs libdbus-1-dev to build and
 # libdbus-1.so at run time, so a minimal container would carry a binary that
-# cannot start. Inert off Linux. The connector asks for this; the desktop asks
+# cannot start. Inert off Linux. joy-cli asks for this; the desktop asks
 # for `keychain` alone because GTK/WebKit already links `libdbus-1.so.3`.
 keychain-vendored = ["keychain", "keyring?/vendored"]
 
@@ -169,10 +147,6 @@ keychain-vendored = ["keychain", "keyring?/vendored"]
 joy-test-env = { path = "../joy-test-env" }
 insta = { version = "1.41", features = ["yaml"] }
 tempfile = "3"
-# A component test sees only dev-dependencies, so the two crates the connector
-# runner's tests use are named again here, at the same versions so cargo unifies
-# them.
-serde_json = { workspace = true }
 tracing = "0.1"
 # The credential helper runner takes a `git2::Config`, so the test "a credential
 # on a machine with no git on PATH" has to build one. Same version and features

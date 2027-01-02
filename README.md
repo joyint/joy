@@ -50,7 +50,7 @@ macOS and Linux (installer):
 curl -fsSL get.joyint.com/joy | sh
 ```
 
-The installer of the latest release puts `joy` and its forge connector `joy-forge` into `~/.local/bin` and adds that directory to your PATH in the shell profile (no administrator rights).
+The installer of the latest release puts `joy` into `~/.local/bin` and adds that directory to your PATH in the shell profile (no administrator rights).
 
 macOS and Linux (Homebrew):
 
@@ -76,7 +76,7 @@ Arch Linux (AUR):
 yay -S joyint-joy-bin
 ```
 
-Everywhere else: the archive for your system from the [release page](https://github.com/joyint/joy/releases/latest), with `joy` and its forge connector `joy-forge` side by side.
+Everywhere else: the archive for your system from the [release page](https://github.com/joyint/joy/releases/latest).
 
 <details>
 <summary>Updates</summary>
@@ -150,8 +150,8 @@ AI members can do what you allow them to (plan, implement, review, ...), but nev
 | **Members and gates** | `joy project` - capabilities per member, status rules that require a human sign-off |
 | **Encryption** | `joy crypt` - selective end-to-end encryption of items and paths |
 | **Team chats** | `joy chat` - sealed chats that live in the repository |
-| **Forges** | `joy forge login` for GitHub, GitLab and Gitea |
-| **Plugins** | `joy-<name>` executables on your PATH that implement Joy's plugin interface |
+| **Forges** | `joy github login`, and the same for `gitlab` and `gitea` |
+| **Plugins** | `joy plugins` - install and allow plugins; each one brings its own commands, such as `joy bi` |
 
 ## Documentation
 
@@ -165,7 +165,7 @@ More on [joyint.com/joy/docs](https://joyint.com/joy/docs/):
 - [Workflow](https://joyint.com/joy/docs/workflow/) - the six statuses, the verb shortcuts, gates and jobs
 - [Features](https://joyint.com/joy/docs/features/) - the feature list with CLI examples
 - [Use cases](https://joyint.com/joy/docs/use-cases/) - how developers and teams use Joy in practice
-- [Plugins](https://joyint.com/joy/docs/plugins/) - writing `joy-<name>` plugins (joy-bi is the reference)
+- [Plugins](https://joyint.com/joy/docs/plugins/) - using and writing plugins
 - [Applications](https://joyint.com/joy/docs/applications/) - the CLI, the Joyint app and VS Code
 
 Architecture decisions are tracked as Joy decision items in this repository; run `joy board show decisions` to list them.

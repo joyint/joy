@@ -20,6 +20,41 @@ pub struct Config {
     /// $EDITOR; the value is run via `sh -c`, so it can carry flags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor: Option<String>,
+    #[serde(default)]
+    pub plugins: PluginsConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca: Option<CaConfig>,
+}
+
+/// Where this machine keeps certificates of its own authorities. Only the
+/// personal config counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaConfig {
+    /// One file of certificates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
+    /// A directory of them, one per file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginsConfig {
+    /// Where `joy plugins install` and `joy plugins update` look.
+    #[serde(default = "default_registry")]
+    pub registry: String,
+}
+
+impl Default for PluginsConfig {
+    fn default() -> Self {
+        Self {
+            registry: default_registry(),
+        }
+    }
+}
+
+fn default_registry() -> String {
+    "https://plugins.joyint.com".to_string()
 }
 
 fn default_auto_sync() -> bool {
@@ -126,6 +161,8 @@ impl Default for Config {
             workflow: WorkflowConfig::default(),
             auto_sync: default_auto_sync(),
             editor: None,
+            plugins: PluginsConfig::default(),
+            ca: None,
         }
     }
 }

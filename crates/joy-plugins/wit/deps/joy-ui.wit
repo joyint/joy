@@ -1,0 +1,32 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:ui@1.0.0;
+
+/// The person in front of the host, if there is one.
+interface ui {
+  use joy:types/types@1.0.0.{nodes};
+
+  record redirect {
+    /// Where the other side sends the browser back to.
+    address: string,
+    /// What it has to hand back unchanged.
+    state: string,
+  }
+
+  show: func(n: nodes);
+
+  /// `none` when nobody answers.
+  ask: func(prompt: string, secret: bool) -> option<string>;
+
+  /// Answers whether a browser was opened.
+  open-url: func(url: string) -> bool;
+
+  /// `none` where the host cannot receive a browser.
+  open-redirect: func() -> option<redirect>;
+
+  /// The query the browser came back with, `none` when it did not in time.
+  await-redirect: func(state: string, timeout-s: u32) -> option<string>;
+
+  cancelled: func() -> bool;
+}

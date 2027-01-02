@@ -84,7 +84,7 @@ After session start:
 
 ## Authentication
 
-A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy forge status`, `joy forge plugins`.
+A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy plugins ls`, `joy github accounts`.
 
 ### Get a session
 
@@ -185,24 +185,22 @@ Your session is what decides this. `--session <session_env>` sets `JOY_SESSION` 
 Read where the machine stands before you promise anything:
 
 ```
-joy forge status --json
+joy plugins ls
+joy github accounts
 ```
 
-It lists each known host with its login, its state (`signed-in`, `expired` or `none`), the source the credential came from, the granted access and the expiry, and it exits 1 when no host is signed in. It needs no joy session, and under a delegation session it changes no credential.
+The first lists the plugins and whether each is allowed on this machine. The second lists the accounts a machine is signed in with, their servers and what holds each sign-in; `joy gitlab accounts` and `joy gitea accounts` do the same. None of them changes a credential.
 
-### The three commands a delegation session cannot run
+### What a delegation session cannot run
 
-- `joy forge login` is refused before the sign in flow starts, so there is no wait: "joy forge login needs a person at this machine; this process runs under a delegation session. Sign in on the machine that owns the session, or store a token there with joy forge login --token-stdin". The state is `needs_sign_in`.
+- `joy github login` needs a person: "signing in needs a person at this machine; this process works for an AI".
+- `joy github logout` removes nothing: "an AI signs nobody out".
 
-- `joy forge login --token-stdin` reaches the connector, which refuses to store the token: "this process runs under a delegation session, which may use the credential this machine holds and may never store one. Store the token on the machine that owns the session with joy forge login --token-stdin". The state is `unsupported`.
-
-- `joy forge logout` reaches the connector, which removes nothing and revokes nothing: "this process runs under a delegation session, which may use the credential this machine holds and may never sign it out. Sign out on the machine that owns the session with joy forge logout". The state is `unsupported`.
-
-Do not retry any of the three and do not look for another way in. Name the host to your person and ask them to run the command in their own terminal, on the machine that owns the session. The flags they have are `--host <host>`, `--token-stdin`, `--for read|write|create|release` and `--login <name>`; there is no `--remote`.
+The same holds for `joy gitlab` and `joy gitea`. Do not retry any of them and do not look for another way in. Name the server to your person and ask them to run the command in their own terminal, on the machine that owns the session. The options they have are `--server <server>` and `--account <name>`; `login` also takes `--for <read|write|create|release>` and `--token-stdin`, `logout` also takes `--all`.
 
 ### No question is put to you
 
-joy raises no question of its own at a `Background` host (a hook, a worker, a server) or at a `Delegated` one: only an interactive host may be asked. Its host key question is not installed for the other two, so a host key this machine has never seen is refused instead of asked about, and the refusal names the fingerprint, the `known_hosts` file and the line to add. The published host keys of the public forges are accepted without a file.
+joy never asks you a question. A host key this machine has never seen is refused, and the refusal names the fingerprint, the `known_hosts` file and the line to add. The published host keys of the public forges are accepted without a file.
 
 ### When a contact fails
 
@@ -210,15 +208,15 @@ Every joy command that contacts a forge reports the failure in one vocabulary: a
 
 The words you will meet, and what to say about each:
 
-- `needs_sign_in`: nobody is signed in for this host, or the credential is spent. The action sentence is "run `joy forge login --host <host>`". Tell your person that, and stop; you cannot run it.
+- `needs_sign_in`: nobody is signed in for this host, or the credential is spent. The action sentence is "run `joy <plugin> login --server <host>`". Tell your person that, and stop; you cannot run it.
+- `unsupported`: no plugin handles that server. The action sentence names how a server is added to a plugin's settings. Tell your person that, and stop.
 - `needs_host_trust`: this machine has never seen the host key of that host. There is no action sentence; the message carries the fingerprint, the `known_hosts` file and the line to add. Give your person both, and let them compare the fingerprint with what the forge publishes before they add it.
 - `rate_limited`: the forge is throttling joy and will serve it again. There is no action sentence and nothing to fix. Say that it is a wait, not a fault, and do not repeat the call.
 - `offline`: nobody answered: DNS, the connection, a timeout, or the forge is down. There is no action sentence. Say that the contact did not reach the host, and let your person decide whether to retry.
-- `plugin_missing`: the forge connector binary is not on this machine. The action sentence is "run `joy forge plugins` to see which binary answered". Pass it on; installing a binary is not your work.
 
 ## Capabilities and gates
 
-Your capabilities (what kind of work you are allowed to do) and your one interaction level are shown by `joy project member show <YOUR-MEMBER-ID>`: what the project allows you, what the person you act for allows, and what comes out. The `joy project` member table is the compact overview for all members. A `joy` command you hold no capability for is refused. **A refusal is a hard stop.** Surface it to the user, do not activity a workaround.
+Your capabilities (what kind of work you are allowed to do) and your one interaction level are shown by `joy project member show <YOUR-MEMBER-ID>`: what the project allows you, what the person you act for allows, and what comes out. The `joy project` member table is the compact overview for all members. A `joy` command you hold no capability for is refused. **A refusal is a hard stop.** Surface it to the user, do not look for a workaround.
 
 Status transitions may be restricted by per-project gates. `joy project` shows the workflow diagram and the list of configured gates. When a gate blocks an AI-initiated transition, the CLI refuses with a clear message. Tell the user and stop; do not search for another path.
 
@@ -242,17 +240,9 @@ Item-shortcut commands map to the transitions:
 - `joy close <ID>`: review to closed.
 - `joy rework <ID>`: review to in-progress.
 - `joy defer <ID>`: any active state to deferred.
-- `joy reopen <ID>`: closed or deferred back to open/new.
+- `joy reopen <ID>`: closed or deferred back to open.
 
-### Why `open` exists, and approve
-
-`start` works straight from `new`, so a solo user never needs the `open` step. `open` earns its place with gates: a team can put a triage gate on `new -> open` so items must be approved before work starts. This matters most for AI-generated items: a gate with `allow_ai: false` on `new -> open` means an AI can create items (`new`) but a human must `approve` them into the backlog before anyone (including the AI) starts work. So `joy approve` is the explicit human triage step, not ceremony for its own sake.
-
-Gates are how transitions are tightened; see [Capabilities and gates](#capabilities-and-gates). By default every transition is open and Joy only warns, never blocks.
-
-### Why this workflow
-
-Joy ships exactly one intentionally minimal workflow, not a templated or selectable set. More states mean more upkeep and more decisions; well-meant over-modelling quickly becomes an effort trap. Instead of adding states, teams tighten individual transitions with gates: one process with dimmers. This is a deliberate design choice (see `docs.vision`), not a default to be reconfigured.
+`joy start` works straight from `new`. Where a gate on `new -> open` keeps AI members out, you can create an item, but a person approves it (`joy approve <ID>`) before you start work on it. Wait for that, even though joy refuses your `joy start` only where `new -> in-progress` is gated too. See [Capabilities and gates](#capabilities-and-gates). Without a gate every transition is open, and joy warns but does not block.
 
 ## Item lifecycle commands
 
@@ -280,7 +270,7 @@ Run `joy <command> --help` for the full surface.
 
 Types: `epic`, `story`, `task`, `bug`, `rework`, `decision`, `idea`, `job` (see [Jobs](#jobs)).
 
-Priorities: `critical`, `high`, `medium`, `low`.
+Priorities: `extreme`, `critical`, `high`, `medium`, `low`.
 
 Effort, both numeric and t-shirt size accepted: `1=xxs`, `2=xs`, `3=s`, `4=m`, `5=l`, `6=xl`, `7=xxl`.
 
@@ -311,6 +301,12 @@ Delegated-By: <data.delegated_by from your token redemption>
 ```
 
 The `Delegated-By:` line names the human operator who delegated to you for this session, taken from `data.delegated_by` of the token redemption JSON. `Co-Authored-By:` is optional: an AI tool may add its own attribution, but Joy does not require or generate it.
+
+## Plugins
+
+A plugin adds commands: `joy plugins ls` lists the plugins with their state and rights, `joy <plugin>` shows the commands of one, and `joy <plugin> <command> --json` answers as data. `joy bi report --json`, for example, gives the progress of the project, if the plugin is installed and allowed.
+
+A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person: when joy says that a plugin needs a permission first, pass on the command it names.
 
 ## Minimum AI hygiene
 

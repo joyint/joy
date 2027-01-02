@@ -1,0 +1,23 @@
+id: JOY-033A-07
+
+title: The plugin chapter of the tutorial differs from the website
+
+type: rework
+
+status: new
+
+priority: low
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.973065672Z
+
+description: 'Four sentences of the website''s tutorial are missing in docs/user/Tutorial.md: the search order with a newer system plugin, a refused file being skipped, the client ID being a project setting that needs manage, and --force.'
+

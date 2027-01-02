@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A fake GitHub REST API for the bats end-to-end tests: one small server on
-the loopback interface that the forge connector reaches through
-`forges.yaml`'s `api_base`. No test ever touches the network.
+"""A fake forge REST API for the bats end-to-end tests: one small server on
+the loopback interface that the forge plugins reach through their settings. No
+test ever touches the network.
 
 Usage: fake_forge.py <state-dir>
 
@@ -21,6 +21,7 @@ set or read:
 
 import json
 import os
+import re
 import sys
 import socketserver
 from http.server import BaseHTTPRequestHandler
@@ -75,10 +76,35 @@ class Handler(BaseHTTPRequestHandler):
             addresses = read("email", "alice@example.com").strip().split(",")
             return self.reply(
                 200,
-                [{"email": one.strip(), "verified": True} for one in addresses if one.strip()],
+                [
+                    {
+                        "email": one.strip(),
+                        "verified": True,
+                        "confirmed_at": "2027-01-01T00:00:00Z",
+                    }
+                    for one in addresses
+                    if one.strip()
+                ],
             )
         if path == "/user":
-            return self.reply(200, {"login": read("login", "alice-login").strip(), "email": None})
+            login = read("login", "alice-login").strip()
+            return self.reply(
+                200, {"id": 777, "login": login, "username": login, "email": None}
+            )
+        if re.fullmatch(r"/repos/[^/]+/[^/]+|/projects/[^/]+", path):
+            return self.reply(
+                200,
+                {
+                    "id": 1,
+                    "private": False,
+                    "default_branch": "main",
+                    "permissions": {
+                        "push": True,
+                        "pull": True,
+                        "project_access": {"access_level": 40},
+                    },
+                },
+            )
         if "/releases/tags/" in path:
             notes = read("release_body")
             if not notes:

@@ -1,0 +1,36 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+/// The worlds help plugin authors. joy itself looks at which interfaces a
+/// plugin has.
+package joy:worlds@1.0.0;
+
+world base {
+  import wasi:http/outgoing-handler@0.2.12;
+  import wasi:clocks/monotonic-clock@0.2.12;
+  import wasi:clocks/wall-clock@0.2.12;
+  import wasi:random/random@0.2.12;
+  /// Only the names in `rights.env`.
+  import wasi:cli/environment@0.2.12;
+
+  import joy:context/context@1.0.0;
+  import joy:project/project@1.0.0;
+  import joy:config/config@1.0.0;
+  import joy:storage/storage@1.0.0;
+  import joy:secrets/secrets@1.0.0;
+  import joy:ui/ui@1.0.0;
+  import joy:exec/exec@1.0.0;
+
+  export joy:plugin/plugin@1.0.0;
+}
+
+world remote-plugin {
+  include base;
+  export joy:remote/remote@1.0.0;
+  export joy:repositories/repositories@1.0.0;
+}
+
+world sync-plugin {
+  include base;
+  export joy:wake/wake@1.0.0;
+}

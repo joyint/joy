@@ -1,0 +1,23 @@
+id: JOY-032A-53
+
+title: Offer each shipped plugin as its own package
+
+type: rework
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:49.950201445Z
+
+description: The plugins Joyint ships are to be installable one by one on Linux, Windows and with Homebrew. No release workflow builds, signs or publishes them, and packaging/ has nothing for them. release.bats and distribute.bats are kept identical in all repositories and need the same change everywhere.
+

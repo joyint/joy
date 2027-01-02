@@ -1,0 +1,83 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:plugin@1.0.0;
+
+/// Every plugin implements this.
+interface plugin {
+  use joy:types/types@1.0.0.{error, nodes};
+
+  flags item-rights { read, create, change }
+
+  variant host {
+    /// A server's name, or `*.example.com` for every server below it.
+    name(string),
+    /// The servers of the project's remotes the plugin handles.
+    remotes,
+    /// The address in the setting, or in the optional command argument, of this
+    /// key.
+    setting(string),
+  }
+
+  record rights {
+    hosts: list<host>,
+    items: item-rights,
+    /// Written out with every argument, a placeholder in angle brackets:
+    /// `tool token --hostname <server>`.
+    commands: list<string>,
+    /// Names of environment variables.
+    env: list<string>,
+    /// The plugin tells joy who the person is.
+    vouches-identity: bool,
+  }
+
+  record manifest {
+    /// Lower case letters, digits and hyphens.
+    id: string,
+    display: string,
+    version: string,
+    /// One short line on what the plugin does.
+    summary: string,
+    rights: rights,
+  }
+
+  enum field-scope { project, user, server }
+
+  record field {
+    key: string,
+    label: string,
+    /// `text`, `number`, `bool`, `choice` or `server`. For `server` joy opens
+    /// the network to the address entered there.
+    kind: string,
+    scope: field-scope,
+    /// Everybody may set a value of their own.
+    personal: bool,
+    required: bool,
+    secret: bool,
+    default-value: option<string>,
+  }
+
+  record command {
+    name: string,
+    summary: string,
+    args: list<field>,
+  }
+
+  /// Called without any rights.
+  describe: func() -> manifest;
+
+  /// A plugin with a sign-in names its commands `login` and `logout`; both take
+  /// the optional arguments `server` and `account`. `account` is the id or the
+  /// login that is expected; without it the person chooses at the server.
+  commands: func() -> list<command>;
+
+  settings: func() -> list<field>;
+
+  /// Values and their labels for a field of kind `choice`.
+  choices: func(key: string, query: option<string>) -> result<list<tuple<string, string>>, error>;
+
+  /// joy stores the value when this accepts it.
+  check: func(key: string, value: string) -> result<_, error>;
+
+  run: func(command: string, args: list<tuple<string, string>>) -> result<nodes, error>;
+}

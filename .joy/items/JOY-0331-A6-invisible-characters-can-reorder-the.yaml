@@ -1,0 +1,23 @@
+id: JOY-0331-A6
+
+title: Invisible characters can reorder the permission question
+
+type: bug
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.413043269Z
+
+description: The text filter for plugin names and rights removes control characters only; bidirectional and other format characters pass and can change what the question shows.
+

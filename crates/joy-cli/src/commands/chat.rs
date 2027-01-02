@@ -179,8 +179,8 @@ impl Way {
 /// this CLI has), and the engine's detail line. A sync is never this command's
 /// answer: it never writes to stdout and never changes the exit code.
 fn report_refusal(root: &std::path::Path, way: Way, error: &joy_core::error::JoyError) {
-    let host = crate::contact_report::host_of_checkout(root);
-    crate::contact_report::Refusal::of(&host, error).say_aside(way.headline(), way.tail());
+    let remote = crate::contact_report::remote_of_checkout(root);
+    crate::contact_report::Refusal::of(&remote, error).say_aside(way.headline(), way.tail());
 }
 
 /// The @mention view of one chat for `me`: when the newest mention happened,
@@ -594,7 +594,11 @@ fn run_command(root: &std::path::Path, command: ChatCommand) -> Result<()> {
             // turn host, so an addressed AI would never answer: refuse instead
             // of sending into the void.
             let project = joy_core::store::load_project(root)?;
-            let members: Vec<String> = project.member_keys().cloned().collect();
+            let members: Vec<String> = project
+                .members()
+                .filter(|(_, m)| m.kind != joy_core::model::project::MemberKind::Plugin)
+                .map(|(key, _)| key.clone())
+                .collect();
             let addressed = joy_chat::mentions::leading_mentions(&text, &members);
             if let Some(ai) = addressed.iter().find(|id| project.is_ai(id)) {
                 anyhow::bail!(

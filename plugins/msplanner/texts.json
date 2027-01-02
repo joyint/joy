@@ -1,0 +1,21 @@
+{
+  "summary": "Keeps the items and the tasks of a Planner plan the same, in both directions.",
+  "settings": {
+    "plan": "Plan",
+    "interval": "Minutes between two looks at Planner"
+  },
+  "commands": {
+    "login": {
+      "summary": "Sign in with a Microsoft account, for this project"
+    },
+    "logout": {
+      "summary": "Remove this project's Microsoft sign-in"
+    },
+    "status": {
+      "summary": "Who is signed in, which plan is used, and the last sync"
+    },
+    "sync": {
+      "summary": "Sync now, in both directions"
+    }
+  }
+}

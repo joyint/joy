@@ -1,0 +1,23 @@
+id: JOY-0334-C5
+
+title: Install a plugin from a local file
+
+type: rework
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.583333433Z
+
+description: 'joy plugins install takes only an ID from the registry. Somebody who built or downloaded a plugin has to copy it by hand. Expected: a .wasm file or ZIP package as the argument, with the checks of a package upload.'
+

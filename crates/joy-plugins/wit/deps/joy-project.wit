@@ -1,0 +1,118 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:project@1.0.0;
+
+/// The open project. Reading needs the right `read`, creating `create`,
+/// updating and commenting `change`.
+interface project {
+  use joy:types/types@1.0.0.{error};
+
+  /// Times are RFC 3339; `start` and `until` are a day or a moment.
+  record item {
+    id: string,
+    kind: string,
+    title: string,
+    description: option<string>,
+    status: string,
+    priority: string,
+    parent: option<string>,
+    milestone: option<string>,
+    assignees: list<string>,
+    deps: list<string>,
+    tags: list<string>,
+    effort: option<u8>,
+    version: option<string>,
+    start: option<string>,
+    until: option<string>,
+    validity: option<string>,
+    created: string,
+    updated: string,
+  }
+
+  /// An absent field stays as it is, an inner `none` clears it.
+  record patch {
+    kind: option<string>,
+    title: option<string>,
+    description: option<option<string>>,
+    status: option<string>,
+    priority: option<string>,
+    parent: option<option<string>>,
+    milestone: option<option<string>>,
+    assignees: option<list<string>>,
+    deps: option<list<string>>,
+    tags: option<list<string>>,
+    effort: option<option<u8>>,
+    version: option<option<string>>,
+    start: option<option<string>>,
+    until: option<option<string>>,
+    validity: option<option<string>>,
+  }
+
+  record comment {
+    /// Stable: joy builds it from the author and the time of creation.
+    id: string,
+    author: option<string>,
+    created: string,
+    text: string,
+  }
+
+  record milestone {
+    id: string,
+    title: string,
+    date: option<string>,
+    description: option<string>,
+  }
+
+  record status-change {
+    item: string,
+    at: string,
+    to: string,
+  }
+
+  record member {
+    id: string,
+    name: option<string>,
+    email: option<string>,
+  }
+
+  record written {
+    /// The item after the merge.
+    item: item,
+    changed: bool,
+    /// The names of the fields the project refused.
+    denied: list<string>,
+  }
+
+  /// Changes whenever the project changes.
+  state-id: func() -> string;
+
+  /// Without the encrypted ones: what they say is never handed out.
+  items: func() -> result<list<item>, error>;
+
+  /// The ids of the encrypted items. An item that is in neither list does not
+  /// exist.
+  encrypted-items: func() -> result<list<string>, error>;
+
+  /// `kind` and `title` are required. `changed-by` names who made the change in
+  /// the other tool; joy itself records the person the plugin acts for.
+  create-item: func(p: patch, changed-by: option<string>) -> result<item, error>;
+
+  /// A three-way merge: `base` holds the values both sides last agreed on,
+  /// `changed-at` is when the other side changed.
+  update-item: func(id: string, p: patch, base: option<patch>, changed-at: option<string>, changed-by: option<string>) -> result<written, error>;
+
+  comments: func(id: string) -> result<list<comment>, error>;
+
+  add-comment: func(id: string, text: string, changed-by: option<string>) -> result<comment, error>;
+
+  /// From joy's log, oldest first.
+  status-changes: func(since: string) -> result<list<status-change>, error>;
+
+  milestones: func() -> result<list<milestone>, error>;
+
+  /// Answers the new milestone's id.
+  create-milestone: func(title: string) -> result<string, error>;
+
+  members: func() -> result<list<member>, error>;
+}

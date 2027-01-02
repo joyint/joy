@@ -1,0 +1,23 @@
+id: JOY-0335-52
+
+title: README, icon and images for the plugins Joyint ships
+
+type: rework
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.639257385Z
+
+description: bi, msplanner, github, gitlab and gitea have no icon and no images, and the forge READMEs are one sentence. just plugin-registry copies READMEs and texts but no icon or images.
+

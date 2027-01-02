@@ -10,9 +10,11 @@
 #[cfg(test)]
 joy_test_env::isolate!();
 
+pub mod forge_secrets;
 pub mod interaction;
 pub mod member_ref;
 pub mod migrations;
+pub mod nodes;
 
 pub use interaction::InteractionLevel;
 pub use member_ref::MemberRef;

@@ -72,15 +72,15 @@ fn an_alias_is_dialled_at_its_real_address_and_keeps_its_own_key() {
         None,
         "https is not ssh's business"
     );
-    // A connector is asked about the address joy dials, never about the alias:
-    // `work` is a name on this machine and no forge has a login for it.
+    // A plugin is asked about the address joy dials, never about the alias:
+    // `work` is a name on this machine and no server has a login for it.
     assert_eq!(
-        joy_core::forge_plugins::Target::remote("git@plain:o/r.git"),
-        joy_core::forge_plugins::Target::Remote("git@git.example.com:o/r.git".into())
+        ssh_config::dialled_url("git@plain:o/r.git"),
+        "git@git.example.com:o/r.git"
     );
     assert_eq!(
-        joy_core::forge_plugins::Target::remote("https://github.com/o/r.git"),
-        joy_core::forge_plugins::Target::Remote("https://github.com/o/r.git".into()),
+        ssh_config::dialled_url("https://github.com/o/r.git"),
+        "https://github.com/o/r.git",
         "a remote the config does not rename is handed over as written"
     );
     assert_eq!(

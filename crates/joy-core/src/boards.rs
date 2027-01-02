@@ -21,7 +21,7 @@ use crate::filter::{FilterSpec, MemberFilter, Span};
 use crate::guard::Action;
 use crate::identity::Identity;
 use crate::model::item::Item;
-use crate::model::project::{MemberLayout, Project};
+use crate::model::project::{MemberKind, MemberLayout, Project};
 use crate::model::saved_board::{
     board_filename, no_member_id, unknown_group, NewBoard, SavedBoard, StoredFilter, Viewer, Whose,
     KIND,
@@ -338,13 +338,16 @@ pub fn people_who_see(project: &Project, board: &SavedBoard) -> u32 {
     if board.everyone {
         project
             .members()
-            .filter(|(key, _)| !project.is_ai(key))
+            .filter(|(_, member)| !member.kind.acts_for_a_person())
             .count() as u32
     } else {
         board
             .members
             .iter()
-            .filter(|id| !member_key_of(project, id).is_some_and(|key| project.is_ai(&key)))
+            .filter(|id| {
+                !member_key_of(project, id)
+                    .is_some_and(|key| project.kind_of(&key).acts_for_a_person())
+            })
             .count() as u32
     }
 }
@@ -640,12 +643,25 @@ pub struct EditBoard {
     pub unpin: Option<FilterWords>,
 }
 
-/// The refusal for an AI member where a board is shared with people only.
-fn ai_member(given: &str) -> JoyError {
+/// The refusal for an AI member or a plugin where a board is shared with people
+/// only.
+fn no_person(given: &str, kind: MemberKind) -> JoyError {
+    let what = match kind {
+        MemberKind::Plugin => "a plugin",
+        _ => "an AI member",
+    };
     JoyError::Other(format!(
-        "{} is an AI member: a board is shared with people only",
+        "{} is {what}: a board is shared with people only",
         given.trim()
     ))
+}
+
+/// Refuse the member `id`, named as `given`, unless it is a person.
+fn ensure_person(project: &Project, id: &str, given: &str) -> Result<(), JoyError> {
+    match member_key_of(project, id).map(|key| project.kind_of(&key)) {
+        Some(kind) if kind.acts_for_a_person() => Err(no_person(given, kind)),
+        _ => Ok(()),
+    }
 }
 
 /// The member IDs a board is listed with: people only, as `joy board
@@ -654,10 +670,7 @@ fn people_ids(project: &Project, given: &[String]) -> Result<Vec<String>, JoyErr
     let mut ids: Vec<String> = Vec::new();
     for member in given {
         let id = member_id_of(project, member).map_err(JoyError::Other)?;
-        let is_ai = member_key_of(project, &id).is_some_and(|key| project.is_ai(&key));
-        if is_ai {
-            return Err(ai_member(member));
-        }
+        ensure_person(project, &id, member)?;
         if !ids.contains(&id) {
             ids.push(id);
         }
@@ -928,10 +941,7 @@ pub fn change_members(
     saved.ensure_writable(&viewer)?;
     let member_id = member_id_of(&project, member).map_err(JoyError::Other)?;
     if add {
-        let is_ai = member_key_of(&project, &member_id).is_some_and(|key| project.is_ai(&key));
-        if is_ai {
-            return Err(ai_member(member));
-        }
+        ensure_person(&project, &member_id, member)?;
         if !saved.share(&member_id, &viewer)? {
             return Ok(MembersChanged {
                 board: saved,

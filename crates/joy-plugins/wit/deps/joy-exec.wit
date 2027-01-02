@@ -1,0 +1,14 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:exec@1.0.0;
+
+/// Other programs on the person's own machine.
+interface exec {
+  use joy:types/types@1.0.0.{error};
+
+  /// Runs one of the commands the manifest names and answers its output.
+  /// `command` is written as in the manifest; `values` fills its placeholders,
+  /// named without the angle brackets.
+  run: func(command: string, values: list<tuple<string, string>>, stdin: option<string>) -> result<string, error>;
+}

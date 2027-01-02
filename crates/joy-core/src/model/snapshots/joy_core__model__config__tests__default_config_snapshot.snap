@@ -13,3 +13,5 @@ workflow:
   auto-assign: true
   auto-git: add
 auto-sync: true
+plugins:
+  registry: https://plugins.joyint.com

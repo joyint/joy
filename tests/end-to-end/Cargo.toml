@@ -19,12 +19,8 @@ path = "rust/main.rs"
 [dev-dependencies]
 joy-test-env = { path = "../../crates/joy-test-env" }
 joy-forge-fake = { path = "../../crates/joy-forge-fake" }
-joy-core = { workspace = true, features = ["forge-net", "keychain", "interactive"] }
+joy-core = { workspace = true, features = ["forge-net", "keychain"] }
 joy-chat-store = { path = "../../crates/joy-chat-store" }
-joy-forge-net = { workspace = true }
-joy-github = { workspace = true }
-joy-gitlab = { workspace = true }
-joy-gitea = { workspace = true }
 joy-ai = { path = "../../crates/joy-ai", features = ["acp"] }
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 serde_json = { workspace = true }

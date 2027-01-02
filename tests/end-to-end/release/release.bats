@@ -62,6 +62,16 @@ case "$1" in
     metadata)
         root=$(git rev-parse --show-toplevel)
         printf '{"workspace_root":"%s","packages":[{"name":"own","source":null,"publish":null,"manifest_path":"%s/crates/own/Cargo.toml"},{"name":"sib-crate","source":null,"publish":null,"manifest_path":"%s-sib/crates/sib-crate/Cargo.toml"},{"name":"sib-private","source":null,"publish":[],"manifest_path":"%s-sib/crates/sib-private/Cargo.toml"},{"name":"serde","source":"registry+https://github.com/rust-lang/crates.io-index","publish":null,"manifest_path":"/registry/serde/Cargo.toml"}]}\n' "$root" "$root" "$root" "$root" ;;
+    # leaves the modules it was asked for
+    build)
+        packages=() to=target for=
+        while [ $# -gt 0 ]; do
+            case "$1" in -p) packages+=("$2") ;; --target-dir) to=$2 ;; --target) for=$2 ;; esac
+            shift
+        done
+        [ "$for" = wasm32-wasip2 ] || exit 0
+        mkdir -p "$to/$for/release"
+        for package in "${packages[@]}"; do : > "$to/$for/release/$package.wasm"; done ;;
     publish) [ ! -e "$FAKE/fail-package" ] || { echo "error: failed to verify package tarball" >&2; exit 1; } ;;
 esac
 exit 0
@@ -78,6 +88,9 @@ STANDIN
     W="$T/work"
     cd "$W"
     git init -q -b main
+    # the plugins' modules as an earlier build left them
+    mkdir -p plugins/target/wasm32-wasip2/release
+    for id in github gitlab gitea; do : > "plugins/target/wasm32-wasip2/release/$id.wasm"; done
     echo 0.0.1 > .release-test-version
     git add -A && git commit -q -m "the repository under test [no-item]"
     git tag -a v0.0.1 -m "the last release"
@@ -103,13 +116,14 @@ never() { if "$@"; then return 1; fi; }
 has_package_check() { just --show _package-check >/dev/null 2>&1; }
 
 # Everything a run could leave behind, here and on origin: branches, tags,
-# the commit, the configuration, every file with its content.
+# the commit, the configuration, every file with its content. What a build
+# keeps in a target directory does not count.
 state() {
     git for-each-ref
     git symbolic-ref HEAD
     git config --local --list
-    git status --porcelain --ignored
-    find . -path ./.git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+    git status --porcelain --ignored | grep -v 'target/$' || true
+    find . \( -path ./.git -o -name target \) -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
     git -C "$T/origin.git" for-each-ref
 }
 

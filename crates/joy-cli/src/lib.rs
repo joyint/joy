@@ -23,8 +23,10 @@ mod forge;
 mod job_handover;
 mod member_resolver;
 mod migrations;
+mod nodes;
 mod output;
 mod passphrase_meter;
+mod plugins;
 mod prompt;
 mod update_registry;
 
@@ -90,7 +92,7 @@ Project & Members:
   config   Show or modify configuration
   ai       AI tool integration
   chat     Inspect the project chats (.joy/chats)
-  forge    Sign in to a forge, and see which connector answers
+  plugins  Show, install and allow plugins; `joy <plugin>` runs one
   job      Take a job back from the platform that runs it
 
 Maintenance:
@@ -154,6 +156,18 @@ pub(crate) struct Cli {
     command: Option<Commands>,
 }
 
+impl Cli {
+    /// Takes the options that stand on every command from `matches`.
+    fn take_global(&mut self, matches: &clap::ArgMatches) {
+        self.working_dir = matches.get_one("working_dir").cloned();
+        self.json = matches.get_flag("json");
+        self.session = matches.get_one("session").cloned();
+        self.user = matches.get_one("user").cloned();
+        self.passphrase = matches.get_one("passphrase").cloned();
+        self.passphrase_stdin = matches.get_flag("passphrase_stdin");
+    }
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Initialize a new Joy project
@@ -210,8 +224,11 @@ enum Commands {
     Find(commands::find::FindArgs),
     /// Show release notes for a version
     Release(commands::release::ReleaseArgs),
-    /// Sign in to a forge, and see which connector answers
-    Forge(commands::forge::ForgeArgs),
+    /// Show, install and allow plugins; `joy <plugin>` runs one
+    Plugins(commands::plugins::PluginsArgs),
+    /// A command of a plugin
+    #[command(external_subcommand)]
+    Plugin(Vec<String>),
     /// Show or manage boards (the kanban when no command given)
     Board(Box<commands::board::BoardArgs>),
     /// Show or modify configuration
@@ -391,24 +408,21 @@ fn auto_sync_repo() {
         return;
     }
 
+    let due = joy_core::store::load_config().auto_sync && recorded.as_deref() != Some(current);
+    let before = due.then(|| joy_core::update::before(&root));
+
     // Always reassert lazy activation (cheap and idempotent). Outside a
     // git repository there is nothing to activate.
     if let Some(state) = &state {
         let _ = joy_core::init::ensure_lazy_activation_for(&root, state);
     }
 
-    let config = joy_core::store::load_config();
-    if !config.auto_sync {
-        return;
-    }
-
-    match recorded {
-        Some(v) if v == current => {} // already in sync
-        recorded => {
+    match before {
+        None => {} // already in sync, or switched off
+        Some(before) => {
             // Runs the full sync (lazy activation, auth update, ai update,
             // stamp marker). Each routine prints its summary; the trailing
             // one-liner shows the version transition.
-            let before = joy_core::update::before(&root);
             let _ = commands::update::run_full_sync(&root, false);
             // What the sync changed is committed without a question.
             use joy_core::git_ops::UpdateCommit;
@@ -447,8 +461,8 @@ fn say_a_contact_aside(
     tail: &str,
     error: &joy_core::error::JoyError,
 ) {
-    let host = contact_report::host_of_checkout(root);
-    contact_report::Refusal::of(&host, error).say_aside(headline, tail);
+    let remote = contact_report::remote_of_checkout(root);
+    contact_report::Refusal::of(&remote, error).say_aside(headline, tail);
 }
 
 /// Lends joy-core this terminal for the host key question, only where a person
@@ -545,10 +559,20 @@ pub fn cli_main() -> anyhow::Result<()> {
         end_silently_on_a_closed_pipe();
     }
 
-    clap_complete::CompleteEnv::with_factory(Cli::command).complete();
+    clap_complete::CompleteEnv::with_factory(|| commands::plugin::with_plugins(Cli::command()))
+        .complete();
 
     let raw: Vec<String> = std::env::args().collect();
-    let mut cli = Cli::parse_from(rewrite_trailing_help(raw, &Cli::command()));
+    let args = rewrite_trailing_help(raw, &Cli::command());
+    let mut cli = Cli::parse_from(&args);
+    let mut plugin_call = None;
+    if let Some(Commands::Plugin(words)) = &cli.command {
+        let id = words.first().cloned().unwrap_or_default();
+        let (joy, call) =
+            commands::plugin::read(&args, Cli::command(), &id, cli.working_dir.as_deref())?;
+        cli.take_global(&joy);
+        plugin_call = Some(call);
+    }
 
     // Every run keeps its records on the device: the tracing layer writes
     // OTel-shaped JSON lines to the personal state directory, at the level
@@ -638,6 +662,11 @@ pub fn cli_main() -> anyhow::Result<()> {
     if !matches!(cli.command, Some(Commands::Update(_))) {
         auto_sync_repo();
     }
+    if !machine_invoked {
+        plugins::say_unfit();
+        joy_plugins::local::take_over();
+    }
+    plugins::register();
 
     let mut config = joy_core::store::load_config();
 
@@ -722,7 +751,11 @@ pub fn cli_main() -> anyhow::Result<()> {
         )),
         Some(Commands::Find(args)) => commands::find::run(args),
         Some(Commands::Release(args)) => commands::release::run(args),
-        Some(Commands::Forge(args)) => commands::forge::run(args),
+        Some(Commands::Plugins(args)) => commands::plugins::run(args),
+        Some(Commands::Plugin(_)) => match plugin_call {
+            Some(call) => commands::plugin::run(call),
+            None => unreachable!("read above"),
+        },
         Some(Commands::Board(args)) => commands::board::run(*args),
         Some(Commands::Config(_)) => unreachable!("handled above"),
         Some(Commands::Ai(args)) => commands::ai::run(args),
@@ -938,7 +971,8 @@ mod tests {
         assert!(parse(&["joy", "roadmap", "-S", "-T", "bug", "-r"]).is_ok());
         assert!(parse(&["joy", "board", "show", "decisions", "-a", "-s", "closed"]).is_ok());
         assert!(parse(&["joy", "board", "show", "ideas"]).is_ok());
-        assert!(parse(&["joy", "ideas"]).is_err());
+        let ideas = parse(&["joy", "ideas"]).unwrap();
+        assert!(matches!(ideas.command, Some(Commands::Plugin(_))));
         assert!(parse(&["joy", "board", "show"]).is_err());
 
         assert!(parse(&["joy", "board", "add", "Mine", "--group", "tag"]).is_ok());

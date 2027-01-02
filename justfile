@@ -31,6 +31,7 @@ _test-units:
     set -euo pipefail
     IFS=$'\037' read -ra args <<< "${JOYINT_TEST_ARGS:-}"
     cargo nextest run --workspace --lib --bins --features joy-ai/acp,joy-core/confined-store ${args[@]+"${args[@]}"}
+    cargo nextest run --workspace --lib --manifest-path plugins/Cargo.toml --no-tests=pass ${args[@]+"${args[@]}"}
 
 # The component tests: crates/*/tests/components (a filter narrows the run)
 [positional-arguments]
@@ -48,6 +49,7 @@ _test-components:
     set -euo pipefail
     IFS=$'\037' read -ra args <<< "${JOYINT_TEST_ARGS:-}"
     cargo nextest run --workspace --test components --features joy-ai/acp ${args[@]+"${args[@]}"}
+    cargo nextest run --workspace --test components --manifest-path plugins/Cargo.toml --no-tests=pass ${args[@]+"${args[@]}"}
 
 # The unit and component tests, with the coverage statistics over both
 test: (_once "_test" "./" "" "" "--lock-only")
@@ -57,7 +59,8 @@ _test:
     cargo llvm-cov clean --workspace
     cargo llvm-cov nextest --no-report --workspace --lib --bins --features joy-ai/acp,joy-core/confined-store
     cargo llvm-cov nextest --no-report --workspace --test components --features joy-ai/acp
-    cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|forge-fake)/'
+    cargo llvm-cov report --ignore-filename-regex 'crates/joy-(test-env|test-plugin|forge-fake)/'
+    cargo nextest run --workspace --lib --test components --manifest-path plugins/Cargo.toml
 
 # The end-to-end tests against the release build: all groups, or one
 # group (rust, bats, install, release) with what narrows it (a nextest filter, a
@@ -105,14 +108,19 @@ _test-end-to-end:
     if [ "$group" != install ]; then
         cargo build --release -p joy-cli
     fi
+    # Keeps the credentials of whoever runs this out of reach
+    without_keys=(cargo run --quiet --release -p joy-test-env --bin without-key-store --)
     if [ "$group" = all ] || [ "$group" = rust ]; then
         cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
     fi
     if [ "$group" = all ] || [ "$group" = bats ]; then
+        # the plugin and the registry of plugins.bats
+        cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p example
+        cargo build --release -p joy-plugins --example registry
         if [ "${OS:-}" = Windows_NT ]; then
             rustc -O -o target/release/run-script.exe tests/end-to-end/bats/run_script.rs
         fi
-        bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
+        "${without_keys[@]}" bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
         # The install a customer on this system makes: winget on Windows,
@@ -121,8 +129,8 @@ _test-end-to-end:
         if [ "${OS:-}" = Windows_NT ]; then
             tests/end-to-end/install/winget.sh
         else
-            tests/end-to-end/install/installer.sh
-            [ "$(uname -s)" != Linux ] || tests/end-to-end/install/packages.sh
+            "${without_keys[@]}" tests/end-to-end/install/installer.sh
+            [ "$(uname -s)" != Linux ] || "${without_keys[@]}" tests/end-to-end/install/packages.sh
         fi
     fi
 
@@ -134,14 +142,17 @@ packages:
 # Format all code
 fmt:
     cargo fmt --all
+    cargo fmt --all --manifest-path plugins/Cargo.toml
 
 # Check formatting
 fmt-check:
     cargo fmt --all -- --check
+    cargo fmt --all --manifest-path plugins/Cargo.toml -- --check
 
 # Lint all code with EVERY feature: the ACP lane (joy-ai `acp`) is compiled only behind its feature.
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --manifest-path plugins/Cargo.toml --target wasm32-wasip2 -- -D warnings
 
 # The Windows-only code (joy-process: CREATE_NO_WINDOW, GetConsoleWindow) never
 # compiles on a Linux or macOS box. Type-checking it for the Windows target
@@ -169,12 +180,38 @@ sync-tutorial:
     cp docs/user/Tutorial.md crates/joy-cli/docs/user/Tutorial.md
     cp docs/ai/Tutorial.md crates/joy-cli/docs/ai/Tutorial.md
 
+# The interfaces live in crates/joy-plugins/wit; each published crate needs them
+# inside its own package.
+# Refresh the SDK's copy of the plugin interfaces
+sync-wit:
+    rm -rf plugins/sdk/wit
+    cp -R crates/joy-plugins/wit plugins/sdk/wit
+
+# The published crate carries the finished modules. In a checkout the build of
+# joy makes them itself, and modules left behind there would be used instead.
+# Put the built-in plugins into crates/joy-plugins/embedded
+[private]
+_embed-plugins:
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea
+    mkdir -p crates/joy-plugins/embedded
+    cp plugins/target/wasm32-wasip2/release/github.wasm plugins/target/wasm32-wasip2/release/gitlab.wasm plugins/target/wasm32-wasip2/release/gitea.wasm crates/joy-plugins/embedded/
+
+# Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
+# (32 bytes in hex); only `--unsigned` leaves them without a signature. The
+# directory is what plugins.joyint.com serves.
+# Build and sign the plugins people install, and write them with their index.json, READMEs and texts into <directory> [--unsigned]
+plugin-registry directory unsigned="":
+    @case "{{unsigned}}" in ""|--unsigned) ;; *) echo "error: the only option is --unsigned" >&2; exit 1 ;; esac
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p bi -p msplanner
+    cargo run --release -p joy-plugins --example registry -- {{unsigned}} "{{directory}}" plugins/target/wasm32-wasip2/release/bi.wasm plugins/target/wasm32-wasip2/release/msplanner.wasm
+    for id in bi msplanner; do cp plugins/$id/README*.md plugins/$id/texts*.json "{{directory}}/$id/" || exit 1; done
+
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)
 check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
 
 [private]
-_check: sync-tutorial fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env guard-comments test
+_check: sync-tutorial sync-wit fmt-check lint check-windows guard-vcs guard-certificate-check guard-test-env guard-comments test
 
 # Byte for byte the same in every Joyint justfile, keep the copies identical.
 # Guard comments against item ids, author names and dates, and shipped text against item ids
@@ -447,10 +484,12 @@ guard-vcs:
 #
 #   1. Every test binary sweeps its process when it loads:
 #      `joy_test_env::isolate!();` stands in the root of every test target
-#      (crates/*/tests/components/main.rs and tests/end-to-end/rust/main.rs)
+#      (tests/components/main.rs of every crate and plugin, and
+#      tests/end-to-end/rust/main.rs)
 #      and, under #[cfg(test)], in the root of every crate. Left out:
-#      joy-test-env itself, joy-process (joy-test-env is built on it) and
-#      joy-forge-fake (test code with no cases of its own).
+#      joy-test-env itself, joy-process (joy-test-env is built on it),
+#      joy-forge-fake (test code with no cases of its own) and the example
+#      plugin, which has none either.
 #   2. A test starts a process with joy_test_env::command and no other way. A
 #      mention in a comment is prose, not a spawn.
 # Guard that tests inherit nothing of the developer's shell and session
@@ -459,15 +498,15 @@ guard-test-env:
     set -euo pipefail
     cd "{{justfile_directory()}}"
     bad=0
-    for f in crates/*/tests/components/main.rs tests/end-to-end/rust/main.rs crates/*/src/lib.rs crates/*/src/main.rs crates/*/src/bin/*.rs; do
+    for f in {crates,plugins}/*/tests/components/main.rs tests/end-to-end/rust/main.rs {crates,plugins}/*/src/{lib,main}.rs {crates,plugins}/*/src/bin/*.rs; do
         [ -f "$f" ] || continue
-        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*) continue ;; esac
+        case "$f" in crates/joy-test-env/src/*|crates/joy-forge-fake/*|crates/joy-process/*|plugins/example/*) continue ;; esac
         if ! grep -qE '^joy_test_env::isolate!\(\);$' "$f"; then
             echo "guard-test-env: $f is the root of a test binary and does not say joy_test_env::isolate!();"
             bad=1
         fi
     done
-    for f in crates/*/tests/*.rs; do
+    for f in {crates,plugins}/*/tests/*.rs; do
         [ -f "$f" ] || continue
         echo "guard-test-env: $f is a test outside the three kinds; a component test lives in tests/components, an end-to-end test in tests/end-to-end"
         bad=1
@@ -476,7 +515,7 @@ guard-test-env:
     while IFS=: read -r file line _; do
         echo "guard-test-env: $file:$line starts a process past joy_test_env::command"
         bad=1
-    done < <(grep -rnE "$spawn" crates/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
+    done < <(grep -rnE "$spawn" {crates,plugins}/*/tests tests/end-to-end/rust --include='*.rs' | grep -vE '^[^:]+:[0-9]+: *(//|\*|/\*)' || true)
     exit $bad
 
 # The ONE `certificate_check` closure. git2 holds exactly one such slot per
@@ -525,53 +564,6 @@ guard-certificate-check:
     if [ "$builds" != "1" ]; then
         echo "guard-certificate-check: $installer builds RemoteCallbacks $builds times, expected exactly 1"
         bad=1
-    fi
-    exit $bad
-
-# The interactive gate: `login`, `logout` and the token paste are compiled out
-# of every build that must not perform them, the platform among them. Checked
-# here: joy-core declares `interactive` and leaves it off by default; only
-# joy-cli's manifest in this workspace asks for it (the app's pipeline checks
-# the desktop's); the platform's resolved graph carries no such feature node,
-# skipped with a note where the platform is not checked out beside joy. `just
-# guard-interactive Cargo.toml` shows it failing: this workspace's own graph
-# carries the feature.
-# Guard that joy-core's `interactive` feature stays off where it must
-guard-interactive manifest="../platform/Cargo.toml":
-    #!/usr/bin/env bash
-    set -uo pipefail
-    cd "{{justfile_directory()}}"
-    bad=0
-    core=crates/joy-core/Cargo.toml
-    if ! grep -qE '^interactive = \[\]' "$core"; then
-        echo "guard-interactive: $core does not declare the feature as \`interactive = []\`"
-        bad=1
-    fi
-    if grep -qE '^default = .*"interactive"' "$core"; then
-        echo "guard-interactive: $core has interactive in its DEFAULT features; the rule wants it off"
-        bad=1
-    fi
-    askers=$(grep -lE '^joy-core = .*"interactive"' crates/*/Cargo.toml | sort | tr '\n' ' ')
-    askers=${askers% }
-    if [ "$askers" != "crates/joy-cli/Cargo.toml" ]; then
-        echo "guard-interactive: the crates asking joy-core for interactive are '$askers', expected only crates/joy-cli/Cargo.toml"
-        bad=1
-    fi
-    if [ -f "{{manifest}}" ]; then
-        tree=$(cargo tree -e features -i joy-core --manifest-path "{{manifest}}" 2>&1) || {
-            echo "guard-interactive: cargo tree over {{manifest}} failed:"
-            echo "$tree"
-            exit 1
-        }
-        if grep -q 'interactive' <<<"$tree"; then
-            echo "guard-interactive: {{manifest}} builds joy-core WITH the interactive feature:"
-            grep -n 'interactive' <<<"$tree"
-            bad=1
-        else
-            echo "guard-interactive: {{manifest}} builds joy-core without interactive"
-        fi
-    else
-        echo "guard-interactive: {{manifest}} is not here, so only the manifests of this repository were checked"
     fi
     exit $bad
 
@@ -719,9 +711,9 @@ setup:
     rustup component add llvm-tools-preview
     cargo install cargo-llvm-cov --locked
 
-# Install to ~/.local/bin/ (joy plus the plugins: joy-bi and the connector joy-forge, side by side as an install has them)
+# Install to ~/.local/bin/
 install:
-    cargo build --release -p joy-cli -p joy-bi && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge target/release/joy-bi ~/.local/bin/
+    cargo build --release -p joy-cli && mkdir -p ~/.local/bin && cp target/release/joy ~/.local/bin/
 
 # Auto-commit known generated files (.joy/, lockfiles)
 [private]
@@ -931,6 +923,8 @@ _package-check:
     done < <(cargo metadata --format-version 1 | jq -r '.workspace_root as $root | .packages[]
         | select(.source == null and .publish == null and (.manifest_path | startswith($root + "/") | not))
         | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
+    trap 'rm -f crates/joy-plugins/embedded/*.wasm' EXIT
+    just _embed-plugins
     # --allow-dirty: the new versions are recorded only after this
     cargo publish --workspace --dry-run --allow-dirty ${siblings[@]+"${siblings[@]}"}
 
@@ -961,9 +955,10 @@ publish-crates version:
     done
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
     cd "$out/joy"
-    # Order matters: dependents after dependencies. joy-bi, joy-forge-net and
-    # joy-telemetry after joy-core; the three forge connectors after
-    # joy-forge-net; joy-cli last (it links them and ships `joy-forge`).
+    just _embed-plugins
+    # Order matters: dependents after dependencies. joy-plugin-sdk after
+    # joy-model; it has a workspace and a version of its own. joy-plugins and
+    # joy-telemetry after joy-core; joy-cli last.
     #
     # joy-telemetry is published, not `publish = false`: joy-cli takes it with a
     # version AND a path, and cargo resolves such a dependency against the
@@ -977,19 +972,21 @@ publish-crates version:
     #
     # Versions must agree after a bump. `joy release bump` rewrites versions
     # only in release.version-files of .joy/project.yaml, which omits
-    # joy-process, joy-forge-net and joy-telemetry; those three inherit
+    # joy-process, joy-plugins and joy-telemetry; those three inherit
     # `version.workspace = true` from the root `[workspace.package]` and their
     # joy-core requirement from `[workspace.dependencies]`. The pre-flight below
     # refuses to upload while versions disagree, so a release stops before the
     # first irreversible upload.
     #
     # A taken crates.io name is never released again, only yanked per version.
-    crates=(joy-process joy-model joy-chat joy-core joy-bi joy-telemetry joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
+    crates=(joy-process joy-model joy-plugin-sdk joy-chat joy-core joy-telemetry joy-plugins joy-chat-store joy-ai joy-cli)
+    workspace_of() { if [ "$1" = joy-plugin-sdk ]; then echo plugins/Cargo.toml; else echo Cargo.toml; fi; }
     # Pre-flight: one version for the whole list, checked before the first
     # upload, because a crates.io version is permanent and only yankable.
     names=()
     versions=()
     for crate in "${crates[@]}"; do
+        [ "$crate" != joy-plugin-sdk ] || continue
         # `|| true` is load bearing: under `set -e` a failing `cargo pkgid`
         # would kill the recipe with no message and the `-z` guard below would
         # never run.
@@ -1023,7 +1020,7 @@ publish-crates version:
     fi
     for crate in "${crates[@]}"; do
         # `|| true` for the same reason as in the pre-flight above.
-        version=$(cargo pkgid --quiet -p "$crate" 2>/dev/null | sed 's/.*[#@]\(.*\)/\1/' || true)
+        version=$(cargo pkgid --quiet --manifest-path "$(workspace_of "$crate")" -p "$crate" 2>/dev/null | sed 's/.*[#@]\(.*\)/\1/' || true)
         if [ -z "$version" ]; then
             echo "Warning: could not resolve version for $crate, skipping."
             continue
@@ -1037,7 +1034,10 @@ publish-crates version:
         echo "Publishing $crate $version..."
         # Capture output; treat "already uploaded" as success so a duplicate run
         # (e.g. local + CI on the same tag) is harmless.
-        if ! out=$(cargo publish -p "$crate" 2>&1); then
+        # Git ignores the modules joy-plugins carries.
+        dirty=()
+        [ "$crate" != joy-plugins ] || dirty=(--allow-dirty)
+        if ! out=$(cargo publish --manifest-path "$(workspace_of "$crate")" ${dirty[@]+"${dirty[@]}"} -p "$crate" 2>&1); then
             # Two cargo error variants both mean "version already published":
             # - "is already uploaded": registry rejected the upload
             # - "already exists on crates.io index": cargo's pre-check
@@ -1214,8 +1214,11 @@ _channels version="" only="":
             # The crates `publish-crates` uploads, and what the lock file of
             # the tag takes from another repository.
             for crate in $(just --show publish-crates | sed -n 's/^ *crates=(\(.*\))$/\1/p'); do
-                brings+="${brings:+ }$crate=${version#v}"
-                [ "$text" = missing ] || on_crates_io "$crate" "${version#v}" || text=missing
+                is=${version#v}
+                # The plugin SDK has a version of its own.
+                [ "$crate" != joy-plugin-sdk ] || is=$(git -C "$from" show "$at:plugins/sdk/Cargo.toml" 2>/dev/null | sed -n 's/^version = "\(.*\)"/\1/p') || is=${version#v}
+                brings+="${brings:+ }$crate=$is"
+                [ "$text" = missing ] || on_crates_io "$crate" "$is" || text=missing
             done
             if [ "$text" = ready ]; then
                 state=no text="there already"

@@ -20,6 +20,7 @@ use crate::member_id::{email_tag, opaque_member_id};
 use crate::members_file::{self, MemberInfo, MembersFile, MEMBERS_ZONE};
 use crate::model::project::{Member, PrivacyMode};
 use crate::model::Project;
+use crate::plugins::remote::{Asking, RemotePlugin};
 use crate::store;
 use crate::store_fs;
 use joy_crypt::zone::{unwrap_for_member, wrap_for_member, ZoneKey};
@@ -31,47 +32,41 @@ pub fn member_key_for_email(project: &Project, email: &str) -> Option<String> {
     project.member_key_for_email(email)
 }
 
-/// Direction two of the forge match: the PROJECT is keyed by an alias.
-/// `resolve` is pure, attributing an address from the address alone, so a
-/// member key the plugin attributes to the acting forge account IS the actor's
-/// slot. joy-core only compares answers; the plugin judges aliases. Shared by
-/// [`member_key_for_email_or_forge`] (login path) and the identity resolver's
-/// forge step.
-pub fn member_key_owned_by(
+/// The member the account acting at `url` is: one of its verified addresses
+/// names a member, or a member key is an alias the plugin attributes to the
+/// account. Shared by [`member_key_for_email_or_forge`] (login path) and the
+/// identity resolver's forge step.
+pub(crate) fn member_key_of_account(
     project: &Project,
-    spec: &'static crate::forge_plugins::ForgePluginSpec,
-    ctx: &crate::forge_plugins::CallContext,
-    acting: &crate::forge_plugins::ForgeIdentity,
+    plugin: &dyn RemotePlugin,
+    url: &str,
+    asking: &Asking,
 ) -> Option<String> {
-    project
+    let account = plugin.account(url, asking).ok()?;
+    if let Some(key) = member_key_for_any(project, &account.verified_addresses()) {
+        return Some(key);
+    }
+    let keys: Vec<String> = project
         .members()
         .filter(|(_, member)| member.kind == crate::model::project::MemberKind::Person)
-        .map(|(key, _)| key)
-        .find(|key| {
-            crate::forge_plugins::resolve(spec, key, ctx).is_some_and(|owner| {
-                match (&owner.user_id, &acting.user_id) {
-                    // the numeric account id is the strongest join
-                    (Some(a), Some(b)) => a == b,
-                    _ => owner.login.is_some() && owner.login == acting.login,
-                }
-            })
-        })
-        .cloned()
+        .map(|(key, _)| key.clone())
+        .collect();
+    plugin.own_keys(url, &keys, asking).into_iter().next()
 }
 
 /// [`member_key_for_email`] plus the forge fallback: when the address resolves
 /// no member, the responsible forge plugin is asked whether it means anything
 /// (a forge alias); its candidate addresses go through the SAME resolution.
-/// Which plugin is responsible is a `claims` question over the remotes
-/// (project.yaml `forge:` overrides); the plugin alone judges aliases. Without
-/// remotes, plugins or a claim it behaves EXACTLY like
-/// [`member_key_for_email`]. Hits are cached per (root, email) for the process;
+/// Which plugin is responsible is a question over the remotes (project.yaml
+/// `forge:` overrides); the plugin alone judges aliases. Without remotes or a
+/// plugin for them it behaves EXACTLY like [`member_key_for_email`]. `asking`
+/// says whose sign-in counts; without one it is this machine's. Hits are cached per (root, email) for the process;
 /// misses are not, so a later added member works without restart.
 pub fn member_key_for_email_or_forge(
     project: &Project,
     root: &std::path::Path,
     email: &str,
-    facts: Option<&crate::forge_plugins::CallerFacts>,
+    asking: Option<&Asking>,
 ) -> Option<String> {
     if let Some(key) = member_key_for_email(project, email) {
         return Some(key);
@@ -85,24 +80,8 @@ pub fn member_key_for_email_or_forge(
             return Some(hit);
         }
     }
-    let remotes = crate::vcs::default_vcs()
-        .all_remotes(root)
-        .unwrap_or_default();
-    let ctx = crate::forge_plugins::CallContext::in_project(root)
-        .with_facts(facts.cloned().unwrap_or_default());
-    let spec = crate::forge_plugins::responsible_plugin(project.forge.as_deref(), &ctx, &remotes)?;
-    let forge = crate::forge_plugins::acting_target(spec, &ctx, &remotes);
-    let acting = crate::forge_plugins::identity(spec, forge.as_ref(), &ctx)?;
-    // Direction one: the unresolved address belongs to the ACTOR (their alias
-    // in the git config) and the plugin can vouch for their real addresses: try
-    // those through the same resolution.
-    if let Some(key) = member_key_for_any(project, &acting.emails) {
-        forge_cache_put(root, email, &key);
-        return Some(key);
-    }
-    // Direction two, shared with the identity resolver's forge step: the
-    // PROJECT is keyed by an alias.
-    let key = member_key_owned_by(project, spec, &ctx, &acting)?;
+    let (plugin, url, asking) = crate::identity::acting_plugin(root, project, asking)?;
+    let key = member_key_of_account(project, plugin.as_ref(), &url, &asking)?;
     forge_cache_put(root, email, &key);
     Some(key)
 }
@@ -139,13 +118,13 @@ pub fn member_key_for_addresses_or_forge(
     project: &Project,
     root: &std::path::Path,
     addresses: &[String],
-    facts: Option<&crate::forge_plugins::CallerFacts>,
+    asking: Option<&Asking>,
 ) -> Option<String> {
     if let Some(key) = member_key_for_any(project, addresses) {
         return Some(key);
     }
     let first = addresses.first()?;
-    member_key_for_email_or_forge(project, root, first, facts)
+    member_key_for_email_or_forge(project, root, first, asking)
 }
 
 /// Positive forge resolutions per process: (root, unresolved email) -> member

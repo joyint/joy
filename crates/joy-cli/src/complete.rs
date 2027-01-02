@@ -119,18 +119,18 @@ where
 /// Complete AI member IDs only, used for AI-specific commands like
 /// `joy auth token add` and `joy ai reset`.
 pub fn complete_ai_member(current: &OsStr) -> Vec<CompletionCandidate> {
-    complete_with_predicate(current, joy_core::model::project::is_ai_member)
+    complete_with_predicate(current, |project, id| project.is_ai(id))
 }
 
 /// Complete any project member ID (human or AI). Used everywhere a
 /// command accepts an existing member without restriction.
 pub fn complete_member(current: &OsStr) -> Vec<CompletionCandidate> {
-    complete_with_predicate(current, |_| true)
+    complete_with_predicate(current, |_, _| true)
 }
 
 fn complete_with_predicate(
     current: &OsStr,
-    predicate: impl Fn(&str) -> bool,
+    predicate: impl Fn(&joy_core::model::project::Project, &str) -> bool,
 ) -> Vec<CompletionCandidate> {
     let Some(prefix) = current.to_str() else {
         return Vec::new();
@@ -146,7 +146,7 @@ fn complete_with_predicate(
         Ok(p) => p,
         Err(_) => return Vec::new(),
     };
-    member_candidates(project.member_keys(), prefix, predicate)
+    member_candidates(project.member_keys(), prefix, |id| predicate(&project, id))
         .into_iter()
         .map(CompletionCandidate::new)
         .collect()
@@ -173,6 +173,16 @@ fn extract_id(filename: &OsStr) -> Option<String> {
     }
 }
 
+/// Complete the ids of the plugins on this machine.
+pub fn complete_plugin_id(current: &OsStr) -> Vec<CompletionCandidate> {
+    let prefix = current.to_string_lossy();
+    crate::plugins::ids()
+        .into_iter()
+        .filter(|id| id.starts_with(&*prefix))
+        .map(CompletionCandidate::new)
+        .collect()
+}
+
 /// Known config keys from the Config struct.
 const STATIC_CONFIG_KEYS: &[&str] = &[
     "version",
@@ -183,6 +193,9 @@ const STATIC_CONFIG_KEYS: &[&str] = &[
     "output.fortune-category",
     "sync.remote",
     "sync.auto",
+    "plugins.registry",
+    "ca.bundle",
+    "ca.directory",
 ];
 
 /// Complete config keys for `joy config get/set`.

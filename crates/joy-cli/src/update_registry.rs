@@ -19,8 +19,8 @@ use joy_core::init;
 use crate::commands::ai;
 
 pub use joy_core::update::{
-    block_present, marker_ahead_of, CheckRow, RefreshRow, RowMark, UpdateItem, UpdateResult,
-    SECTION_AI, SECTION_AUTH, SECTION_EMBEDDED, SECTION_GIT, SECTION_REPO,
+    marker_ahead_of, CheckRow, RefreshRow, RowMark, UpdateItem, UpdateResult, SECTION_AI,
+    SECTION_AUTH, SECTION_EMBEDDED, SECTION_GIT, SECTION_REPO,
 };
 
 /// Build the registry: what joy-core owns, what joy-chat-store owns, and
@@ -42,23 +42,17 @@ impl UpdateItem for GitignoreBlockItem {
         SECTION_GIT
     }
     fn check(&self, root: &Path) -> UpdateResult<Vec<CheckRow>> {
-        // A project that cannot be read answers for the base entries only.
-        let entries = init::expected_gitignore_entries(root)
-            .unwrap_or_else(|| init::GITIGNORE_BASE_ENTRIES.to_vec());
-        let paths: Vec<&str> = entries.iter().map(|(p, _)| *p).collect();
-        let ok = block_present(
-            &root.join(".gitignore"),
-            init::GITIGNORE_BLOCK_START,
-            &paths,
-        );
+        let (mark, detail) = if !init::gitignore_is_current(root) {
+            (RowMark::Stale, "missing or out of date")
+        } else if !init::generated_instructions_are_hidden(root) {
+            (RowMark::Stale, "this clone's exclude file is out of date")
+        } else {
+            (RowMark::Ok, "managed block present")
+        };
         Ok(vec![CheckRow {
             name: ".gitignore block".into(),
-            mark: RowMark::from_ok(ok),
-            detail: if ok {
-                "managed block present".into()
-            } else {
-                "missing or out of date".into()
-            },
+            mark,
+            detail: detail.into(),
         }])
     }
     fn refresh(&self, root: &Path) -> UpdateResult<Vec<RefreshRow>> {
@@ -97,7 +91,17 @@ impl UpdateItem for AiToolItem {
         // stale (the user must run joy ai init to opt in).
         let (mark, detail) = if configured {
             let stale = ai::is_tool_stale_pub(root, self.id, &self.member_id())?;
-            if stale {
+            let former = joy_core::migrations::ai_tools::pending(root, self.id);
+            if !former.is_empty() {
+                (
+                    RowMark::Stale,
+                    format!(
+                        "outdated (moves to {}: {})",
+                        init::SHARED_INSTRUCTIONS,
+                        former.join(", ")
+                    ),
+                )
+            } else if stale {
                 (RowMark::Stale, "outdated".to_string())
             } else {
                 (RowMark::Ok, "up to date".to_string())
@@ -186,5 +190,58 @@ mod tests {
         );
         let entries = init::expected_gitignore_entries(tmp.path()).unwrap();
         assert_eq!(entries, init::GITIGNORE_BASE_ENTRIES.to_vec());
+    }
+
+    fn rows(item: &dyn UpdateItem, root: &Path) -> (bool, String) {
+        let row = item.check(root).unwrap().remove(0);
+        (row.mark == RowMark::Stale, row.detail)
+    }
+
+    #[test]
+    fn the_check_names_the_former_layout_and_ignore_block_before_the_update() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        git2::Repository::init(root).unwrap();
+        seed_project_yaml(root, "members:\n  \"qwen\":\n    capabilities: all\n");
+        std::fs::create_dir_all(root.join(".qwen/skills/joy")).unwrap();
+        std::fs::write(root.join(".qwen/skills/joy/SKILL.md"), "former").unwrap();
+        std::fs::write(
+            root.join(".qwen/QWEN.md"),
+            "own\n\n<!-- joy:start -->\nformer\n<!-- joy:end -->",
+        )
+        .unwrap();
+        let former_ignore = format!(
+            "{}\n.qwen/\nAGENTS.md\n{}\n",
+            init::GITIGNORE_BLOCK_START,
+            init::GITIGNORE_BLOCK_END
+        );
+        std::fs::write(root.join(".gitignore"), &former_ignore).unwrap();
+
+        let qwen = AiToolItem { id: "qwen" };
+        let items: [&dyn UpdateItem; 2] = [&GitignoreBlockItem, &qwen];
+        assert!(rows(items[0], root).0);
+        assert_eq!(
+            rows(items[1], root),
+            (
+                true,
+                "outdated (moves to AGENTS.md: .qwen/QWEN.md, .qwen/skills/joy)".into()
+            )
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(".gitignore")).unwrap(),
+            former_ignore
+        );
+
+        for item in items {
+            assert!(item.refresh(root).unwrap()[0].action.is_some());
+        }
+        for item in items {
+            assert!(!rows(item, root).0);
+            assert!(item.refresh(root).unwrap()[0].action.is_none());
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join(".qwen/QWEN.md")).unwrap(),
+            "own\n"
+        );
     }
 }

@@ -129,6 +129,36 @@ pub fn state_base_dir() -> Option<PathBuf> {
     )
 }
 
+/// Base dir for what a person installed for themself: `$XDG_DATA_HOME`, else
+/// `%LOCALAPPDATA%` on Windows (fallback `%USERPROFILE%\AppData\Local`), else
+/// `$HOME/.local/share`.
+pub fn data_base_dir() -> Option<PathBuf> {
+    resolve_base_dir(
+        std::env::var("XDG_DATA_HOME").ok(),
+        std::env::var("LOCALAPPDATA").ok(),
+        std::env::var("HOME").ok(),
+        std::env::var("USERPROFILE").ok(),
+        cfg!(windows),
+        "Local",
+        ".local/share",
+    )
+}
+
+/// Base dir for what joy can build again: `$XDG_CACHE_HOME`, else
+/// `%LOCALAPPDATA%` on Windows (fallback `%USERPROFILE%\AppData\Local`), else
+/// `$HOME/.cache`.
+pub fn cache_base_dir() -> Option<PathBuf> {
+    resolve_base_dir(
+        std::env::var("XDG_CACHE_HOME").ok(),
+        std::env::var("LOCALAPPDATA").ok(),
+        std::env::var("HOME").ok(),
+        std::env::var("USERPROFILE").ok(),
+        cfg!(windows),
+        "Local",
+        ".cache",
+    )
+}
+
 /// Personal config base dir: `$XDG_CONFIG_HOME`, else on Windows `%APPDATA%`
 /// (fallback `%USERPROFILE%\AppData\Roaming`), else on Unix `$HOME/.config`.
 fn config_base_dir() -> Option<PathBuf> {
@@ -340,15 +370,19 @@ pub fn load_config() -> crate::model::Config {
         Ok(p) => p,
         Err(_) => return crate::model::Config::default(),
     };
-    let root = match find_project_root(&cwd) {
-        Some(r) => r,
-        None => return crate::model::Config::default(),
-    };
+    match find_project_root(&cwd) {
+        Some(root) => load_config_at(Some(&root)),
+        None => crate::model::Config::default(),
+    }
+}
 
+/// [`load_config`] for the project at `root`, and without one from the global
+/// personal layer alone.
+pub fn load_config_at(root: Option<&Path>) -> crate::model::Config {
     let mut merged: serde_json::Value =
         serde_json::to_value(crate::model::Config::default()).unwrap_or_default();
 
-    if let Some(defaults) = read_yaml_value(&defaults_config_path(&root)) {
+    if let Some(defaults) = root.and_then(|root| read_yaml_value(&defaults_config_path(root))) {
         deep_merge(&mut merged, &defaults);
     }
 
@@ -356,7 +390,7 @@ pub fn load_config() -> crate::model::Config {
         deep_merge(&mut merged, &global);
     }
 
-    if let Some(local) = read_yaml_value(&local_config_path(&root)) {
+    if let Some(local) = root.and_then(|root| read_yaml_value(&local_config_path(root))) {
         deep_merge(&mut merged, &local);
     }
 
@@ -492,11 +526,12 @@ pub fn parse_project(
 /// 4: a member file says its `type` and keeps the name its member goes by as
 /// the one key under `identity`. 5: a job names its platform or carries a
 /// token. 6: an item is written without `updated`, or says `from` or `until`.
+/// 7: a member is a plugin.
 ///
 /// Raise it whenever a change makes a project unreadable for an older joy, in
 /// any file under `.joy`, or lets that joy read it wrong: it then stops at the
 /// number with one sentence.
-pub const PROJECT_FORMAT: u32 = 6;
+pub const PROJECT_FORMAT: u32 = 7;
 
 const FORMAT_MEMBER_FILES: u32 = 2;
 
@@ -514,6 +549,10 @@ pub const FORMAT_ITEM_UPDATED: u32 = 6;
 /// exists only where member files say their type
 /// ([`crate::auth::platform::fits`]).
 pub const FORMAT_JOB_TOKEN: u32 = 5;
+
+/// The format a project needs while a plugin is a member: a joy before does not
+/// know the type and could not read the project at all.
+pub const FORMAT_PLUGIN_MEMBER: u32 = 7;
 
 /// The `format` a project.yaml says, 1 when it says none.
 fn format_of(value: &serde_yaml_ng::Value) -> u32 {
@@ -701,6 +740,19 @@ pub fn save_project(
         (true, crate::model::project::MemberFileShape::Identity) => {
             said.max(FORMAT_MEMBER_IDENTITY)
         }
+    };
+    let has_plugin = project
+        .member_values()
+        .any(|m| m.kind == crate::model::project::MemberKind::Plugin);
+    if has_plugin && !project.members_say_their_type() {
+        return Err(JoyError::Other(crate::migrations::needs_an_update(
+            "A plugin that changes items",
+        )));
+    }
+    let needed = if has_plugin {
+        needed.max(FORMAT_PLUGIN_MEMBER)
+    } else {
+        needed
     };
     if in_files {
         let ids = crate::member_files::write(root, project.member_map(), shape)?;

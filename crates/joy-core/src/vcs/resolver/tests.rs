@@ -1,20 +1,19 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! The rule, read without a forge, an agent or a connector: every fact is an
+//! The rule, read without a forge, an agent or a plugin: every fact is an
 //! argument of [`plan_with`]. What needs a real contact lives in the engine
 //! tests.
 
 use super::*;
 
-/// A token that stands for whatever a connector handed out. The value
+/// A token that stands for whatever a plugin handed out. The value
 /// is never read by the rules under test.
 fn a_token() -> HostToken {
     HostToken {
         token: "a-token".to_string(),
         kind: Some(ForgeKind::GitHub),
-        login: Some("scotty-work".to_string()),
-        source: Some("keychain".to_string()),
+        source: Some("github".to_string()),
     }
 }
 
@@ -157,7 +156,7 @@ fn an_https_remote_with_no_token_still_asks_the_credential_helper() {
     assert!(matches!(plan.legs[0].credential, LegCredential::Machine));
 }
 
-/// The facts of a host a connector claims and nobody is signed in to.
+/// The facts of a host a plugin claims and nobody is signed in to.
 fn signed_in_to_nothing() -> HostFacts {
     HostFacts {
         claimed: Some(ForgeKind::GitHub),
@@ -272,12 +271,12 @@ fn a_host_nobody_claims_and_no_table_knows_has_no_twin() {
         &mut notes,
     );
     assert!(leg.is_none());
-    assert!(notes[0].contains("no forge connector claims"), "{notes:?}");
+    assert!(notes[0].contains("no plugin handles"), "{notes:?}");
 }
 
 #[test]
-fn a_connector_that_claims_a_host_without_naming_its_web_base_has_no_twin() {
-    // Only the connector knows where a self hosted instance answers: it may sit
+fn a_plugin_that_claims_a_host_without_naming_its_web_base_has_no_twin() {
+    // Only the plugin knows where a self hosted instance answers: it may sit
     // under a nested sub path or behind a different SSH_DOMAIN. A claim alone
     // is not an address.
     let mut notes = Vec::new();
@@ -318,7 +317,7 @@ fn a_host_without_a_dot_has_no_twin() {
 }
 
 #[test]
-fn a_connector_web_url_beats_the_table_and_reaches_a_self_hosted_sub_path() {
+fn a_plugin_web_url_beats_the_table_and_reaches_a_self_hosted_sub_path() {
     let facts = HostFacts {
         claimed: Some(ForgeKind::GitLab),
         claimed_by_plugin: true,
@@ -334,7 +333,7 @@ fn a_connector_web_url_beats_the_table_and_reaches_a_self_hosted_sub_path() {
         &no_rule,
         &mut notes,
     )
-    .expect("the connector named the web base");
+    .expect("the plugin named the web base");
     assert_eq!(leg.url, "https://code.acme.example/gitlab/acme/widgets.git");
 }
 
@@ -492,22 +491,7 @@ fn the_facts_a_row_was_written_under_survive_the_round_trip() {
 }
 
 #[test]
-fn the_token_ttl_is_the_smaller_of_the_expiry_and_five_minutes() {
-    assert_eq!(token_ttl(None), Duration::from_secs(300));
-    let far = chrono::Utc::now() + chrono::Duration::hours(2);
-    assert_eq!(token_ttl(Some(&far.to_rfc3339())), Duration::from_secs(300));
-    let soon = chrono::Utc::now() + chrono::Duration::seconds(120);
-    let ttl = token_ttl(Some(&soon.to_rfc3339()));
-    assert!(
-        ttl <= Duration::from_secs(60) && ttl >= Duration::from_secs(55),
-        "{ttl:?}"
-    );
-    let gone = chrono::Utc::now() - chrono::Duration::seconds(10);
-    assert_eq!(token_ttl(Some(&gone.to_rfc3339())), Duration::ZERO);
-}
-
-#[test]
-fn a_connector_user_name_decides_the_shape_and_the_id_is_the_fallback() {
+fn a_plugin_user_name_decides_the_shape_and_the_id_is_the_fallback() {
     assert_eq!(
         token_kind("gitea", Some("x-access-token")),
         Some(ForgeKind::GitHub)

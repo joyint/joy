@@ -599,7 +599,7 @@ pub fn effective_url(url: &str) -> Option<String> {
 
 /// The remote as joy dials it: [`effective_url`] where the config renames the
 /// host or sets a port, else the string as written. For every place that names
-/// a HOST to a person or connector, so the alias never stands in for the forge.
+/// a HOST to a person or plugin, so the alias never stands in for the forge.
 pub fn dialled_url(url: &str) -> String {
     effective_url(url).unwrap_or_else(|| url.to_string())
 }
