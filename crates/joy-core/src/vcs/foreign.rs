@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use git2::{Commit, Oid, Repository, Signature, Tree};
 use serde::{Deserialize, Serialize};
 
-use super::forge;
+use super::forge::{self, ConflictPolicy};
 use bring::Mine;
 use place::{unreadable_at, Budget, Dir, Kind};
 use quarantine::Quarantine;
@@ -559,8 +559,8 @@ fn branch_taken(
 }
 
 /// `tip` with no change of its new commits below `.joy`, in any spelling: each
-/// has the `.joy` of a commit it follows. A commit without such a change stays
-/// what it is.
+/// has the `.joy` of the commit it follows, a merge what its parents give
+/// together. A commit without such a change stays what it is.
 fn without_joy(
     project: &Repository,
     held: &Repository,
@@ -589,20 +589,15 @@ fn without_joy(
             .map(|parent| held.find_commit(*became.get(&parent).unwrap_or(&parent)))
             .collect::<Result<Vec<_>, _>>()
             .map_err(git)?;
-        let mut before = parents
-            .iter()
-            .map(Commit::tree)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(git)?;
-        if before.is_empty() {
-            before.push(first.clone());
-        }
+        let before = match parents.split_first() {
+            None => first.clone(),
+            Some((parent, others)) => merged(held, parent, others)?,
+        };
         let mut tree = commit.tree().map_err(git)?;
-        let own = before.iter().all(|b| joy_of(b) != joy_of(&tree));
-        if own {
-            changed_joy(held, &before[0], &tree, left_out)?;
-            tree = with_joy_of(held, &tree, &before[0])?;
-            if parents.len() == 1 && tree.id() == before[0].id() {
+        if joy_of(&before) != joy_of(&tree) {
+            changed_joy(held, &before, &tree, left_out)?;
+            tree = with_joy_of(held, &tree, &before)?;
+            if parents.len() == 1 && tree.id() == before.id() {
                 became.insert(id, parents[0].id());
                 continue;
             }
@@ -618,6 +613,32 @@ fn without_joy(
         became.insert(id, new);
     }
     Ok(*became.get(&tip).unwrap_or(&tip))
+}
+
+/// The tree of `first` with `others` merged into it by joy's rules.
+fn merged<'r>(
+    held: &'r Repository,
+    first: &Commit<'r>,
+    others: &[Commit<'r>],
+) -> Result<Tree<'r>, Stop> {
+    let mut all = first.clone();
+    for other in others {
+        if held.merge_base(all.id(), other.id()).is_err() {
+            continue;
+        }
+        let mut index = held.merge_commits(&all, other, None).map_err(git)?;
+        forge::resolve_joy_conflicts(held, &mut index, &all, other, ConflictPolicy::Owned)?;
+        let tree = index
+            .write_tree_to(held)
+            .and_then(|id| held.find_tree(id))
+            .map_err(git)?;
+        let who = other.committer();
+        all = held
+            .commit(None, &who, &who, "", &tree, &[&all, other])
+            .and_then(|id| held.find_commit(id))
+            .map_err(git)?;
+    }
+    all.tree().map_err(git)
 }
 
 fn is_joy(name: &[u8]) -> bool {

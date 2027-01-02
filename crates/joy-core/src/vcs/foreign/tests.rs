@@ -626,6 +626,125 @@ fn a_merge_of_a_branch_of_the_project_keeps_what_that_branch_has() {
     assert_eq!(moved(world.take_code()), merge.to_string());
 }
 
+/// Merges `main` into the branch of the job, with the item state `of` gives.
+fn merge_main(world: &World, main: Oid, of: impl Fn(&Repository, &Commit, &Commit) -> Oid) -> Oid {
+    let copy = Repository::open(world.code()).unwrap();
+    let job = copy.head().unwrap().peel_to_commit().unwrap();
+    let main = copy.find_commit(main).unwrap();
+    let tree = copy.find_tree(of(&copy, &job, &main)).unwrap();
+    let who = Signature::now("Tool", "tool@example.com").unwrap();
+    copy.commit(Some("HEAD"), &who, &who, "merge", &tree, &[&job, &main])
+        .unwrap()
+}
+
+fn merged_by_git(copy: &Repository, job: &Commit, main: &Commit) -> Oid {
+    let mut index = copy.merge_commits(job, main, None).unwrap();
+    index.write_tree_to(copy).unwrap()
+}
+
+fn with_state_of_the_job(copy: &Repository, job: &Commit, main: &Commit) -> Oid {
+    let merged = copy.find_tree(merged_by_git(copy, job, main)).unwrap();
+    with_joy_of(copy, &merged, &job.tree().unwrap())
+        .unwrap_or_else(|e| panic!("{}", e.into_error()))
+        .id()
+}
+
+#[test]
+fn a_merge_gets_the_item_state_of_the_project() {
+    let ways: [fn(&Repository, &Commit, &Commit) -> Oid; 2] =
+        [merged_by_git, with_state_of_the_job];
+    for (job_changes_state, way) in [(true, ways[0]), (true, ways[1]), (false, ways[1])] {
+        let world = World::new();
+        let text = START[4].1.replace("status: new", "status: open");
+        assert_ne!(text, START[4].1);
+        put(&world.repo(), OTHER_FILE, &text);
+        put(&world.repo(), "main.txt", "m");
+        let main = commit_all(&world.repo(), "meanwhile");
+        let copy = Repository::open(world.code()).unwrap();
+        let project = world.repo();
+        let mut remote = copy.remote_anonymous(project.to_str().unwrap()).unwrap();
+        remote.fetch(&["refs/heads/main"], None, None).unwrap();
+        put(&world.code(), "one.txt", "1");
+        if job_changes_state {
+            put(&world.code(), TASK_FILE, "id: RD-0003-04\n");
+        }
+        commit_all(&world.code(), "one");
+        merge_main(&world, main, way);
+        copy.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+            .unwrap();
+
+        let took = world.take_code_with();
+        let tip = moved(took.taken);
+        assert!(!took.left_out.is_empty());
+        assert_eq!(
+            world.tree_path(&tip, ".joy"),
+            world.tree_path(&main.to_string(), ".joy")
+        );
+        for path in ["one.txt", "main.txt"] {
+            assert!(world.tree_path(&tip, path).is_some(), "{path}");
+        }
+        assert_eq!(
+            forge::branch_touches_joy(&world.repo(), BRANCH).unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_merge_of_two_lines_of_the_project_has_the_item_state_of_both() {
+    let world = World::new();
+    let changed = |text: &str, to: &str| text.replace("status: new", to);
+    let repo = Repository::open(world.repo()).unwrap();
+    let start = repo.head().unwrap().peel_to_commit().unwrap();
+    put(
+        &world.repo(),
+        OTHER_FILE,
+        &changed(START[4].1, "status: open"),
+    );
+    let main = commit_all(&world.repo(), "meanwhile");
+    repo.branch("release", &start, false).unwrap();
+    repo.set_head("refs/heads/release").unwrap();
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+    put(
+        &world.repo(),
+        TASK_FILE,
+        &changed(START[3].1, "status: open"),
+    );
+    let release = commit_all(&world.repo(), "release");
+    repo.set_head("refs/heads/main").unwrap();
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+    let copy = Repository::open(world.code()).unwrap();
+    let project = world.repo();
+    let mut remote = copy.remote_anonymous(project.to_str().unwrap()).unwrap();
+    remote
+        .fetch(&["refs/heads/main", "refs/heads/release"], None, None)
+        .unwrap();
+    put(&world.code(), "one.txt", "1");
+    put(&world.code(), CHILD_FILE, "id: RD-0002-79\n");
+    commit_all(&world.code(), "one");
+    merge_main(&world, main, merged_by_git);
+    merge_main(&world, release, merged_by_git);
+    copy.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+
+    let took = world.take_code_with();
+    let tip = moved(took.taken);
+    assert_eq!(took.left_out, [CHILD_FILE]);
+    for (path, of) in [
+        (OTHER_FILE, main),
+        (TASK_FILE, release),
+        (CHILD_FILE, start.id()),
+    ] {
+        assert_eq!(
+            world.tree_path(&tip, path),
+            world.tree_path(&of.to_string(), path),
+            "{path}"
+        );
+    }
+}
+
 #[test]
 fn item_state_left_over_in_the_code_is_left_out() {
     let world = World::new();

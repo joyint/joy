@@ -2701,7 +2701,7 @@ impl std::error::Error for UnresolvedConflicts {}
 
 /// What a merge does with a conflict joy has no rule for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ConflictPolicy {
+pub(super) enum ConflictPolicy {
     /// A person's repository: the files joy renders itself take the
     /// forge side, any other conflict ends in [`UnresolvedConflicts`].
     Person,
@@ -2724,7 +2724,7 @@ fn side_bytes(repo: &git2::Repository, entry: &Option<git2::IndexEntry>) -> Vec<
 /// merge path ([`merge_from_tracking`], [`land_branch_yaml`]). A conflict in
 /// any other file ends in [`UnresolvedConflicts`] listing every path; nothing
 /// is written yet.
-fn resolve_joy_conflicts(
+pub(super) fn resolve_joy_conflicts(
     repo: &git2::Repository,
     index: &mut git2::Index,
     head: &git2::Commit<'_>,
