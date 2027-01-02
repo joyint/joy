@@ -36,8 +36,8 @@ fn lane(entrypoint: &str) -> LaneConfig {
         client_name: "joy-live-test".to_string(),
         client_version: env!("CARGO_PKG_VERSION").to_string(),
         fresh_preamble: None,
-        model: None,
         prepare: None,
+        store: None,
     }
 }
 

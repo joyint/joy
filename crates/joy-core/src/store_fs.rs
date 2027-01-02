@@ -7,8 +7,9 @@
 //! With the feature `confined-store` links on the way from the project
 //! directory to such a file are refused instead of followed, and so is `..`. On
 //! Linux every directory on that way is opened in turn and held until the file
-//! is reached; elsewhere the way is checked before the access. Without the
-//! feature, and for any other path, these are the functions of `std::fs`.
+//! is reached, and only a plain file of at most `MAX_READ` bytes is opened to
+//! read; elsewhere the way is checked before the access. Without the feature,
+//! and for any other path, these are the functions of `std::fs`.
 
 use std::ffi::OsString;
 use std::fs::{File, FileType, OpenOptions};
@@ -16,6 +17,10 @@ use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::path::{Component, Path, PathBuf};
 
 const CONFINED: bool = cfg!(feature = "confined-store");
+
+/// The longest file that is opened to read.
+#[cfg(target_os = "linux")]
+pub const MAX_READ: u64 = 64 * 1024 * 1024;
 
 /// The names in the project directory under which joy reads and writes.
 const PROJECT_NAMES: &[&str] = &[
@@ -256,10 +261,30 @@ mod way {
 
     pub(super) fn open(dir: &Dir, name: &OsString, options: &mut OpenOptions) -> Result<File> {
         let path = dir.path().join(name);
-        options
-            .custom_flags(libc::O_NOFOLLOW)
+        let file = options
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&path)
-            .map_err(|e| said(e, &path))
+            .map_err(|e| said(e, &path))?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(Error::other("a project file is a plain file"));
+        }
+        if meta.len() > MAX_READ && reads(&file)? {
+            return Err(Error::new(
+                ErrorKind::FileTooLarge,
+                "the project file is too large to read",
+            ));
+        }
+        Ok(file)
+    }
+
+    fn reads(file: &File) -> Result<bool> {
+        // SAFETY: the descriptor is open for as long as `file` lives.
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        if flags == -1 {
+            return Err(Error::last_os_error());
+        }
+        Ok(flags & libc::O_ACCMODE != libc::O_WRONLY)
     }
 }
 
@@ -439,6 +464,58 @@ mod tests {
         symlink(outside.join("a.yaml"), project.join("README.md")).unwrap();
         assert_eq!(read(project.join("README.md")).unwrap(), b"outside");
         assert_eq!(read(outside.join("a.yaml")).unwrap(), b"outside");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_named_pipe_is_refused_at_once() {
+        let (_base, items, _) = stage();
+        let pipe = items.join("pipe.yaml");
+        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        // SAFETY: the name is NUL-terminated and outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let read = read(&pipe).is_err();
+            let write = write(&pipe, "x").is_err();
+            let both = open(&pipe, OpenOptions::new().read(true).write(true)).is_err();
+            done.send((read, write, both)).unwrap();
+        });
+        assert_eq!(
+            finished.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok((true, true, true))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_is_not_opened_as_a_file() {
+        let (_base, items, _) = stage();
+        assert!(open(&items, OpenOptions::new().read(true)).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_above_the_limit_is_not_read_but_replaced() {
+        let (_base, items, _) = stage();
+        let file = items.join("large.yaml");
+        let size = |len| {
+            File::options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&file)
+                .unwrap()
+                .set_len(len)
+                .unwrap()
+        };
+        size(MAX_READ);
+        assert!(open(&file, OpenOptions::new().read(true)).is_ok());
+        size(MAX_READ + 1);
+        assert_eq!(read(&file).unwrap_err().kind(), ErrorKind::FileTooLarge);
+        assert!(read_to_string(&file).is_err());
+        write(&file, "small").unwrap();
+        assert_eq!(read_to_string(&file).unwrap(), "small");
     }
 
     /// Runs `work` while `a` and `b` change places over and over.

@@ -9,6 +9,10 @@
 //! moderation notice. Whether the SENDER may address the AI (local adapter, API
 //! key) is host-specific and checked by the caller.
 
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
 use crate::model::chat::{Chat, ChatMessage, MessageKind};
 
 /// How many messages one AI may post since the last human message before
@@ -161,10 +165,71 @@ items, run the joy commands NOW with your shell tool (`joy add ...`,\n\
 `joy edit ...`), then reply with what you did and the ids. Reply with your\n\
 next chat message only.\n";
 
+const NEW_MESSAGES: &str = "--- new messages ---\n";
+
+/// One message of a chat as an agent reads it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PromptLine {
+    /// The message id, never empty.
+    pub id: String,
+    pub text: String,
+}
+
+/// The prompt for one agent turn, its messages one by one.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PromptLines {
+    pub head: String,
+    pub lines: Vec<PromptLine>,
+    pub closing: String,
+}
+
+impl PromptLines {
+    /// The whole chat, for a fresh session.
+    pub fn full(&self) -> String {
+        self.join(&self.head, |_| true)
+    }
+
+    /// The messages a live session does not know yet.
+    pub fn without(&self, known: &BTreeSet<String>) -> String {
+        self.join(NEW_MESSAGES, |line| !known.contains(&line.id))
+    }
+
+    fn join(&self, head: &str, keep: impl Fn(&PromptLine) -> bool) -> String {
+        let mut prompt = head.to_string();
+        for line in self.lines.iter().filter(|line| keep(line)) {
+            prompt.push_str(&line.text);
+            prompt.push('\n');
+        }
+        prompt.push_str(&self.closing);
+        prompt
+    }
+}
+
+/// `message` as an agent reads it. None for a running-turn marker: nobody said
+/// it.
+fn prompt_line(message: &ChatMessage) -> Option<PromptLine> {
+    let text = match message.kind {
+        MessageKind::Turn => return None,
+        MessageKind::Notice => format!("[notice] {}", message.text),
+        _ => format!("{}: {}", message.author.id(), message.text),
+    };
+    // an old message without an id is named by its time and author
+    let id = match message.id.as_str() {
+        "" => format!("{} {}", message.at.to_rfc3339(), message.author.id()),
+        id => id.to_string(),
+    };
+    Some(PromptLine { id, text })
+}
+
 /// The prompt for one agent turn: the attributed transcript plus the role
 /// instruction. The chat itself IS the context: a fresh session with this
 /// prompt has everything either AI has said.
 pub fn context_prompt(chat: &Chat, ai_member: &str) -> String {
+    prompt_lines(chat, ai_member).full()
+}
+
+/// [`context_prompt`] with its messages one by one.
+pub fn prompt_lines(chat: &Chat, ai_member: &str) -> PromptLines {
     let title = chat.title.as_deref().unwrap_or("Team chat");
     // The roster is rebuilt every turn from the chat's live participants (the
     // host resolves team/General to the full project membership first), so
@@ -206,19 +271,11 @@ pub fn context_prompt(chat: &Chat, ai_member: &str) -> String {
          and then report what you did, never to describe what could be done.\n\n\
          --- conversation ---\n",
     );
-    for message in &chat.messages {
-        // a running-turn marker is not a line anyone said
-        if message.kind == MessageKind::Turn {
-            continue;
-        }
-        if message.kind == MessageKind::Notice {
-            prompt.push_str(&format!("[notice] {}\n", message.text));
-        } else {
-            prompt.push_str(&format!("{}: {}\n", message.author.id(), message.text));
-        }
+    PromptLines {
+        head: prompt,
+        lines: chat.messages.iter().filter_map(prompt_line).collect(),
+        closing: CLOSING.to_string(),
     }
-    prompt.push_str(CLOSING);
-    prompt
 }
 
 /// The DELTA prompt for a LIVE session: only what happened since the member's
@@ -233,19 +290,15 @@ pub fn delta_prompt(chat: &Chat, ai_member: &str) -> Option<String> {
         .messages
         .iter()
         .rposition(|m| m.author.id() == ai_member && m.kind != MessageKind::Turn)?;
-    let mut prompt = String::from("--- new messages ---\n");
-    for message in &chat.messages[last_own + 1..] {
-        if message.kind == MessageKind::Turn {
-            continue;
-        }
-        if message.kind == MessageKind::Notice {
-            prompt.push_str(&format!("[notice] {}\n", message.text));
-        } else {
-            prompt.push_str(&format!("{}: {}\n", message.author.id(), message.text));
-        }
-    }
-    prompt.push_str(CLOSING);
-    Some(prompt)
+    let new = PromptLines {
+        head: NEW_MESSAGES.to_string(),
+        lines: chat.messages[last_own + 1..]
+            .iter()
+            .filter_map(prompt_line)
+            .collect(),
+        closing: CLOSING.to_string(),
+    };
+    Some(new.full())
 }
 
 /// Strip tool-call blobs a model may emit as chat text: an identifier run glued
@@ -533,6 +586,83 @@ mod tests {
         let delta = delta_prompt(&chat, "vibe").expect("the member spoke before");
         assert!(delta.contains("and the version?"), "{delta}");
         assert!(!delta.contains("vibe: \n"), "{delta}");
+    }
+
+    #[test]
+    fn the_lines_of_a_prompt_are_the_messages_of_the_chat() {
+        let mut chat = chat_with(vec![
+            ("horst@example.com", "@vibe which model?", MessageKind::Text),
+            ("vibe", "mistral-medium-3.5.", MessageKind::Text),
+            ("joy", "the AIs paused", MessageKind::Notice),
+            ("vibe", "", MessageKind::Turn),
+        ]);
+        for (at, message) in chat.messages.iter_mut().enumerate() {
+            message.id = format!("m{at}");
+        }
+        let prompt = prompt_lines(&chat, "vibe");
+        let lines: Vec<(&str, &str)> = prompt
+            .lines
+            .iter()
+            .map(|line| (line.id.as_str(), line.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("m0", "horst@example.com: @vibe which model?"),
+                ("m1", "vibe: mistral-medium-3.5."),
+                ("m2", "[notice] the AIs paused"),
+            ]
+        );
+        assert!(prompt.head.ends_with("--- conversation ---\n"));
+        assert_eq!(prompt.full(), context_prompt(&chat, "vibe"));
+        assert_eq!(
+            prompt.without(&BTreeSet::from(["m0".to_string(), "m1".to_string()])),
+            format!("--- new messages ---\n[notice] the AIs paused\n{CLOSING}")
+        );
+        let wire = serde_json::to_string(&prompt).unwrap();
+        assert_eq!(serde_json::from_str::<PromptLines>(&wire).unwrap(), prompt);
+    }
+
+    #[test]
+    fn a_session_is_told_what_was_said_to_somebody_else_meanwhile() {
+        let mut chat = chat_with(vec![
+            ("horst@example.com", "@vibe first", MessageKind::Text),
+            ("vibe", "answer one", MessageKind::Text),
+            ("geordi@example.org", "@vibe second", MessageKind::Text),
+            ("vibe", "answer two", MessageKind::Text),
+            ("horst@example.com", "@vibe third", MessageKind::Text),
+        ]);
+        for (at, message) in chat.messages.iter_mut().enumerate() {
+            message.id = format!("m{at}");
+        }
+        let known = BTreeSet::from(["m0".to_string(), "m1".to_string()]);
+        assert_eq!(
+            prompt_lines(&chat, "vibe").without(&known),
+            format!(
+                "{NEW_MESSAGES}geordi@example.org: @vibe second\nvibe: answer two\n\
+                 horst@example.com: @vibe third\n{CLOSING}"
+            )
+        );
+    }
+
+    #[test]
+    fn messages_without_an_id_stay_apart() {
+        let mut chat = chat_with(vec![
+            ("horst@example.com", "one", MessageKind::Text),
+            ("geordi@example.org", "two", MessageKind::Text),
+            ("horst@example.com", "three", MessageKind::Text),
+        ]);
+        for (at, message) in chat.messages.iter_mut().enumerate() {
+            message.id = String::new();
+            message.at += chrono::Duration::seconds(at as i64 / 2);
+        }
+        let ids: BTreeSet<String> = prompt_lines(&chat, "vibe")
+            .lines
+            .into_iter()
+            .map(|line| line.id)
+            .collect();
+        assert_eq!(ids.len(), 3);
+        assert!(!ids.contains(""));
     }
 
     #[test]
