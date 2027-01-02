@@ -1,5 +1,5 @@
 {
-  "summary": "Melde dich bei Gitea oder Forgejo an und sieh deine Repositories.",
+  "summary": "Melde dich bei Gitea an und sieh deine Repositories.",
   "settings": {
     "client-id": "Client-ID",
     "client-secret": "Client-Secret",
