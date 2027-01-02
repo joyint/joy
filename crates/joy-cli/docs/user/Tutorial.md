@@ -1225,14 +1225,14 @@ joy plugins remove msplanner  # remove the file; its settings stay
 
 ```
 $ joy plugins install msplanner
-Installed MS Planner 1.0.0 in ~/.local/share/joy/plugins/msplanner/msplanner.wasm, vendor unknown.
+Installed MS Planner 1.0.0 in ~/.local/share/joy/plugins/msplanner/msplanner.wasm, vendor Joydev GmbH, signature valid.
 ```
 
 Today these can be installed:
 
 | Plugin | What it does |
 |--------|--------------|
-| `msplanner` | MS Planner: keeps the items of a project and the tasks of a Microsoft Planner plan the same; [not ready yet](#example-ms-planner) |
+| `msplanner` | MS Planner: keeps the items of a project and the tasks of a Microsoft Planner plan the same, see [Example: MS Planner](#example-ms-planner) |
 
 A plugin from somebody else is a file you put in place yourself, see [Where plugins lie](#where-plugins-lie).
 
@@ -1406,11 +1406,14 @@ MS Planner changes items, so a manager adds it to the project:
 ```sh
 joy plugins install msplanner
 joy plugins enable msplanner
-joy msplanner status          # who is signed in, which plan, the last sync
-joy msplanner config          # its settings: plan and interval
+joy msplanner config set client-id <CLIENT_ID>   # on a computer; see below
+joy msplanner login                              # opens your browser
+joy msplanner config set plan "<LINK>"           # a manager: the link to the plan
+joy msplanner sync                               # syncs now
+joy msplanner status                             # who is signed in, which plan, the last sync
 ```
 
-Signing in to Microsoft is not possible yet: `joy msplanner login` answers that this version is not registered with Microsoft. Choosing a plan and `joy msplanner sync` need that sign-in, so there is no sync yet either.
+MS Planner does not come with a client ID, the name of a program registered at Microsoft. On a computer you set it yourself with the first command; on a platform an administrator enters it. `login` then opens your browser for your Microsoft work account, and the sign-in counts for this project alone. A manager enters the link to the plan with `config set plan`. If your company has not approved MS Planner yet, `status` has a text to forward to its IT, and nothing is synced until it has approved. Nobody has tried this against Microsoft yet, so it may not work as described. The plugin's README has the rest.
 
 ## Bonus: Cross-Directory Queries (`-w`)
 
