@@ -91,7 +91,8 @@ pub fn list_files<F: Forge>(url: &str) -> Answer<(Vec<String>, bool)> {
 
 pub fn protected<F: Forge>(url: &str) -> Answer<Vec<String>> {
     let target = Target::of::<F>(url)?;
-    within::<F, _>(&target, F::protected)
+    let path = target.repository()?;
+    asked::<F, _>(&target, Access::Read, |api, _| F::protected(api, path))
 }
 
 pub fn may_create<F: Forge>(server: &str) -> bool {

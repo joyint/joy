@@ -7,8 +7,9 @@
 //! its line in `migrations` and the calls of [`take_over`] when nobody updates
 //! from that joy any more.
 //!
-//! A sign-in is removed from its old place only after the new one was written
-//! and read back. `forges.yaml` stays as it is: an older joy may still be here.
+//! The old sign-ins and `forges.yaml` stay as they are: an older joy may still
+//! be here. Only one with a refresh token is removed, once the new one was
+//! written and read back: of two that renew with it, one is signed out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -377,6 +378,10 @@ fn take_over_host(
     let mut left = false;
     for (place, record) in found {
         let login = record.login.clone().unwrap_or_default();
+        let stays = record
+            .refresh_token
+            .as_deref()
+            .is_none_or(|token| token.is_empty());
         let id = match record.user_id.clone().unwrap_or_default() {
             id if id.is_empty() && !accounts.is_empty() => login.clone(),
             id => id,
@@ -406,6 +411,10 @@ fn take_over_host(
             let text =
                 serde_json::to_string(&accounts).map_err(|e| Error::Failed(e.to_string()))?;
             files.change_local_data(None, &key, Some(&text))?;
+        }
+        if stays {
+            left = true;
+            continue;
         }
         match (&place, file) {
             (Place::File(login), Some(file)) => forget_in_file(file, host, login)?,

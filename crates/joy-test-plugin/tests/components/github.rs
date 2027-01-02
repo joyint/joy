@@ -393,6 +393,11 @@ fn a_repository_is_read_without_cloning_it() {
     );
     let hidden = format!("{}/acme/hidden.git", forge.base());
     assert!(!repositories.inspect(&hidden, &asking()).unwrap().visible);
+    let protected = repositories.protected_branches(&hidden, &asking());
+    assert!(
+        matches!(protected, Err(Error::NotFound(_))),
+        "{protected:?}"
+    );
     assert_eq!(
         github.web_url(&url, &asking()),
         Some(format!("{}/acme/api", forge.base()))

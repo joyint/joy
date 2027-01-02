@@ -40,6 +40,7 @@ fn a_token_goes_into_the_file_and_never_into_the_keychain() {
         .env("XDG_CACHE_HOME", home.path().join("cache"))
         .env("XDG_DATA_HOME", home.path().join("data"))
         .env("XDG_STATE_HOME", &state)
+        .env("JOY_PLUGINS_ALLOWED", "github")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

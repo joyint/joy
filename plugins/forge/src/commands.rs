@@ -224,7 +224,12 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
                 ),
             ))
         }
-        Presence::Ai => return Err(Refused::new(Why::SignIn, "only a person signs in")),
+        Presence::Ai => {
+            return Err(Refused::new(
+                Why::SignIn,
+                "signing in needs a person at this machine; this process works for an AI",
+            ))
+        }
     }
     let site = server::<F>(asked.server)?;
     let scopes = scopes_at::<F>(&site, asked.access);

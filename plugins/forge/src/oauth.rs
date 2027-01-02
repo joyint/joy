@@ -415,7 +415,14 @@ pub fn scopes(text: &str) -> Vec<String> {
 
 fn ended(site: &Site, word: &str, said: &str) -> Refused {
     let text = match word {
-        "access_denied" => format!("the sign-in to {} was refused there", site.name),
+        "access_denied" if said.is_empty() => {
+            format!("the sign-in to {} was refused there", site.name)
+        }
+        "access_denied" => format!(
+            "the sign-in to {} was refused there: {}",
+            site.name,
+            sentence(word, said)
+        ),
         "expired_token" => format!("nobody finished the sign-in to {} in time", site.name),
         _ => format!(
             "{} refuses the sign-in: {}",

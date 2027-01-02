@@ -151,7 +151,10 @@ fn the_accounts_of_the_token_file_stay_signed_in() {
         get("gitlab", "https://git.example.com", "access-token").as_deref(),
         Some("glpat-3")
     );
-    assert!(!file.exists());
+    let left = serde_json::json!({"hosts": {
+        "git.example.com": {"": {"token": "glpat-3"}},
+    }});
+    assert_eq!(read_document(&file).unwrap(), left, "nobody else renews it");
 }
 
 #[test]

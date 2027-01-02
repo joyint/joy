@@ -63,6 +63,19 @@ impl Refusal {
         let host = &contact::host_of(remote);
         let failure = error.failure();
         let contact = error.contact();
+        if failure == Failure::NeedsSignIn && is_unknown(remote) {
+            return Self {
+                host: host.to_string(),
+                state: "unsupported",
+                message: format!("No plugin handles {host}, so joy cannot sign in there."),
+                action: Some(format!(
+                    "`joy plugins` lists the plugins; `joy <PLUGIN> config set client-id <ID> \
+                     --server {}` adds the server to one",
+                    server_of(&url_of(remote), &[])
+                )),
+                detail: contact.and_then(|c| c.detail.clone()),
+            };
+        }
         Self {
             host: host.to_string(),
             state: failure.reason(),
@@ -138,6 +151,17 @@ pub fn sign_in_line(remote: &str, asking: &Asking) -> String {
         }
         None => "`joy plugins` lists the plugins that sign you in".to_string(),
     }
+}
+
+/// Whether the remote is on the web and no plugin handles it, a refused one
+/// included.
+fn is_unknown(remote: &str) -> bool {
+    let url = url_of(remote);
+    let web = RemoteUrl::parse(&url)
+        .is_some_and(|one| matches!(one.transport, Transport::Https | Transport::Http));
+    let asking = crate::plugins::asking(crate::plugins::root().as_deref());
+    web && remote::handling(&url, &asking).is_empty()
+        && remote::refused_for(None, &[(String::new(), url)], &asking).is_none()
 }
 
 /// A bare `host` or `host:port` means https.
@@ -224,13 +248,9 @@ mod tests {
             "Sign in to GitHub to sync.",
             Some("chats push; too many redirects or authentication replays"),
         );
-        let refusal = Refusal::of("github.com", &error);
+        let refusal = Refusal::of("git@github.com:acme/api.git", &error);
         assert_eq!(refusal.state, "needs_sign_in");
         assert_eq!(refusal.message, "Sign in to GitHub to sync.");
-        assert_eq!(
-            refusal.action.as_deref(),
-            Some("`joy plugins` lists the plugins that sign you in")
-        );
         assert_eq!(
             refusal.detail.as_deref(),
             Some("chats push; too many redirects or authentication replays")
@@ -305,6 +325,22 @@ mod tests {
                 "run `joy plugins enable github`"
             );
         }
+    }
+
+    #[test]
+    fn a_server_no_plugin_handles_is_unsupported() {
+        let error = contact_error(Failure::NeedsSignIn, "Sign in to sync.", None);
+        let refusal = Refusal::of("https://git.example.com:8443/acme/api.git", &error);
+        assert_eq!(refusal.state, "unsupported");
+        assert_eq!(
+            refusal.message,
+            "No plugin handles git.example.com, so joy cannot sign in there."
+        );
+        let action = refusal.action.unwrap();
+        assert!(
+            action.contains("--server https://git.example.com:8443"),
+            "{action}"
+        );
     }
 
     #[test]

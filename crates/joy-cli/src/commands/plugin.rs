@@ -311,10 +311,17 @@ impl Refused {
             Some(server) => server.to_string(),
             None => root().map_or_else(String::new, |root| remote_of_checkout(&root)),
         };
-        let says_it = message.contains("`joy ") || acts_for_an_ai();
+        let says_it = message.contains("`joy ");
         let action = match state {
             "plugin_not_allowed" => format!("run `{JOY} plugins enable {id}`"),
+            "needs_sign_in" if acts_for_an_ai() => format!(
+                "sign in on the machine that owns the session, or store a token there with \
+                 `{JOY} {id} login --token-stdin`"
+            ),
             "needs_sign_in" if !says_it => sign_in_line(&remote, &asking(root().as_deref())),
+            _ if error.is::<NothingPiped>() => {
+                "pipe ONE line into joy, or run it on a terminal to be asked for it".to_string()
+            }
             _ => String::new(),
         };
         Refused {
@@ -324,11 +331,39 @@ impl Refused {
             action,
         }
     }
+
+    fn lines(&self) -> String {
+        let mut text = format!("{}\n  = note: state {}", self.message, self.state);
+        if !self.action.is_empty() {
+            text.push_str(&format!("\n  = help: {}", self.action));
+        }
+        text
+    }
 }
 
-/// With `--json` the refusal is the command's answer and ends the run.
+/// A secret was to come from stdin, and nothing came.
+#[derive(Debug)]
+struct NothingPiped(String);
+
+impl std::fmt::Display for NothingPiped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is empty", self.0)
+    }
+}
+
+impl std::error::Error for NothingPiped {}
+
+/// With `--json` the refusal is the command's answer and ends the run. At a
+/// terminal the state and the next step follow the sentence, where there is
+/// more to say than that it failed.
 fn refuse(refused: Refused, error: anyhow::Error) -> anyhow::Error {
-    if !output::is_json() || output::emit(refused).is_err() {
+    if !output::is_json() {
+        return match refused.state == "error" && refused.action.is_empty() {
+            true => error,
+            false => anyhow::anyhow!(refused.lines()),
+        };
+    }
+    if output::emit(refused).is_err() {
         return error;
     }
     crate::say_what_waits();
@@ -409,7 +444,11 @@ fn secret(label: &str) -> Result<String> {
         false => {
             let mut line = String::new();
             std::io::stdin().read_line(&mut line)?;
-            line.trim_end_matches(['\r', '\n']).to_string()
+            let line = line.trim_end_matches(['\r', '\n']).to_string();
+            if line.is_empty() {
+                return Err(NothingPiped(plain(label)).into());
+            }
+            line
         }
     };
     match value.is_empty() {
@@ -677,6 +716,12 @@ mod tests {
 
     #[test]
     fn a_failed_command_has_a_state_word_and_the_next_step() {
+        let piped = Refused::of("github", None, &NothingPiped("Token".into()).into());
+        assert_eq!(
+            piped.lines(),
+            "Token is empty\n  = note: state error\n  = help: pipe ONE line into joy, or run \
+             it on a terminal to be asked for it"
+        );
         let of = |error: Error| {
             let refused = Refused::of("github", Some("git.example.com:8443"), &error.into());
             assert_eq!(refused.host, "git.example.com");

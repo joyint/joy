@@ -193,7 +193,7 @@ The first lists the plugins and whether each is allowed on this machine. The sec
 
 ### What a delegation session cannot run
 
-- `joy github login` needs a person: "only a person signs in".
+- `joy github login` needs a person: "signing in needs a person at this machine; this process works for an AI".
 - `joy github logout` removes nothing: "an AI signs nobody out".
 
 The same holds for `joy gitlab` and `joy gitea`. Do not retry any of them and do not look for another way in. Name the server to your person and ask them to run the command in their own terminal, on the machine that owns the session. The options they have are `--server <server>` and `--account <name>`; `login` also takes `--for <read|write|create|release>` and `--token-stdin`, `logout` also takes `--all`.
@@ -209,6 +209,7 @@ Every joy command that contacts a forge reports the failure in one vocabulary: a
 The words you will meet, and what to say about each:
 
 - `needs_sign_in`: nobody is signed in for this host, or the credential is spent. The action sentence is "run `joy <plugin> login --server <host>`". Tell your person that, and stop; you cannot run it.
+- `unsupported`: no plugin handles that server. The action sentence names how a server is added to a plugin's settings. Tell your person that, and stop.
 - `needs_host_trust`: this machine has never seen the host key of that host. There is no action sentence; the message carries the fingerprint, the `known_hosts` file and the line to add. Give your person both, and let them compare the fingerprint with what the forge publishes before they add it.
 - `rate_limited`: the forge is throttling joy and will serve it again. There is no action sentence and nothing to fix. Say that it is a wait, not a fault, and do not repeat the call.
 - `offline`: nobody answered: DNS, the connection, a timeout, or the forge is down. There is no action sentence. Say that the contact did not reach the host, and let your person decide whether to retry.
