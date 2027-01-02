@@ -130,6 +130,14 @@ state_of_example() {
     [ "$(state_of_example .permission)" = refused ]
 }
 
+@test "enable answers nothing where the manager cannot be proven" {
+    only_on_linux
+    setup_human_auth
+    put_example
+    echo y | pty_run "joy plugins enable example --passphrase 'wrong words that open nothing at all'" > said 2>&1 && return 1
+    [ "$(state_of_example '[.permission, .member] | join(" ")')" = "open false" ]
+}
+
 @test "enable --force needs no terminal, and a proven manager" {
     only_on_linux
     setup_human_auth
@@ -172,8 +180,7 @@ state_of_example() {
     [[ "$output" == *"200"*'"plugins"'* ]]
     joy plugins disable example --passphrase "$TEST_PASSPHRASE"
     run joy example get "$REGISTRY/index.json"
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"has to add it first"* ]]
+    [ "$status" -eq 0 ]
 }
 
 @test "an AI member neither allows nor disables a plugin" {

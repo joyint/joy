@@ -461,13 +461,20 @@ fn enable(machine: &Machine, root: Option<&Path>, id: &str, force: bool) -> Resu
         Some(root) if writes_items(&first.plugin.manifest().rights) => may_join(root, id)?,
         _ => false,
     };
-    let mut person = None;
+    // Before anything is stored: a person who cannot add the member is not
+    // asked, and nothing is answered for them.
+    let mut person = match (joins, root) {
+        (true, Some(root)) => Some(manager(root)?),
+        _ => None,
+    };
     let chosen = match force {
         true => {
             let Some(root) = root else {
                 bail!("--force needs a project in which you may manage");
             };
-            person = Some(manager(root)?);
+            if person.is_none() {
+                person = Some(manager(root)?);
+            }
             let rights = &first.plugin.manifest().rights;
             machine.permissions().answer(&first.found, rights, true)?;
             first
