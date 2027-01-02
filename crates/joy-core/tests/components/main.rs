@@ -27,6 +27,7 @@ mod platform_state_dir;
 mod plugin_member;
 mod plugin_project_access;
 mod publish_order;
+mod remote_plugin;
 mod resolve_identity_order;
 mod ssh_chain_from_home;
 mod ssh_config_alias;

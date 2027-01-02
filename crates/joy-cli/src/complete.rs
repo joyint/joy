@@ -194,6 +194,8 @@ const STATIC_CONFIG_KEYS: &[&str] = &[
     "sync.remote",
     "sync.auto",
     "plugins.registry",
+    "ca.bundle",
+    "ca.directory",
 ];
 
 /// Complete config keys for `joy config get/set`.

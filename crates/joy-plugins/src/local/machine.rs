@@ -20,7 +20,9 @@ use joy_core::store;
 
 use super::{zone, Files, Found, Holder, Keychain, Library, Permissions, Programs, Standing};
 use crate::rights::writes_items;
-use crate::services::{Caller, Nobody, Presence, SecretScope, Secrets, Services, Ui};
+use crate::services::{
+    Caller, Config as _, Nobody, Presence, SecretScope, Secrets, Server, Services, Ui,
+};
 use crate::version::Mismatch;
 use crate::{Hosting, Manifest, Network, Plugin, Scope};
 
@@ -34,6 +36,9 @@ pub trait Person: Send + Sync {
     /// Shows what the plugin wants and answers whether the person allows it.
     /// Called only where a person can answer.
     fn allows(&self, found: &Found, manifest: &Manifest) -> bool;
+
+    /// The plugin was needed and nobody could be asked to allow it.
+    fn is_missed(&self, _manifest: &Manifest) {}
 
     /// The person's open identity in the project at `root`. `host` says whether
     /// they can be asked for their passphrase.
@@ -331,6 +336,12 @@ impl Hosting for Machine {
         }
     }
 
+    fn servers(&self, plugin: &Plugin, asking: &Asking) -> Vec<Server> {
+        Files::new(&plugin.manifest().id, project_at(asking))
+            .map(|files| files.servers())
+            .unwrap_or_default()
+    }
+
     fn scope(&self, plugin: &Plugin, asking: &Asking) -> Result<Scope, Error> {
         let chosen = self.chosen(plugin).ok_or_else(|| {
             Error::NotFound(format!("there is no plugin {}", plugin.manifest().id))
@@ -338,7 +349,10 @@ impl Hosting for Machine {
         match self.decide(&chosen.found, plugin, asking.host)? {
             Standing::Allowed => self.scope_of(&chosen, asking),
             Standing::Refused => Err(refused(plugin.manifest())),
-            Standing::Open => Err(not_allowed_yet(plugin.manifest())),
+            Standing::Open => {
+                self.person.is_missed(plugin.manifest());
+                Err(not_allowed_yet(plugin.manifest()))
+            }
         }
     }
 }

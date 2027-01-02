@@ -3,9 +3,10 @@
 
 //! The plugins of this machine and the person at its terminal.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use joy_core::host::{process_host, HostKind};
@@ -180,6 +181,18 @@ impl Person for AtTerminal {
         let _ = writeln!(out, "{}", request(found, manifest));
         let stdin = std::io::stdin();
         crate::prompt::yes_or_no("Allow?", false, &mut stdin.lock(), &mut out).unwrap_or(false)
+    }
+
+    fn is_missed(&self, manifest: &Manifest) {
+        static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if said.insert(manifest.id.clone()) {
+            crate::say_after(format!(
+                "The plugin {} waits for your permission: run `{JOY} plugins enable {}`",
+                plain(&manifest.display),
+                manifest.id
+            ));
+        }
     }
 
     fn unlock(&self, root: &Path, _: HostKind) -> Result<Unlocked, Error> {

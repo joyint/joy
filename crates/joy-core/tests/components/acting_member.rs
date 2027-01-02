@@ -15,21 +15,19 @@
 //! themselves (`joy auth`'s passphrase path also tries
 //! `member_key_for_email_or_forge`).
 //!
-//! Unix only: the forge-account stub connector is a shell script. ONE test in
-//! its own process: HOME, libgit2's config search paths, the plugin search
-//! directories and the working directory are process state.
+//! ONE test in its own process: HOME, libgit2's config search paths, the
+//! registered plugins and the working directory are process state. Unix only: the home directory is HOME there.
 
 #![cfg(unix)]
 
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use joy_core::auth::{session, IdentityKeypair};
-use joy_core::forge_plugins;
 use joy_core::identity::{acting_human_key, acting_member, acting_member_key, resolve_identity};
 use joy_core::init::{init, InitOptions};
 use joy_core::model::project::{Member, MemberCapabilities};
+
+use crate::remote_plugin;
 
 /// A machine with no git identity anywhere: no global config, no XDG config, no
 /// system config, and a working directory outside every repository.
@@ -128,40 +126,6 @@ fn found(root: &Path, founder: &str) {
         ..InitOptions::new(root.to_path_buf())
     })
     .unwrap();
-}
-
-fn stub(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    {
-        let mut file = std::fs::File::create(&path).expect("write the stub");
-        file.write_all(body.as_bytes()).expect("write the stub");
-        file.flush().expect("flush the stub");
-    }
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("make the stub executable");
-    path
-}
-
-/// A minimal protocol 2 connector body: `claims_json` and `identity_json`
-/// are the raw answers to those two verbs.
-fn plugin_stub(claims_json: &str, identity_json: &str) -> String {
-    let template = r#"#!/bin/sh
-if [ "$1" = version ]; then
-  echo '{"protocol":2,"plugin":"test stub","forges":["github","gitlab","gitea"]}'
-  exit 0
-fi
-shift
-verb="$1"
-shift
-case "$verb" in
-  claims) echo '__CLAIMS__' ;;
-  identity) echo '__IDENTITY__' ;;
-  *) echo '{}' ;;
-esac
-"#;
-    template
-        .replace("__CLAIMS__", claims_json)
-        .replace("__IDENTITY__", identity_json)
 }
 
 #[test]
@@ -275,16 +239,7 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
     let repo = git2::Repository::open(root).unwrap();
     repo.remote("origin", "git@github.example.com:o/r.git")
         .unwrap();
-    let plugins = tempfile::tempdir().unwrap();
-    let stub_path = stub(
-        plugins.path(),
-        forge_plugins::COMBINED_BINARY,
-        &plugin_stub(
-            r#"{"claims":true}"#,
-            r#"{"known":true,"login":"dana","user_id":"1","emails":["dana@example.com"]}"#,
-        ),
-    );
-    forge_plugins::set_plugin_dirs(vec![plugins.path().to_path_buf()]);
+    remote_plugin::signed_in("dana", &["dana@example.com"]);
     assert_eq!(
         acting_member(root, &project, None).unwrap(),
         "dana@example.com",
@@ -309,11 +264,7 @@ fn acting_member_follows_the_same_order_resolve_identity_does() {
     // 5. Neither git config nor the forge account names anybody: joy
     //    says it does not know, and names the way out. The project file
     //    is never guessed from, because it travels with every clone.
-    stub(
-        stub_path.parent().unwrap(),
-        forge_plugins::COMBINED_BINARY,
-        &plugin_stub(r#"{"claims":true}"#, r#"{"known":false}"#),
-    );
+    remote_plugin::signed_out();
     let err = acting_member(root, &project, None).unwrap_err();
     assert!(
         matches!(err, joy_core::error::JoyError::UnknownActingMember),

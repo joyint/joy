@@ -11,7 +11,9 @@
 //! keyring's default credential builder. The sweep replaces that builder in
 //! this process with [`NoStore`], which answers every call as unavailable, so
 //! callers take their fallback (the connector its 0600 file). The product has
-//! no switch for it; a process a test starts meets the machine's real store.
+//! no switch for it. A process a test starts meets the real store: on Linux it
+//! is given a session bus nobody answers on and no way to the kernel's keys
+//! ([`key_store`]).
 //!
 //! Forge CLIs: joy asks `gh`, `glab` and `tea` for their token. Stand-ins sit
 //! first on PATH ([`forge_cli_dir`]), signed in nowhere; a case needing a `gh`
@@ -35,6 +37,8 @@
 //! The rule is per binary, since which case reaches the outside cannot be read
 //! off its source. Left out: this crate and joy-process. `just guard-test-env`
 //! holds both halves.
+
+pub mod key_store;
 
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
@@ -163,13 +167,18 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 }
 
 /// Sweep THIS process: remove the person's joy state, replace the credential
-/// store with [`NoStore`] and put the forge CLI stand-ins first on PATH.
+/// store with [`NoStore`], put the forge CLI stand-ins first on PATH and close
+/// the kernel's keys.
 fn sweep() {
     for name in inherited_state() {
         std::env::remove_var(name);
     }
     keyring::set_default_credential_builder(Box::new(NoStore));
     std::env::set_var("PATH", path_without_the_persons_forge_clis());
+    if let Err(error) = key_store::close() {
+        eprintln!("the kernel's keys stay in reach of this test: {error}");
+        std::process::abort();
+    }
 }
 
 /// [`sweep`], once per process. [`isolate!`] runs it when the test binary
@@ -384,5 +393,14 @@ mod tests {
             ),
             "and the process meets no credential store"
         );
+
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: asks for the number of the session keyring, no more.
+            let found = unsafe { libc::syscall(libc::SYS_keyctl, 0, -3, 0) };
+            assert_eq!(found, -1, "nor the kernel's keys");
+            let error = std::io::Error::last_os_error();
+            assert_eq!(error.raw_os_error(), Some(libc::EPERM));
+        }
     }
 }

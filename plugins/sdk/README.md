@@ -22,7 +22,7 @@ joy-plugin-sdk = "1"
 
 `src/lib.rs`:
 
-```rust,ignore
+```rust,no_run
 use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::plugin::*;
 use joy_plugin_sdk::{project, Error};
@@ -83,7 +83,32 @@ cp target/wasm32-wasip2/release/hello.wasm ~/.local/share/joy/plugins/hello/
 joy hello count
 ```
 
-The file and its directory carry the plugin's id.
+The file and its directory carry the plugin's id. On Windows the directory is
+`%LOCALAPPDATA%\joy\plugins`. To use the plugin in one project only, put it at
+`.joy/plugins/hello/hello.wasm` there.
+
+[Developing plugins](https://joyint.com/joy/docs/plugin-development/) builds a
+larger plugin step by step, with settings, a sign-in, a call to a server and a
+test. Its source is
+[plugins/example/digest](https://github.com/joyint/joy/tree/main/plugins/example/digest).
+
+## Rights
+
+`describe` names what the plugin needs. Joy shows it to the person before the
+plugin runs for the first time, and holds the plugin to it.
+
+| Right | Opens |
+|-------|-------|
+| `hosts: Host::Name` | a server, or with `*.example.com` every server below a name; https on port 443 only |
+| `hosts: Host::Setting` | the address in the setting, or in the optional argument, of this key |
+| `hosts: Host::Remotes` | the servers of the project's Git remotes the plugin handles |
+| `items` | reading, creating and changing items |
+| `commands` | programs, each written out with every argument, a placeholder in angle brackets: `tool token --host <server>` |
+| `env` | environment variables, by name |
+| `vouches_identity` | the plugin tells Joy who the person is |
+
+`describe`, `commands` and `settings` are called without any rights. A plugin
+that creates or changes items is a member of the project, added by a manager.
 
 ## What a plugin can use
 
@@ -99,17 +124,53 @@ The file and its directory carry the plugin's id.
 | `http` | requests to the servers the rights name |
 | `nodes` | the output of a command |
 
-Besides `Plugin` a plugin implements what it can: `remote::Remote`,
-`repositories::Repositories`, `wake::Wake`, each with its own `export_*!`.
+Besides `Plugin` a plugin implements what it can: `remote::Remote` answers for
+the servers of Git remotes, `repositories::Repositories` for the repositories on
+them, `wake::Wake` is called regularly while a project is open. Each has its own
+`export_*!`.
 
-## Good to know
+## Commands, settings and output
 
-- Nothing stays in memory between two calls. Keep it in `storage`.
-- Every call has a time limit. Do long work in parts, save after each, and go on
-  in the next call.
-- `describe`, `commands` and `settings` are called without any rights.
-- A credential goes only to the address it belongs to.
-- What you print to stderr is in Joy's debug log.
+`commands` and `settings` are lists of `Field`. Its `kind` is `text`, `number`,
+`bool`, `choice` or `server`.
+
+- A required argument has its place on the command line, an optional one is
+  `--key <value>`, a `bool` is a switch, and a secret is asked for.
+- A command answers with one tree of nodes: `value`, `table`, `list`, `text` and
+  `group`. Joy prints it, `--json` gives it as it is, and the app draws it. A
+  view is one of `plain`, `badge`, `sparkline`, `bar`, `line`, `pie`, `ranking`.
+- An error carries one sentence for the person. Say in it what to do next.
+
+## Limits
+
+| Call | Time |
+|------|------|
+| `describe`, `commands`, `settings` | 5 seconds |
+| `choices`, `check`, questions about a remote | 30 seconds |
+| publishing a release, creating a repository, `wake` | 2 minutes |
+| a command | 10 minutes |
+| the command `login` | 16 minutes |
+| a program from the rights | 20 seconds |
+
+A call may use 256 MB of memory, and an answer of a server may have 64 MB.
+Nothing stays in memory between two calls; keep it in `storage`. Do long work in
+parts, save after each, and go on in the next call.
+
+What you print to stderr is kept when a call stops: run Joy with
+`JOY_LOG=debug`.
+
+## Versions
+
+Every interface has its own version, and this crate's version follows them. Joy
+loads a plugin when it offers the same major version, in the plugin's minor
+version or a later one.
+
+## Signature
+
+The last section of a plugin file is a custom section `joy:signature` with an
+Ed25519 signature over every byte in front of it. Joy knows a few makers by
+their keys. Every other plugin works the same, and Joy shows its vendor as
+unknown.
 
 The interfaces themselves are the WIT files in `wit/`; any language that builds
 components can use them.

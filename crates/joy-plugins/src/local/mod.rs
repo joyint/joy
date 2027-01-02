@@ -10,6 +10,7 @@ mod machine;
 mod permissions;
 mod redirect;
 mod secrets;
+mod takeover;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,6 +25,7 @@ pub use machine::{Chosen, Machine, Person, Unlocked};
 pub use permissions::{Permissions, Standing};
 pub use redirect::Redirects;
 pub use secrets::{Holder, Keychain};
+pub use takeover::take_over;
 
 use crate::services::{Config, Server, Storage, StorageScope, Zone};
 

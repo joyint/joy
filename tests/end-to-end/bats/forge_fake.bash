@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The forge boundary for the end-to-end tests: a small server on 127.0.0.1 plus
-# a `forges.yaml` that points one host at it. `gh` stays a stub too, only as a
-# source of a TOKEN, never an HTTP client.
+# settings that point one host at it. `gh` stays a stub too, only as a source of
+# a TOKEN, never an HTTP client.
 
 # Start the fake forge. Sets FAKE_FORGE_DIR, FAKE_FORGE_PORT and
 # FAKE_FORGE_BASE.
@@ -33,9 +33,24 @@ stop_fake_forge() {
     return 0
 }
 
-# Point one host at the fake through forges.yaml. HOME and XDG_CONFIG_HOME are
-# the test's own, so this file is the connector's.
+# Point one host at the fake in the settings of the plugin `kind`, and allow the
+# plugins. HOME and XDG_CONFIG_HOME are the test's own. Every other https server
+# is out of reach.
 point_forge_at_fake() {
+    local host="${1:-github.test}" kind="${2:-github}"
+    mkdir -p "$XDG_CONFIG_HOME/joy/plugins/$kind"
+    cat > "$XDG_CONFIG_HOME/joy/plugins/$kind/config.yaml" <<YAML
+servers:
+- name: $host
+  address: https://$host
+  api-address: $FAKE_FORGE_BASE
+YAML
+    export JOY_PLUGINS_ALLOWED=github,gitlab,gitea
+    export https_proxy=http://127.0.0.1:1
+}
+
+# The same for the connector `joy-forge`, which reads forges.yaml.
+point_connector_at_fake() {
     local host="${1:-github.test}" kind="${2:-github}"
     mkdir -p "$XDG_CONFIG_HOME/joy"
     cat > "$XDG_CONFIG_HOME/joy/forges.yaml" <<YAML
@@ -45,15 +60,21 @@ point_forge_at_fake() {
 YAML
 }
 
-# The gh stub: a TOKEN source and nothing else.
+# The gh stub: a TOKEN source and nothing else. It is signed in to the hosts
+# after the token, github.test by default.
 install_gh_token_stub() {
-    local token="${1:-gho_test-token}"
+    local token="${1:-gho_test-token}" hosts="" host
+    shift || true
+    for host in "${@:-github.test}"; do
+        hosts="$hosts${hosts:+,}\"$host\":[{\"active\":true,\"login\":\"alice-login\"}]"
+    done
     STUB_DIR="$TEST_DIR/stub-bin"
     mkdir -p "$STUB_DIR"
     cat > "$STUB_DIR/gh" <<STUB
 #!/bin/sh
 case "\$1 \$2" in
 "auth token") echo "$token" ;;
+"auth status") echo '{"hosts":{$hosts}}' ;;
 *) exit 1 ;;
 esac
 STUB

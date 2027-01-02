@@ -146,6 +146,34 @@ fn the_hatch_reads_forges_yaml_and_the_two_git_config_keys() {
     assert_eq!(entries[1].value, "/etc/acme/certs");
 }
 
+/// Each kind of location comes from the first place that names one: joy's own
+/// config, then `forges.yaml`, then git config.
+#[test]
+fn joys_own_config_wins_one_kind_and_leaves_the_other() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = an_empty_home();
+    let joy_config = home.path().join(".config").join("joy");
+    std::fs::create_dir_all(&joy_config).expect("config dir");
+    std::fs::write(
+        joy_config.join("config.yaml"),
+        "ca:\n  bundle: /etc/mine/ca.pem\n",
+    )
+    .expect("write config.yaml");
+    std::fs::write(
+        joy_config.join("forges.yaml"),
+        "- host: git.acme.example\n  kind: gitlab\n  ca_bundle: /etc/acme/ca.pem\n  \
+         ca_dir: /etc/acme/certs\n",
+    )
+    .expect("write forges.yaml");
+
+    let decision = joy_core::ca_locations();
+    let CaDecision::Apply(entries) = decision else {
+        panic!("a Linux build applies the locations, got {decision:?}");
+    };
+    let values: Vec<&str> = entries.iter().map(|entry| entry.value.as_str()).collect();
+    assert_eq!(values, ["/etc/mine/ca.pem", "/etc/acme/certs"]);
+}
+
 /// A location libgit2 will not take is reported BY NAME. The applying half is
 /// driven with the decision as a parameter, because the one time wrapper can be
 /// spent once per process. Under `forge-net` OpenSSL refuses a file with no

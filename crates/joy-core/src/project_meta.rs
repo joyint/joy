@@ -126,7 +126,7 @@ pub fn set_value(project: &mut Project, key: &str, value: &str) -> Result<()> {
 
 /// Normalize a `forge:` value. Empty clears the field (auto-detection at
 /// publish time). `"none"` is an explicit opt-out, stored verbatim. Anything
-/// else must name a registered forge plugin; read-time stays lenient.
+/// else must name a plugin for remotes; read-time stays lenient.
 pub fn normalize_forge_value(value: &str) -> Result<Option<String>> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -135,12 +135,17 @@ pub fn normalize_forge_value(value: &str) -> Result<Option<String>> {
     if trimmed == "none" {
         return Ok(Some("none".to_string()));
     }
-    if crate::forge_plugins::by_id(trimmed).is_some() {
+    let plugins = crate::plugins::remote::all(&crate::plugins::remote::Asking::rootless());
+    if plugins.iter().any(|plugin| plugin.id() == trimmed) {
         return Ok(Some(trimmed.to_string()));
     }
     bail!(
         "unsupported forge '{trimmed}'\n  = help: supported values are: {}, none (pass an empty value to clear)",
-        crate::forge_plugins::supported_ids().join(", ")
+        plugins
+            .iter()
+            .map(|plugin| plugin.id())
+            .collect::<Vec<_>>()
+            .join(", ")
     );
 }
 

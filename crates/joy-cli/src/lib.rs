@@ -670,6 +670,7 @@ pub fn cli_main() -> anyhow::Result<()> {
     }
     if !machine_invoked {
         plugins::say_unfit();
+        joy_plugins::local::take_over();
     }
     plugins::register();
 

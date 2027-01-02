@@ -4,7 +4,7 @@
 # failed after pushing) and carries only the installer section. The notes must
 # land anyway, above what is there, and a second run must not repeat them.
 #
-# The release verb speaks REST through the connector's HTTP client, so the forge
+# The plugin speaks REST, so the forge
 # boundary is the fake API and gh only a source of a TOKEN. The fake is
 # STATEFUL: what a PATCH writes, the next GET reports, so idempotence is
 # observed as the forge would show it.
@@ -15,7 +15,7 @@ load forge_fake
 # A project with a real remote, so publish reaches the forge step instead of
 # dying at git push.
 #
-# The remote URL is a GitHub one, which tells the connector which repository the
+# The remote URL is a GitHub one, which tells the plugin which repository the
 # release belongs to; git's `pushurl` sends the push to a local bare repository,
 # so nothing leaves the machine.
 setup_publishable_project() {
@@ -89,9 +89,8 @@ run the installer"
     start_fake_forge
     point_forge_at_fake github.test github
     : > "$FAKE_FORGE_DIR/release_body"
-    # No gh and no curl exist at all: the PATH holds only joy (with the
-    # connector beside it) and the few tools this case needs, so a gh or curl on
-    # the developer's machine cannot answer for the connector.
+    # No gh and no curl exist at all: the PATH holds only joy and the few tools this case needs, so a gh or curl on
+    # the developer's machine cannot answer for the plugin.
     mkdir -p "$TEST_DIR/min-bin"
     for tool in git grep; do
         ln -sf "$(command -v "$tool")" "$TEST_DIR/min-bin/$tool"

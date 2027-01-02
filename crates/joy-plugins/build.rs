@@ -51,7 +51,13 @@ fn main() {
 
 /// Builds the plugins whose crates are there and answers which.
 fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
-    for part in ["Cargo.toml", "Cargo.lock", "sdk", "../crates/joy-model/src"] {
+    for part in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "sdk",
+        "forge",
+        "../crates/joy-model/src",
+    ] {
         println!("cargo:rerun-if-changed={}", plugins.join(part).display());
     }
     let (there, absent): (Vec<&str>, Vec<&str>) = ids

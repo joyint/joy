@@ -163,6 +163,16 @@ impl Address {
         })
     }
 
+    /// Whether both name the same server. An SSH address says nothing about the
+    /// web's port.
+    pub fn is(&self, other: &Address) -> bool {
+        self.host.eq_ignore_ascii_case(&other.host)
+            && match (self.http, other.http) {
+                (Some(one), Some(other)) => one == other,
+                _ => true,
+            }
+    }
+
     /// Whether a request reaches this server the way it was written down.
     /// Encrypted is never less than plain.
     fn takes(&self, secure: bool, host: &str, port: u16) -> bool {

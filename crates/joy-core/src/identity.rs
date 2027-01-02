@@ -34,10 +34,12 @@
 //! There is no self-declared identity override.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::error::JoyError;
 use crate::member_ref::MemberRef;
 use crate::model::project::{is_ai_member, Project};
+use crate::plugins::remote::{self, Asking, RemotePlugin};
 use crate::store;
 use crate::vcs::Vcs;
 
@@ -319,13 +321,11 @@ fn member_key_from_git_config(root: &Path, project: &Project) -> Option<String> 
 /// git config named a member: a forge login is a credential to ONE host, never
 /// a project wide identity.
 ///
-/// `None` when: no remote, no connector claims the host, the connector answers
-/// `known: false`, or none of the addresses it vouches for
-/// (`ForgeIdentity::emails`) is a member or a member key the account owns (a
-/// project founded under an alias). Both directions are the login path's
-/// ([`crate::privacy::member_key_for_email_or_forge`],
-/// [`crate::privacy::member_key_owned_by`]); joy-core holds no forge knowledge,
-/// the plugin judges.
+/// `None` when: no remote, no plugin handles the host, nobody is signed in, or
+/// none of the account's verified addresses is a member or a member key the
+/// account owns (a project founded under an alias). Both directions are the
+/// login path's ([`crate::privacy::member_key_of_account`]); joy-core holds no
+/// forge knowledge, the plugin judges.
 fn member_key_from_forge_account(root: &Path, project: &Project) -> Option<String> {
     // With an address in git config that named no member, the login path's
     // function does the whole job: direction one (the account's own addresses)
@@ -337,30 +337,24 @@ fn member_key_from_forge_account(root: &Path, project: &Project) -> Option<Strin
     }
     // No git config at all: the same two directions, without an address
     // to cache under.
-    let (spec, ctx, forge) = responsible_forge(root, project)?;
-    let acting = crate::forge_plugins::identity(spec, forge.as_ref(), &ctx)?;
-    crate::privacy::member_key_for_any(project, &acting.emails)
-        .or_else(|| crate::privacy::member_key_owned_by(project, spec, &ctx, &acting))
+    let (plugin, url, asking) = acting_plugin(root, project, None)?;
+    crate::privacy::member_key_of_account(project, plugin.as_ref(), &url, &asking)
 }
 
-/// The connector that answers for this project's remotes, with the
-/// context it is asked in and the forge it is asked about: the `forge:`
-/// override, else the claims round. `None` when there is no remote or no connector claims one.
-fn responsible_forge(
+/// The plugin that answers for this project's remotes, the remote it is asked
+/// about, and the context it is asked in. `None` when there is no remote or no
+/// plugin handles one.
+pub(crate) fn acting_plugin(
     root: &Path,
     project: &Project,
-) -> Option<(
-    &'static crate::forge_plugins::ForgePluginSpec,
-    crate::forge_plugins::CallContext,
-    Option<crate::forge_plugins::Target>,
-)> {
+    asking: Option<&Asking>,
+) -> Option<(Arc<dyn RemotePlugin>, String, Asking)> {
     let remotes = crate::vcs::default_vcs()
         .all_remotes(root)
         .unwrap_or_default();
-    let ctx = crate::forge_plugins::CallContext::in_project(root);
-    let spec = crate::forge_plugins::responsible_plugin(project.forge.as_deref(), &ctx, &remotes)?;
-    let forge = crate::forge_plugins::acting_target(spec, &ctx, &remotes);
-    Some((spec, ctx, forge))
+    let asking = asking.cloned().unwrap_or_else(|| Asking::in_project(root));
+    let (plugin, url) = remote::responsible(project.forge.as_deref(), &remotes, &asking)?;
+    Some((plugin, url, asking))
 }
 
 /// What this machine offers as an identity for the project, whether or not any
@@ -372,7 +366,7 @@ pub struct FoundIdentity {
     /// vouches for, without duplicates, in the order they are tried.
     pub addresses: Vec<String>,
     /// The forge that answers for the project's remotes; `None` when no
-    /// remote is configured or no connector claims one.
+    /// remote is configured or no plugin handles one.
     pub forge: Option<FoundForge>,
 }
 
@@ -380,17 +374,16 @@ pub struct FoundIdentity {
 pub struct FoundForge {
     /// The forge's name as a person writes it (`GitHub`, `GitLab`, `Gitea`).
     pub name: String,
-    /// The account signed in there; `None` when nobody is, or the
-    /// connector could not be asked.
+    /// The plugin that signs a person in there, as `joy <plugin> login` names
+    /// it.
+    pub plugin: String,
+    /// The account signed in there; `None` when nobody is, or the plugin could
+    /// not be asked.
     pub login: Option<String>,
-    /// The forge's own command line tool a person signs in with (`gh`,
-    /// `glab`, `tea`), as the connector names it.
-    pub tool: Option<String>,
 }
 
 /// [`resolve_identity`]'s steps 3 to 5 read for what they offer instead of for
-/// a member. A connector that answers `known: false` still names its forge and
-/// tool; one that fails names its forge only.
+/// a member.
 pub fn found_identity(root: &Path, project: &Project) -> FoundIdentity {
     let mut addresses: Vec<String> = Vec::new();
     let mut add = |address: &str| {
@@ -403,24 +396,15 @@ pub fn found_identity(root: &Path, project: &Project) -> FoundIdentity {
     if let Some(email) = email.as_deref() {
         add(email);
     }
-    let forge = responsible_forge(root, project).map(|(spec, ctx, forge)| {
-        let answer = crate::forge_plugins::identity_full(spec, forge.as_ref(), &ctx).ok();
-        let (login, tool) = match answer {
-            Some(identity) => {
-                let tool = identity.cli.filter(|cli| !cli.trim().is_empty());
-                if !identity.known {
-                    (None, tool)
-                } else {
-                    identity.emails.iter().for_each(|e| add(e));
-                    (identity.login.filter(|l| !l.trim().is_empty()), tool)
-                }
-            }
-            None => (None, None),
-        };
+    let forge = acting_plugin(root, project, None).map(|(plugin, url, asking)| {
+        let account = plugin.account(&url, &asking).ok();
+        for address in account.iter().flat_map(|a| a.verified_addresses()) {
+            add(&address);
+        }
         FoundForge {
-            name: spec.display.to_string(),
-            login,
-            tool,
+            name: plugin.display().to_string(),
+            plugin: plugin.id().to_string(),
+            login: account.map(|a| a.login).filter(|l| !l.trim().is_empty()),
         }
     });
     FoundIdentity { addresses, forge }
@@ -578,9 +562,9 @@ pub fn acting_member(
 /// Same plugin question as [`member_key_from_forge_account`], without its
 /// validation, because the callers may not have a member yet.
 fn forge_account_candidate(root: &Path, project: &Project) -> Option<String> {
-    let (spec, ctx, forge) = responsible_forge(root, project)?;
-    let acting = crate::forge_plugins::identity(spec, forge.as_ref(), &ctx)?;
-    acting.emails.first().cloned()
+    let (plugin, url, asking) = acting_plugin(root, project, None)?;
+    let account = plugin.account(&url, &asking).ok()?;
+    account.verified_addresses().into_iter().next()
 }
 
 /// The signature a commit of `member` carries in THIS checkout. git config

@@ -89,7 +89,6 @@ pub fn run(args: UpdateArgs) -> Result<()> {
     } else {
         print_binary_row(&update_binary(true));
     }
-    print_connector_row();
 
     if let Some(root) = project_root {
         // Downgrade guard: when the marker is ahead of this binary, a newer joy
@@ -275,9 +274,6 @@ fn run_check() -> Result<()> {
     let binary = check_binary();
     print_binary_row(&binary);
     if matches!(binary, Binary::Available) {
-        stale = true;
-    }
-    if print_connector_row() {
         stale = true;
     }
 
@@ -779,38 +775,6 @@ fn manager_by_path(path: &str) -> Option<(&'static str, String)> {
     }
 }
 
-/// The forge connector ships beside `joy` and may be missing while `joy` is
-/// current, which "up to date" would hide (release or sign in fails with
-/// `plugin_missing`). Says so with the command that restores both; returns
-/// whether the row was printed.
-fn print_connector_row() -> bool {
-    let missing = joy_core::forge_plugins::FORGE_PLUGINS.iter().all(|spec| {
-        joy_core::forge_plugins::resolve_plugin(spec)
-            .is_err_and(|error| error.state() == "plugin_missing")
-    });
-    let Some((status, hint)) = connector_row(missing, binary_channel().1) else {
-        return false;
-    };
-    println!(
-        "  {}{:<24} {}",
-        color::warn_mark(),
-        "connector",
-        color::warning(status)
-    );
-    println!("      {hint}");
-    true
-}
-
-/// What the Binary section says about the forge connector: nothing while
-/// one is installed, and otherwise that it is missing and how to get it
-/// back with `upgrade`, the command of the channel joy came from.
-fn connector_row(missing: bool, upgrade: String) -> Option<(&'static str, String)> {
-    if !missing {
-        return None;
-    }
-    Some(("missing (joy-forge)", format!("reinstall with: {upgrade}")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -934,18 +898,6 @@ mod tests {
         assert_eq!(checked(Ok(true)), Binary::Available);
         let failed = checked(Err(axoupdater::AxoupdateError::NoInstallerForPackage {}));
         assert!(matches!(failed, Binary::Failed(_)), "{failed:?}");
-    }
-
-    #[test]
-    fn a_missing_connector_is_named_with_the_command_that_restores_it() {
-        assert_eq!(connector_row(false, elsewhere()), None);
-        assert_eq!(
-            connector_row(true, "cargo install joy-cli".to_string()),
-            Some((
-                "missing (joy-forge)",
-                "reinstall with: cargo install joy-cli".to_string()
-            ))
-        );
     }
 
     #[test]

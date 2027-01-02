@@ -1,6 +1,6 @@
-# MS Planner
-
 Keeps the items of a Joy project and the tasks of one Planner plan the same, in both directions. Only what Joy knows is synced; everything else in Planner stays as it is.
+
+**Not ready yet:** signing in to Microsoft is not possible in this version, so nothing can be synced.
 
 ## Getting started
 

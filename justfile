@@ -108,6 +108,8 @@ _test-end-to-end:
     if [ "$group" != install ]; then
         cargo build --release -p joy-cli
     fi
+    # Keeps the credentials of whoever runs this out of reach
+    without_keys=(cargo run --quiet --release -p joy-test-env --bin without-key-store --)
     if [ "$group" = all ] || [ "$group" = rust ]; then
         cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
     fi
@@ -118,7 +120,7 @@ _test-end-to-end:
         if [ "${OS:-}" = Windows_NT ]; then
             rustc -O -o target/release/run-script.exe tests/end-to-end/bats/run_script.rs
         fi
-        bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
+        "${without_keys[@]}" bats ${1:+--filter "$1"} tests/end-to-end/bats/*.bats
     fi
     if [ "$group" = all ] || [ "$group" = install ]; then
         # The install a customer on this system makes: winget on Windows,
@@ -127,8 +129,8 @@ _test-end-to-end:
         if [ "${OS:-}" = Windows_NT ]; then
             tests/end-to-end/install/winget.sh
         else
-            tests/end-to-end/install/installer.sh
-            [ "$(uname -s)" != Linux ] || tests/end-to-end/install/packages.sh
+            "${without_keys[@]}" tests/end-to-end/install/installer.sh
+            [ "$(uname -s)" != Linux ] || "${without_keys[@]}" tests/end-to-end/install/packages.sh
         fi
     fi
 
@@ -998,7 +1000,8 @@ publish-crates version:
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
     cd "$out/joy"
     just _embed-plugins
-    # Order matters: dependents after dependencies. joy-plugins and
+    # Order matters: dependents after dependencies. joy-plugin-sdk after
+    # joy-model; it has a workspace and a version of its own. joy-plugins and
     # joy-telemetry after joy-core; joy-forge-net after joy-plugins; the three
     # forge connectors after
     # joy-forge-net; joy-cli last (it links them and ships `joy-forge`).
@@ -1022,12 +1025,14 @@ publish-crates version:
     # first irreversible upload.
     #
     # A taken crates.io name is never released again, only yanked per version.
-    crates=(joy-process joy-model joy-chat joy-core joy-telemetry joy-plugins joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
+    crates=(joy-process joy-model joy-plugin-sdk joy-chat joy-core joy-telemetry joy-plugins joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
+    workspace_of() { if [ "$1" = joy-plugin-sdk ]; then echo plugins/Cargo.toml; else echo Cargo.toml; fi; }
     # Pre-flight: one version for the whole list, checked before the first
     # upload, because a crates.io version is permanent and only yankable.
     names=()
     versions=()
     for crate in "${crates[@]}"; do
+        [ "$crate" != joy-plugin-sdk ] || continue
         # `|| true` is load bearing: under `set -e` a failing `cargo pkgid`
         # would kill the recipe with no message and the `-z` guard below would
         # never run.
@@ -1061,7 +1066,7 @@ publish-crates version:
     fi
     for crate in "${crates[@]}"; do
         # `|| true` for the same reason as in the pre-flight above.
-        version=$(cargo pkgid --quiet -p "$crate" 2>/dev/null | sed 's/.*[#@]\(.*\)/\1/' || true)
+        version=$(cargo pkgid --quiet --manifest-path "$(workspace_of "$crate")" -p "$crate" 2>/dev/null | sed 's/.*[#@]\(.*\)/\1/' || true)
         if [ -z "$version" ]; then
             echo "Warning: could not resolve version for $crate, skipping."
             continue
@@ -1078,7 +1083,7 @@ publish-crates version:
         # Git ignores the modules joy-plugins carries.
         dirty=()
         [ "$crate" != joy-plugins ] || dirty=(--allow-dirty)
-        if ! out=$(cargo publish ${dirty[@]+"${dirty[@]}"} -p "$crate" 2>&1); then
+        if ! out=$(cargo publish --manifest-path "$(workspace_of "$crate")" ${dirty[@]+"${dirty[@]}"} -p "$crate" 2>&1); then
             # Two cargo error variants both mean "version already published":
             # - "is already uploaded": registry rejected the upload
             # - "already exists on crates.io index": cargo's pre-check
@@ -1255,8 +1260,11 @@ _channels version="" only="":
             # The crates `publish-crates` uploads, and what the lock file of
             # the tag takes from another repository.
             for crate in $(just --show publish-crates | sed -n 's/^ *crates=(\(.*\))$/\1/p'); do
-                brings+="${brings:+ }$crate=${version#v}"
-                [ "$text" = missing ] || on_crates_io "$crate" "${version#v}" || text=missing
+                is=${version#v}
+                # The plugin SDK has a version of its own.
+                [ "$crate" != joy-plugin-sdk ] || is=$(git -C "$from" show "$at:plugins/sdk/Cargo.toml" 2>/dev/null | sed -n 's/^version = "\(.*\)"/\1/p') || is=${version#v}
+                brings+="${brings:+ }$crate=$is"
+                [ "$text" = missing ] || on_crates_io "$crate" "$is" || text=missing
             done
             if [ "$text" = ready ]; then
                 state=no text="there already"

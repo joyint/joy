@@ -75,7 +75,7 @@ load forge_fake
 
 @test "identity: the token is named by variable, and the answer carries the addresses" {
     start_fake_forge
-    point_forge_at_fake github.test github
+    point_connector_at_fake github.test github
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
     export GH_TOKEN="s3cr3t-value"
 

@@ -8,6 +8,7 @@ use crate::embedded::{self, EmbeddedFile};
 use crate::error::JoyError;
 use crate::host::HostKind;
 use crate::model::project::{derive_acronym, Project};
+use crate::plugins::remote::{self, Asking};
 use crate::store;
 use crate::store_fs;
 use crate::vcs::{default_vcs, Vcs};
@@ -387,13 +388,13 @@ fn resolve_founder_email(
 /// changes.
 fn refuse_forge_alias(root: &Path, email: &str) -> Result<(), JoyError> {
     let remotes = default_vcs().all_remotes(root).unwrap_or_default();
-    let ctx = crate::forge_plugins::CallContext::in_project(root);
-    if let Some(spec) = crate::forge_plugins::responsible_plugin(None, &ctx, &remotes) {
-        if crate::forge_plugins::resolve(spec, email, &ctx).is_some() {
-            return Err(JoyError::FounderAliasIdentity(email.to_string()));
-        }
+    let asking = Asking::in_project(root);
+    let is_alias = remote::responsible(None, &remotes, &asking)
+        .is_some_and(|(plugin, _)| plugin.recognise_address(email, &asking).is_some());
+    match is_alias {
+        true => Err(JoyError::FounderAliasIdentity(email.to_string())),
+        false => Ok(()),
     }
-    Ok(())
 }
 
 /// Outcome of [`ensure_founder`].

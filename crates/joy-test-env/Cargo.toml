@@ -22,3 +22,7 @@ socket2 = "0.6"
 # NoStore: the credential store a test binary meets, installed as the default
 # builder of the same keyring joy-core's door uses.
 keyring = { version = "3.6", default-features = false }
+
+# key_store: the filter that keeps a started process off the kernel's keys.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

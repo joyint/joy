@@ -174,9 +174,16 @@ impl Secrets for Keychain {
     }
 }
 
+fn in_store<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    in_store_within(ANSWERS_WITHIN, call)
+}
+
 /// One call into the store, `None` when it did not answer. Once silent it is
 /// not asked again in this process.
-fn in_store<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(super) fn in_store_within<T: Send + 'static>(
+    bound: Duration,
+    call: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     static SILENT: AtomicBool = AtomicBool::new(false);
     if SILENT.load(Ordering::Relaxed) {
         return None;
@@ -185,7 +192,7 @@ fn in_store<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Opt
     std::thread::spawn(move || {
         let _ = answer.send(call());
     });
-    let answer = answered.recv_timeout(ANSWERS_WITHIN).ok();
+    let answer = answered.recv_timeout(bound).ok();
     if answer.is_none() {
         SILENT.store(true, Ordering::Relaxed);
     }

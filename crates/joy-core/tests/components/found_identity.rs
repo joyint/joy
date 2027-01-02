@@ -2,20 +2,18 @@
 // SPDX-License-Identifier: MIT
 
 //! `found_identity`: what this machine offers as an identity for a project,
-//! read through the resolver's git config read and connector call. ONE test in
-//! its own process: HOME, libgit2's config paths and the plugin search
-//! directories are process state. Unix only: the stub connector is a shell
-//! script.
+//! read from git config and from the plugin of its remote. ONE test in its own
+//! process: HOME, libgit2's config paths and the registered plugins are process
+//! state. Unix only: the home directory is HOME there.
 
 #![cfg(unix)]
 
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use joy_core::forge_plugins;
 use joy_core::identity::{found_identity, FoundForge, FoundIdentity};
 use joy_core::init::{init, InitOptions};
+
+use crate::remote_plugin;
 
 fn a_machine_without_a_git_identity() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
@@ -46,35 +44,11 @@ fn git_config_says_globally(home: &Path, email: &str) {
     .unwrap();
 }
 
-/// Write the stub connector: `identity_json` is its raw `identity` answer.
-fn connector(dir: &Path, identity_json: &str) {
-    let body = r#"#!/bin/sh
-if [ "$1" = version ]; then
-  echo '{"protocol":2,"plugin":"test stub","forges":["github","gitlab","gitea"]}'
-  exit 0
-fi
-shift
-verb="$1"
-case "$verb" in
-  claims) echo '{"claims":true}' ;;
-  identity) echo '__IDENTITY__' ;;
-  *) echo '{}' ;;
-esac
-"#
-    .replace("__IDENTITY__", identity_json);
-    let path = dir.join(forge_plugins::COMBINED_BINARY);
-    let mut file = std::fs::File::create(&path).unwrap();
-    file.write_all(body.as_bytes()).unwrap();
-    file.flush().unwrap();
-    drop(file);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-fn github(login: Option<&str>, tool: Option<&str>) -> Option<FoundForge> {
+fn github(login: Option<&str>) -> Option<FoundForge> {
     Some(FoundForge {
         name: "GitHub".into(),
+        plugin: "github".into(),
         login: login.map(str::to_string),
-        tool: tool.map(str::to_string),
     })
 }
 
@@ -91,8 +65,6 @@ fn what_this_machine_offers_with_and_without_git_and_forge() {
     })
     .unwrap();
     let project = joy_core::store::load_project(root).unwrap();
-    let plugins = tempfile::tempdir().unwrap();
-    forge_plugins::set_plugin_dirs(vec![plugins.path().to_path_buf()]);
 
     assert_eq!(found_identity(root, &project), FoundIdentity::default());
 
@@ -106,42 +78,36 @@ fn what_this_machine_offers_with_and_without_git_and_forge() {
     );
 
     // A forge account with addresses: git first, then the forge's own, the
-    // duplicate only once; the connector names its tool.
+    // duplicate only once.
     git2::Repository::open(root)
         .unwrap()
         .remote("origin", "git@github.example.com:o/r.git")
         .unwrap();
-    connector(
-        plugins.path(),
-        r#"{"known":true,"login":"eve","user_id":"7","emails":["Eve@example.com","eve@work.example"],"cli":"gh"}"#,
-    );
+    remote_plugin::signed_in("eve", &["Eve@example.com", "eve@work.example"]);
     assert_eq!(
         found_identity(root, &project),
         FoundIdentity {
             addresses: vec!["eve@example.com".into(), "eve@work.example".into()],
-            forge: github(Some("eve"), Some("gh")),
+            forge: github(Some("eve")),
         }
     );
 
     std::fs::remove_file(home.path().join(".gitconfig")).unwrap();
-    connector(
-        plugins.path(),
-        r#"{"known":true,"login":"eve","user_id":"7","emails":[],"cli":"gh"}"#,
-    );
+    remote_plugin::signed_in("eve", &[]);
     assert_eq!(
         found_identity(root, &project),
         FoundIdentity {
             addresses: vec![],
-            forge: github(Some("eve"), Some("gh")),
+            forge: github(Some("eve")),
         }
     );
 
-    connector(plugins.path(), r#"{"known":false,"cli":"gh"}"#);
+    remote_plugin::signed_out();
     assert_eq!(
         found_identity(root, &project),
         FoundIdentity {
             addresses: vec![],
-            forge: github(None, Some("gh")),
+            forge: github(None),
         }
     );
 }

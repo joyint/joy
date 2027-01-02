@@ -6,7 +6,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use joy_core::plugins::Error;
@@ -62,6 +62,7 @@ pub struct Plugin {
     manifest: Manifest,
     parts: Parts,
     module: InstancePre<State>,
+    addresses: OnceLock<Vec<String>>,
 }
 
 type Answer<'a, T> = Pin<Box<dyn Future<Output = wasmtime::Result<T>> + Send + 'a>>;
@@ -91,6 +92,7 @@ impl Plugin {
             manifest,
             parts,
             module,
+            addresses: OnceLock::new(),
         })
     }
 
@@ -113,6 +115,21 @@ impl Plugin {
     pub fn settings(&self) -> Result<Vec<Field>, Error> {
         self.plugin_call(Grant::nothing(), SAID_AT_ONCE, |p, s| {
             Box::pin(async move { p.joy_plugin_plugin().call_settings(s).await })
+        })
+    }
+
+    /// The settings of a server that are addresses as well.
+    fn addresses(&self) -> &[String] {
+        self.addresses.get_or_init(|| {
+            let settings = self.settings().unwrap_or_else(|error| {
+                tracing::debug!(plugin = %self.manifest.id, %error, "names no settings");
+                Vec::new()
+            });
+            settings
+                .into_iter()
+                .filter(|one| one.kind == "server" && matches!(one.scope, FieldScope::Server))
+                .map(|one| one.key)
+                .collect()
         })
     }
 
@@ -337,6 +354,11 @@ impl Plugin {
         if from_settings {
             for server in scope.services.config.servers() {
                 reach.open(&server.address);
+                for (key, value) in &server.values {
+                    if self.addresses().contains(key) {
+                        reach.open(value);
+                    }
+                }
             }
         }
         let env = scope

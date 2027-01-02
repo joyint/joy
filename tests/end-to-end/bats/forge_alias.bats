@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Forge-connector alias resolution end to end: a member enrolled under their
-# PRIMARY address keeps working when the clone's git config carries GitHub's
+# Forge alias resolution through the plugins, end to end: a member enrolled under
+# their PRIMARY address keeps working when the clone's git config carries GitHub's
 # noreply alias.
 #
 # That git config is only a PREFILL: the address joy OFFERS on a machine not
@@ -20,16 +20,12 @@ extract_otp() {
 }
 
 # The forge boundary: gh names the login and hands out a TOKEN, and the fake API
-# answers the one read the connector makes with it.
+# answers what the plugin asks with it.
 install_gh_stub() {
     start_fake_forge
     point_forge_at_fake github.test github
     printf 'alice@example.com' > "$FAKE_FORGE_DIR/email"
     install_gh_token_stub "gho_alias-test-token"
-    # gh's config names the signed-in login, offline
-    export GH_CONFIG_DIR="$TEST_DIR/gh-config"
-    mkdir -p "$GH_CONFIG_DIR"
-    printf 'github.test:\n    user: alice-login\n' > "$GH_CONFIG_DIR/hosts.yml"
 }
 
 setup_project_with_alice() {
@@ -41,7 +37,7 @@ setup_project_with_alice() {
     otp=$(extract_otp "$out")
     [ -n "$otp" ]
     joy auth --otp "$otp" --user alice@example.com --passphrase "$ALICE_PASSPHRASE"
-    # a GitHub remote makes the GitHub connector the responsible one
+    # a GitHub remote makes the GitHub plugin the responsible one
     git remote add origin git@github.test:example/forge-alias.git
 }
 
@@ -54,7 +50,7 @@ setup_project_with_alice() {
     forget_this_device
     git config user.email "777+alice-login@users.noreply.github.test"
 
-    # login resolves through the connector chain: alias -> the GitHub connector
+    # login resolves through the plugin: alias -> the GitHub plugin
     # -> gh's token (stub) -> the forge (fake) -> alice@example.com -> member
     run joy auth --passphrase "$ALICE_PASSPHRASE"
     [ "$status" -eq 0 ]
@@ -69,9 +65,8 @@ setup_project_with_alice() {
 
 @test "without a responsible plugin the alias stays a stranger" {
     setup_project_with_alice
-    # NO gh stub, NO gh config: the connector answers, but can vouch for no
-    # addresses, so the resolution fails.
-    export GH_CONFIG_DIR="$TEST_DIR/empty-gh-config"
+    # No plugin is allowed and nobody is signed in to gh, so nobody vouches for
+    # an address and the resolution fails.
     forget_this_device
     git config user.email "777+alice-login@users.noreply.github.test"
 
@@ -140,7 +135,7 @@ setup_project_with_alice() {
 
 # The tea STUB: the Gitea forge boundary, same shape as the gh one. tea hands
 # out a TOKEN through its credential helper (`tea login helper get`), and the
-# fake API answers the read the connector makes with it.
+# fake API answers what the plugin asks with it.
 install_tea_stub() {
     start_fake_forge
     point_forge_at_fake codeberg.test gitea
@@ -150,6 +145,9 @@ install_tea_stub() {
     cat > "$STUB_DIR/tea" <<'STUB'
 #!/bin/sh
 case "$*" in
+"logins list --output json")
+    echo '[{"name":"codeberg","url":"https://codeberg.test","user":"alice-login"}]'
+    ;;
 "login helper get")
     cat >/dev/null
     echo "username=alice-login"
@@ -160,11 +158,6 @@ esac
 STUB
     make_program "$STUB_DIR/tea"
     export PATH="$STUB_DIR:$PATH"
-    # tea's config names the signed-in login and its instance, offline
-    export TEA_CONFIG_DIR="$TEST_DIR/tea-config"
-    mkdir -p "$TEA_CONFIG_DIR"
-    printf 'logins:\n- name: codeberg\n  url: https://codeberg.test/\n  user: alice-login\n' \
-        > "$TEA_CONFIG_DIR/config.yml"
 }
 
 @test "a member behind a codeberg alias keeps working via the gitea plugin" {
@@ -227,18 +220,16 @@ STUB
     [ "$status" -ne 0 ]
 }
 
-# No instance lives in the code: the host comes from gh's own config, and the
-# alias is matched by SHAPE, so an Enterprise Server on any domain works.
-@test "an enterprise host from gh's own config is claimed" {
+# No instance lives in the code: the host comes from gh, and the alias is matched
+# by SHAPE, so an Enterprise Server on any domain works.
+@test "an enterprise host gh is signed in to is handled" {
     setup_project_with_alice
     install_gh_stub
-    printf 'github.test:\n    user: alice-login\nghe.example.com:\n    user: alice-login\n' \
-        > "$GH_CONFIG_DIR/hosts.yml"
+    install_gh_token_stub "gho_alias-test-token" github.test ghe.example.com
     git remote remove origin
     git remote add origin git@ghe.example.com:example/forge-alias.git
-    rm "$XDG_CONFIG_HOME/joy/forges.yaml"
-    run -0 joy-forge github claims --remote git@ghe.example.com:example/forge-alias.git
-    [ "$output" = '{"claims":true}' ]
+    run -0 joy github accounts
+    [[ "$output" == *"ghe.example.com"* ]]
     point_forge_at_fake ghe.example.com github
     forget_this_device
     git config user.email "777+alice-login@users.noreply.ghe.example.com"
@@ -252,7 +243,7 @@ STUB
 
 # ...and a lookalike host nobody is signed in to is NOT claimed, so the address
 # stays a stranger.
-@test "a lookalike host is not claimed by the github plugin" {
+@test "a lookalike host is not handled by the github plugin" {
     setup_project_with_alice
     install_gh_stub
     git remote remove origin
@@ -282,6 +273,10 @@ install_glab_stub() {
     cat > "$STUB_DIR/glab" <<'STUB'
 #!/bin/sh
 case "$*" in
+"auth status --all")
+    echo "gitlab.test"
+    echo "  - Logged in to gitlab.test as alice-login"
+    ;;
 "auth credential-helper get")
     cat >/dev/null
     echo "username=oauth2"
@@ -292,9 +287,6 @@ esac
 STUB
     make_program "$STUB_DIR/glab"
     export PATH="$STUB_DIR:$PATH"
-    export GLAB_CONFIG_DIR="$TEST_DIR/glab-config"
-    mkdir -p "$GLAB_CONFIG_DIR"
-    printf 'hosts:\n  gitlab.test:\n    user: alice-login\n' > "$GLAB_CONFIG_DIR/config.yml"
 }
 
 # GitLab's alias carries a dash where GitHub's carries a plus.

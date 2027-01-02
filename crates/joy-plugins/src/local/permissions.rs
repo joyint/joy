@@ -125,7 +125,9 @@ impl Permissions {
             return Ok(());
         }
         let text = serde_json::to_vec_pretty(&answers).map_err(|e| failed(&e))?;
-        private_file::write_private(&self.file, &text).map_err(|e| failed(&e))
+        private_file::write_private(&self.file, &text).map_err(|e| failed(&e))?;
+        crate::adapter::forget_answers();
+        Ok(())
     }
 }
 
