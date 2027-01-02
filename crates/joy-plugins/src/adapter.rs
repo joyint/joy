@@ -14,6 +14,7 @@ use joy_core::plugins::Error;
 use crate::bindings::{remote as wit, repositories as wit_repositories};
 use crate::plugin::{Plugin, Scope, QUESTION, WORK};
 use crate::rights::Address;
+use crate::servers::is_safe;
 use crate::services::Server;
 
 /// For how long the same question is not asked again.
@@ -210,6 +211,14 @@ impl core::RemotePlugin for Remote {
         renew: bool,
         asking: &Asking,
     ) -> Result<core::Credential, core::Refusal> {
+        if !is_safe(url) {
+            return Err(core::Refusal {
+                reason: "unavailable".into(),
+                message: "joy sends no sign-in over an unencrypted connection".into(),
+                next_step: Some("give the remote an https address".into()),
+                ttl_s: 0,
+            });
+        }
         let scope = self.hosting.scope(&self.plugin, asking).map_err(refusal)?;
         let grant = self.plugin.grant_for(&scope, url);
         let (url, access) = (url.to_string(), access.into());

@@ -161,8 +161,12 @@ pub fn asking() -> Asking {
     Asking::rootless().with_host(HostKind::Interactive)
 }
 
-/// Puts a server into the plugin's settings.
+/// Puts a server into the person's own settings of the plugin.
 pub fn enter(id: &str, address: &str, values: &[(&str, &str)]) {
+    enter_into(Layer::Person, id, address, values);
+}
+
+pub fn enter_into(layer: Layer, id: &str, address: &str, values: &[(&str, &str)]) {
     let server = Server {
         name: "Ours".into(),
         address: address.into(),
@@ -173,6 +177,6 @@ pub fn enter(id: &str, address: &str, values: &[(&str, &str)]) {
     };
     PluginFiles::new(id)
         .unwrap()
-        .change_server(Layer::Person, &server)
+        .change_server(layer, &server)
         .unwrap();
 }

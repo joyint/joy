@@ -174,7 +174,7 @@ fn a_host_keeps_plugins_out_of_its_own_network_except_where_it_says_so() {
 fn a_proxy_carries_the_requests_except_to_the_hosts_taken_out() {
     let _home = Home::new();
     let proxy = hello();
-    std::env::set_var("http_proxy", proxy.base());
+    std::env::set_var("https_proxy", proxy.base());
     std::env::set_var("NO_PROXY", "direct.invalid, other.invalid");
     let plugin = example();
     let scope = scope(&plugin);
@@ -187,14 +187,32 @@ fn a_proxy_carries_the_requests_except_to_the_hosts_taken_out() {
         )
     };
 
-    let _ = read("http://git.invalid");
+    let _ = read("https://git.invalid");
     let seen = proxy.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
-    assert_eq!(seen[0].line, "CONNECT git.invalid:80 HTTP/1.1");
-    for direct in ["http://direct.invalid", "http://other.invalid"] {
+    assert_eq!(seen[0].line, "CONNECT git.invalid:443 HTTP/1.1");
+    for direct in ["https://direct.invalid", "https://other.invalid"] {
         assert!(read(direct).is_err());
     }
     assert_eq!(proxy.seen().len(), 1);
+}
+
+#[test]
+fn nothing_goes_unencrypted_to_another_machine() {
+    let _home = Home::new();
+    let proxy = hello();
+    std::env::set_var("http_proxy", proxy.base());
+    let plugin = example();
+    let server = "http://git.invalid";
+    let read = run(
+        &plugin,
+        &scope(&plugin),
+        "get",
+        &[("url", server), ("server", server)],
+    );
+    let refused = read.unwrap_err().to_string();
+    assert!(refused.contains("nothing unencrypted"), "{refused}");
+    assert!(proxy.seen().is_empty());
 }
 
 #[test]

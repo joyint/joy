@@ -16,9 +16,9 @@ use crate::desk::{asking, enter, Desk};
 /// An Enterprise Server with one account. `good` is the token it accepts and
 /// `refresh` the refresh token, each replaced when it is spent.
 #[derive(Default)]
-struct Server {
-    good: Mutex<String>,
-    refresh: Mutex<String>,
+pub struct Server {
+    pub good: Mutex<String>,
+    pub refresh: Mutex<String>,
     scopes: Mutex<String>,
     renewals: Mutex<u32>,
     down: Mutex<bool>,
@@ -30,7 +30,7 @@ struct Server {
 }
 
 impl Server {
-    fn start(good: &str) -> (Arc<Server>, FakeForge) {
+    pub fn start(good: &str) -> (Arc<Server>, FakeForge) {
         let server = Arc::new(Server {
             good: Mutex::new(good.into()),
             scopes: Mutex::new("repo, user:email".into()),
@@ -177,14 +177,14 @@ impl Server {
 }
 
 /// Signed in with a token entered by hand.
-fn signed_in(desk: &Desk, forge: &FakeForge, token: &str) -> String {
+pub fn signed_in(desk: &Desk, forge: &FakeForge, token: &str) -> String {
     enter("github", &forge.base(), &[]);
     *desk.anna.token.lock().unwrap() = Some(token.into());
     desk.run("github", "login", &[("server", &forge.base())])
         .unwrap()
 }
 
-fn remote(forge: &FakeForge) -> String {
+pub fn remote(forge: &FakeForge) -> String {
     format!("{}/acme/api.git", forge.base())
 }
 

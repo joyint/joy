@@ -23,6 +23,7 @@ use crate::bindings::offered::joy;
 use crate::bindings::offered::joy::types::types::Error as WitError;
 use crate::net::{Network, SendError, Times};
 use crate::rights::{fill_command, ItemRights, Reach};
+use crate::servers::is_loopback;
 use crate::services::{Caller, Presence, Redirect, Server, Services};
 
 /// What a plugin may print for its author before the rest is dropped.
@@ -245,6 +246,7 @@ impl WasiHttpHooks for Requests {
             .host()
             .is_some_and(|host| self.reach.allows(secure, host, port));
         let network = self.network.clone().filter(|_| allowed);
+        let open = !secure && !uri.host().is_some_and(is_loopback);
         let times = Times {
             until: self.until,
             connect: options.as_ref().and_then(|o| o.connect_timeout),
@@ -253,6 +255,9 @@ impl WasiHttpHooks for Requests {
         };
         Box::new(async move {
             let network = network.ok_or(HttpError::HttpRequestDenied)?;
+            if open {
+                return Err(HttpError::TlsProtocolError);
+            }
             let (head, body) = request.into_parts();
             let body = body.collect().await?.to_bytes().to_vec();
             let request = http::Request::from_parts(head, body);

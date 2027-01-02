@@ -251,6 +251,9 @@ fn said(url: &Url, error: ErrorCode) -> Error {
     let server = &url.authority;
     match error {
         ErrorCode::HttpRequestDenied => Error::Denied(format!("the plugin may not reach {server}")),
+        ErrorCode::TlsProtocolError if !url.secure => Error::Denied(format!(
+            "joy sends nothing unencrypted to {server}; it needs an https address"
+        )),
         ErrorCode::DestinationNotFound | ErrorCode::DnsError(_) => {
             Error::Unreachable(format!("there is no server {server}"))
         }

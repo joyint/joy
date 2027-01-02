@@ -10,4 +10,5 @@ mod desk;
 mod gitea;
 mod github;
 mod gitlab;
+mod hostile;
 mod takeover;

@@ -435,7 +435,7 @@ fn config(machine: &Machine, root: Option<&Path>, id: &str, matches: &ArgMatches
     let chosen = machine.first(id)?;
     let fields = chosen.plugin.settings()?;
     let Some((task, matches)) = matches.subcommand() else {
-        return show(id, settings_of(id, root, &fields)?);
+        return show(id, settings_of(&chosen, root, &fields)?);
     };
     let key = matches.get_one::<String>("key").map_or("", String::as_str);
     let server = matches
@@ -453,7 +453,7 @@ fn config(machine: &Machine, root: Option<&Path>, id: &str, matches: &ArgMatches
         }
     }
     if task == "get" {
-        let found = settings_of(id, root, std::slice::from_ref(field))?
+        let found = settings_of(&chosen, root, std::slice::from_ref(field))?
             .into_iter()
             .find(|one| one.server == server);
         if output::is_json() {
@@ -506,6 +506,10 @@ fn set(
         chosen.plugin.check(&scope, key, value)?;
     }
     let value = value.as_deref();
+    let own = match server {
+        Some(server) if !field.secret => is_persons(chosen, root, field, server, value)?,
+        _ => false,
+    };
     if field.secret {
         let Some(server) = server else {
             bail!("{key} is a secret without a server, which only {id} itself stores");
@@ -513,7 +517,10 @@ fn set(
         let secrets = Keychain::new(id, &chosen.found.holder(), root)?;
         secrets.set(SecretScope::User, server, key, value)?;
     } else {
-        if !field.personal {
+        if own && process_host() == HostKind::Delegated {
+            bail!("only a person says where their sign-in goes");
+        }
+        if !field.personal && !own {
             let Some(root) = root else {
                 bail!("{key} is set for a project, and no project is open here");
             };
@@ -522,6 +529,7 @@ fn set(
         match server {
             Some(server) => {
                 let layer = match (field.personal, root) {
+                    _ if own => Layer::Person,
                     (false, Some(root)) => Layer::Project(root),
                     (_, Some(root)) => Layer::PersonInProject(root),
                     (_, None) => Layer::Person,
@@ -530,7 +538,7 @@ fn set(
             }
             None => change_setting(id, root, field.personal, key, value)?,
         }
-        if let (false, Some(root)) = (field.personal, root) {
+        if let (false, Some(root)) = (field.personal || own, root) {
             let person = joy_core::identity::resolve_identity(root)?;
             joy_core::git_ops::auto_git_post_command(
                 root,
@@ -548,11 +556,38 @@ fn set(
         return output::emit(serde_json::json!({ "key": key, "value": shown }));
     }
     println!("{key} = {}", plain(shown));
+    if own {
+        println!("This counts for you alone: a project cannot send your sign-in elsewhere.");
+    }
     Ok(())
 }
 
-fn settings_of(id: &str, root: Option<&Path>, fields: &[Field]) -> Result<Vec<Setting>> {
-    let files = Files::new(id, root)?;
+/// Whether the value of a server belongs into the person's own settings,
+/// because the project may not say it.
+fn is_persons(
+    chosen: &Chosen,
+    root: Option<&Path>,
+    field: &Field,
+    server: &str,
+    value: Option<&str>,
+) -> Result<bool> {
+    if !field.is_address() {
+        return Ok(false);
+    }
+    let plugin = &chosen.plugin;
+    if let Some(value) = value {
+        return Ok(!joy_plugins::project_may_say(plugin.known(), server, value));
+    }
+    let holds = |layer| {
+        let servers = PluginFiles::new(&plugin.manifest().id)?.servers_in(layer);
+        let mut listed = servers.iter().filter(|one| one.address == server);
+        anyhow::Ok(listed.any(|one| one.values.contains_key(&field.key)))
+    };
+    Ok(holds(Layer::Person)? && !root.map_or(Ok(false), |root| holds(Layer::Project(root)))?)
+}
+
+fn settings_of(chosen: &Chosen, root: Option<&Path>, fields: &[Field]) -> Result<Vec<Setting>> {
+    let files = Files::of(&chosen.plugin, root)?;
     let servers = files.servers();
     let mut settings = Vec::new();
     for field in fields {

@@ -29,23 +29,35 @@ pub use redirect::Redirects;
 pub use secrets::{Holder, Keychain};
 pub use takeover::take_over;
 
+use crate::servers;
 use crate::services::{Config, Server, Storage, StorageScope, Zone};
+use crate::Plugin;
 
 /// Settings and data in joy's own files. One value serves one call of the
 /// plugin: shared data is read once, and again after the plugin took a lock.
 pub struct Files {
     files: PluginFiles,
     root: Option<PathBuf>,
+    plugin: Option<Arc<Plugin>>,
     shared: Mutex<Option<SharedData>>,
 }
 
 impl Files {
-    /// `root` is the open project.
+    /// `root` is the open project. Without the plugin itself nobody can say
+    /// which of a server's values the project may set, so none of them counts.
     pub fn new(plugin: &str, root: Option<&Path>) -> Result<Files, Error> {
         Ok(Files {
             files: PluginFiles::new(plugin)?,
             root: root.map(Path::to_path_buf),
+            plugin: None,
             shared: Mutex::new(None),
+        })
+    }
+
+    pub fn of(plugin: &Arc<Plugin>, root: Option<&Path>) -> Result<Files, Error> {
+        Ok(Files {
+            plugin: Some(plugin.clone()),
+            ..Files::new(&plugin.manifest().id, root)?
         })
     }
 
@@ -83,15 +95,32 @@ impl Config for Files {
     }
 
     fn servers(&self) -> Vec<Server> {
-        self.files
-            .servers(self.root.as_deref())
-            .into_iter()
-            .map(|server| Server {
-                name: server.name,
-                address: server.address,
-                values: server.values.into_iter().collect(),
-            })
-            .collect()
+        let root = self.root.as_deref();
+        let layer = |shared, layer| servers::Layer {
+            shared,
+            servers: self.files.servers_in(layer),
+        };
+        let mut layers = Vec::new();
+        layers.extend(root.map(|root| layer(true, Layer::Project(root))));
+        layers.push(layer(false, Layer::Person));
+        layers.extend(root.map(|root| layer(true, Layer::PersonInProject(root))));
+        if layers
+            .iter()
+            .all(|one| !one.shared || one.servers.is_empty())
+        {
+            return servers::in_force(layers, &[], &[]);
+        }
+        let plugin = self.plugin.as_ref();
+        match plugin.and_then(|plugin| Some((plugin.known(), plugin.addresses()?))) {
+            Some((known, addresses)) => servers::in_force(layers, known, addresses),
+            None => {
+                let shared = layers.iter_mut().filter(|one| one.shared);
+                shared
+                    .flat_map(|one| &mut one.servers)
+                    .for_each(|server| server.values.clear());
+                servers::in_force(layers, &[], &[])
+            }
+        }
     }
 }
 

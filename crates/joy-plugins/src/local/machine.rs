@@ -238,7 +238,7 @@ impl Machine {
         let manifest = chosen.plugin.manifest();
         let root = project_at(asking);
         let secrets = Keychain::new(&manifest.id, &chosen.found.holder(), root)?;
-        let files = Arc::new(Files::new(&manifest.id, root)?);
+        let files = Arc::new(Files::of(&chosen.plugin, root)?);
         let env = manifest.rights.env.iter();
         let remotes = asking
             .root
@@ -350,7 +350,8 @@ impl Hosting for Machine {
     }
 
     fn servers(&self, plugin: &Plugin, asking: &Asking) -> Vec<Server> {
-        Files::new(&plugin.manifest().id, project_at(asking))
+        self.chosen(plugin)
+            .and_then(|chosen| Files::of(&chosen.plugin, project_at(asking)).ok())
             .map(|files| files.servers())
             .unwrap_or_default()
     }

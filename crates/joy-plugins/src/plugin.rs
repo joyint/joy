@@ -34,6 +34,13 @@ const COMMAND: Duration = Duration::from_secs(10 * 60);
 /// A sign-in, in which a person goes to a browser and back.
 const SIGN_IN: Duration = Duration::from_secs(16 * 60);
 
+impl Field {
+    /// Whether the value says where requests to a listed server go.
+    pub fn is_address(&self) -> bool {
+        self.kind == "server" && matches!(self.scope, FieldScope::Server)
+    }
+}
+
 /// Why a file is not loaded.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LoadError {
@@ -62,7 +69,8 @@ pub struct Plugin {
     manifest: Manifest,
     parts: Parts,
     module: InstancePre<State>,
-    addresses: OnceLock<Vec<String>>,
+    addresses: OnceLock<Option<Vec<String>>>,
+    known: OnceLock<Vec<String>>,
 }
 
 type Answer<'a, T> = Pin<Box<dyn Future<Output = wasmtime::Result<T>> + Send + 'a>>;
@@ -93,6 +101,7 @@ impl Plugin {
             parts,
             module,
             addresses: OnceLock::new(),
+            known: OnceLock::new(),
         })
     }
 
@@ -118,18 +127,24 @@ impl Plugin {
         })
     }
 
-    /// The settings of a server that are addresses as well.
-    fn addresses(&self) -> &[String] {
-        self.addresses.get_or_init(|| {
-            let settings = self.settings().unwrap_or_else(|error| {
-                tracing::debug!(plugin = %self.manifest.id, %error, "names no settings");
-                Vec::new()
+    /// The settings of a server that are addresses as well; `None` when the
+    /// plugin does not say.
+    pub(crate) fn addresses(&self) -> Option<&[String]> {
+        let addresses = self.addresses.get_or_init(|| {
+            let settings = self.settings().map_err(|error| {
+                tracing::warn!(plugin = %self.manifest.id, %error, "names no settings");
             });
-            settings
-                .into_iter()
-                .filter(|one| one.kind == "server" && matches!(one.scope, FieldScope::Server))
-                .map(|one| one.key)
-                .collect()
+            let addresses = settings.ok()?.into_iter().filter(Field::is_address);
+            Some(addresses.map(|one| one.key).collect())
+        });
+        addresses.as_deref()
+    }
+
+    /// The servers the plugin knows without any settings.
+    pub fn known(&self) -> &[String] {
+        self.known.get_or_init(|| match self.parts.remote {
+            true => self.servers(None),
+            false => Vec::new(),
         })
     }
 
@@ -363,7 +378,7 @@ impl Plugin {
             for server in scope.services.config.servers() {
                 reach.open(&server.address);
                 for (key, value) in &server.values {
-                    if self.addresses().contains(key) {
+                    if self.addresses().is_some_and(|all| all.contains(key)) {
                         reach.open(value);
                     }
                 }

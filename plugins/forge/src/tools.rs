@@ -70,14 +70,14 @@ pub fn from_env<F: Forge>(site: &Site) -> Option<(&'static str, String)> {
 }
 
 /// Whether the person works with this server: the plugin knows it, or it is in
-/// the settings, in a sign-in or among the project's remotes.
+/// their settings, in a sign-in or among the project's remotes.
 fn belongs<F: Forge>(site: &Site) -> bool {
     let on_site = |url: &String| {
         Place::parse(&site.address)
             .zip(Place::parse(url))
             .is_some_and(|(base, place)| place.below(&base).is_some())
     };
-    site.listed
+    site.own
         || accounts::addresses().contains(&site.address)
         || context::remotes().iter().any(on_site)
         || !logins_at::<F>(site).is_empty()

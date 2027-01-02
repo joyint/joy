@@ -116,8 +116,8 @@ impl PluginFiles {
         Ok(settings.get(key).and_then(scalar))
     }
 
-    /// The servers of all layers; for the same address the later layer's values
-    /// win.
+    /// The servers of all layers as they are written; for the same address the
+    /// later layer's values win.
     pub fn servers(&self, root: Option<&Path>) -> Vec<Server> {
         let mut servers: Vec<Server> = Vec::new();
         for layer in self.layers(root) {
@@ -134,21 +134,25 @@ impl PluginFiles {
         servers
     }
 
+    /// The servers one layer lists.
+    pub fn servers_in(&self, layer: Layer) -> Vec<Server> {
+        listed_servers(&self.layer(layer))
+    }
+
     fn layers(&self, root: Option<&Path>) -> Vec<Mapping> {
         let mut layers = Vec::new();
         layers.extend(root.map(Layer::Project));
         layers.push(Layer::Person);
         layers.extend(root.map(Layer::PersonInProject));
-        layers
-            .into_iter()
-            .map(|layer| {
-                let path = self.settings_path(layer);
-                read_mapping(&path).unwrap_or_else(|e| {
-                    tracing::warn!(path = %path.display(), error = %e, "plugin settings skipped");
-                    Mapping::new()
-                })
-            })
-            .collect()
+        layers.into_iter().map(|layer| self.layer(layer)).collect()
+    }
+
+    fn layer(&self, layer: Layer) -> Mapping {
+        let path = self.settings_path(layer);
+        read_mapping(&path).unwrap_or_else(|e| {
+            tracing::warn!(path = %path.display(), error = %e, "plugin settings skipped");
+            Mapping::new()
+        })
     }
 
     /// `None` removes the key from this layer.

@@ -51,6 +51,8 @@ pub struct Site {
     pub scopes: Option<String>,
     /// The plugin knows it, or it is in the settings.
     pub listed: bool,
+    /// The plugin knows it, or the person's own settings list it.
+    pub own: bool,
 }
 
 /// A server and the repository asked about, if any.
@@ -128,6 +130,7 @@ impl Site {
             client_id: known.map(|known| known.client_id.to_string()),
             scopes: None,
             listed: known.is_some(),
+            own: known.is_some(),
         }
     }
 
@@ -136,6 +139,7 @@ impl Site {
     fn listed<F: Forge>(server: &Server) -> Option<Site> {
         let mut site = Site::at::<F>(&server_address(&server.address)?);
         site.listed = true;
+        site.own |= !server.shared;
         for (key, value) in &server.values {
             let value = value.trim();
             if value.is_empty() {
@@ -173,6 +177,7 @@ mod tests {
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect(),
+            shared: false,
         }
     }
 
