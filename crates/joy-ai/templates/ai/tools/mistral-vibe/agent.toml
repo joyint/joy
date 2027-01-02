@@ -1,6 +1,5 @@
-[agent]
+# joy:managed
 display_name = "{{ agent.name }}"
 description = "{{ agent.description }}"
-safety = "{% if agent.capability == 'review' %}high{% else %}medium{% endif %}"
-agent_type = "{{ agent.capability }}"
-enabled_tools = [{% for p in agent.permissions.allowed %}"{{ p }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+agent_type = "agent"
+enabled_tools = [{% for t in vibe_tools %}"{{ t }}"{% if not loop.last %}, {% endif %}{% endfor %}]

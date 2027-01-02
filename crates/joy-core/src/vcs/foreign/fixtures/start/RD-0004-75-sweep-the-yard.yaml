@@ -1,0 +1,17 @@
+id: RD-0004-75
+
+title: Sweep the yard
+
+type: task
+
+status: new
+
+priority: medium
+
+capabilities:
+- implement
+
+created_by: anna@example.com
+
+created: 2027-01-01T23:46:41.366486460Z
+

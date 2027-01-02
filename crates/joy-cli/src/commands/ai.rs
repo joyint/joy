@@ -6,9 +6,8 @@ use std::io::Write;
 use std::path::Path;
 
 use joy_ai::ai_setup::{
-    is_tool_configured, is_tool_stale, plan_member_reset, remove_joy_block_or_file,
-    shared_agents_md_needed, untrack_gitignored_tool_files, update_gitignore, MemberResetPlan,
-    TOOLS as ALL_TOOLS,
+    apply_reset, is_tool_configured, is_tool_stale, plan_reset, untrack_gitignored_tool_files,
+    update_gitignore, TOOLS as ALL_TOOLS,
 };
 
 use std::sync::atomic::AtomicBool;
@@ -60,10 +59,18 @@ pub struct AiArgs {
 #[derive(clap::Subcommand)]
 enum AiCommand {
     /// Initialize AI tool integration for new tools
+    ///
+    /// All tools share the instructions in AGENTS.md and the joy skill in
+    /// .agents/skills/joy/. Claude Code gets an import of AGENTS.md in
+    /// .claude/CLAUDE.md and its own copy of the skill. Text of yours in these
+    /// files stays as it is.
     Init(InitArgs),
     /// Add one AI member, set its tool up and issue its token
     Add(AddArgs),
     /// Remove AI tool configurations from this project
+    ///
+    /// What the tools share stays until the last of them is reset. Text of
+    /// yours in the instruction files stays as it is.
     Reset(ResetArgs),
     /// Rotate the (operator, AI) delegation keypair
     Rotate(RotateArgs),
@@ -78,7 +85,7 @@ struct AddArgs {
 
     /// The tool that runs it
     ///
-    /// One of claude, qwen, vibe, copilot. Default: the tool the name names.
+    /// One of claude, qwen, vibe, agy, copilot. Default: the tool the name names.
     #[arg(long)]
     adapter: Option<String>,
 
@@ -637,110 +644,8 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
     let root = joy_core::store::find_project_root(&std::env::current_dir()?)
         .ok_or_else(|| anyhow::anyhow!("No Joy project found (run `joy init` first)"))?;
 
-    // Per tool: joy-managed paths only. Shared files (CLAUDE.md, QWEN.md,
-    // AGENTS.md, copilot-instructions.md) are listed separately so reset strips
-    // only the joy block instead of deleting the whole file.
-    let all_tools: &[(&str, &str, &[&str])] = &[
-        (
-            "Claude Code",
-            "claude",
-            &[
-                ".claude/skills/joy/",
-                ".claude/agents/",
-                ".claude/CLAUDE.md",
-            ],
-        ),
-        (
-            "Qwen Code",
-            "qwen",
-            &[".qwen/skills/joy/", ".qwen/agents/", ".qwen/QWEN.md"],
-        ),
-        (
-            "Mistral Vibe",
-            "vibe",
-            &[".vibe/skills/joy/", ".vibe/agents/", "AGENTS.md"],
-        ),
-        (
-            "Google Antigravity",
-            "agy",
-            &[
-                ".agents/skills/joy/SKILL.md",
-                ".agents/skills/joy/setup.md",
-                ".agents/agents/joy-conceiver/agent.md",
-                ".agents/agents/joy-planner/agent.md",
-                ".agents/agents/joy-designer/agent.md",
-                ".agents/agents/joy-implementer/agent.md",
-                ".agents/agents/joy-tester/agent.md",
-                ".agents/agents/joy-reviewer/agent.md",
-                ".agents/agents/joy-documenter/agent.md",
-                "AGENTS.md",
-            ],
-        ),
-        (
-            "GitHub Copilot",
-            "copilot",
-            &[
-                ".github/copilot-instructions.md",
-                ".github/skills/joy/",
-                ".github/agents/",
-                // written by an older joy; reset still takes it away
-                ".github/prompts/",
-            ],
-        ),
-    ];
-
-    let tools: Vec<_> = if let Some(ref filter) = args.tool {
-        let found = all_tools.iter().find(|(_, id, _)| id == filter);
-        match found {
-            Some(t) => vec![*t],
-            None => {
-                let valid: Vec<_> = all_tools.iter().map(|(_, id, _)| *id).collect();
-                anyhow::bail!("unknown tool: {filter}\nknown tools: {}", valid.join(", "));
-            }
-        }
-    } else {
-        all_tools.to_vec()
-    };
-
-    let resetting: Vec<&str> = tools.iter().map(|(_, id, _)| *id).collect();
-    let keep_shared = shared_agents_md_needed(&root, &resetting);
-    let mut to_remove: Vec<(&str, &str)> = Vec::new();
-    for (name, _, paths) in &tools {
-        for path in *paths {
-            let full = root.join(path);
-            if (*path != "AGENTS.md" || !keep_shared)
-                && !to_remove.iter().any(|(_, existing)| *existing == *path)
-                && full.exists()
-            {
-                to_remove.push((name, path));
-            }
-        }
-    }
-
-    // Compute the shared project.yaml changes, if any. Removing a member
-    // mutates versioned, shared state, so it is separate from deleting
-    // per-developer config files: a member is removed only when orphaned (no
-    // operator still delegates it), never because the local config is gone.
-    let mut project = joy_core::store::load_project(&root).ok();
-    let caller_key = project.as_ref().and_then(|_| {
-        joy_core::identity::resolve_identity(&root)
-            .ok()
-            .map(|id| id.member.id().to_string())
-    });
-    let mut plans: Vec<MemberResetPlan> = Vec::new();
-    if let Some(ref p) = project {
-        let member_ids: Vec<String> = tools
-            .iter()
-            .map(|(_, id, _)| joy_ai::naming::member_id(id))
-            .collect();
-        for member_id in &member_ids {
-            if let Some(plan) = plan_member_reset(p, &root, member_id, caller_key.as_deref()) {
-                if plan.drop_caller_delegation || plan.remove_member {
-                    plans.push(plan);
-                }
-            }
-        }
-    }
+    let plan = plan_reset(&root, args.tool.as_deref())?;
+    let (to_remove, plans) = (&plan.files, &plan.member_plans);
 
     if to_remove.is_empty() && plans.is_empty() {
         dprintln!("{}No AI tool configurations found.", color::check_mark());
@@ -751,7 +656,7 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
     dprintln!();
     if !to_remove.is_empty() {
         dprintln!("Will remove (local config):");
-        for (name, path) in &to_remove {
+        for (name, path) in to_remove {
             dprintln!("  {}{:<24} {}", color::cross_mark(), name, path);
         }
     }
@@ -760,7 +665,7 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
             dprintln!();
         }
         dprintln!("Will change project.yaml (shared, versioned):");
-        for plan in &plans {
+        for plan in plans {
             if plan.remove_member {
                 let warn = if plan.active_session {
                     "  [has an ACTIVE session]"
@@ -804,129 +709,8 @@ fn reset(args: ResetArgs) -> anyhow::Result<()> {
         }
     }
 
-    for (name, path) in &to_remove {
-        let full = root.join(path);
-        // Shared instruction files: strip the joy-block but keep the rest
-        // intact. Joy-only paths (skills/joy/, agents/, prompts/, ...)
-        // are safe to remove wholesale.
-        let is_shared_instruction = matches!(
-            *path,
-            ".claude/CLAUDE.md" | ".qwen/QWEN.md" | "AGENTS.md" | ".github/copilot-instructions.md"
-        );
-        if is_shared_instruction {
-            remove_joy_block_or_file(&full)?;
-        } else if full.is_dir() {
-            fs::remove_dir_all(&full)?;
-        } else {
-            fs::remove_file(&full)?;
-        }
-        dprintln!("  {}{:<24} removed", color::check_mark(), name);
-    }
-
-    // Apply the project.yaml changes: drop the caller's own delegation, and
-    // remove the member only when it is thereby orphaned.
-    if let Some(ref mut p) = project {
-        let mut project_changed = false;
-        for plan in &plans {
-            if plan.drop_caller_delegation {
-                if let Some(ck) = caller_key.as_deref() {
-                    if let Some(m) = p.member_by_key_mut(ck) {
-                        if m.drop_delegation(&plan.member_id).is_some() {
-                            project_changed = true;
-                        }
-                    }
-                }
-            }
-            if plan.remove_member {
-                if p.remove_member(&plan.member_id).is_some() {
-                    project_changed = true;
-                    // Drop the local session so a removed member cannot keep
-                    // acting from a cached credential.
-                    if let Ok(project_id) = joy_core::auth::session::project_id(&root) {
-                        let _ =
-                            joy_core::auth::session::remove_session(&project_id, &plan.member_id);
-                    }
-                    // Defensive: clear any delegation still pointing at the now
-                    // removed member so no entry is left dangling.
-                    let member_keys: Vec<String> = p.member_keys().cloned().collect();
-                    for k in &member_keys {
-                        if let Some(m) = p.member_by_key_mut(k) {
-                            m.drop_delegation(&plan.member_id);
-                        }
-                    }
-                    dprintln!(
-                        "  {}{:<24} member removed",
-                        color::check_mark(),
-                        plan.member_id
-                    );
-                } else if plan.drop_caller_delegation {
-                    dprintln!(
-                        "  {}{:<24} delegation removed (member kept)",
-                        color::check_mark(),
-                        plan.member_id
-                    );
-                }
-            } else if plan.drop_caller_delegation {
-                dprintln!(
-                    "  {}{:<24} delegation removed (member kept)",
-                    color::check_mark(),
-                    plan.member_id
-                );
-            }
-        }
-        if project_changed {
-            joy_core::store::save_project(&root, p)?;
-        }
-    }
-
-    // If no AI members remain on the project, shrink the gitignore block and
-    // clean up .joy/ai/. Membership is the repo-portable signal; the
-    // machine-local marker files must not decide committed content.
-    let any_remaining = joy_ai::ai_setup::has_ai_member(&root);
-    if !any_remaining {
-        joy_core::init::update_gitignore_block(&root, joy_core::init::GITIGNORE_BASE_ENTRIES)?;
-
-        // Remove .joy/ai/ directory, preserving jobs/ if non-empty
-        let ai_dir = joy_core::store::joy_dir(&root).join("ai");
-        if ai_dir.exists() {
-            let jobs_dir = ai_dir.join("jobs");
-            let jobs_has_content = jobs_dir.is_dir()
-                && fs::read_dir(&jobs_dir)
-                    .map(|mut d| d.next().is_some())
-                    .unwrap_or(false);
-
-            if jobs_has_content {
-                for entry in fs::read_dir(&ai_dir)? {
-                    let entry = entry?;
-                    if entry.file_name() != "jobs" {
-                        let path = entry.path();
-                        if path.is_dir() {
-                            fs::remove_dir_all(&path)?;
-                        } else {
-                            fs::remove_file(&path)?;
-                        }
-                    }
-                }
-                dprintln!(
-                    "  {}{:<24} cleaned (jobs/ preserved)",
-                    color::check_mark(),
-                    ".joy/ai/"
-                );
-            } else {
-                fs::remove_dir_all(&ai_dir)?;
-                dprintln!("  {}{:<24} removed", color::check_mark(), ".joy/ai/");
-            }
-        }
-    }
-
-    let count = tools
-        .iter()
-        .filter(|(_, _, paths)| {
-            paths
-                .iter()
-                .any(|p| to_remove.iter().any(|(_, tp)| tp == p))
-        })
-        .count();
+    let mut report = |line: String| dprintln!("  {}{}", color::check_mark(), line);
+    let count = apply_reset(&root, &plan, &mut report)?;
     let summary = format!("{} reset", color::plural(count, "tool"));
     dprintln!("{}", color::footer(&summary));
     Ok(())
@@ -1292,15 +1076,5 @@ mod tests {
         fs::write(docs.join("architecture.md"), "stub").unwrap();
         let suggestion = suggested_doc_path(tmp.path(), arch_spec());
         assert_eq!(suggestion, "docs/architecture.md");
-    }
-
-    #[test]
-    fn remove_joy_block_leaves_unmanaged_file_untouched() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("AGENTS.md");
-        fs::write(&path, "pure user content\n").unwrap();
-        remove_joy_block_or_file(&path).unwrap();
-        let content = fs::read_to_string(&path).unwrap();
-        assert_eq!(content, "pure user content\n");
     }
 }

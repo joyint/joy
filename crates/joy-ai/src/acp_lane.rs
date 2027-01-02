@@ -6,8 +6,8 @@
 //!
 //! * A LANE is one long-lived agent process with one ACP connection, keyed by
 //!   the host (platform: project+adapter, desktop: project root+entrypoint).
-//!   Its config FINGERPRINT (key, model, adapter) is checked: a change respawns
-//!   the lane so no turn runs with a stale secret.
+//!   Its config FINGERPRINT (key, adapter) is checked: a change respawns the
+//!   lane. The model belongs to the session and is set there.
 //! * ONE SESSION PER CHAT inside a lane, one prompt at a time per chat; turns of
 //!   different chats run side by side. A live session gets only what it does
 //!   not know yet, a fresh one the full transcript (`.joy/chats` is the truth,
@@ -859,8 +859,7 @@ const IDLE_CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(20
 const TURN_HARD_LIMIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 struct Lane {
-    /// Spawn-env identity (key, model, adapter): a change respawns the
-    /// lane so turns never run with a stale secret.
+    /// Spawn-env identity (key, adapter): a change respawns the lane.
     fingerprint: u64,
     tx: mpsc::UnboundedSender<QueuedTurn>,
 }

@@ -12,6 +12,8 @@
 //! - [`project_yaml`], [`item_yaml`], [`board_yaml`]: pure on-read transforms
 //!   of the parsed YAML.
 //! - [`repo`]: filesystem-aware one-shot reconciles at sync time.
+//! - [`ai_tools`]: reconciles of the files joy writes for an AI tool, run with
+//!   the refresh of each tool.
 //! - [`ai_member_name`]: how an AI member's name is read, in every file, chat,
 //!   token and typed word.
 //! - [`m_2026_10_member_files`]: members from project.yaml into files; needs a
@@ -35,6 +37,7 @@ use crate::error::JoyError;
 /// typed in: THE one way, for every crate and every host.
 pub use joy_model::migrations::ai_member_name;
 
+pub mod ai_tools;
 pub mod board_yaml;
 pub mod item_yaml;
 pub mod m_2026_10_member_files;

@@ -31,7 +31,7 @@ _ai_tool_staged() {
     # template. SKILL.md is used because joy ai init writes one for every
     # configured tool.
     local skill_path
-    skill_path=$(find .claude/skills .vibe/skills -name SKILL.md 2>/dev/null | head -1)
+    skill_path=$(find .claude/skills .agents/skills -name SKILL.md 2>/dev/null | head -1)
     [ -n "$skill_path" ] || skip "no AI tool with SKILL.md was configured"
     echo "STALE-MARKER-$(date +%s%N)" > "$skill_path"
 
