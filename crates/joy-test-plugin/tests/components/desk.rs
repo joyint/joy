@@ -137,9 +137,18 @@ impl Desk {
 
     /// Runs `joy <id> <command>` and answers its output tree.
     pub fn run(&self, id: &str, command: &str, args: &[(&str, &str)]) -> Result<String, Error> {
-        let asking = asking();
+        self.run_with(&asking(), id, command, args)
+    }
+
+    pub fn run_with(
+        &self,
+        asking: &Asking,
+        id: &str,
+        command: &str,
+        args: &[(&str, &str)],
+    ) -> Result<String, Error> {
         let chosen = self.machine.allowed_one(id, asking.host)?;
-        let scope = self.machine.call(&chosen, &asking, false)?;
+        let scope = self.machine.call(&chosen, asking, false)?;
         let args: Vec<(String, String)> = args
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))

@@ -11,10 +11,13 @@ use crate::api::Api;
 use crate::oauth;
 use crate::pick::{self, pick, Held, Holder};
 use crate::refused::{Answer, Refused, Why};
-use crate::repositories::asked;
+use crate::repositories::{asked, enough};
 use crate::site::{Site, Target};
 use crate::tools;
 use crate::{Alias, Forge, Who};
+
+/// What holds the sign-ins joy itself keeps.
+pub const JOY: &str = "joy";
 
 pub fn handles<F: Forge>(url: &str) -> bool {
     let Some(place) = Place::parse(url) else {
@@ -50,10 +53,11 @@ pub fn accounts<F: Forge>(server: &str) -> Answer<Vec<Account>> {
     let Target { site, .. } = Target::of::<F>(server)?;
     let mut found: Vec<Account> = Vec::new();
     for kept in accounts::kept(&site.address) {
-        match kept.is_known() {
-            true => found.push(bare(&kept.id, &kept.login, kept.name)),
-            false => found.extend(asked_who::<F>(&site, Holder::Own(kept)).ok()),
-        }
+        let account = match kept.is_known() {
+            true => Some(bare(&kept.id, &kept.login, kept.name)),
+            false => asked_who::<F>(&site, Holder::Own(kept)).ok(),
+        };
+        found.extend(account.map(|account| held_by(account, JOY)));
     }
     for login in tools::logins_at::<F>(&site) {
         let account = match pick::remembered_id(&login) {
@@ -64,10 +68,17 @@ pub fn accounts<F: Forge>(server: &str) -> Answer<Vec<Account>> {
             },
         };
         if !found.iter().any(|known| known.id == account.id) {
-            found.push(account);
+            found.push(held_by(account, F::TOOL));
         }
     }
     Ok(found)
+}
+
+fn held_by(account: Account, holder: &str) -> Account {
+    Account {
+        held_by: Some(holder.to_string()),
+        ..account
+    }
 }
 
 fn bare(id: &str, login: &str, name: Option<String>) -> Account {
@@ -76,6 +87,7 @@ fn bare(id: &str, login: &str, name: Option<String>) -> Account {
         login: login.to_string(),
         name,
         addresses: Vec::new(),
+        held_by: None,
     }
 }
 
@@ -200,7 +212,9 @@ fn hides(account: &Account, alias: &Alias, host: &str) -> bool {
 pub fn publish<F: Forge>(url: &str, release: &Release) -> Answer<Option<String>> {
     let target = Target::of::<F>(url)?;
     let path = target.repository()?;
-    asked::<F, _>(&target, Access::Release, |api: &Api, _| {
+    asked::<F, _>(&target, Access::Release, |api: &Api, held| {
+        let known = held.and_then(|held| held.holder.scopes());
+        enough(&target.site, known, F::lacks_to_release)?;
         F::publish(api, path, release)
     })
     .map_err(|refused| Refused {

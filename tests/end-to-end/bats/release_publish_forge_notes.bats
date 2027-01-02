@@ -110,3 +110,32 @@ run the installer"
     grep -q "Bearer gho_only-in-the-environment" "$FAKE_FORGE_DIR/authorization"
     teardown_fake
 }
+
+@test "the release goes to origin, whatever other remote comes first" {
+    setup_publishable_project
+    git remote add backup "https://github.test/example/backup.git"
+    install_forge_stub ""
+
+    run -0 joy release publish --forge github
+    grep -q "POST /repos/example/demo/releases" "$FAKE_FORGE_DIR/calls"
+    run -1 grep -q "/repos/example/backup/releases" "$FAKE_FORGE_DIR/calls"
+    teardown_fake
+}
+
+@test "a token from stdin signs in, and signing out names a server or all" {
+    start_fake_forge
+    point_forge_at_fake github.test github
+
+    run -1 joy github login --server github.test </dev/null
+    [[ "$output" == *"--token-stdin"* ]]
+    run -0 joy github login --server github.test --token-stdin --for create <<< "ghp_from-stdin"
+    [[ "$output" == *"Signed in to github.test as alice-login"* ]]
+    [[ "$output" != *"ghp_from-stdin"* ]]
+    grep -q "Bearer ghp_from-stdin" "$FAKE_FORGE_DIR/authorization"
+
+    run -1 joy github logout
+    [[ "$output" == *"--server"*"--all"* ]]
+    run -0 joy github logout --all
+    [[ "$output" == *"Signed out of github.test as alice-login"* ]]
+    teardown_fake
+}

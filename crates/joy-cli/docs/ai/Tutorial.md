@@ -196,7 +196,7 @@ The first lists the plugins and whether each is allowed on this machine. The sec
 - `joy github login` needs a person: "only a person signs in".
 - `joy github logout` removes nothing: "an AI signs nobody out".
 
-The same holds for `joy gitlab` and `joy gitea`. Do not retry any of them and do not look for another way in. Name the server to your person and ask them to run the command in their own terminal, on the machine that owns the session. The options they have are `--server <server>` and `--account <name>`.
+The same holds for `joy gitlab` and `joy gitea`. Do not retry any of them and do not look for another way in. Name the server to your person and ask them to run the command in their own terminal, on the machine that owns the session. The options they have are `--server <server>` and `--account <name>`; `login` also takes `--for <read|write|create|release>` and `--token-stdin`, `logout` also takes `--all`.
 
 ### No question is put to you
 

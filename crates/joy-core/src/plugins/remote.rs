@@ -119,6 +119,8 @@ pub struct Account {
     pub login: String,
     pub name: Option<String>,
     pub addresses: Vec<MailAddress>,
+    /// What keeps the sign-in, as the plugin names it.
+    pub held_by: Option<String>,
 }
 
 impl Account {

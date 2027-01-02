@@ -47,7 +47,8 @@ pub struct Site {
     pub token: String,
     pub device: Option<String>,
     pub client_id: Option<String>,
-    pub scopes: String,
+    /// What a sign-in asks for, where the settings say so.
+    pub scopes: Option<String>,
     /// The plugin knows it, or it is in the settings.
     pub listed: bool,
 }
@@ -83,7 +84,7 @@ impl Target {
     }
 }
 
-fn target<F: Forge>(url: &str, servers: &[Server]) -> Option<Target> {
+pub(crate) fn target<F: Forge>(url: &str, servers: &[Server]) -> Option<Target> {
     let mut place = Place::parse(url)?;
     for known in F::KNOWN {
         if known.also.contains(&place.host.as_str()) {
@@ -125,7 +126,7 @@ impl Site {
             token: format!("{address}{}", paths.token),
             device: paths.device.map(|path| format!("{address}{path}")),
             client_id: known.map(|known| known.client_id.to_string()),
-            scopes: F::SCOPES.to_string(),
+            scopes: None,
             listed: known.is_some(),
         }
     }
@@ -142,7 +143,7 @@ impl Site {
             }
             match key.as_str() {
                 CLIENT_ID => site.client_id = Some(value.to_string()),
-                SCOPES => site.scopes = value.to_string(),
+                SCOPES => site.scopes = Some(value.to_string()),
                 API => site.api = value.trim_end_matches('/').to_string(),
                 AUTHORIZE => site.authorize = value.to_string(),
                 TOKEN => site.token = value.to_string(),
@@ -217,7 +218,7 @@ mod tests {
         assert_eq!(target.site.name, "git.example.org/code");
         assert_eq!(target.site.api, "https://git.example.org/code/rest");
         assert_eq!(target.site.client_id.as_deref(), Some("ours"));
-        assert_eq!(target.site.scopes, Sample::SCOPES);
+        assert_eq!(target.site.scopes, None);
         assert_eq!(target.path.as_deref(), Some("acme/api"));
     }
 

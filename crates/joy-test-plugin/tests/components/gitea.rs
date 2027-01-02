@@ -53,7 +53,7 @@ fn a_browser_signs_in_and_the_token_reaches_the_repository() {
         "/login/oauth/authorize?",
         "code_challenge_method=S256",
         "state=state-1",
-        "scope=write%3Auser",
+        "scope=read%3Auser%20write%3Arepository",
     ] {
         assert!(opened.contains(part), "{part} in {opened}");
     }
@@ -89,4 +89,37 @@ fn only_codeberg_is_known_without_asking_and_an_allowed_plugin_finds_a_gitea() {
     assert!(gitea.handles(&url, &asking()));
     assert!(!desk.plugin("gitlab").handles(&url, &asking()));
     assert!(!desk.plugin("github").handles(&url, &asking()));
+}
+
+#[test]
+fn a_sign_in_asks_for_what_it_is_for() {
+    let desk = Desk::new();
+    let forge = FakeForge::start(answer);
+    enter("gitea", &forge.base(), &[("client-id", "app")]);
+    let asked = |access: &str| {
+        let args = [("server", forge.base()), ("for", access.to_string())];
+        let args = args.each_ref().map(|(name, value)| (*name, value.as_str()));
+        desk.run("gitea", "login", &args).unwrap();
+        let opened = desk.anna.opened.lock().unwrap().pop().unwrap();
+        let scope = opened
+            .split(['?', '&'])
+            .find_map(|part| part.strip_prefix("scope="));
+        scope.unwrap().replace("%3A", ":").replace("%20", " ")
+    };
+    assert_eq!(asked("read"), "read:user read:repository");
+    assert_eq!(asked("write"), "read:user write:repository");
+    assert_eq!(asked("release"), "read:user write:repository");
+    assert_eq!(asked("create"), "write:user write:repository");
+
+    let args = [("server", forge.base()), ("for", "admin".into())];
+    let args = args.each_ref().map(|(name, value)| (*name, value.as_str()));
+    let refused = desk.run("gitea", "login", &args).unwrap_err();
+    assert!(refused.to_string().contains("admin"), "{refused}");
+
+    enter(
+        "gitea",
+        &forge.base(),
+        &[("client-id", "app"), ("scopes", "read:repository")],
+    );
+    assert_eq!(asked("create"), "read:repository");
 }

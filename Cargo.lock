@@ -2774,6 +2774,7 @@ dependencies = [
 name = "joy-test-plugin"
 version = "0.25.8"
 dependencies = [
+ "git2",
  "joy-core",
  "joy-forge-fake",
  "joy-plugins",

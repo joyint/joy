@@ -1327,7 +1327,7 @@ Often that is all. joy uses what is already there: your SSH keys, your Git crede
 ```sh
 joy github login                                # the server of this project, or github.com
 joy github accounts                             # who is signed in, where, and with what
-joy github logout
+joy github logout --server github.com            # or --all for every server
 joy gitlab login --server git.example.com       # your own GitLab
 joy gitea login --server codeberg.org --account anna
 ```
@@ -1348,6 +1348,8 @@ On your own server joy is not registered. `login` then asks for an access token,
 ```sh
 joy gitlab config set client-id <CLIENT_ID> --server https://git.example.com
 ```
+
+A sign-in is good for reading and writing repositories. `--for read` asks for less, where the forge can tell the two apart; `--for create` and `--for release` ask for what creating a repository or publishing a release needs on top. When something needs more than your sign-in allows, joy says what is missing. To hand over a token instead of signing in, use `--token-stdin`: joy reads it from standard input, or asks for it in the terminal.
 
 joy trusts the certificate authorities your system trusts; on Linux you can also name a certificate file with `joy config set ca.bundle <PATH>`, or a directory of them with `joy config set ca.directory <PATH>`.
 

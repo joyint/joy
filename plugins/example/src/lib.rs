@@ -187,6 +187,7 @@ fn account() -> Account {
             primary: true,
             verified: true,
         }],
+        held_by: Some("joy".into()),
     }
 }
 

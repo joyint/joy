@@ -20,6 +20,7 @@ joy-process = { workspace = true }
 
 [dev-dependencies]
 joy-test-env = { path = "../joy-test-env" }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 joy-core = { workspace = true }
 joy-forge-fake = { path = "../joy-forge-fake" }
 joy-plugins = { workspace = true, features = ["keychain"] }

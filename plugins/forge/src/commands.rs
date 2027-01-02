@@ -7,6 +7,7 @@ use joy_plugin_sdk::config;
 use joy_plugin_sdk::context::{self, Presence};
 use joy_plugin_sdk::nodes::{to_json, Node, Scalar};
 use joy_plugin_sdk::plugin::{Command, Field, FieldScope};
+use joy_plugin_sdk::remote::Access;
 use joy_plugin_sdk::{ui, Error};
 
 use crate::accounts::{self, Kept, Tokens};
@@ -15,12 +16,24 @@ use crate::manifest::SERVER;
 use crate::oauth::{self, Grant};
 use crate::pick;
 use crate::refused::{Answer, Refused, Why};
-use crate::remote::{handles, servers};
+use crate::remote::{handles, servers, JOY};
+use crate::say;
 use crate::site::{Site, Target};
 use crate::tools::{self, Login};
 use crate::Forge;
 
 const ACCOUNT: &str = "account";
+const FOR: &str = "for";
+const TOKEN_STDIN: &str = "token-stdin";
+const ALL: &str = "all";
+
+/// What a sign-in can be for.
+const USES: [(&str, Access); 4] = [
+    ("read", Access::Read),
+    ("write", Access::Write),
+    ("create", Access::Create),
+    ("release", Access::Release),
+];
 
 pub fn list() -> Vec<Command> {
     let arg = |key: &str, label: &str| Field {
@@ -41,14 +54,70 @@ pub fn list() -> Vec<Command> {
     let server = || arg(SERVER, "Server");
     let account = || arg(ACCOUNT, "Account");
     vec![
-        command("login", "Sign in to a server", vec![server(), account()]),
-        command("logout", "Sign out of a server", vec![server(), account()]),
+        command(
+            "login",
+            "Sign in to a server",
+            vec![
+                server(),
+                account(),
+                Field {
+                    kind: "choice".to_string(),
+                    default_value: Some("write".to_string()),
+                    ..arg(
+                        FOR,
+                        "What the sign-in is for: read, write, create or release",
+                    )
+                },
+                Field {
+                    secret: true,
+                    ..arg(TOKEN_STDIN, "Access token, read from stdin")
+                },
+            ],
+        ),
+        command(
+            "logout",
+            "Sign out of a server",
+            vec![
+                server(),
+                account(),
+                Field {
+                    kind: "bool".to_string(),
+                    ..arg(ALL, "Sign out of every server")
+                },
+            ],
+        ),
         command(
             "accounts",
             "List the accounts you are signed in with",
             vec![],
         ),
     ]
+}
+
+/// The values an argument takes, each with its description.
+pub fn choices(key: &str) -> Vec<(String, String)> {
+    match key {
+        FOR => USES
+            .iter()
+            .map(|(word, _)| (word.to_string(), String::new()))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn use_of(word: Option<&str>) -> Answer<Access> {
+    let Some(word) = word else {
+        return Ok(Access::Write);
+    };
+    USES.iter()
+        .find(|(known, _)| *known == word)
+        .map(|(_, access)| *access)
+        .ok_or_else(|| {
+            Refused::new(
+                Why::Invalid,
+                format!("a sign-in is for read, write, create or release, not for {word:?}"),
+            )
+        })
 }
 
 pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String, Error> {
@@ -59,8 +128,13 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
             .filter(|value| !value.is_empty())
     };
     let node = match command {
-        "login" => Node::text(login::<F>(arg(SERVER), arg(ACCOUNT))?),
-        "logout" => Node::text(logout::<F>(arg(SERVER), arg(ACCOUNT))?),
+        "login" => Node::text(login::<F>(&SignIn {
+            server: arg(SERVER),
+            account: arg(ACCOUNT),
+            access: use_of(arg(FOR))?,
+            token: arg(TOKEN_STDIN),
+        })?),
+        "logout" => logout::<F>(arg(SERVER), arg(ACCOUNT), arg(ALL) == Some("true"))?,
         "accounts" => list_accounts::<F>()?,
         other => return Err(Error::NotFound(format!("there is no command {other}"))),
     };
@@ -89,33 +163,68 @@ fn server<F: Forge>(named: Option<&str>) -> Answer<Site> {
     Ok(Target::of::<F>(&address)?.site)
 }
 
-fn login<F: Forge>(named: Option<&str>, expected: Option<&str>) -> Answer<String> {
-    if context::current().presence != Presence::Person {
-        return Err(Refused::new(Why::Denied, "only a person signs in"));
+/// What somebody asked `login` for.
+struct SignIn<'a> {
+    server: Option<&'a str>,
+    account: Option<&'a str>,
+    access: Access,
+    /// A token to keep instead of a sign-in in the browser.
+    token: Option<&'a str>,
+}
+
+fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
+    let expected = asked.account;
+    match context::current().presence {
+        Presence::Person => {}
+        Presence::Background if asked.token.is_some() => {}
+        Presence::Background => {
+            return Err(Refused::new(
+                Why::Denied,
+                format!(
+                    "signing in needs a person at this machine; run it in a terminal, or keep \
+                     a token with `joy {} login --token-stdin`",
+                    F::ID
+                ),
+            ))
+        }
+        Presence::Ai => return Err(Refused::new(Why::Denied, "only a person signs in")),
     }
-    let site = server::<F>(named)?;
-    let grant = match &site.client_id {
-        Some(client_id) => {
+    let site = server::<F>(asked.server)?;
+    let scopes = match &site.scopes {
+        Some(scopes) => scopes.as_str(),
+        None => F::scopes(asked.access),
+    };
+    let client_id = site.client_id.as_deref().filter(|_| asked.token.is_none());
+    let grant = match (asked.token, client_id) {
+        (Some(token), _) => by_token(token),
+        (None, Some(client_id)) => {
+            if let (Access::Read, Some(note)) = (asked.access, F::READS) {
+                say(note.to_string());
+            }
             let extra = F::authorize_with(expected);
             let extra: Vec<(&str, &str)> = extra
                 .iter()
                 .map(|(name, value)| (*name, value.as_str()))
                 .collect();
-            oauth::sign_in(&site, client_id, &extra)?
+            oauth::sign_in(&site, client_id, scopes, &extra)?
         }
-        None => by_hand::<F>(&site)?,
+        (None, None) => by_hand::<F>(&site)?,
     };
-    let who = F::user(&site.api::<F>(Some(&grant.tokens.access)))?;
+    let who = F::user(&site.api::<F>(Some(&grant.tokens.access)));
+    let who = match client_id {
+        Some(_) => who?,
+        None => who.map_err(|refused| not_kept::<F>(&site, refused))?,
+    };
     let mut account = Kept {
         id: who.account.id,
         login: who.account.login,
         name: who.account.name,
         scopes: grant.scopes,
-        client_id: site.client_id.clone(),
+        client_id: client_id.map(str::to_string),
         refused: None,
     };
     if let Some(expected) = expected.filter(|expected| !account.is(expected)) {
-        if let Some(client_id) = &site.client_id {
+        if let Some(client_id) = client_id {
             F::revoke(&site, client_id, &grant.tokens);
         }
         return Err(Refused::new(
@@ -127,9 +236,9 @@ fn login<F: Forge>(named: Option<&str>, expected: Option<&str>) -> Answer<String
         ));
     }
     if account.scopes.is_empty() {
-        account.scopes = match (who.scopes, &site.client_id) {
+        account.scopes = match (who.scopes, client_id) {
             (Some(scopes), _) => scopes,
-            (None, Some(_)) => oauth::scopes(&site.scopes),
+            (None, Some(_)) => oauth::scopes(scopes),
             (None, None) => Vec::new(),
         };
     }
@@ -155,20 +264,84 @@ fn by_hand<F: Forge>(site: &Site) -> Answer<Grant> {
                 ),
             )
         })?;
-    Ok(Grant {
+    Ok(by_token(&token))
+}
+
+fn by_token(token: &str) -> Grant {
+    Grant {
         tokens: Tokens {
-            access: token,
+            access: token.to_string(),
             ..Tokens::default()
         },
         scopes: Vec::new(),
-    })
+    }
 }
 
-fn logout<F: Forge>(named: Option<&str>, account: Option<&str>) -> Answer<String> {
+/// Why a token somebody handed over is not kept.
+fn not_kept<F: Forge>(site: &Site, refused: Refused) -> Refused {
+    let message = match refused.why {
+        Why::SignIn => format!("{} did not accept this token", F::DISPLAY),
+        Why::Unreachable => format!(
+            "{} could not be reached, so this {} token was neither checked nor stored ({})",
+            site.name,
+            F::DISPLAY,
+            refused.message
+        ),
+        _ => return refused,
+    };
+    Refused { message, ..refused }
+}
+
+fn logout<F: Forge>(named: Option<&str>, account: Option<&str>, all: bool) -> Answer<Node> {
     if context::current().presence == Presence::Ai {
         return Err(Refused::new(Why::Denied, "an AI signs nobody out"));
     }
-    let site = server::<F>(named)?;
+    match (named, all) {
+        (Some(_), false) => Ok(Node::text(sign_out::<F>(server::<F>(named)?, account)?)),
+        (None, true) => {
+            let mut said = Vec::new();
+            for address in addresses::<F>() {
+                let site = Target::of::<F>(&address)?.site;
+                if !accounts::kept(&site.address).is_empty() || is_held_elsewhere::<F>(&site) {
+                    said.push(Node::text(sign_out::<F>(site, account)?));
+                }
+            }
+            Ok(match said.is_empty() {
+                true => Node::text(format!("Nobody is signed in to {}.", F::DISPLAY)),
+                false => Node::Group {
+                    label: None,
+                    children: said,
+                    view: None,
+                },
+            })
+        }
+        (Some(_), true) => Err(Refused::new(
+            Why::Invalid,
+            "name a server or every server, not both",
+        )),
+        (None, false) => Err(Refused::new(
+            Why::Invalid,
+            "signing out needs a server: name it with --server, or pass --all to sign out \
+             everywhere",
+        )),
+    }
+}
+
+/// Every server the plugin knows, is signed in to or has in its settings.
+fn addresses<F: Forge>() -> Vec<String> {
+    let mut addresses = servers::<F>();
+    for server in config::servers() {
+        let address = server_address(&server.address);
+        addresses.extend(address.filter(|address| !addresses.contains(address)));
+    }
+    addresses
+}
+
+fn is_held_elsewhere<F: Forge>(site: &Site) -> bool {
+    tools::from_env::<F>(site).is_some() || !tools::logins_at::<F>(site).is_empty()
+}
+
+fn sign_out<F: Forge>(site: Site, account: Option<&str>) -> Answer<String> {
     let own = accounts::kept(&site.address);
     let wanted = |kept: &&Kept| account.is_none_or(|account| kept.is(account));
     let fitting: Vec<&Kept> = own.iter().filter(wanted).collect();
@@ -228,11 +401,7 @@ fn held_elsewhere<F: Forge>(site: &Site, account: Option<&str>) -> String {
 }
 
 fn list_accounts<F: Forge>() -> Answer<Node> {
-    let mut addresses = servers::<F>();
-    for server in config::servers() {
-        let address = server_address(&server.address);
-        addresses.extend(address.filter(|address| !addresses.contains(address)));
-    }
+    let addresses = addresses::<F>();
     let from_tool = tools::logins::<F>();
     let mut rows: Vec<Vec<Scalar>> = Vec::new();
     for address in addresses {
@@ -241,7 +410,7 @@ fn list_accounts<F: Forge>() -> Answer<Node> {
             rows.push(vec![login.into(), site.name.as_str().into(), by.into()]);
         };
         for kept in accounts::kept(&address) {
-            row(&kept.login, "joy");
+            row(&kept.login, JOY);
         }
         if let Some((name, _)) = tools::from_env::<F>(&site) {
             row("", name);
@@ -264,13 +433,38 @@ fn list_accounts<F: Forge>() -> Answer<Node> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::site::target;
+    use crate::testing::Sample;
 
     #[test]
-    fn signing_in_and_out_takes_a_server_and_an_account() {
-        for command in list().iter().filter(|command| command.name != "accounts") {
-            let keys: Vec<&str> = command.args.iter().map(|arg| arg.key.as_str()).collect();
-            assert_eq!(keys, [SERVER, ACCOUNT], "{}", command.name);
-            assert!(command.args.iter().all(|arg| !arg.required));
+    fn signing_in_and_out_takes_its_options() {
+        let commands = list();
+        let keys = |name: &str| -> Vec<&str> {
+            let command = commands.iter().find(|command| command.name == name);
+            let args = &command.unwrap().args;
+            assert!(args.iter().all(|arg| !arg.required), "{name}");
+            args.iter().map(|arg| arg.key.as_str()).collect()
+        };
+        assert_eq!(keys("login"), [SERVER, ACCOUNT, FOR, TOKEN_STDIN]);
+        assert_eq!(keys("logout"), [SERVER, ACCOUNT, ALL]);
+    }
+
+    #[test]
+    fn a_sign_in_is_to_write_unless_another_use_is_named() {
+        assert_eq!(use_of(None).unwrap(), Access::Write);
+        for (word, access) in USES {
+            assert_eq!(use_of(Some(word)).unwrap(), access);
         }
+        assert_eq!(use_of(Some("admin")).unwrap_err().why, Why::Invalid);
+    }
+
+    #[test]
+    fn a_token_that_was_not_checked_is_not_called_refused() {
+        let site = target::<Sample>("forge.example.com", &[]).unwrap().site;
+        let told = |why| not_kept::<Sample>(&site, Refused::new(why, "no route")).message;
+        assert_eq!(told(Why::SignIn), "Sample did not accept this token");
+        let offline = told(Why::Unreachable);
+        assert!(offline.contains("neither checked nor stored"), "{offline}");
+        assert!(!offline.contains("did not accept"), "{offline}");
     }
 }

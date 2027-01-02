@@ -14,7 +14,7 @@ use joy_plugin_forge::site::{Known, Paths, Site};
 use joy_plugin_forge::tools::{ask_helper, Login};
 use joy_plugin_forge::{export_forge, Alias, Forge, NewRepository, Reach, Who};
 use joy_plugin_sdk::http::{encode, Response};
-use joy_plugin_sdk::remote::{Account, MailAddress};
+use joy_plugin_sdk::remote::{Access, Account, MailAddress};
 use joy_plugin_sdk::repositories::{Details, Repository};
 use joy_plugin_sdk::{exec, Error};
 use serde_json::{json, Value};
@@ -36,7 +36,6 @@ impl Forge for Gitea {
     const COMMANDS: &'static [&'static str] = &[LIST, HELPER];
     const TOOL: &'static str = "tea";
     const USERNAME: &'static str = "oauth2";
-    const SCOPES: &'static str = "write:user write:repository";
     const KNOWN: &'static [Known] = &[Known {
         address: "https://codeberg.org",
         client_id: "9cf771c7-6d91-459b-8947-05d45ec3637b",
@@ -47,6 +46,14 @@ impl Forge for Gitea {
         token: "/login/oauth/access_token",
         device: None,
     };
+
+    fn scopes(access: Access) -> &'static str {
+        match access {
+            Access::Read => "read:user read:repository",
+            Access::Write | Access::Release => "read:user write:repository",
+            Access::Create => "write:user write:repository",
+        }
+    }
 
     fn knows(host: &str) -> bool {
         host == "codeberg.org"
@@ -240,6 +247,7 @@ fn who(user: &Value) -> Option<Who> {
             login: text(user, "login")?,
             name: text(user, "full_name"),
             addresses: Vec::new(),
+            held_by: None,
         },
         scopes: None,
     })
@@ -299,6 +307,24 @@ export_forge!(Gitea);
 mod tests {
     use super::*;
     use joy_plugin_sdk::plugin::Host;
+
+    #[test]
+    fn a_sign_in_asks_for_what_it_is_for() {
+        assert_eq!(Gitea::scopes(Access::Read), "read:user read:repository");
+        assert_eq!(Gitea::scopes(Access::Write), "read:user write:repository");
+        assert_eq!(Gitea::scopes(Access::Create), "write:user write:repository");
+        assert_eq!(Gitea::scopes(Access::Release), "read:user write:repository");
+    }
+
+    #[test]
+    fn creating_needs_more_than_a_sign_in_to_write() {
+        let lacks = |access| {
+            let granted = joy_plugin_forge::oauth::scopes(Gitea::scopes(access));
+            Gitea::lacks_to_create(&granted, false)
+        };
+        assert_eq!(lacks(Access::Write), ["write:user"]);
+        assert!(lacks(Access::Create).is_empty());
+    }
 
     #[test]
     fn the_public_server_is_a_right_by_name() {
