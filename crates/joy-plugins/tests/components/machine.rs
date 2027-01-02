@@ -248,15 +248,17 @@ fn a_question_about_a_remote_asks_first() {
 }
 
 #[test]
-fn a_plugin_that_writes_has_to_be_a_member_first() {
+fn a_plugin_that_is_no_member_only_reads() {
     let case = Case::new(&[true]);
     let asking = case.project();
     std::env::set_var("JOY_USER", DEVELOPER);
-    let refused = case.call(&asking).err().unwrap().to_string();
-    assert!(refused.contains("has to add it first"), "{refused}");
-    let chosen = case.machine.first("example").unwrap();
-    let signing_in = case.machine.call(&chosen, &asking, false).unwrap();
-    assert!(run(&chosen.plugin, &signing_in, "create", &[("title", "A")]).is_err());
+    let scope = case.call(&asking).unwrap();
+    let plugin = case.machine.first("example").unwrap().plugin;
+    assert!(run(&plugin, &scope, "create", &[("title", "A")]).is_err());
+    assert!(joy_core::items::load_items(asking.root.as_ref().unwrap())
+        .unwrap()
+        .is_empty());
+    assert_eq!(case.person.unlocked.load(Ordering::Relaxed), 0);
 }
 
 #[test]
