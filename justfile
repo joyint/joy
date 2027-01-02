@@ -150,9 +150,13 @@ fmt-check:
     cargo fmt --all --manifest-path plugins/Cargo.toml -- --check
 
 # Lint all code with EVERY feature: the ACP lane (joy-ai `acp`) is compiled only behind its feature.
-lint:
+lint: check-wit
     cargo clippy --workspace --all-targets --all-features -- -D warnings
-    cargo clippy --workspace --manifest-path plugins/Cargo.toml --target wasm32-wasip2 -- -D warnings
+    cargo clippy --workspace --all-targets --manifest-path plugins/Cargo.toml --target wasm32-wasip2 -- -D warnings
+
+# The interface the host offers and the copy the plugin SDK builds against must be the same files
+check-wit:
+    diff -r crates/joy-plugins/wit plugins/sdk/wit
 
 # The Windows-only code (joy-process: CREATE_NO_WINDOW, GetConsoleWindow) never
 # compiles on a Linux or macOS box. Type-checking it for the Windows target
