@@ -12,7 +12,7 @@ use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::plugin::*;
 use joy_plugin_sdk::wake::Wake;
 use joy_plugin_sdk::{
-    config, context, http, project, secrets, storage, texts, ui, Error as JoyError,
+    config, context, http, project, secrets, settings, storage, texts, ui, Error as JoyError,
 };
 
 use crate::auth::{CLIENT_ID, GRAPH_ADDRESS, LOGIN_ADDRESS};
@@ -56,27 +56,12 @@ impl Plugin for Planner {
     }
 
     fn settings() -> Vec<Field> {
-        vec![
-            Field {
-                key: PLAN.into(),
-                label: texts!().setting(PLAN),
-                kind: "choice".into(),
-                scope: FieldScope::Project,
-                personal: false,
-                required: true,
-                secret: false,
-                default_value: None,
-            },
-            Field {
-                key: INTERVAL.into(),
-                label: texts!().setting(INTERVAL),
-                kind: "number".into(),
-                scope: FieldScope::Project,
-                personal: true,
-                required: false,
-                secret: false,
-                default_value: Some(INTERVAL_DEFAULT.to_string()),
-            },
+        settings![
+            project(PLAN).choice().required(),
+            project(INTERVAL)
+                .number()
+                .personal()
+                .default(&INTERVAL_DEFAULT.to_string()),
         ]
     }
 

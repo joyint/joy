@@ -131,7 +131,7 @@ fn collect(place: &Value, path: &mut Vec<String>, there: &mut BTreeSet<Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin::{no_rights, Command, Field, FieldScope, Manifest};
+    use crate::plugin::{no_rights, Argument, Command, Field, FieldScope, Manifest};
     use crate::Error;
 
     const TEXTS: &str = r#"{
@@ -148,8 +148,20 @@ mod tests {
             key: key.into(),
             label,
             kind: "text".into(),
-            scope: FieldScope::User,
+            scope: FieldScope::Global,
             personal: false,
+            per_server: false,
+            required: false,
+            secret: false,
+            default_value: None,
+        }
+    }
+
+    fn argument(key: &str, label: String) -> Argument {
+        Argument {
+            key: key.into(),
+            label,
+            kind: "text".into(),
             required: false,
             secret: false,
             default_value: None,
@@ -171,7 +183,7 @@ mod tests {
             vec![Command {
                 name: "greet".into(),
                 summary: Texts::new(TEXTS).command("greet"),
-                args: vec![field("tone", Texts::new(TEXTS).arg("greet", "tone"))],
+                args: vec![argument("tone", Texts::new(TEXTS).arg("greet", "tone"))],
             }]
         }
 

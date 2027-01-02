@@ -41,8 +41,15 @@ interface plugin {
     rights: rights,
   }
 
-  enum field-scope { project, user, server }
+  /// Where a setting is kept, and the only place joy reads it from.
+  enum field-scope {
+    /// On the machine the plugin runs on, the same in every project.
+    global,
+    /// In the project, shared through Git.
+    project,
+  }
 
+  /// A setting. The plugin's own declaration decides where its value lives.
   record field {
     key: string,
     label: string,
@@ -50,8 +57,24 @@ interface plugin {
     /// the network to the address entered there.
     kind: string,
     scope: field-scope,
-    /// Everybody may set a value of their own.
+    /// Each person may set a value of their own, which is never shared: for a
+    /// global setting the value of the machine, for a project setting one over
+    /// the shared value.
     personal: bool,
+    /// The value belongs to one server of the plugin's list. Only with
+    /// `global`; a module that declares it with `project` is refused.
+    per-server: bool,
+    required: bool,
+    secret: bool,
+    default-value: option<string>,
+  }
+
+  /// An argument of a command. It is no setting and has no scope.
+  record argument {
+    key: string,
+    label: string,
+    /// `text`, `number`, `bool`, `choice` or `server`.
+    kind: string,
     required: bool,
     secret: bool,
     default-value: option<string>,
@@ -60,7 +83,7 @@ interface plugin {
   record command {
     name: string,
     summary: string,
-    args: list<field>,
+    args: list<argument>,
   }
 
   /// Called without any rights.

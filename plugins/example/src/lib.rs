@@ -62,12 +62,10 @@ impl Plugin for Example {
         vec![Command {
             name: "get".into(),
             summary: "Read an address".into(),
-            args: vec![Field {
+            args: vec![Argument {
                 key: "url".into(),
                 label: "Address".into(),
                 kind: "text".into(),
-                scope: FieldScope::User,
-                personal: false,
                 required: true,
                 secret: false,
                 default_value: None,

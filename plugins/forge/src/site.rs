@@ -51,7 +51,7 @@ pub struct Site {
     pub scopes: Option<String>,
     /// The plugin knows it, or it is in the settings.
     pub listed: bool,
-    /// The plugin knows it, or the person's own settings list it.
+    /// The plugin knows it, or the machine's settings list it.
     pub own: bool,
 }
 
@@ -139,7 +139,7 @@ impl Site {
     fn listed<F: Forge>(server: &Server) -> Option<Site> {
         let mut site = Site::at::<F>(&server_address(&server.address)?);
         site.listed = true;
-        site.own |= !server.shared;
+        site.own = true;
         for (key, value) in &server.values {
             let value = value.trim();
             if value.is_empty() {
@@ -177,7 +177,6 @@ mod tests {
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect(),
-            shared: false,
         }
     }
 

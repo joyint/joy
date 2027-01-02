@@ -6,7 +6,7 @@
 use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::plugin::*;
 use joy_plugin_sdk::project::Item;
-use joy_plugin_sdk::{config, http, project, secrets, texts, ui, Error};
+use joy_plugin_sdk::{config, http, project, secrets, settings, texts, ui, Error};
 
 const LIMIT: usize = 10;
 
@@ -28,27 +28,22 @@ impl Plugin for Digest {
     }
 
     fn commands() -> Vec<Command> {
-        let command = |name: &str, args| Command {
-            name: name.into(),
-            summary: texts!().command(name),
-            args,
-        };
-        let kind = field("type", texts!().arg("show", "type"), "choice");
+        let texts = texts!();
         vec![
-            command("show", vec![kind]),
-            command("login", vec![]),
-            command("logout", vec![]),
-            command("send", vec![]),
+            command(texts, "show", vec![arg("type").choice()]),
+            command(texts, "login", vec![]),
+            command(texts, "logout", vec![]),
+            command(texts, "send", vec![]),
         ]
     }
 
     fn settings() -> Vec<Field> {
-        vec![
-            field("server", texts!().setting("server"), "server"),
-            Field {
-                default_value: Some(LIMIT.to_string()),
-                ..field("limit", texts!().setting("limit"), "number")
-            },
+        settings![
+            global("server").server().personal(),
+            global("limit")
+                .number()
+                .personal()
+                .default(&LIMIT.to_string()),
         ]
     }
 
@@ -143,19 +138,6 @@ fn limit(set: Option<String>) -> Result<usize, Error> {
     match text.trim().parse() {
         Ok(number) if number > 0 => Ok(number),
         _ => Err(Error::Invalid(format!("{text} is no number of items"))),
-    }
-}
-
-fn field(key: &str, label: String, kind: &str) -> Field {
-    Field {
-        key: key.into(),
-        label,
-        kind: kind.into(),
-        scope: FieldScope::User,
-        personal: true,
-        required: false,
-        secret: false,
-        default_value: None,
     }
 }
 

@@ -6,7 +6,7 @@
 use joy_plugin_sdk::config;
 use joy_plugin_sdk::context::{self, Presence};
 use joy_plugin_sdk::nodes::{to_json, Node, Scalar};
-use joy_plugin_sdk::plugin::{Command, Field, FieldScope};
+use joy_plugin_sdk::plugin::{arg, command, Command};
 use joy_plugin_sdk::remote::Access;
 use joy_plugin_sdk::{ui, Error};
 
@@ -44,60 +44,20 @@ const USES: [(&str, Access); 4] = [
 ];
 
 pub fn list<F: Forge>() -> Vec<Command> {
-    let command = |name: &str, args: Vec<Field>| Command {
-        name: name.to_string(),
-        summary: F::texts().command(name),
-        args: args
-            .into_iter()
-            .map(|arg| Field {
-                label: F::texts().arg(name, &arg.key),
-                ..arg
-            })
-            .collect(),
-    };
+    let command = |name: &str, args| command(F::texts(), name, args);
     vec![
         command(
             "login",
             vec![
                 arg(SERVER),
                 arg(ACCOUNT),
-                Field {
-                    kind: "choice".to_string(),
-                    default_value: Some("write".to_string()),
-                    ..arg(FOR)
-                },
-                Field {
-                    secret: true,
-                    ..arg(TOKEN_STDIN)
-                },
+                arg(FOR).choice().default("write"),
+                arg(TOKEN_STDIN).secret(),
             ],
         ),
-        command(
-            "logout",
-            vec![
-                arg(SERVER),
-                arg(ACCOUNT),
-                Field {
-                    kind: "bool".to_string(),
-                    ..arg(ALL)
-                },
-            ],
-        ),
+        command("logout", vec![arg(SERVER), arg(ACCOUNT), arg(ALL).bool()]),
         command("accounts", vec![]),
     ]
-}
-
-fn arg(key: &str) -> Field {
-    Field {
-        key: key.to_string(),
-        label: String::new(),
-        kind: "text".to_string(),
-        scope: FieldScope::User,
-        personal: false,
-        required: false,
-        secret: false,
-        default_value: None,
-    }
 }
 
 /// The values an argument takes, each with its description.

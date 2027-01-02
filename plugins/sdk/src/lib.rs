@@ -10,6 +10,7 @@ joy_test_env::isolate!();
 #[doc(hidden)]
 pub mod bindings;
 pub mod http;
+pub mod settings;
 pub mod texts;
 
 /// The output of a command.
@@ -40,8 +41,9 @@ pub use bindings::joy::ui::ui;
 /// What every plugin implements; export it with [`export_plugin!`].
 pub mod plugin {
     pub use crate::bindings::plugin::exports::joy::plugin::plugin::{
-        Command, Field, FieldScope, Guest as Plugin, Host, ItemRights, Manifest, Rights,
+        Argument, Command, Field, FieldScope, Guest as Plugin, Host, ItemRights, Manifest, Rights,
     };
+    pub use crate::settings::{arg, command, global, project};
 
     /// Rights to start from.
     pub fn no_rights() -> Rights {
