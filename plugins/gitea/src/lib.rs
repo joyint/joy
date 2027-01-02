@@ -241,12 +241,17 @@ fn repo(path: &str) -> String {
 }
 
 fn who(user: &Value) -> Option<Who> {
+    let profile = text(user, "email").map(|address| MailAddress {
+        address,
+        primary: false,
+        verified: false,
+    });
     Some(Who {
         account: Account {
             id: id(user)?,
             login: text(user, "login")?,
             name: text(user, "full_name"),
-            addresses: Vec::new(),
+            addresses: profile.into_iter().collect(),
             held_by: None,
         },
         scopes: None,
@@ -314,6 +319,16 @@ mod tests {
         assert_eq!(Gitea::scopes(Access::Write), "read:user write:repository");
         assert_eq!(Gitea::scopes(Access::Create), "write:user write:repository");
         assert_eq!(Gitea::scopes(Access::Release), "read:user write:repository");
+    }
+
+    #[test]
+    fn the_address_of_the_profile_is_neither_primary_nor_verified() {
+        let addresses = |user: Value| who(&user).unwrap().account.addresses;
+        let named = addresses(json!({ "id": 7, "login": "anna", "email": "anna@example.com" }));
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].address, "anna@example.com");
+        assert!(!named[0].primary && !named[0].verified);
+        assert!(addresses(json!({ "id": 7, "login": "anna" })).is_empty());
     }
 
     #[test]

@@ -26,6 +26,10 @@ const ACCOUNT: &str = "account";
 const FOR: &str = "for";
 const TOKEN_STDIN: &str = "token-stdin";
 const ALL: &str = "all";
+/// The login to offer at the server; another one may still sign in.
+const SUGGEST: &str = "suggest";
+/// Whether the server shows the choice of accounts.
+const CHOOSE: &str = "choose";
 
 /// What a sign-in can be for.
 const USES: [(&str, Access); 4] = [
@@ -133,6 +137,8 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
             account: arg(ACCOUNT),
             access: use_of(arg(FOR))?,
             token: arg(TOKEN_STDIN),
+            suggest: arg(SUGGEST),
+            choose: arg(CHOOSE).map(|choose| choose == "true"),
         })?),
         "logout" => logout::<F>(arg(SERVER), arg(ACCOUNT), arg(ALL) == Some("true"))?,
         "accounts" => list_accounts::<F>()?,
@@ -170,6 +176,16 @@ struct SignIn<'a> {
     access: Access,
     /// A token to keep instead of a sign-in in the browser.
     token: Option<&'a str>,
+    suggest: Option<&'a str>,
+    choose: Option<bool>,
+}
+
+/// The scopes in the settings of a server, else those the use needs.
+fn scopes_at<F: Forge>(site: &Site, access: Access) -> &str {
+    match &site.scopes {
+        Some(scopes) => scopes,
+        None => F::scopes(access),
+    }
 }
 
 fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
@@ -190,10 +206,7 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
         Presence::Ai => return Err(Refused::new(Why::Denied, "only a person signs in")),
     }
     let site = server::<F>(asked.server)?;
-    let scopes = match &site.scopes {
-        Some(scopes) => scopes.as_str(),
-        None => F::scopes(asked.access),
-    };
+    let scopes = scopes_at::<F>(&site, asked.access);
     let client_id = site.client_id.as_deref().filter(|_| asked.token.is_none());
     let grant = match (asked.token, client_id) {
         (Some(token), _) => by_token(token),
@@ -201,7 +214,7 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
             if let (Access::Read, Some(note)) = (asked.access, F::READS) {
                 say(note.to_string());
             }
-            let extra = F::authorize_with(expected);
+            let extra = F::authorize_with(asked.suggest.or(expected), asked.choose);
             let extra: Vec<(&str, &str)> = extra
                 .iter()
                 .map(|(name, value)| (*name, value.as_str()))
@@ -447,6 +460,25 @@ mod tests {
         };
         assert_eq!(keys("login"), [SERVER, ACCOUNT, FOR, TOKEN_STDIN]);
         assert_eq!(keys("logout"), [SERVER, ACCOUNT, ALL]);
+    }
+
+    #[test]
+    fn the_scopes_in_the_settings_are_asked_for_as_they_are() {
+        let mut site = target::<Sample>("https://git.example.com", &[])
+            .unwrap()
+            .site;
+        for (_, access) in USES {
+            site.scopes = None;
+            assert_eq!(scopes_at::<Sample>(&site, access), Sample::scopes(access));
+            for set in [
+                "repo workflow user:email",
+                "api",
+                "write:user write:repository",
+            ] {
+                site.scopes = Some(set.to_string());
+                assert_eq!(scopes_at::<Sample>(&site, access), set);
+            }
+        }
     }
 
     #[test]

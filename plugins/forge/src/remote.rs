@@ -3,7 +3,7 @@
 
 //! Questions about one Git remote.
 
-use joy_plugin_sdk::remote::{Access, Account, Credential, Release};
+use joy_plugin_sdk::remote::{Access, Account, Credential, MailAddress, Release};
 
 use crate::accounts;
 use crate::address::Place;
@@ -154,22 +154,26 @@ pub fn account<F: Forge>(url: &str) -> Answer<Account> {
     let addresses = match F::addresses(&site.api::<F>(Some(&held.token))) {
         Err(refused) if refused.passes() => return Err(refused),
         Err(_) => who.account.addresses,
-        Ok(mut addresses) => {
-            for address in who.account.addresses {
-                if !addresses
-                    .iter()
-                    .any(|known| known.address == address.address)
-                {
-                    addresses.push(address);
-                }
-            }
-            addresses
-        }
+        Ok(addresses) => together(addresses, who.account.addresses),
     };
     Ok(Account {
         addresses,
         ..who.account
     })
+}
+
+/// The listed addresses and those of the profile, each once.
+fn together(mut listed: Vec<MailAddress>, profile: Vec<MailAddress>) -> Vec<MailAddress> {
+    for address in profile {
+        match listed
+            .iter_mut()
+            .find(|known| known.address.eq_ignore_ascii_case(&address.address))
+        {
+            Some(known) => known.primary |= address.primary,
+            None => listed.push(address),
+        }
+    }
+    listed
 }
 
 pub fn own_keys<F: Forge>(url: &str, member_keys: Vec<String>) -> Vec<String> {
@@ -227,7 +231,6 @@ pub fn publish<F: Forge>(url: &str, release: &Release) -> Answer<Option<String>>
 mod tests {
     use super::*;
     use crate::testing::Sample;
-    use joy_plugin_sdk::remote::MailAddress;
 
     fn anna() -> Account {
         let address = |address: &str, verified| MailAddress {
@@ -242,6 +245,36 @@ mod tests {
             ],
             ..bare("7", "anna", None)
         }
+    }
+
+    #[test]
+    fn an_address_is_primary_when_the_list_or_the_profile_says_so() {
+        let address = |address: &str, primary, verified| MailAddress {
+            address: address.into(),
+            primary,
+            verified,
+        };
+        let listed = vec![
+            address("anna@example.com", false, true),
+            address("other@example.com", true, true),
+        ];
+        let profile = vec![
+            address("Anna@Example.com", true, false),
+            address("other@example.com", false, false),
+            address("third@example.com", false, false),
+        ];
+        let all: Vec<_> = together(listed, profile)
+            .into_iter()
+            .map(|known| (known.address, known.primary, known.verified))
+            .collect();
+        assert_eq!(
+            all,
+            [
+                ("anna@example.com".to_string(), true, true),
+                ("other@example.com".to_string(), true, true),
+                ("third@example.com".to_string(), false, false),
+            ]
+        );
     }
 
     #[test]

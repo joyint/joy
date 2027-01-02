@@ -122,11 +122,12 @@ impl Forge for GitHub {
         lacks.then(|| Refused::scope(&site.name, accepted, have))
     }
 
-    fn authorize_with(login: Option<&str>) -> Vec<(&'static str, String)> {
-        match login.filter(|login| login.chars().any(|c| !c.is_ascii_digit())) {
-            Some(login) => vec![("login", login.to_string())],
-            None => vec![("prompt", "select_account".to_string())],
-        }
+    fn authorize_with(login: Option<&str>, choose: Option<bool>) -> Vec<(&'static str, String)> {
+        let login = login.filter(|login| login.chars().any(|c| !c.is_ascii_digit()));
+        let choose = choose.unwrap_or(login.is_none());
+        let login = login.map(|login| ("login", login.to_string()));
+        let prompt = choose.then(|| ("prompt", "select_account".to_string()));
+        login.into_iter().chain(prompt).collect()
     }
 
     fn alias(address: &str) -> Option<Alias> {
@@ -579,14 +580,28 @@ mod tests {
     #[test]
     fn a_sign_in_offers_the_account_or_lets_the_person_choose() {
         assert_eq!(
-            GitHub::authorize_with(Some("anna")),
+            GitHub::authorize_with(Some("anna"), None),
             [("login", "anna".to_string())]
         );
         for unknown in [None, Some("7")] {
             assert_eq!(
-                GitHub::authorize_with(unknown),
+                GitHub::authorize_with(unknown, None),
                 [("prompt", "select_account".to_string())]
             );
         }
+    }
+
+    #[test]
+    fn the_offered_login_and_the_choice_of_accounts_are_independent() {
+        let login = ("login", "anna".to_string());
+        let prompt = ("prompt", "select_account".to_string());
+        let with = GitHub::authorize_with;
+        assert_eq!(
+            with(Some("anna"), Some(true)),
+            [login.clone(), prompt.clone()]
+        );
+        assert_eq!(with(Some("anna"), Some(false)), [login]);
+        assert_eq!(with(None, Some(true)), [prompt]);
+        assert!(with(None, Some(false)).is_empty());
     }
 }
