@@ -1,5 +1,5 @@
 {
-  "summary": "Sign in to Gitea or Forgejo and see your repositories.",
+  "summary": "Sign in to Gitea and see your repositories.",
   "settings": {
     "client-id": "Client ID",
     "client-secret": "Client secret",
