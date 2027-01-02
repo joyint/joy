@@ -41,5 +41,9 @@ comments:
   date: 2027-01-02T01:51:02.885605328Z
   text: 'Result, second part: joy ai rotate described as the code does it (your own delegation only), members'' addresses in .joy/members/, a neutral example address.'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T02:00:52.508211478Z
+  text: 'Result, third part: joy stages its files by default and commits only with workflow.auto-git commit; the Copilot file by its real name; project.defaults.yaml is not committed; joy reopen goes back to open.'
+
 description: joy tutorial and joy ai tutorial describe operating joy and nothing else. Background, file formats and the inside of joy are on the website; what concerns this repository is in CONTRIBUTING.md and ARCHITECTURE.md. Commands, options and settings named in both tutorials exist. What is planned is not in the tutorials.
 

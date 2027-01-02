@@ -239,7 +239,7 @@ Item-shortcut commands map to the transitions:
 - `joy close <ID>`: review to closed.
 - `joy rework <ID>`: review to in-progress.
 - `joy defer <ID>`: any active state to deferred.
-- `joy reopen <ID>`: closed or deferred back to open/new.
+- `joy reopen <ID>`: closed or deferred back to open.
 
 `joy start` works straight from `new`. Where a gate on `new -> open` keeps AI members out, you can create an item, but a person approves it (`joy approve <ID>`) before you start work on it. Wait for that, even though joy refuses your `joy start` only where `new -> in-progress` is gated too. See [Capabilities and gates](#capabilities-and-gates). Without a gate every transition is open, and joy warns but does not block.
 
