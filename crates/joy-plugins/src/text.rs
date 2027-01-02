@@ -32,7 +32,10 @@ mod tests {
     #[test]
     fn invisible_characters_cannot_reorder_or_hide_text() {
         assert_eq!(plain("a\u{202e}bc\u{2066}d\u{200b}e\u{feff}f"), "abcdef");
-        assert_eq!(plain("graph\u{1b}[2K\r.example.com\n"), "graph[2K.example.com");
+        assert_eq!(
+            plain("graph\u{1b}[2K\r.example.com\n"),
+            "graph[2K.example.com"
+        );
         assert_eq!(plain("Grüße, 日本語"), "Grüße, 日本語");
     }
 }

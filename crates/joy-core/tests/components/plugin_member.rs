@@ -131,6 +131,18 @@ fn only_a_manager_adds_and_removes_a_plugin() {
 }
 
 #[test]
+fn the_format_of_a_plugin_member_goes_with_the_last_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    a_project(root);
+    let anna = Person::new(MANAGER);
+    plugin::add(root, anna.operator(), PLUGIN).unwrap();
+    assert_eq!(said_format(root), "format: 7");
+    assert!(plugin::remove(root, &anna.identity(), PLUGIN).unwrap());
+    assert_eq!(said_format(root), "format: 6");
+}
+
+#[test]
 fn a_plugin_changed_by_hand_is_not_active() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

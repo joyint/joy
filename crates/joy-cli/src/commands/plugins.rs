@@ -309,6 +309,19 @@ fn remove(machine: &Machine, id: &str) -> Result<()> {
     for found in &removed {
         machine.permissions().forget(found)?;
     }
+    let project = here.iter().find(|found| found.source == Source::Project);
+    match project {
+        Some(found) if removed.is_empty() => bail!(
+            "{id} is a file of this project, in {}; joy does not remove it. \
+             `{JOY} plugins disable {id}` takes it out of use",
+            place(found)
+        ),
+        Some(found) => crate::say_after(format!(
+            "The copy in {} belongs to the project and stays.",
+            place(found)
+        )),
+        None => {}
+    }
     let packaged = here.iter().find(|found| found.source == Source::System);
     match packaged {
         Some(found) if removed.is_empty() => bail!("{}", packaged_line(found, PackageTask::Remove)),

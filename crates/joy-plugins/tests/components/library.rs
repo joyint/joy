@@ -188,7 +188,7 @@ fn a_replaced_file_is_read_again() {
 }
 
 #[test]
-fn removing_leaves_the_settings_and_the_system() {
+fn removing_leaves_the_settings_the_project_and_the_system() {
     let case = Case::new();
     for place in ["project", "person", "system"] {
         case.put(place, joy_test_plugin::EXAMPLE);
@@ -196,9 +196,14 @@ fn removing_leaves_the_settings_and_the_system() {
     let settings = case.home.path().join("project/example/config.yaml");
     std::fs::write(&settings, "pace: 1\n").unwrap();
     let removed = case.library().remove("example").unwrap();
-    assert_eq!(removed.len(), 2);
-    assert_eq!(case.sources(), [Source::System]);
+    assert_eq!(removed.len(), 1);
+    assert_eq!(case.sources(), [Source::Project, Source::System]);
     assert!(settings.is_file());
+    assert!(case
+        .home
+        .path()
+        .join("project/example/example.wasm")
+        .is_file());
     assert!(!case.home.path().join("person/example").exists());
 }
 
