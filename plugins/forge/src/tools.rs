@@ -4,9 +4,10 @@
 //! The sign-ins another tool on this machine holds, and tokens in the
 //! environment.
 
-use joy_plugin_sdk::exec;
 use joy_plugin_sdk::Error;
+use joy_plugin_sdk::{context, exec};
 
+use crate::accounts;
 use crate::address::{server_address, Place};
 use crate::site::Site;
 use crate::Forge;
@@ -57,18 +58,29 @@ pub fn logins_at<F: Forge>(site: &Site) -> Vec<Login> {
     logins
 }
 
-/// The first variable that holds a token for this server. Only servers the
-/// plugin knows or somebody entered get one.
+/// The first variable that holds a token for this server.
 pub fn from_env<F: Forge>(site: &Site) -> Option<(&'static str, String)> {
-    if !site.listed {
-        return None;
-    }
     let host = Place::parse(&site.address)?.host;
-    F::env(&host).iter().find_map(|name| {
+    let found = F::env(&host).iter().find_map(|name| {
         let token = std::env::var(name).ok()?;
         let token = token.trim();
         (!token.is_empty()).then(|| (*name, token.to_string()))
-    })
+    })?;
+    belongs::<F>(site).then_some(found)
+}
+
+/// Whether the person works with this server: the plugin knows it, or it is in
+/// the settings, in a sign-in or among the project's remotes.
+fn belongs<F: Forge>(site: &Site) -> bool {
+    let on_site = |url: &String| {
+        Place::parse(&site.address)
+            .zip(Place::parse(url))
+            .is_some_and(|(base, place)| place.below(&base).is_some())
+    };
+    site.listed
+        || accounts::addresses().contains(&site.address)
+        || context::remotes().iter().any(on_site)
+        || !logins_at::<F>(site).is_empty()
 }
 
 /// Asks a credential helper the way Git does, and answers the password.

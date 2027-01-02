@@ -26,7 +26,7 @@ pub mod tools;
 
 use joy_plugin_sdk::http::Response;
 use joy_plugin_sdk::nodes::{to_json, Node};
-use joy_plugin_sdk::remote::{Account, MailAddress, Release};
+use joy_plugin_sdk::remote::{Access, Account, MailAddress, Release};
 use joy_plugin_sdk::repositories::{Details, Repository};
 use joy_plugin_sdk::{ui, Error};
 
@@ -86,8 +86,8 @@ pub trait Forge: 'static {
     const TOOL: &'static str;
     /// What Git sends as the user name beside a token.
     const USERNAME: &'static str;
-    /// What a sign-in asks for, separated by blanks.
-    const SCOPES: &'static str;
+    /// What a person should know before a sign-in that is only to read.
+    const READS: Option<&'static str> = None;
     const KNOWN: &'static [Known];
     const PATHS: Paths;
 
@@ -96,6 +96,9 @@ pub trait Forge: 'static {
     fn env(_host: &str) -> &'static [&'static str] {
         Self::ENV
     }
+
+    /// What a sign-in for this use asks for, separated by blanks.
+    fn scopes(access: Access) -> &'static str;
 
     /// Whether the host is this kind of server by its name alone.
     fn knows(host: &str) -> bool;
@@ -156,6 +159,11 @@ pub trait Forge: 'static {
 
     fn create(api: &Api, new: &NewRepository) -> Answer<Repository>;
 
+    /// The scopes that are missing to publish a release.
+    fn lacks_to_release(_scopes: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+
     fn publish(_api: &Api, _path: &str, _release: &Release) -> Answer<Option<String>> {
         Err(Refused::new(
             Why::Unavailable,
@@ -194,8 +202,8 @@ macro_rules! export_forge {
                     $crate::manifest::settings::<$forge>()
                 }
 
-                fn choices(_: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
-                    Ok(Vec::new())
+                fn choices(key: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
+                    Ok($crate::commands::choices(&key))
                 }
 
                 fn check(key: String, value: String) -> Result<(), Error> {
@@ -322,7 +330,6 @@ pub(crate) mod testing {
         const COMMANDS: &'static [&'static str] = &[];
         const TOOL: &'static str = "sample";
         const USERNAME: &'static str = "sample";
-        const SCOPES: &'static str = "read write";
         const KNOWN: &'static [Known] = &[Known {
             address: "https://forge.example.com",
             client_id: "joy",
@@ -333,6 +340,13 @@ pub(crate) mod testing {
             token: "/token",
             device: Some("/device"),
         };
+
+        fn scopes(access: Access) -> &'static str {
+            match access {
+                Access::Read => "read",
+                _ => "read write",
+            }
+        }
 
         fn knows(host: &str) -> bool {
             host == "forge.example.com"

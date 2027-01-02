@@ -17,7 +17,7 @@ use joy_plugin_forge::tools::Login;
 use joy_plugin_forge::{export_forge, Alias, Forge, NewRepository, Reach, Who};
 use joy_plugin_sdk::exec;
 use joy_plugin_sdk::http::{encode, Response};
-use joy_plugin_sdk::remote::{Account, MailAddress, Release};
+use joy_plugin_sdk::remote::{Access, Account, MailAddress, Release};
 use joy_plugin_sdk::repositories::{Details, Repository};
 use joy_plugin_sdk::Error;
 use serde_json::{json, Value};
@@ -43,7 +43,10 @@ impl Forge for GitHub {
     const COMMANDS: &'static [&'static str] = &[LIST, TOKEN];
     const TOOL: &'static str = "gh";
     const USERNAME: &'static str = "x-access-token";
-    const SCOPES: &'static str = "repo workflow user:email";
+    const READS: Option<&'static str> = Some(
+        "GitHub grants read and write in one scope, so this sign in asks for both. \
+         joy never pushes without an explicit action.",
+    );
     const KNOWN: &'static [Known] = &[Known {
         address: "https://github.com",
         client_id: "Ov23liNJt50pUmo28YPy",
@@ -54,6 +57,10 @@ impl Forge for GitHub {
         token: "/login/oauth/access_token",
         device: Some("/login/device/code"),
     };
+
+    fn scopes(_: Access) -> &'static str {
+        "repo user:email"
+    }
 
     fn env(host: &str) -> &'static [&'static str] {
         let (public, enterprise) = Self::ENV.split_at(2);
@@ -280,6 +287,13 @@ impl Forge for GitHub {
         })
     }
 
+    fn lacks_to_release(scopes: &[String]) -> Vec<String> {
+        match scopes.iter().any(|scope| scope == "repo") {
+            true => Vec::new(),
+            false => vec!["repo".to_string()],
+        }
+    }
+
     fn publish(api: &Api, path: &str, release: &Release) -> Answer<Option<String>> {
         let releases = format!("{}/releases", repo(path));
         let tagged = api.object(&format!("{releases}/tags/{}", encode(&release.tag)));
@@ -428,6 +442,25 @@ export_forge!(GitHub);
 mod tests {
     use super::*;
     use joy_plugin_sdk::plugin::Host;
+
+    #[test]
+    fn a_sign_in_asks_for_what_it_is_for() {
+        assert_eq!(GitHub::scopes(Access::Read), "repo user:email");
+        assert_eq!(GitHub::scopes(Access::Write), "repo user:email");
+        assert_eq!(GitHub::scopes(Access::Create), "repo user:email");
+        assert_eq!(GitHub::scopes(Access::Release), "repo user:email");
+    }
+
+    #[test]
+    fn a_sign_in_to_write_is_enough_to_create_and_to_publish() {
+        let granted = joy_plugin_forge::oauth::scopes(GitHub::scopes(Access::Write));
+        assert!(GitHub::lacks_to_create(&granted, true).is_empty());
+        assert!(GitHub::lacks_to_release(&granted).is_empty());
+        assert_eq!(
+            GitHub::lacks_to_release(&["public_repo".to_string()]),
+            ["repo"]
+        );
+    }
 
     #[test]
     fn the_public_server_is_a_right_by_name() {

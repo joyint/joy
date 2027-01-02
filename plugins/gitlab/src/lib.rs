@@ -16,7 +16,7 @@ use joy_plugin_forge::site::{Known, Paths, Site};
 use joy_plugin_forge::tools::{ask_helper, Login};
 use joy_plugin_forge::{export_forge, Alias, Forge, NewRepository, Reach, Who};
 use joy_plugin_sdk::http::{self, encode, Response};
-use joy_plugin_sdk::remote::{Account, MailAddress};
+use joy_plugin_sdk::remote::{Access, Account, MailAddress};
 use joy_plugin_sdk::repositories::{Details, Repository};
 use joy_plugin_sdk::{exec, Error};
 use serde_json::{json, Value};
@@ -39,7 +39,6 @@ impl Forge for GitLab {
     const COMMANDS: &'static [&'static str] = &[LIST, HELPER];
     const TOOL: &'static str = "glab";
     const USERNAME: &'static str = "oauth2";
-    const SCOPES: &'static str = "api";
     const KNOWN: &'static [Known] = &[Known {
         address: "https://gitlab.com",
         client_id: "299407d616bd7e050092e60b512a5e8e6c2d35bde91ae612f8e68e9b0dcef1dc",
@@ -50,6 +49,14 @@ impl Forge for GitLab {
         token: "/oauth/token",
         device: Some("/oauth/authorize_device"),
     };
+
+    fn scopes(access: Access) -> &'static str {
+        match access {
+            Access::Read => "read_api read_repository",
+            Access::Write => "read_api write_repository",
+            Access::Create | Access::Release => "api write_repository",
+        }
+    }
 
     fn knows(host: &str) -> bool {
         host == "gitlab.com" || host.ends_with(".gitlab.com")
@@ -346,6 +353,24 @@ export_forge!(GitLab);
 mod tests {
     use super::*;
     use joy_plugin_sdk::plugin::Host;
+
+    #[test]
+    fn a_sign_in_asks_for_what_it_is_for() {
+        assert_eq!(GitLab::scopes(Access::Read), "read_api read_repository");
+        assert_eq!(GitLab::scopes(Access::Write), "read_api write_repository");
+        assert_eq!(GitLab::scopes(Access::Create), "api write_repository");
+        assert_eq!(GitLab::scopes(Access::Release), "api write_repository");
+    }
+
+    #[test]
+    fn creating_needs_more_than_a_sign_in_to_write() {
+        let lacks = |access| {
+            let granted = joy_plugin_forge::oauth::scopes(GitLab::scopes(access));
+            GitLab::lacks_to_create(&granted, false)
+        };
+        assert_eq!(lacks(Access::Write), ["api"]);
+        assert!(lacks(Access::Create).is_empty());
+    }
 
     #[test]
     fn the_public_server_is_a_right_by_name() {

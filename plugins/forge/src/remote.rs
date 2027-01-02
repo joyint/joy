@@ -11,7 +11,7 @@ use crate::api::Api;
 use crate::oauth;
 use crate::pick::{self, pick, Held, Holder};
 use crate::refused::{Answer, Refused, Why};
-use crate::repositories::asked;
+use crate::repositories::{asked, enough};
 use crate::site::{Site, Target};
 use crate::tools;
 use crate::{Alias, Forge, Who};
@@ -200,7 +200,9 @@ fn hides(account: &Account, alias: &Alias, host: &str) -> bool {
 pub fn publish<F: Forge>(url: &str, release: &Release) -> Answer<Option<String>> {
     let target = Target::of::<F>(url)?;
     let path = target.repository()?;
-    asked::<F, _>(&target, Access::Release, |api: &Api, _| {
+    asked::<F, _>(&target, Access::Release, |api: &Api, held| {
+        let known = held.and_then(|held| held.holder.scopes());
+        enough(&target.site, known, F::lacks_to_release)?;
         F::publish(api, path, release)
     })
     .map_err(|refused| Refused {

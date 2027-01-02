@@ -42,7 +42,7 @@ impl ForgeRelease for PluginForge {
     ) -> Result<Option<String>> {
         let id = self.plugin.id();
         let asking = Asking::in_project(root);
-        let remotes = vcs::default_vcs().all_remotes(root).unwrap_or_default();
+        let remotes = default_remote_first(root);
         let (_, url) = remote::responsible(Some(id), &remotes, &asking)
             .ok_or_else(|| anyhow!("no git remote is configured to publish the release to"))?;
         let release = Release {
@@ -72,6 +72,15 @@ impl ForgeRelease for PluginForge {
             }
         }
     }
+}
+
+fn default_remote_first(root: &Path) -> Vec<(String, String)> {
+    let git = vcs::default_vcs();
+    let mut remotes = git.all_remotes(root).unwrap_or_default();
+    if let Ok(default) = git.default_remote(root) {
+        remotes.sort_by_key(|(name, _)| *name != default);
+    }
+    remotes
 }
 
 /// No-op forge for `forge: none` or explicit skip.

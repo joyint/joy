@@ -130,9 +130,10 @@ pub fn create<F: Forge>(
     let target = Target::of::<F>(server)?.server();
     asked::<F, _>(&target, Access::Create, |api, held| {
         let known = held.and_then(|held| held.holder.scopes());
-        enough::<F>(&target.site, known, private)?;
+        let lacks = |have: &[String]| F::lacks_to_create(have, private);
+        enough(&target.site, known, lacks)?;
         let who = F::user(api)?;
-        enough::<F>(&target.site, who.scopes.as_deref(), private)?;
+        enough(&target.site, who.scopes.as_deref(), lacks)?;
         let owner = owner
             .map(str::trim)
             .filter(|owner| !owner.is_empty())
@@ -149,11 +150,15 @@ pub fn create<F: Forge>(
 }
 
 /// Refuses without asking where the known scopes do not suffice.
-fn enough<F: Forge>(site: &Site, scopes: Option<&[String]>, private: bool) -> Answer<()> {
+pub(crate) fn enough(
+    site: &Site,
+    scopes: Option<&[String]>,
+    lacks: impl Fn(&[String]) -> Vec<String>,
+) -> Answer<()> {
     let Some(have) = scopes else {
         return Ok(());
     };
-    let missing = F::lacks_to_create(have, private);
+    let missing = lacks(have);
     match missing.is_empty() {
         true => Ok(()),
         false => Err(Refused::scope(&site.name, missing, have.to_vec())),

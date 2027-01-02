@@ -42,7 +42,6 @@ pub fn settings<F: Forge>() -> Vec<Field> {
         field(TOKEN, "Token address", "server"),
     ];
     fields[1].secret = true;
-    fields[2].default_value = Some(F::SCOPES.to_string());
     if F::PATHS.device.is_some() {
         fields.push(field(DEVICE, "Device address", "server"));
     }

@@ -56,15 +56,22 @@ fn client_secret(site: &Site) -> Option<String> {
         .filter(|secret| !secret.is_empty())
 }
 
-/// Signs a person in. `expected` is the login to offer first, `extra` what the
-/// server wants besides the usual in the address the browser opens.
-pub fn sign_in(site: &Site, client_id: &str, extra: &[(&str, &str)]) -> Answer<Grant> {
+/// Signs a person in. `extra` is what the server wants besides the usual in the
+/// address the browser opens.
+pub fn sign_in(
+    site: &Site,
+    client_id: &str,
+    scopes: &str,
+    extra: &[(&str, &str)],
+) -> Answer<Grant> {
     let secret = client_secret(site);
     match (&site.device, ui::open_redirect()) {
         (Some(device), redirect) if secret.is_none() && returns_here(redirect.as_ref()) => {
-            with_code(site, client_id, device)
+            with_code(site, client_id, scopes, device)
         }
-        (_, Some(redirect)) => with_browser(site, client_id, secret.as_deref(), &redirect, extra),
+        (_, Some(redirect)) => {
+            with_browser(site, client_id, scopes, secret.as_deref(), &redirect, extra)
+        }
         (_, None) => Err(Refused::new(
             Why::Unavailable,
             format!("no browser can come back here from {}", site.name),
@@ -78,8 +85,8 @@ fn returns_here(redirect: Option<&Redirect>) -> bool {
     redirect.is_none_or(|redirect| redirect.address.starts_with("http://127.0.0.1:"))
 }
 
-fn with_code(site: &Site, client_id: &str, device: &str) -> Answer<Grant> {
-    let response = post(device, &[("client_id", client_id), ("scope", &site.scopes)])?;
+fn with_code(site: &Site, client_id: &str, scopes: &str, device: &str) -> Answer<Grant> {
+    let response = post(device, &[("client_id", client_id), ("scope", scopes)])?;
     let started = device_code(&response.body)
         .ok_or_else(|| unusable(site, &response))?
         .map_err(|(word, said)| ended(site, &word, &said))?;
@@ -123,6 +130,7 @@ fn with_code(site: &Site, client_id: &str, device: &str) -> Answer<Grant> {
 fn with_browser(
     site: &Site,
     client_id: &str,
+    scopes: &str,
     secret: Option<&str>,
     redirect: &Redirect,
     extra: &[(&str, &str)],
@@ -133,7 +141,7 @@ fn with_browser(
         ("client_id", client_id),
         ("redirect_uri", redirect.address.as_str()),
         ("response_type", "code"),
-        ("scope", site.scopes.as_str()),
+        ("scope", scopes),
         ("state", redirect.state.as_str()),
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),

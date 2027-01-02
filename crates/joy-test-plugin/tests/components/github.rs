@@ -3,7 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use joy_core::plugins::remote::{Access, NewRepository, Release};
+use joy_core::host::HostKind;
+use joy_core::plugins::remote::{Access, Asking, NewRepository, Release};
 use joy_core::plugins::Error;
 use joy_forge_fake::{Call, FakeForge, Reply};
 use serde_json::{json, Value};
@@ -401,4 +402,126 @@ fn a_server_whose_api_has_its_own_address_is_reached_there() {
         &asking(),
     );
     assert_eq!(credential.unwrap().secret, "ghp_1");
+}
+
+#[test]
+fn a_token_from_stdin_signs_in_without_a_person() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("ghp_1");
+    enter("github", &forge.base(), &[("client-id", "app")]);
+    desk.allow("github");
+    let alone = asking().with_host(HostKind::Background);
+    let login = |asking: &Asking, token: Option<&str>| {
+        let base = forge.base();
+        let mut args = vec![("server", base.as_str())];
+        args.extend(token.map(|token| ("token-stdin", token)));
+        desk.run_with(asking, "github", "login", &args)
+    };
+
+    let refused = login(&alone, None).unwrap_err().to_string();
+    assert!(refused.contains("--token-stdin"), "{refused}");
+    let refused = login(&alone, Some("wrong")).unwrap_err().to_string();
+    assert!(
+        refused.contains("GitHub did not accept this token"),
+        "{refused}"
+    );
+    *server.down.lock().unwrap() = true;
+    let refused = login(&alone, Some("ghp_1")).unwrap_err().to_string();
+    assert!(refused.contains("neither checked nor stored"), "{refused}");
+    *server.down.lock().unwrap() = false;
+    let delegated = asking().with_host(HostKind::Delegated);
+    assert!(login(&delegated, Some("ghp_1")).is_err());
+    assert!(desk
+        .plugin("github")
+        .accounts(&forge.base(), &asking())
+        .unwrap()
+        .is_empty());
+
+    assert!(login(&alone, Some("ghp_1")).unwrap().contains("as anna"));
+    assert!(!forge.saw("POST", "/login/device/code"));
+    let credential = desk
+        .plugin("github")
+        .credential(&remote(&forge), Access::Write, false, &asking())
+        .unwrap();
+    assert_eq!(credential.secret, "ghp_1");
+}
+
+#[test]
+fn signing_out_needs_a_server_or_all_of_them() {
+    let desk = Desk::new();
+    let (_one, first) = Server::start("ghp_1");
+    let (_two, second) = Server::start("ghp_2");
+    signed_in(&desk, &first, "ghp_1");
+    signed_in(&desk, &second, "ghp_2");
+    let github = desk.plugin("github");
+    let signed_in = |forge: &FakeForge| {
+        !github
+            .accounts(&forge.base(), &asking())
+            .unwrap()
+            .is_empty()
+    };
+
+    let refused = desk.run("github", "logout", &[]).unwrap_err().to_string();
+    assert!(
+        refused.contains("--server") && refused.contains("--all"),
+        "{refused}"
+    );
+    let both = [("server", first.base()), ("all", "true".into())];
+    let both = both.each_ref().map(|(name, value)| (*name, value.as_str()));
+    assert!(desk.run("github", "logout", &both).is_err());
+    assert!(signed_in(&first) && signed_in(&second));
+
+    let said = desk.run("github", "logout", &[("all", "true")]).unwrap();
+    assert_eq!(said.matches("Signed out of").count(), 2, "{said}");
+    assert!(!signed_in(&first) && !signed_in(&second));
+    let said = desk.run("github", "logout", &[("all", "true")]).unwrap();
+    assert!(said.contains("Nobody is signed in to GitHub"), "{said}");
+}
+
+#[test]
+fn a_token_variable_counts_for_the_projects_remotes_and_no_stranger() {
+    let desk = Desk::new();
+    desk.allow("github");
+    let (_server, forge) = Server::start("ghp_1");
+    std::env::set_var("GH_ENTERPRISE_TOKEN", "ghp_1");
+    std::env::set_var("GH_TOKEN", "ghp_public");
+    let project = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(project.path()).unwrap();
+    repository.remote("origin", &remote(&forge)).unwrap();
+    let github = desk.plugin("github");
+    let secret = |asking: &Asking| {
+        github
+            .credential(&remote(&forge), Access::Write, false, asking)
+            .map(|credential| credential.secret)
+            .map_err(|refusal| refusal.reason)
+    };
+
+    assert_eq!(secret(&asking()), Err("no-sign-in".into()));
+    let here = Asking {
+        root: Some(project.path().to_path_buf()),
+        ..asking()
+    };
+    assert_eq!(secret(&here), Ok("ghp_1".into()));
+}
+
+#[test]
+fn a_release_says_what_the_sign_in_lacks() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("ghp_1");
+    *server.scopes.lock().unwrap() = "public_repo".into();
+    signed_in(&desk, &forge, "ghp_1");
+    let release = Release {
+        tag: "v1".into(),
+        ..Release::default()
+    };
+    let refused = desk
+        .plugin("github")
+        .publish_release(&remote(&forge), &release, &asking())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("lacks repo, sign in again with wider access"),
+        "{refused}"
+    );
+    assert!(!forge.saw("POST", "/api/v3/repos/acme/api/releases"));
 }

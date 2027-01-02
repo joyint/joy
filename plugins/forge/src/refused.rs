@@ -60,8 +60,14 @@ impl Refused {
 
     pub fn scope(server: &str, needed: Vec<String>, have: Vec<String>) -> Refused {
         let message = match needed.is_empty() {
-            true => format!("the sign-in to {server} is allowed too little for this"),
-            false => format!("the sign-in to {server} lacks {}", needed.join(", ")),
+            true => format!(
+                "the sign-in to {server} is allowed too little for this, \
+                 sign in again with wider access"
+            ),
+            false => format!(
+                "the sign-in to {server} lacks {}, sign in again with wider access",
+                needed.join(", ")
+            ),
         };
         Refused {
             needed,
