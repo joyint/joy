@@ -45,5 +45,9 @@ comments:
   date: 2027-01-02T02:00:52.508211478Z
   text: 'Result, third part: joy stages its files by default and commits only with workflow.auto-git commit; the Copilot file by its real name; project.defaults.yaml is not committed; joy reopen goes back to open.'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T03:45:11.894561670Z
+  text: 'Result: the example plugin digest has a README in English and German, an image and an icon. Packed as the website page says, the platform''s package reader accepts it.'
+
 description: joy tutorial and joy ai tutorial describe operating joy and nothing else. Background, file formats and the inside of joy are on the website; what concerns this repository is in CONTRIBUTING.md and ARCHITECTURE.md. Commands, options and settings named in both tutorials exist. What is planned is not in the tutorials.
 
