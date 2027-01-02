@@ -135,12 +135,21 @@ pub fn sign_in_line(host: &str, asking: &Asking) -> String {
     }
 }
 
+/// The command that allows the plugin for the host.
+fn allow_line(host: &str, asking: &Asking) -> String {
+    match remote::handling(&format!("https://{host}"), asking).first() {
+        Some(plugin) => format!("run `joy plugins enable {}`", plugin.id()),
+        None => "`joy plugins` lists the plugins and `joy plugins enable` allows one".to_string(),
+    }
+}
+
 /// The help line for a failed contact, `None` for a state nobody can act on.
 fn action_line(failure: Failure, host: &str) -> Option<String> {
     match failure {
         Failure::NeedsSignIn | Failure::ScopeMissing | Failure::NeedsSso => {
             Some(sign_in_line(host, &Asking::rootless()))
         }
+        Failure::PluginNotAllowed => Some(allow_line(host, &Asking::rootless())),
         other => other.guidance().map(str::to_string),
     }
 }

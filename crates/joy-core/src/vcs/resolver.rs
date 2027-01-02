@@ -17,7 +17,7 @@
 //! It never writes into `.git/config`. The transport that authenticated and the
 //! credential source go into `<app_state_dir>/forge-state.json` (mode 0600).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -731,6 +731,25 @@ pub fn forget_org_wall(host: &str) {
         .retain(|key, _| !key.starts_with(&prefix));
 }
 
+/// The remotes whose plugin gave no credential because nobody has allowed it.
+static NOT_ALLOWED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn note_plugin_allowed(host: &str, remote: &str, allowed: bool) {
+    let key = wall_key(host, &repo_key(remote));
+    let mut known = NOT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    match allowed {
+        true => known.remove(&key),
+        false => known.insert(key),
+    };
+}
+
+pub fn plugin_not_allowed(host: &str, remote: &str) -> bool {
+    NOT_ALLOWED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&wall_key(host, &repo_key(remote)))
+}
+
 /// Drop every cached plugin answer (tests and logout).
 pub fn invalidate_all_facts() {
     FACTS
@@ -924,6 +943,8 @@ fn ask_plugin(
             return Asked::Busy;
         }
     }
+    let not_allowed = matches!(&answer, Err(refusal) if refusal.reason == "not-allowed");
+    note_plugin_allowed(host, remote, !not_allowed);
     let (token, ttl) = match answer {
         Ok(credential) => {
             if credential.proven {

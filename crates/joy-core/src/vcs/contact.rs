@@ -59,6 +59,8 @@ pub enum Failure {
     NeedsHostTrust,
     /// The login is valid but was granted too little access.
     ScopeMissing,
+    /// The plugin for this host has no permission from the person yet.
+    PluginNotAllowed,
     /// The forge connector binary is not on this machine.
     PluginMissing,
     /// The connector on this machine speaks an older protocol.
@@ -93,6 +95,7 @@ impl Failure {
                 | Failure::NoPushRights
                 | Failure::NeedsHostTrust
                 | Failure::ScopeMissing
+                | Failure::PluginNotAllowed
         )
     }
 
@@ -107,6 +110,7 @@ impl Failure {
             Failure::NoPushRights => "no_push_rights",
             Failure::NeedsHostTrust => "needs_host_trust",
             Failure::ScopeMissing => "scope_missing",
+            Failure::PluginNotAllowed => "plugin_not_allowed",
             Failure::PluginMissing => "plugin_missing",
             Failure::PluginOutdated => "plugin_outdated",
             Failure::TlsUntrusted => "tls_untrusted",
@@ -130,6 +134,7 @@ impl Failure {
             | Failure::NoPushRights
             | Failure::NeedsHostTrust
             | Failure::ScopeMissing
+            | Failure::PluginNotAllowed
             | Failure::Denied => "denied",
             Failure::PluginMissing
             | Failure::PluginOutdated
@@ -161,6 +166,7 @@ impl Failure {
             Failure::ScopeMissing => {
                 format!("Your {forge} sign in does not allow creating projects.")
             }
+            Failure::PluginNotAllowed => format!("The plugin for {forge} is not allowed yet."),
             Failure::PluginMissing => format!("The {forge} connector is missing on this machine."),
             Failure::PluginOutdated => {
                 format!("The {forge} connector on this machine is too old.")
@@ -194,6 +200,7 @@ impl Failure {
             Failure::NeedsSso => Some("open the sign-on page"),
             Failure::NeedsHostTrust => Some("show the fingerprint"),
             Failure::ScopeMissing => Some("sign in again with wider access"),
+            Failure::PluginNotAllowed => Some("allow the plugin"),
             Failure::PluginMissing => Some("repair"),
             Failure::PluginOutdated => Some("show how to replace it"),
             Failure::TlsUntrusted => Some("show what to do"),
@@ -303,6 +310,9 @@ pub struct ContactEvidence {
     /// that wall from "not this login". A bare 404 may never name a wall: a
     /// renamed, deleted or out of scope repository answers it too.
     pub org_wall: Option<super::resolver::OrgWall>,
+    /// The plugin for this remote gave no credential because the person has not
+    /// allowed it.
+    pub plugin_not_allowed: bool,
 }
 
 impl ContactEvidence {
@@ -323,6 +333,7 @@ impl ContactEvidence {
             credential,
             token_worked_before: token_worked_before(&host),
             org_wall: super::resolver::org_wall(&host, url),
+            plugin_not_allowed: super::resolver::plugin_not_allowed(&host, url),
             host,
             proxy: None,
         }
@@ -705,6 +716,14 @@ struct Decision {
     action: Option<String>,
 }
 
+/// A login is missing, or the plugin that would give one has no permission.
+fn no_login(ev: &ContactEvidence) -> Decision {
+    plain(match ev.plugin_not_allowed && !ev.credential.is_some() {
+        true => Failure::PluginNotAllowed,
+        false => Failure::NeedsSignIn,
+    })
+}
+
 /// A state that says everything about itself.
 fn plain(failure: Failure) -> Decision {
     Decision {
@@ -811,7 +830,7 @@ fn decide(ev: &ContactEvidence) -> Decision {
     // and it says so itself (http.c:439-440). A login is what is
     // missing, not a refusal of one.
     if message.contains(REPLAY_SENTENCE) {
-        return plain(Failure::NeedsSignIn);
+        return no_login(ev);
     }
 
     if code == Code::Timeout
@@ -830,7 +849,7 @@ fn decide(ev: &ContactEvidence) -> Decision {
                 action: wall.url.clone(),
                 ..plain(Failure::NeedsOrgApproval)
             },
-            None => plain(Failure::NeedsSignIn),
+            None => no_login(ev),
         };
     }
 
@@ -853,7 +872,9 @@ fn decide_by_status(ev: &ContactEvidence, family: HostFamily, status: u16) -> De
         }
     }
     match status {
-        401 => plain(Failure::NeedsSignIn),
+        401 => no_login(ev),
+        // A server hides what nobody may see who is not signed in.
+        403 | 404 if no_login(ev).failure == Failure::PluginNotAllowed => no_login(ev),
         429 => {
             // The wait comes from the plugin on GitHub only, otherwise from the
             // strike table: STRIKE_LASTS, the same window `run` sets when it
