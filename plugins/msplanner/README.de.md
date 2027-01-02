@@ -5,26 +5,30 @@ Hält die Items eines Joy-Projekts und die Aufgaben eines Planner-Plans gleich, 
 ## Erste Schritte
 
 1. Ein Projektmanager fügt das Plugin zum Projekt hinzu: `joy plugins enable msplanner`.
-2. Melde dich mit deinem Microsoft-Geschäftskonto an: `joy msplanner login`. Die Anmeldung gilt nur für dieses Projekt.
-3. Ein Projektmanager wählt den Plan: `joy msplanner config set plan <ID>`. Bei einer ID, die du nicht siehst, nennt die Antwort deine Pläne.
-4. `joy msplanner sync` synchronisiert sofort. Solange das Projekt in der App geöffnet ist, geschieht es von selbst.
+2. Melde dich mit deinem Microsoft-Geschäftskonto an: `joy msplanner login`. Dafür öffnet sich dein Browser. Die Anmeldung gilt nur für dieses Projekt.
+3. Ein Projektmanager kopiert in Planner den Link zum Plan und trägt ihn in Anführungszeichen ein: `joy msplanner config set plan "<LINK>"`. Die ID des Plans geht auch; bei einer ID, die du nicht siehst, nennt die Antwort deine Pläne.
+4. Hat deine Firma MS Planner noch nicht freigegeben, hat `joy msplanner status` einen Text, den du an ihre IT weiterleitest. Bis zur Freigabe wird nichts synchronisiert, danach beginnt es von selbst.
+5. `joy msplanner sync` synchronisiert sofort. Solange das Projekt in der App geöffnet ist, geschieht es von selbst.
 
 Alle, die synchronisieren wollen, installieren das Plugin und melden sich an. Mehrere Personen können gleichzeitig synchronisieren.
+
+Der Browser muss auf demselben Computer laufen wie Joy. Auf einem Rechner ohne Browser kannst du dich nicht anmelden.
 
 ## Befehle
 
 | Befehl | Was er tut |
 |--------|------------|
-| `login` | Zeigt einen Code, den du auf einer Seite von Microsoft eingibst, und wartet auf dich |
+| `login` | Öffnet die Anmeldeseite von Microsoft in deinem Browser und wartet auf dich |
+| `login --all-rights` | Dasselbe, fragt aber alle Rechte auf einmal an, wenn deine Firma Mitarbeitern die Freigabe erlaubt |
 | `logout` | Entfernt die Microsoft-Anmeldung dieses Projekts |
-| `status` | Wer angemeldet ist, welcher Plan benutzt wird, wann zuletzt synchronisiert wurde und was im Weg steht |
+| `status` | Wer angemeldet ist, welcher Plan benutzt wird, wann zuletzt synchronisiert wurde, was im Weg steht und ob deine Firma freigegeben hat |
 | `sync` | Synchronisiert sofort |
 
 ## Einstellungen
 
 | Einstellung | Bedeutung | Art |
 |-------------|-----------|-----|
-| `plan` | Der Plan, mit dem das Projekt synchronisiert wird, für alle gleich | Projekt |
+| `plan` | Der Link zum Plan, mit dem das Projekt synchronisiert wird, oder seine ID; für alle gleich | Projekt |
 | `interval` | Minuten zwischen zwei Abfragen bei Planner, 5 ohne eigenen Wert | Projekt, eigener Wert |
 
 Eine Änderung in Joy geht sofort an Planner. Planner meldet Änderungen nicht, deshalb wird im eingestellten Abstand danach gefragt.
@@ -82,4 +86,26 @@ Eine große Synchronisierung läuft in Teilen. Jede Aufgabe wird gespeichert, so
 
 ## Berechtigungen bei Microsoft
 
-`Tasks.ReadWrite` für die Pläne und Aufgaben, `User.Read` für dein eigenes Konto, `User.ReadBasic.All`, um Mitglieder über ihre E-Mail-Adresse zu finden, und `offline_access`, damit du dich nicht jede Stunde anmelden musst. Nur Basic-Pläne lassen sich synchronisieren; Premium-Pläne bietet Microsoft anderen Programmen nicht an.
+| Berechtigung | Wofür |
+|--------------|-------|
+| `User.Read` | um zu sehen, wer sich angemeldet hat und für welche Firma |
+| `offline_access` | damit du dich nicht jede Stunde anmelden musst |
+| `Tasks.ReadWrite` | die Pläne und Aufgaben |
+| `User.ReadBasic.All` | um Mitglieder über ihre E-Mail-Adresse zu finden |
+
+Die Anmeldung fragt nach den ersten beiden. Die anderen beiden fragt das Plugin danach ohne dich an, und das gelingt, sobald deine Firma sie freigegeben hat. Das macht ein Administrator einmal für die ganze Firma, mit dem Link in dem Text aus `joy msplanner status`. Die Freigabe gilt für eine Client-ID: Nutzt eine Firma Joy auf einer Plattform und auf Computern, gibt sie zweimal frei.
+
+Manche Firmen lassen Mitarbeiter solche Berechtigungen selbst freigeben. Dann genügt `joy msplanner login --all-rights`. In der Voreinstellung von Microsoft für neue Mandanten gehört `Tasks.ReadWrite` [nicht zu den Berechtigungen, die Mitarbeiter selbst freigeben dürfen](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies).
+
+Plan und Konto müssen zur selben Firma gehören. Jedes Projekt kann eine andere Firma und ein anderes Konto verwenden. Eine Anmeldung gehört zu der Client-ID, mit der sie gemacht wurde; ändert sich diese, melden sich alle neu an.
+
+Nur Basic-Pläne lassen sich synchronisieren; Premium-Pläne bietet Microsoft anderen Programmen nicht an.
+
+## Für Plattformbetreiber
+
+Eine Plattform meldet Personen mit ihrer eigenen Registrierung bei Microsoft an. Nur Administratoren sehen die hier genannten Felder.
+
+1. **Rücksprungadresse kopieren.** Sie steht auf der Seite des Plugins in der Administration der Plattform.
+2. **Programm bei Microsoft registrieren.** Wähle im [Microsoft Entra Admin Center](https://entra.microsoft.com) **Entra ID** > **App registrations** > **New registration**. Wähle unter **Supported account types** den Eintrag **Multiple Entra ID tenants**, damit sich Personen aus jeder Firma anmelden können. Öffne danach unter **Manage** den Punkt **Authentication**, wähle **Add Redirect URI** und **Mobile and desktop applications** und trage die Rücksprungadresse ein. Das Plugin braucht kein Client-Secret. Microsoft beschreibt [die Registrierung](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app) und [die Rücksprungadresse](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri).
+3. **Werte eintragen.** Kopiere die **Application (client) ID** aus der **Overview** der Registrierung in das Feld für die Client-ID auf der Seite des Plugins.
+4. **Durch Anmelden prüfen.** Melde dich in einem Projekt mit dem Plugin bei Microsoft an. Fehlt die Freigabe deiner Firma, sagt es der Status des Plugins und hat den Text zum Weiterleiten.
