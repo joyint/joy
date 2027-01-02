@@ -1,0 +1,23 @@
+id: JOY-032B-38
+
+title: MS Planner ships without a client ID
+
+type: rework
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.018325976Z
+
+description: 'plugins/msplanner/src/auth.rs holds a placeholder, so nobody can sign in until they set an own Entra client ID. Needed: the registered app''s client ID, and one sign-in and sync against a real plan.'
+

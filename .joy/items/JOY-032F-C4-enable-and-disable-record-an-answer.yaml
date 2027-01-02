@@ -1,0 +1,23 @@
+id: JOY-032F-C4
+
+title: Enable and disable record an answer too early
+
+type: bug
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.298036131Z
+
+description: joy plugins enable stores the yes before it knows whether the manager can add the member (for example without an identity). joy plugins disable of a plugin that is no member silently stores a refusal on this machine.
+
