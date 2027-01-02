@@ -13,7 +13,7 @@ use msplanner::commands::{Call, PLAN as PLAN_SETTING};
 use msplanner::host::*;
 use msplanner::store::Link;
 
-use crate::planner::{Planner, Task, PLAN};
+use crate::planner::{Planner, Task, PLAN, TENANT};
 
 pub const CLIENT: &str = "client-of-the-tests";
 const START: u64 = 1_800_000_000_000;
@@ -38,6 +38,10 @@ pub struct Machine {
     pub attended: bool,
     pub cancelled: Cell<bool>,
     pub shown: RefCell<Vec<Line>>,
+    /// Where a browser comes back to, with what the sign-in page says.
+    pub redirect: Option<&'static str>,
+    pub opens_browser: bool,
+    pub opened: RefCell<Vec<String>>,
     pub offline: Cell<bool>,
     pub clock: Rc<Cell<u64>>,
     /// How long one request takes.
@@ -72,6 +76,9 @@ impl Machine {
             attended: true,
             cancelled: Cell::new(false),
             shown: RefCell::default(),
+            redirect: Some("http://127.0.0.1:4711"),
+            opens_browser: true,
+            opened: RefCell::default(),
             offline: Cell::new(false),
             clock: Rc::new(Cell::new(START)),
             request_ms: 10,
@@ -107,7 +114,11 @@ impl Machine {
         let mut secrets = self.secrets.borrow_mut();
         secrets.insert(
             ("login.microsoftonline.com".into(), "account".into()),
-            r#"{"name":"alice@example.com","refresh":"r"}"#.into(),
+            serde_json::json!({
+                "name": "alice@example.com", "tenant": TENANT, "client_id": CLIENT,
+                "refresh": "r", "back": "http://127.0.0.1:4711", "approval": "granted",
+            })
+            .to_string(),
         );
         secrets.insert(
             ("graph.microsoft.com".into(), "access".into()),
@@ -118,13 +129,13 @@ impl Machine {
     pub fn call(&self) -> Call<'_> {
         Call {
             host: self,
-            client_id: CLIENT,
+            client_id: Some(CLIENT.into()),
         }
     }
 
     /// `joy msplanner sync`, as its lines of text.
     pub fn sync(&self) -> Vec<String> {
-        texts(&self.call().run("sync").expect("the sync runs"))
+        texts(&self.call().run("sync", &[]).expect("the sync runs"))
     }
 
     pub fn add(&self, id: &str, title: &str, status: &str) {
@@ -397,6 +408,36 @@ impl Screen for Machine {
 
     fn cancelled(&self) -> bool {
         self.cancelled.get()
+    }
+}
+
+impl Browser for Machine {
+    fn redirect(&self) -> Option<Redirect> {
+        self.redirect.map(|address| Redirect {
+            address: address.into(),
+            state: format!("state-{}", self.random()),
+        })
+    }
+
+    fn open(&self, url: &str) -> bool {
+        self.opened.borrow_mut().push(url.into());
+        self.opens_browser
+    }
+
+    fn came_back(&self, state: &str, wait: Duration) -> Option<String> {
+        if self.cancelled.get() {
+            return None;
+        }
+        let opened = self.opened.borrow();
+        let query = self.planner.borrow_mut().browse(opened.last()?);
+        if query.is_none() {
+            self.pass(wait);
+        }
+        query.filter(|query| query.contains(&format!("state={state}")))
+    }
+
+    fn unguessable(&self) -> Vec<u8> {
+        self.random().to_be_bytes().repeat(4)
     }
 }
 

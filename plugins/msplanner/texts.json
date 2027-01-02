@@ -1,12 +1,15 @@
 {
   "summary": "Keeps the items and the tasks of a Planner plan the same, in both directions.",
   "settings": {
-    "plan": "Plan",
+    "plan": "Link to the plan",
     "interval": "Minutes between two looks at Planner"
   },
   "commands": {
     "login": {
-      "summary": "Sign in with a Microsoft account, for this project"
+      "summary": "Sign in with a Microsoft account, for this project",
+      "args": {
+        "all-rights": "Ask for all rights at once, where your company lets employees approve them"
+      }
     },
     "logout": {
       "summary": "Remove this project's Microsoft sign-in"

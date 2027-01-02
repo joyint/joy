@@ -15,16 +15,18 @@ use joy_plugin_sdk::{
     config, context, http, project, secrets, settings, storage, texts, ui, Error as JoyError,
 };
 
-use crate::auth::{CLIENT_ID, GRAPH_ADDRESS, LOGIN_ADDRESS};
-use crate::commands::{Call, COMMANDS, INTERVAL, INTERVAL_DEFAULT, PLAN};
-use crate::host::{self, Error, Line, Request, Response, Scope};
+use crate::auth::{client_id, GRAPH_ADDRESS, LOGIN_ADDRESS};
+use crate::commands::{Call, ALL_RIGHTS, COMMANDS, INTERVAL, INTERVAL_DEFAULT, PLAN};
+use crate::host::{self, Error, Line, Redirect, Request, Response, Scope};
 
 struct Planner;
 
-const CALL: Call = Call {
-    host: &Joy,
-    client_id: CLIENT_ID,
-};
+fn call() -> Call<'static> {
+    Call {
+        host: &Joy,
+        client_id: client_id(),
+    }
+}
 
 impl Plugin for Planner {
     fn describe() -> Manifest {
@@ -47,17 +49,19 @@ impl Plugin for Planner {
     fn commands() -> Vec<Command> {
         COMMANDS
             .iter()
-            .map(|name| Command {
-                name: (*name).into(),
-                summary: texts!().command(name),
-                args: vec![],
+            .map(|name| {
+                let args = match *name {
+                    "login" => vec![arg(ALL_RIGHTS).bool()],
+                    _ => vec![],
+                };
+                command(texts!(), name, args)
             })
             .collect()
     }
 
     fn settings() -> Vec<Field> {
         settings![
-            project(PLAN).choice().required(),
+            project(PLAN).required(),
             project(INTERVAL)
                 .number()
                 .personal()
@@ -66,15 +70,16 @@ impl Plugin for Planner {
     }
 
     fn choices(key: String, query: Option<String>) -> Result<Vec<(String, String)>, JoyError> {
-        CALL.choices(&key, query.as_deref()).map_err(to_joy)
+        call().choices(&key, query.as_deref()).map_err(to_joy)
     }
 
     fn check(key: String, value: String) -> Result<(), JoyError> {
-        CALL.check(&key, &value).map_err(to_joy)
+        call().check(&key, &value).map_err(to_joy)
     }
 
-    fn run(command: String, _: Vec<(String, String)>) -> Result<String, JoyError> {
-        CALL.run(&command)
+    fn run(command: String, args: Vec<(String, String)>) -> Result<String, JoyError> {
+        call()
+            .run(&command, &args)
             .map(|lines| nodes(&lines))
             .map_err(to_joy)
     }
@@ -82,7 +87,7 @@ impl Plugin for Planner {
 
 impl Wake for Planner {
     fn wake() -> Result<(), JoyError> {
-        CALL.wake().map_err(to_joy)
+        call().wake().map_err(to_joy)
     }
 }
 
@@ -316,6 +321,28 @@ impl host::Screen for Joy {
 
     fn cancelled(&self) -> bool {
         ui::cancelled()
+    }
+}
+
+impl host::Browser for Joy {
+    fn redirect(&self) -> Option<Redirect> {
+        ui::open_redirect().map(|redirect| Redirect {
+            address: redirect.address,
+            state: redirect.state,
+        })
+    }
+
+    fn open(&self, url: &str) -> bool {
+        ui::open_url(url)
+    }
+
+    fn came_back(&self, state: &str, wait: Duration) -> Option<String> {
+        let wait = u32::try_from(wait.as_secs()).unwrap_or(u32::MAX);
+        ui::await_redirect(state, wait)
+    }
+
+    fn unguessable(&self) -> Vec<u8> {
+        wasip2::random::random::get_random_bytes(32)
     }
 }
 

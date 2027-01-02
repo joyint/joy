@@ -156,6 +156,11 @@ impl Users {
 /// what it was refused is forgotten.
 pub fn forget_account(host: &dyn Host) -> Result<(), Error> {
     host.set_data(Scope::Local, PEOPLE, None)?;
+    forget_rest(host)
+}
+
+/// What was in the way is gone, so the next look may begin at once.
+pub fn forget_rest(host: &dyn Host) -> Result<(), Error> {
     if let Some(mut state) = read::<State>(host, Scope::Local, STATE)? {
         state.rest = None;
         state.save(host)?;

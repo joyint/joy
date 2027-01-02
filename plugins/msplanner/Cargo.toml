@@ -16,13 +16,17 @@ name = "components"
 path = "tests/components/main.rs"
 
 [dependencies]
+base64ct = { version = "1", features = ["alloc"] }
 chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { version = "0.10", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 joy-plugin-sdk = { workspace = true }
+wasip2 = "2.0.2"
 
 [dev-dependencies]
 joy-plugin-sdk = { workspace = true }
 joy-test-env = { path = "../../crates/joy-test-env" }
+wasip2 = "2.0.2"

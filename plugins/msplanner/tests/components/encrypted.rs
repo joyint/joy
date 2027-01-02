@@ -28,7 +28,7 @@ fn shared_text(m: &Machine) -> String {
 }
 
 fn status(m: &Machine) -> Vec<String> {
-    texts(&m.call().run("status").unwrap())
+    texts(&m.call().run("status", &[]).unwrap())
 }
 
 #[test]
