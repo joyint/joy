@@ -179,8 +179,8 @@ impl Way {
 /// this CLI has), and the engine's detail line. A sync is never this command's
 /// answer: it never writes to stdout and never changes the exit code.
 fn report_refusal(root: &std::path::Path, way: Way, error: &joy_core::error::JoyError) {
-    let host = crate::contact_report::host_of_checkout(root);
-    crate::contact_report::Refusal::of(&host, error).say_aside(way.headline(), way.tail());
+    let remote = crate::contact_report::remote_of_checkout(root);
+    crate::contact_report::Refusal::of(&remote, error).say_aside(way.headline(), way.tail());
 }
 
 /// The @mention view of one chat for `me`: when the newest mention happened,

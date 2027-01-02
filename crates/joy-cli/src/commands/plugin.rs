@@ -16,13 +16,15 @@ use joy_core::guard::Action;
 use joy_core::host::{process_host, HostKind};
 use joy_core::plugins::files::{Layer, PluginFiles};
 use joy_core::plugins::Error;
+use joy_core::vcs::contact::host_of;
 use joy_plugins::local::{change_setting, Chosen, Files, Keychain, Machine};
 use joy_plugins::rights::writes_items;
 use joy_plugins::services::{Config, SecretScope, Secrets};
 use joy_plugins::{Command as PluginCommand, Field, FieldScope, Hosting, Plugin};
 use serde::Serialize;
 
-use crate::plugins::{asking, machine, plain, root};
+use crate::contact_report::{remote_of_checkout, sign_in_line};
+use crate::plugins::{acts_for_an_ai, asking, machine, plain, root};
 use crate::{color, output, JOY};
 
 const CONFIG: &str = "config";
@@ -65,7 +67,13 @@ pub fn read(
             joy.get_matches_from(args);
             bail!("{id} is no command")
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => {
+            if args.iter().any(|arg| arg == "--json") {
+                output::set_mode(output::OutputMode::Json);
+            }
+            let error = error.into();
+            return Err(refuse(Refused::of(id, None, &error), error));
+        }
     };
     let matches = joy
         .subcommand(command_of(id, &chosen.plugin)?)
@@ -271,9 +279,65 @@ pub fn run(call: Call) -> Result<()> {
     let machine = machine(root)?;
     match call.matches.subcommand() {
         Some((CONFIG, matches)) => config(&machine, root, &call.id, matches),
-        Some((name, matches)) => run_command(&machine, root, &call.id, name, matches),
+        Some((name, matches)) => run_command(&machine, root, &call.id, name, matches)
+            .map_err(|error| refuse(Refused::of(&call.id, server_named(matches), &error), error)),
         None => bail!("{} needs a command", call.id),
     }
+}
+
+/// A command of a plugin that failed, as `--json` tells it.
+#[derive(Debug, Serialize, PartialEq)]
+struct Refused {
+    /// The server it was about, empty where there is none.
+    host: String,
+    state: &'static str,
+    message: String,
+    /// The one next step, empty where the message names it or there is none.
+    action: String,
+}
+
+impl Refused {
+    fn of(id: &str, server: Option<&str>, error: &anyhow::Error) -> Refused {
+        let state = match error.downcast_ref::<Error>() {
+            Some(Error::NotAllowed(_)) => "plugin_not_allowed",
+            Some(Error::Denied(_)) => "denied",
+            Some(Error::NeedsSignIn(_)) => "needs_sign_in",
+            Some(Error::Unreachable(_)) => "offline",
+            Some(Error::Unavailable(_)) => "unsupported",
+            _ => "error",
+        };
+        let message = format!("{error:#}");
+        let remote = match server {
+            Some(server) => server.to_string(),
+            None => root().map_or_else(String::new, |root| remote_of_checkout(&root)),
+        };
+        let says_it = message.contains("`joy ") || acts_for_an_ai();
+        let action = match state {
+            "plugin_not_allowed" => format!("run `{JOY} plugins enable {id}`"),
+            "needs_sign_in" if !says_it => sign_in_line(&remote, &asking(root().as_deref())),
+            _ => String::new(),
+        };
+        Refused {
+            host: host_of(&remote),
+            state,
+            message,
+            action,
+        }
+    }
+}
+
+/// With `--json` the refusal is the command's answer and ends the run.
+fn refuse(refused: Refused, error: anyhow::Error) -> anyhow::Error {
+    if !output::is_json() || output::emit(refused).is_err() {
+        return error;
+    }
+    crate::say_what_waits();
+    std::process::exit(1);
+}
+
+fn server_named(matches: &ArgMatches) -> Option<&str> {
+    let server = matches.try_get_one::<String>("plugin:server").ok()??;
+    Some(server.as_str())
 }
 
 fn run_command(
@@ -574,6 +638,39 @@ mod tests {
 
     fn some(text: &str) -> Option<String> {
         Some(text.to_string())
+    }
+
+    #[test]
+    fn a_failed_command_has_a_state_word_and_the_next_step() {
+        let of = |error: Error| {
+            let refused = Refused::of("github", Some("git.example.com:8443"), &error.into());
+            assert_eq!(refused.host, "git.example.com");
+            (refused.state, refused.action)
+        };
+        let words = [
+            (Error::Denied("x".into()), "denied"),
+            (
+                Error::NeedsSignIn("run `joy github login`".into()),
+                "needs_sign_in",
+            ),
+            (Error::Unreachable("x".into()), "offline"),
+            (Error::Unavailable("x".into()), "unsupported"),
+            (Error::Invalid("x".into()), "error"),
+        ];
+        for (error, word) in words {
+            assert_eq!(of(error), (word, String::new()));
+        }
+        assert_eq!(
+            of(Error::refused("GitHub", "github")),
+            (
+                "plugin_not_allowed",
+                "run `joy plugins enable github`".to_string()
+            )
+        );
+        let (_, action) = of(Error::NeedsSignIn(
+            "GitHub did not accept this token".into(),
+        ));
+        assert!(!action.is_empty());
     }
 
     #[test]

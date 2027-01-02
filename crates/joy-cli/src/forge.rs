@@ -59,9 +59,7 @@ impl ForgeRelease for PluginForge {
             }
             Err(error) => {
                 let help = match error {
-                    Error::NeedsSignIn(_) => {
-                        crate::contact_report::sign_in_line(&vcs::contact::host_of(&url), &asking)
-                    }
+                    Error::NeedsSignIn(_) => crate::contact_report::sign_in_line(&url, &asking),
                     Error::NotAllowed(_) => format!("run `{JOY} plugins enable {id}`"),
                     _ => "set `forge: none` to publish without a forge release".to_string(),
                 };
@@ -152,7 +150,13 @@ fn from_project_value(value: &str, asking: &Asking) -> Box<dyn ForgeRelease> {
     match remote::by_id(value, asking) {
         Some(plugin) => Box::new(PluginForge { plugin }),
         None => {
-            eprintln!("warning: forge '{value}' from project.yaml names no plugin");
+            match remote::refused_by_id(value, asking) {
+                Some(plugin) => {
+                    let refused = Error::refused(plugin.display(), plugin.id());
+                    eprintln!("warning: {refused}");
+                }
+                None => eprintln!("warning: forge '{value}' from project.yaml names no plugin"),
+            }
             eprintln!("  = note: falling back to git tag only (no forge release)");
             Box::new(NoForge)
         }
@@ -164,6 +168,9 @@ fn from_project_value(value: &str, asking: &Asking) -> Box<dyn ForgeRelease> {
 fn from_value(value: &str, source: &str, asking: &Asking) -> Result<Box<dyn ForgeRelease>> {
     if value == "none" {
         return Ok(Box::new(NoForge));
+    }
+    if let Some(plugin) = remote::refused_by_id(value, asking) {
+        return Err(Error::refused(plugin.display(), plugin.id()).into());
     }
     match remote::by_id(value, asking) {
         Some(plugin) => Ok(Box::new(PluginForge { plugin })),
@@ -199,18 +206,16 @@ fn auto_detect(root: &Path, asking: &Asking) -> Result<Resolution> {
                     .join(", ");
                 format!("configured remotes: {list}")
             };
-            // The host named is the remote joy contacts (`origin` or the first
-            // configured), not `remotes[0]`.
-            let host = vcs::forge::remote_url(root)
-                .map(|url| vcs::contact::host_of(&vcs::ssh_config::dialled_url(&url)))
-                .unwrap_or_default();
+            // The server named is the one of the remote joy contacts (`origin`
+            // or the first configured), not of `remotes[0]`.
+            let remote = crate::contact_report::remote_of_checkout(root);
             bail!(
                 "no supported forge detected from git remotes ({remote_summary})\n  \
                  = help: add a remote on a supported host ({}), pass --forge <value>, \
                  {}, or set `forge: none` with `joy project set forge none` to publish \
                  without a forge release",
                 supported_forges(asking).join(", "),
-                crate::contact_report::sign_in_line(&host, asking)
+                crate::contact_report::sign_in_line(&remote, asking)
             )
         }
         1 => {

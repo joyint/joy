@@ -216,7 +216,7 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
         Presence::Background if asked.token.is_some() => {}
         Presence::Background => {
             return Err(Refused::new(
-                Why::Denied,
+                Why::SignIn,
                 format!(
                     "signing in needs a person at this machine; run it in a terminal, or keep \
                      a token with `joy {} login --token-stdin`",
@@ -224,7 +224,7 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
                 ),
             ))
         }
-        Presence::Ai => return Err(Refused::new(Why::Denied, "only a person signs in")),
+        Presence::Ai => return Err(Refused::new(Why::SignIn, "only a person signs in")),
     }
     let site = server::<F>(asked.server)?;
     let scopes = scopes_at::<F>(&site, asked.access);
@@ -336,7 +336,7 @@ fn not_kept<F: Forge>(site: &Site, refused: Refused) -> Refused {
 
 fn logout<F: Forge>(named: Option<&str>, account: Option<&str>, all: bool) -> Answer<Node> {
     if context::current().presence == Presence::Ai {
-        return Err(Refused::new(Why::Denied, "an AI signs nobody out"));
+        return Err(Refused::new(Why::Unavailable, "an AI signs nobody out"));
     }
     match (named, all) {
         (Some(_), false) => Ok(Node::text(sign_out::<F>(server::<F>(named)?, account)?)),

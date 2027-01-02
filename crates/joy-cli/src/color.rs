@@ -472,13 +472,15 @@ fn is_color_enabled() -> bool {
 
 /// Detect terminal width, falling back to 80 columns.
 pub fn terminal_width() -> usize {
-    if let Ok((cols, _)) = crossterm::terminal::size() {
-        return cols as usize;
-    }
-    std::env::var("COLUMNS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(80)
+    let detected = crossterm::terminal::size().ok().map(|(columns, _)| columns);
+    width_of(detected, std::env::var("COLUMNS").ok().as_deref())
+}
+
+/// Some terminals report a width of 0; that says nothing about them.
+fn width_of(detected: Option<u16>, columns: Option<&str>) -> usize {
+    let detected = detected.map(usize::from).filter(|width| *width > 0);
+    let named = || columns?.trim().parse().ok().filter(|width| *width > 0);
+    detected.or_else(named).unwrap_or(80)
 }
 
 /// Full-width header: separator, title, separator (matches joy ls).
@@ -577,5 +579,18 @@ pub fn plural(count: usize, singular: &str) -> String {
         format!("{count} {singular}")
     } else {
         format!("{count} {singular}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_without_a_width_counts_as_unknown() {
+        assert_eq!(width_of(Some(120), Some("60")), 120);
+        assert_eq!(width_of(Some(0), Some("60")), 60);
+        assert_eq!(width_of(Some(0), Some("0")), 80);
+        assert_eq!(width_of(None, None), 80);
     }
 }

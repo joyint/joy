@@ -43,6 +43,14 @@ pub enum Error {
 }
 
 impl Error {
+    /// The person refused the plugin on this machine.
+    pub fn refused(display: &str, id: &str) -> Error {
+        Error::NotAllowed(format!(
+            "the plugin {display} is not allowed on this machine; `joy plugins enable {id}` \
+             allows it"
+        ))
+    }
+
     /// The stable word for logs and `--json`.
     pub fn state(&self) -> &'static str {
         match self {

@@ -310,6 +310,12 @@ pub trait Repositories: Send + Sync {
 pub trait RemotePlugins: Send + Sync {
     /// Those that apply where `asking` comes from: a project can bring its own.
     fn list(&self, asking: &Asking) -> Vec<Arc<dyn RemotePlugin>>;
+
+    /// Those the person has refused. They answer nothing but what they are and
+    /// what they handle.
+    fn refused(&self, _asking: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
+        Vec::new()
+    }
 }
 
 static REGISTERED: RwLock<Option<Arc<dyn RemotePlugins>>> = RwLock::new(None);
@@ -320,16 +326,35 @@ pub fn register(plugins: Arc<dyn RemotePlugins>) {
     *REGISTERED.write().unwrap_or_else(|e| e.into_inner()) = Some(plugins);
 }
 
+fn registered() -> Option<Arc<dyn RemotePlugins>> {
+    REGISTERED.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn all(asking: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
-    let registered = REGISTERED.read().unwrap_or_else(|e| e.into_inner()).clone();
-    registered
+    registered()
         .map(|plugins| plugins.list(asking))
         .unwrap_or_default()
 }
 
+/// The plugins the person has refused.
+pub fn refused(asking: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
+    registered()
+        .map(|plugins| plugins.refused(asking))
+        .unwrap_or_default()
+}
+
 pub fn by_id(id: &str, asking: &Asking) -> Option<Arc<dyn RemotePlugin>> {
+    with_id(id, all(asking))
+}
+
+/// The plugin of that name, where the person has refused it.
+pub fn refused_by_id(id: &str, asking: &Asking) -> Option<Arc<dyn RemotePlugin>> {
+    with_id(id, refused(asking))
+}
+
+fn with_id(id: &str, plugins: Vec<Arc<dyn RemotePlugin>>) -> Option<Arc<dyn RemotePlugin>> {
     let id = id.trim();
-    all(asking)
+    plugins
         .into_iter()
         .find(|plugin| plugin.id().eq_ignore_ascii_case(id))
 }
@@ -350,17 +375,35 @@ pub fn responsible(
     remotes: &[(String, String)],
     asking: &Asking,
 ) -> Option<(Arc<dyn RemotePlugin>, String)> {
+    responsible_among(all(asking), forge, remotes, asking)
+}
+
+/// The plugin [`responsible`] would name if the person had not refused it.
+pub fn refused_for(
+    forge: Option<&str>,
+    remotes: &[(String, String)],
+    asking: &Asking,
+) -> Option<Arc<dyn RemotePlugin>> {
+    responsible_among(refused(asking), forge, remotes, asking).map(|(plugin, _)| plugin)
+}
+
+fn responsible_among(
+    plugins: Vec<Arc<dyn RemotePlugin>>,
+    forge: Option<&str>,
+    remotes: &[(String, String)],
+    asking: &Asking,
+) -> Option<(Arc<dyn RemotePlugin>, String)> {
     let urls: Vec<String> = remotes
         .iter()
         .map(|(_, url)| crate::vcs::ssh_config::dialled_url(url))
         .collect();
     if let Some(id) = forge {
-        let plugin = by_id(id, asking)?;
+        let plugin = with_id(id, plugins)?;
         let handled = urls.iter().find(|url| plugin.handles(url, asking));
         let url = handled.or(urls.first())?.clone();
         return Some((plugin, url));
     }
-    all(asking).into_iter().find_map(|plugin| {
+    plugins.into_iter().find_map(|plugin| {
         let url = urls.iter().find(|url| plugin.handles(url, asking))?.clone();
         Some((plugin, url))
     })

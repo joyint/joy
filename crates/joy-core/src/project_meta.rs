@@ -151,6 +151,9 @@ fn normalize_forge_value(value: &str, asking: &Asking) -> Result<Option<String>>
     if plugins.iter().any(|plugin| plugin.id() == trimmed) {
         return Ok(Some(trimmed.to_string()));
     }
+    if let Some(plugin) = crate::plugins::remote::refused_by_id(trimmed, asking) {
+        return Err(crate::plugins::Error::refused(plugin.display(), plugin.id()).into());
+    }
     bail!(
         "unsupported forge '{trimmed}'\n  = help: supported values are: {}, none (pass an empty value to clear)",
         plugins

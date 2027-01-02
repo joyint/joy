@@ -467,8 +467,8 @@ fn say_a_contact_aside(
     tail: &str,
     error: &joy_core::error::JoyError,
 ) {
-    let host = contact_report::host_of_checkout(root);
-    contact_report::Refusal::of(&host, error).say_aside(headline, tail);
+    let remote = contact_report::remote_of_checkout(root);
+    contact_report::Refusal::of(&remote, error).say_aside(headline, tail);
 }
 
 /// Lends joy-core this terminal for the host key question, only where a person

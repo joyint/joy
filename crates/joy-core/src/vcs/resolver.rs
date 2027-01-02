@@ -928,8 +928,14 @@ fn ask_plugin(
         .and_then(|project| project.forge);
     let remotes = [(String::new(), remote.to_string())];
     let Some((plugin, url)) = remote::responsible(forge.as_deref(), &remotes, &asking) else {
+        let refused = remote::refused_for(forge.as_deref(), &remotes, &asking).is_some();
+        note_plugin_allowed(host, remote, !refused);
         // Remembered as well, so a poll asks nobody per contact.
-        return Asked::Answered(HostFacts::none(), FACTS_TTL);
+        let ttl = match refused {
+            true => NO_TOKEN_TTL,
+            false => FACTS_TTL,
+        };
+        return Asked::Answered(HostFacts::none(), ttl);
     };
     let mut answer = plugin.credential(&url, access, renew, &asking);
     let busy =
