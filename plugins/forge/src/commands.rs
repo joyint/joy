@@ -94,7 +94,7 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
             .filter(|value| !value.is_empty())
     };
     let node = match command {
-        "login" => Node::text(login::<F>(&SignIn {
+        "login" => login::<F>(&SignIn {
             server: arg(SERVER),
             account: arg(ACCOUNT),
             access: use_of(arg(FOR))?,
@@ -102,7 +102,7 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
             suggest: arg(SUGGEST),
             choose: arg(CHOOSE).map(|choose| choose == "true"),
             step: step(args)?,
-        })?),
+        })?,
         "logout" => logout::<F>(arg(SERVER), arg(ACCOUNT), arg(ALL) == Some("true"))?,
         "accounts" => list_accounts::<F>()?,
         other => return Err(Error::NotFound(format!("there is no command {other}"))),
@@ -169,7 +169,7 @@ fn scopes_at<F: Forge>(site: &Site, access: Access) -> &str {
     }
 }
 
-fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
+fn login<F: Forge>(asked: &SignIn) -> Answer<Node> {
     let expected = asked.account;
     match context::current().presence {
         Presence::Person => {}
@@ -209,7 +209,12 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
                 .collect();
             match oauth::sign_in(&site, client_id, scopes, &extra, asked.step)? {
                 Some(grant) => grant,
-                None => return Ok(format!("The sign-in to {} has started.", site.name)),
+                None => {
+                    return Ok(Node::text(format!(
+                        "The sign-in to {} has started.",
+                        site.name
+                    )))
+                }
             }
         }
         (None, None) if asked.step == Step::Whole => by_hand::<F>(&site)?,
@@ -248,9 +253,23 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
         };
     }
     let done = format!("Signed in to {} as {}.", site.name, account.login);
+    let source = match client_id {
+        Some(_) => "browser",
+        None => "token",
+    };
+    let login = account.login.clone();
     accounts::sign_in(&site.address, account, &grant.tokens)?;
     pick::forget(&site);
-    Ok(done)
+    Ok(Node::group(
+        "Sign-in",
+        vec![
+            Node::text(done),
+            Node::value("State", "signed-in"),
+            Node::value("Login", login),
+            Node::value("Source", source),
+            Node::value("Stored in", JOY),
+        ],
+    ))
 }
 
 /// Where joy has no app registration the person hands over an access token.

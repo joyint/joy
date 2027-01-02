@@ -185,6 +185,37 @@ pub fn signed_in(desk: &Desk, forge: &FakeForge, token: &str) -> String {
         .unwrap()
 }
 
+#[test]
+fn a_sign_in_answers_its_state_its_login_its_source_and_where_it_is_kept() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("ghp_1");
+    let said: serde_json::Value =
+        serde_json::from_str(&signed_in(&desk, &forge, "ghp_1")).unwrap();
+    let values: Vec<(String, String)> = said["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["kind"] == "value")
+        .map(|node| {
+            let text = |name: &str| node[name].as_str().unwrap_or_default().to_string();
+            (text("label"), text("value"))
+        })
+        .collect();
+    let values: Vec<(&str, &str)> = values
+        .iter()
+        .map(|(label, value)| (label.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("State", "signed-in"),
+            ("Login", "anna"),
+            ("Source", "token"),
+            ("Stored in", "joy"),
+        ]
+    );
+}
+
 pub fn remote(forge: &FakeForge) -> String {
     format!("{}/acme/api.git", forge.base())
 }
