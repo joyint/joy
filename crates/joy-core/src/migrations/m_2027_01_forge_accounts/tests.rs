@@ -232,7 +232,7 @@ fn a_second_account_without_an_id_goes_by_its_login() {
     assert_eq!(ids, [("", "ada"), ("grace", "grace")]);
     let token = new.get("gitea", "https://codeberg.org", "access-token grace");
     assert_eq!(token.unwrap().as_deref(), Some("2"));
-    assert!(!file.exists());
+    assert_eq!(read_document(&file).unwrap(), old);
 }
 
 #[test]
