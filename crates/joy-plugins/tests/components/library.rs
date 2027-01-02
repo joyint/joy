@@ -159,6 +159,18 @@ fn bi_is_built_in_and_asks_to_read_only() {
 }
 
 #[test]
+fn every_built_in_plugin_hands_out_its_readme_and_bi_its_icon() {
+    for plugin in built_in() {
+        assert!(plugin.file("README.md").is_some(), "{}", plugin.id);
+    }
+    let bi = built_in().iter().find(|plugin| plugin.id == "bi").unwrap();
+    assert!(bi.file("README.de.md").is_some());
+    assert!(bi.file("favicon.png").unwrap().starts_with(b"\x89PNG"));
+    assert!(bi.file("favicon.svg").unwrap().starts_with(b"<svg"));
+    assert!(bi.file("other").is_none());
+}
+
+#[test]
 fn a_file_that_is_no_plugin_says_so_without_being_started() {
     let case = Case::new();
     case.put("person", b"hello");

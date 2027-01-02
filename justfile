@@ -194,6 +194,7 @@ sync-wit:
 _embed-plugins:
     cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea -p bi
     mkdir -p crates/joy-plugins/embedded
+    for id in github gitlab gitea bi; do mkdir -p crates/joy-plugins/embedded/$id; cp plugins/$id/README*.md plugins/$id/favicon.* crates/joy-plugins/embedded/$id/ 2>/dev/null || true; done
     cp plugins/target/wasm32-wasip2/release/github.wasm plugins/target/wasm32-wasip2/release/gitlab.wasm plugins/target/wasm32-wasip2/release/gitea.wasm plugins/target/wasm32-wasip2/release/bi.wasm crates/joy-plugins/embedded/
 
 # Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
@@ -205,6 +206,7 @@ plugin-registry directory unsigned="":
     cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p msplanner
     cargo run --release -p joy-plugins --example registry -- {{unsigned}} "{{directory}}" plugins/target/wasm32-wasip2/release/msplanner.wasm
     for id in msplanner; do cp plugins/$id/README*.md plugins/$id/texts*.json "{{directory}}/$id/" || exit 1; done
+    for id in msplanner; do for extra in favicon.svg favicon.png images; do if [ -e plugins/$id/$extra ]; then cp -R plugins/$id/$extra "{{directory}}/$id/" || exit 1; fi; done; done
 
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)
@@ -923,7 +925,7 @@ _package-check:
     done < <(cargo metadata --format-version 1 | jq -r '.workspace_root as $root | .packages[]
         | select(.source == null and .publish == null and (.manifest_path | startswith($root + "/") | not))
         | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
-    trap 'rm -f crates/joy-plugins/embedded/*.wasm' EXIT
+    trap 'rm -rf crates/joy-plugins/embedded' EXIT
     just _embed-plugins
     # --allow-dirty: the new versions are recorded only after this
     cargo publish --workspace --dry-run --allow-dirty ${siblings[@]+"${siblings[@]}"}
