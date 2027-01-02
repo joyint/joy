@@ -118,8 +118,9 @@ pub trait Forge: 'static {
         Ok(())
     }
 
-    /// What the browser's address needs besides the usual.
-    fn authorize_with(_login: Option<&str>) -> Vec<(&'static str, String)> {
+    /// What the browser's address needs besides the usual: the login to offer
+    /// and whether to show the choice of accounts.
+    fn authorize_with(_login: Option<&str>, _choose: Option<bool>) -> Vec<(&'static str, String)> {
         Vec::new()
     }
 
