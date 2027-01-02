@@ -91,7 +91,7 @@ fn bare(id: &str, login: &str, name: Option<String>) -> Account {
     }
 }
 
-fn asked_who<F: Forge>(site: &Site, holder: Holder) -> Answer<Account> {
+pub fn asked_who<F: Forge>(site: &Site, holder: Holder) -> Answer<Account> {
     let held = pick::token_of::<F>(site, holder, false)?;
     let who = F::user(&site.api::<F>(Some(&held.token)))?;
     learn(site, &held, &who);
