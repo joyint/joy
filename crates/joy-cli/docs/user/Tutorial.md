@@ -1207,16 +1207,16 @@ The merge button turns green.
 
 A plugin connects joy with another tool, or adds commands of its own. It runs inside joy and reaches only what you allow: the servers it names, the items, and the programs it names. It cannot read your files.
 
-Three plugins are built into joy: `github`, `gitlab` and `gitea` (which is also for Forgejo and Codeberg). Others you install when you want them.
+Four plugins are built into joy: `github`, `gitlab` and `gitea` (which is also for Forgejo and Codeberg), and `bi`. Others you install when you want them.
 
 ```sh
 joy plugins ls                # every plugin with its state, place, vendor and rights
-joy plugins install bi        # download a plugin for yourself
-joy bi                        # the commands of the plugin
+joy plugins install msplanner # download a plugin for yourself
+joy bi                        # the commands of a plugin
 joy bi velocity 30d           # run one
 joy plugins update            # update all installed plugins
 joy plugins disable bi        # take the permission back
-joy plugins remove bi         # remove the file; its settings stay
+joy plugins remove msplanner  # remove the file; its settings stay
 ```
 
 ### Installing a plugin
@@ -1224,15 +1224,14 @@ joy plugins remove bi         # remove the file; its settings stay
 `joy plugins install <ID>` downloads a plugin from `plugins.joyint.com`, checks the file, and puts it into your own plugin directory. joy contacts that server only when you install or update.
 
 ```
-$ joy plugins install bi
-Installed Joy BI 1.0.0 in ~/.local/share/joy/plugins/bi/bi.wasm, vendor unknown.
+$ joy plugins install msplanner
+Installed MS Planner 1.0.0 in ~/.local/share/joy/plugins/msplanner/msplanner.wasm, vendor unknown.
 ```
 
 Today these can be installed:
 
 | Plugin | What it does |
 |--------|--------------|
-| `bi` | Joy BI: reports on milestones, pace and remaining work |
 | `msplanner` | MS Planner: keeps the items of a project and the tasks of a Microsoft Planner plan the same; [not ready yet](#example-ms-planner) |
 
 A plugin from somebody else is a file you put in place yourself, see [Where plugins lie](#where-plugins-lie).
@@ -1245,8 +1244,8 @@ Before a plugin runs for the first time, joy shows what it may do and asks you:
 $ joy bi velocity 30d
 Joy BI 1.0.0
 
-  Place        ~/.local/share/joy/plugins/bi/bi.wasm
-  Vendor       unknown
+  Place        built into joy
+  Vendor       Joydev GmbH
   Network      none
   Items        read
   Commands     none
@@ -1286,8 +1285,8 @@ After that everybody allows it on their own machine, and enters their passphrase
 
 ```sh
 joy plugins update            # every installed plugin
-joy plugins update bi         # only this one
-joy plugins remove bi
+joy plugins update msplanner  # only this one
+joy plugins remove msplanner
 ```
 
 The built-in plugins come with joy, so `joy update` renews them, and they cannot be removed. Where a package manager installed a plugin, joy names the command of that package manager instead.
@@ -1375,10 +1374,9 @@ You can sign in to several servers, and with several accounts on one server. `lo
 
 ### Example: Joy BI
 
-Joy BI reads the items and counts. It contacts no server and changes nothing.
+Joy BI is built into joy. It reads the items and counts. It contacts no server and changes nothing.
 
 ```sh
-joy plugins install bi
 joy bi report                 # the project over the last 8 weeks
 joy bi milestone CB-MS-01     # progress, burndown and likely end
 joy bi velocity 2w            # items done in a window: 48h, 30d, 2w, 3m

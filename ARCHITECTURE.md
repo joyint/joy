@@ -25,7 +25,7 @@ The MIT-licensed crates (`crates/`); the two the others build on:
 
 Beside them: **joy-model** (member references and interaction levels, shared with the browser build), **joy-ai** (AI tool setup and the turn engine), **joy-chat** and **joy-chat-store** (the sealed chats and their Git storage), **joy-plugins** (runs plugins, which are WebAssembly modules, with the rights a person allowed), **joy-telemetry**, **joy-process**, and for tests only **joy-test-env**, **joy-test-plugin** and **joy-forge-fake**.
 
-The plugins themselves are a workspace of their own, `plugins/`, built for `wasm32-wasip2`: the SDK (`sdk`), **github**, **gitlab** and **gitea** with what they share (`forge`), **bi**, **msplanner** and an example. Their interfaces are the WIT files in `crates/joy-plugins/wit`.
+The plugins themselves are a workspace of their own, `plugins/`, built for `wasm32-wasip2`: the SDK (`sdk`), **github**, **gitlab** and **gitea** with what they share (`forge`), **bi**, **msplanner** and an example. github, gitlab, gitea and bi are built into joy. Their interfaces are the WIT files in `crates/joy-plugins/wit`.
 
 AI members use Joy the way humans do: an AI agent (for example Claude Code) invokes the `joy` CLI for its work on the item store - `joy show`, `joy ls`, `joy add`, `joy comment` - and `joy-core` governs those calls exactly as it governs a human caller (capabilities, status gates and `allow_ai`, signed delegation, and the audit log). The agent's execution sandbox and orchestration, and the platform's server side, live in the separate, commercially licensed platform and app projects.
 

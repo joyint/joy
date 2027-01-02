@@ -148,6 +148,17 @@ fn a_folder_cannot_replace_a_built_in_plugin() {
 }
 
 #[test]
+fn bi_is_built_in_and_asks_to_read_only() {
+    let case = Case::new();
+    let found = case.library().find("bi");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].source, Source::BuiltIn);
+    let rights = found[0].load().unwrap().manifest().rights.clone();
+    assert!(!joy_plugins::rights::writes_items(&rights));
+    assert!(rights.hosts.is_empty());
+}
+
+#[test]
 fn a_file_that_is_no_plugin_says_so_without_being_started() {
     let case = Case::new();
     case.put("person", b"hello");

@@ -7,7 +7,7 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const BUILT_IN: &[&str] = &["github", "gitlab", "gitea"];
+const BUILT_IN: &[&str] = &["github", "gitlab", "gitea", "bi"];
 
 fn main() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo names the crate"));

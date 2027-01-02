@@ -192,9 +192,9 @@ sync-wit:
 # Put the built-in plugins into crates/joy-plugins/embedded
 [private]
 _embed-plugins:
-    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea -p bi
     mkdir -p crates/joy-plugins/embedded
-    cp plugins/target/wasm32-wasip2/release/github.wasm plugins/target/wasm32-wasip2/release/gitlab.wasm plugins/target/wasm32-wasip2/release/gitea.wasm crates/joy-plugins/embedded/
+    cp plugins/target/wasm32-wasip2/release/github.wasm plugins/target/wasm32-wasip2/release/gitlab.wasm plugins/target/wasm32-wasip2/release/gitea.wasm plugins/target/wasm32-wasip2/release/bi.wasm crates/joy-plugins/embedded/
 
 # Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
 # (32 bytes in hex); only `--unsigned` leaves them without a signature. The
@@ -202,9 +202,9 @@ _embed-plugins:
 # Build and sign the plugins people install, and write them with their index.json, READMEs and texts into <directory> [--unsigned]
 plugin-registry directory unsigned="":
     @case "{{unsigned}}" in ""|--unsigned) ;; *) echo "error: the only option is --unsigned" >&2; exit 1 ;; esac
-    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p bi -p msplanner
-    cargo run --release -p joy-plugins --example registry -- {{unsigned}} "{{directory}}" plugins/target/wasm32-wasip2/release/bi.wasm plugins/target/wasm32-wasip2/release/msplanner.wasm
-    for id in bi msplanner; do cp plugins/$id/README*.md plugins/$id/texts*.json "{{directory}}/$id/" || exit 1; done
+    cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p msplanner
+    cargo run --release -p joy-plugins --example registry -- {{unsigned}} "{{directory}}" plugins/target/wasm32-wasip2/release/msplanner.wasm
+    for id in msplanner; do cp plugins/$id/README*.md plugins/$id/texts*.json "{{directory}}/$id/" || exit 1; done
 
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)
