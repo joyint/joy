@@ -1,0 +1,6 @@
+branch: "fix/plugin-host-round"
+day: 2027-01-02
+checksum: { value: "sha256:c2091b1ba80dde6cf72a6e157f1c2c1ebec9fabf23170222b97b813a88ca2bed", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2027-01-02T16:58:35.452Z", events: 2 }
+events:
+- { at: "2027-01-02T16:58:35.187Z", target: "auth", event: auth.session_created, by: "claude delegated-by:horst.schwarz@joydev.com", details: "session created for claude via delegation token" }
+- { at: "2027-01-02T16:58:35.452Z", target: "JOY-033C-BA", event: item.created, by: "claude delegated-by:horst.schwarz@joydev.com" }
