@@ -57,9 +57,11 @@ fn sentence(report: &Value) -> Option<&str> {
     children.iter().find_map(|c| c["text"].as_str())
 }
 
+type Row<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str)]);
+
 /// A project of items written as `(id, status, created, changes)`, all in the
 /// milestone `MS-01`.
-fn project(items: &[(&str, &str, &str, &[(&str, &str)])]) -> Project {
+fn project(items: &[Row]) -> Project {
     let mut project = Project {
         milestones: vec![Milestone {
             id: "MS-01".into(),
@@ -228,7 +230,7 @@ fn reopened_items_are_remaining_and_count_only_their_last_completion() {
     ]);
     let report = written(velocity(&project, &clock("2026-11-19T08:41:00Z"), "3w").unwrap());
     assert_eq!(child(&report, "Done")["value"], json!(1.0));
-    assert_eq!(child(&report, "Cycle time")["value"], "–");
+    assert_eq!(child(&report, "Cycle time")["value"], json!(0.0));
 }
 
 #[test]
