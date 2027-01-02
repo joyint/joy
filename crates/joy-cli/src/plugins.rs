@@ -163,10 +163,10 @@ fn request(found: &Found, manifest: &Manifest) -> String {
     text
 }
 
-/// Text of a plugin without control characters, which could rewrite what a
-/// terminal shows.
+/// Text of a plugin without control or invisible formatting characters, which
+/// could rewrite what a terminal shows.
 pub fn plain(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+    joy_plugins::text::plain(text)
 }
 
 struct AtTerminal;
@@ -344,7 +344,7 @@ Example 1.2.3
     #[test]
     fn a_plugin_cannot_rewrite_the_question() {
         assert_eq!(
-            plain("graph\u{1b}[2K\r.example.com\n"),
+            plain("graph\u{1b}[2K\r.example.com\n\u{202e}"),
             "graph[2K.example.com"
         );
     }

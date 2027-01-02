@@ -31,6 +31,7 @@ mod servers;
 pub mod services;
 pub mod signature;
 mod state;
+pub mod text;
 mod version;
 
 pub use adapter::{Hosting, Remotes};
