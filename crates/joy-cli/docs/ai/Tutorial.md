@@ -318,7 +318,7 @@ The `Delegated-By:` line names the human operator who delegated to you for this 
 
 A plugin adds commands: `joy plugins ls` lists the plugins with their state and rights, `joy <plugin>` shows the commands of one, and `joy <plugin> <command> --json` answers as data. `joy bi report --json`, for example, gives the progress of the project, if the plugin is installed and allowed.
 
-A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person. The person's tutorial explains both, and how to write a plugin: `joy tutorial`.
+A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person. When one is needed, name the command to your person.
 
 ## Minimum AI hygiene
 

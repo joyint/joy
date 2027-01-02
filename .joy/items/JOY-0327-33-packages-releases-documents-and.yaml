@@ -35,5 +35,9 @@ comments:
   date: 2027-01-01T23:37:16.574643526Z
   text: '[x] The tutorials, the SDK''s readme and the example plugin Digest describe the WebAssembly plugins for users and authors; a test holds the tutorial''s plugin to the built one. Packages, releases and workflows are not part of this.'
 
-description: Installers, packages and workflows ship one binary; plugin build and signing; ARCHITECTURE and README. joy tutorial shows plugins for users (install, allow, enable, disable, settings, update, remove) and how to develop one (SDK, build, try, sign, publish); the AI tutorial and a plugin author guide match it.
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T01:16:58.383892990Z
+  text: '[x] The tutorials hold only what one does with the command line. The SDK''s README points to the developer page on joyint.com/docs, whose example is plugins/example/digest.'
+
+description: Installers, packages and workflows ship one binary; plugin build and signing; ARCHITECTURE and README. joy tutorial shows plugins for users (find, install, allow, enable, disable, settings, sign in, update, remove). Developing a plugin is described on joyint.com/docs and in the SDK's README. The AI tutorial holds only what an AI member does with joy.
 
