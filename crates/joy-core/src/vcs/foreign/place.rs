@@ -391,10 +391,21 @@ impl Dir {
             Ok(Kind::Dir) => {}
             Ok(_) => return self.unlink(&name(entry)?, 0).map(|()| None),
         }
-        let c_name = name(entry)?;
-        // SAFETY: `c_name` ends in a zero byte; the entry is a directory.
-        done(unsafe { libc::fchmodat(self.0.as_raw_fd(), c_name.as_ptr(), 0o700, 0) })?;
+        self.open_up(&name(entry)?)?;
         self.dir(entry).map(Some)
+    }
+
+    /// Lets the owner read and write the directory `entry`. A link is an error.
+    pub(super) fn open_up(&self, entry: &CStr) -> io::Result<()> {
+        // SAFETY: `entry` ends in a zero byte.
+        done(unsafe {
+            libc::fchmodat(
+                self.0.as_raw_fd(),
+                entry.as_ptr(),
+                0o700,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        })
     }
 }
 

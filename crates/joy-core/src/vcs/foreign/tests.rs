@@ -1414,6 +1414,85 @@ fn what_is_no_part_of_the_job_is_left_out() {
 }
 
 #[test]
+fn a_file_over_the_limit_is_left_out_and_the_rest_arrives() {
+    let huge = |path: PathBuf| {
+        let file = std::fs::File::create(path).unwrap();
+        file.set_len(17 << 30).unwrap();
+    };
+    let mut world = World::new();
+    world.work(CHILD_FILE, ROUND_CHILD);
+    huge(world.items().join(".joy/items/RD-0005-AA-new.yaml"));
+    huge(world.items().join(OTHER_FILE));
+    let took = world.take_with();
+    moved(took.taken);
+    assert_eq!(
+        took.left_out,
+        [OTHER_FILE, ".joy/items/RD-0005-AA-new.yaml"]
+    );
+    assert_eq!(world.landed(CHILD_FILE), ROUND_CHILD);
+    renew_items(&world.repo(), &world.copy(), &world.facts).unwrap();
+    assert_eq!(world.of_items(OTHER_FILE), START[4].1);
+
+    put(&world.code(), "one.txt", "1");
+    huge(world.code().join(OTHER_FILE));
+    let took = world.take_code_with();
+    moved(took.taken);
+    assert_eq!(took.left_out, [OTHER_FILE]);
+    world.go_on();
+    assert_eq!(world.of_code(OTHER_FILE), START[4].1);
+}
+
+#[test]
+fn a_taken_item_has_the_name_joy_gives_it() {
+    for name in ["a: b", "CON ", "Oil-The-Big-Winch", "other"] {
+        let world = World::new();
+        world.work(&format!(".joy/items/RD-0003-04-{name}.yaml"), ROUND_TASK);
+        std::fs::remove_file(world.items().join(TASK_FILE)).unwrap();
+        let tip = moved(world.take());
+        assert_eq!(world.landed(TASK_RENAMED), ROUND_TASK);
+        assert!(world.tree_path(&tip, TASK_FILE).is_none());
+        let items = world.tree_path(&tip, ".joy/items").unwrap().0;
+        let repo = Repository::open(world.repo()).unwrap();
+        assert_eq!(repo.find_tree(items).unwrap().len(), 4);
+    }
+    let world = World::new();
+    std::fs::rename(
+        world.items().join(TASK_FILE),
+        world.items().join(".joy/items/RD-0003-04-a: b.yaml"),
+    )
+    .unwrap();
+    assert_eq!(world.take(), Taken::Unchanged);
+
+    for (name, lands) in [("oil-the-big-winch", TASK_RENAMED), ("a: b", TASK_FILE)] {
+        let world = World::new();
+        let sealed = "JOYCRYPT\u{1}\u{7}default";
+        put(&world.repo(), TASK_FILE, &format!("{sealed} old"));
+        commit_all(&world.repo(), "sealed");
+        let facts = world.make(Some(&world.facts)).unwrap();
+        let world = World { facts, ..world };
+        world.work(&format!(".joy/items/RD-0003-04-{name}.yaml"), sealed);
+        std::fs::remove_file(world.items().join(TASK_FILE)).unwrap();
+        moved(world.take());
+        assert_eq!(world.landed(lands), sealed);
+    }
+}
+
+#[test]
+fn a_link_is_not_opened_for_its_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o500)).unwrap();
+    symlink(&target, dir.path().join("link")).unwrap();
+    let here = Dir::open(dir.path()).unwrap();
+    assert!(here.open_up(c"link").is_err());
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&target), 0o500);
+    here.open_up(c"target").unwrap();
+    assert_eq!(mode(&target), 0o700);
+}
+
+#[test]
 fn deleting_is_left_out() {
     for path in [TASK_FILE, OTHER_FILE, JOB_FILE] {
         let world = World::new();

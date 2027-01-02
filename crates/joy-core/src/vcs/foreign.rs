@@ -780,6 +780,9 @@ fn items_taken(
         .write_tree_to(&repo)
         .and_then(|id| repo.find_tree(id))
         .map_err(git)?;
+    if tree.id() == start.tree_id() {
+        return Ok(accepted.left_out.with(Taken::Unchanged));
+    }
     let who = signature(repo_dir, author)?;
     let commit = repo
         .commit(None, &who, &who, message, &tree, &[&start])

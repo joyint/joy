@@ -162,6 +162,12 @@ impl Files<'_> {
     }
 }
 
+pub(super) fn has_length(repo: &Repository, id: Oid, len: u64) -> Result<bool, Stop> {
+    let odb = repo.odb().map_err(git)?;
+    let (size, _) = odb.read_header(id).map_err(git)?;
+    Ok(size as u64 == len)
+}
+
 /// Whether the open file has the content of the blob `id`.
 pub(super) fn is_blob(
     repo: &Repository,
@@ -169,9 +175,7 @@ pub(super) fn is_blob(
     file: std::fs::File,
     len: u64,
 ) -> Result<bool, Stop> {
-    let odb = repo.odb().map_err(git)?;
-    let (size, _) = odb.read_header(id).map_err(git)?;
-    if size as u64 != len {
+    if !has_length(repo, id, len)? {
         return Ok(false);
     }
     let mut hash = Sha1::new();

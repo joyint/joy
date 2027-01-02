@@ -10,10 +10,10 @@ use std::path::Path;
 use git2::{ObjectType, Oid, Repository, Tree};
 
 use super::place::{Budget, Dir, Kind};
-use super::tree::is_blob;
+use super::tree::{has_length, is_blob};
 use super::{git, ItemRights, LeftOut, Stop};
 use crate::event_log::{files, EventType};
-use crate::model::item::{Comment, Item, ItemType, JobFeedback};
+use crate::model::item::{item_filename, Comment, Item, ItemType, JobFeedback};
 
 const FILE: u64 = 16 << 20;
 const LINE: usize = 64 << 10;
@@ -160,6 +160,7 @@ pub(super) fn accept(
                 }
             }
             None => {
+                let path = taken_name(&path, before, &id, &new);
                 if path != *before {
                     files.insert(before.clone(), None);
                 }
@@ -292,6 +293,11 @@ impl Compare<'_> {
             self.left_out.add(path);
             return Ok(());
         };
+        let as_long = old.map(|id| has_length(self.repo, id, len)).transpose()?;
+        if len > FILE && as_long != Some(true) {
+            self.left_out.add(path);
+            return Ok(());
+        }
         self.budget.bytes(len)?;
         if let Some(id) = old {
             if is_blob(self.repo, id, file, len)? {
@@ -432,6 +438,26 @@ fn names_id(name: &str, id: &str) -> bool {
     };
     let word = title.split(['-', '.']).next().unwrap_or_default();
     id.rsplit('-').next().is_some_and(is_hash) || !is_hash(word)
+}
+
+/// The name a taken item gets: the one it has in the project, or the one joy
+/// gives it.
+fn taken_name(path: &str, before: &str, id: &str, bytes: &[u8]) -> String {
+    if path == before {
+        return path.to_string();
+    }
+    if let Some(item) = parsed(bytes) {
+        return format!(".joy/items/{}", item_filename(id, &item.title));
+    }
+    let title = path
+        .strip_prefix(".joy/items/")
+        .and_then(|name| name.strip_prefix(id)?.strip_suffix(".yaml"))
+        .unwrap_or_default();
+    if path == format!(".joy/items/{}", item_filename(id, title)) {
+        path.to_string()
+    } else {
+        before.to_string()
+    }
 }
 
 fn blobs(repo: &Repository, joy: &Tree<'_>, dir: &str) -> Result<Vec<(String, Oid)>, Stop> {

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository, Tree};
 
 use super::place::{unreadable_at, Budget, Dir, Kind};
-use super::tree::is_blob;
+use super::tree::{has_length, is_blob};
 use super::{git, is_joy, Stop};
 use crate::event_log::files;
 
@@ -350,6 +350,9 @@ impl<'r> Bring<'r> {
                     return Ok(false);
                 }
                 let (file, len) = dir.file(name).map_err(fault)?;
+                if !has_length(self.repo, id, len)? {
+                    return Ok(false);
+                }
                 self.budget.bytes(len)?;
                 is_blob(self.repo, id, file, len)
             }
