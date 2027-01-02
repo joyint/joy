@@ -35,7 +35,7 @@ impl Plugin for Hello {
             id: "hello".into(),
             display: "Hello".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            readme: "Counts the items of a project.".into(),
+            summary: "Counts the items of a project.".into(),
             rights: Rights {
                 items: ItemRights::READ,
                 ..no_rights()

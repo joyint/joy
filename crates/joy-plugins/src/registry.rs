@@ -49,12 +49,7 @@ impl Offer {
         let (needs, offers) = version::interfaces(module).ok_or(Mismatch::NoPlugin)?;
         Ok(Offer {
             url: format!("{0}/{1}/{0}.wasm", manifest.id, manifest.version),
-            summary: manifest
-                .readme
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .to_string(),
+            summary: manifest.summary,
             name: manifest.display,
             id: manifest.id,
             version: manifest.version,

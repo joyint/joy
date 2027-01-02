@@ -47,7 +47,7 @@ impl Plugin for Example {
             id: "example".into(),
             display: "Example".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            readme: "Tries out what a plugin may do.".into(),
+            summary: "Tries out what a plugin may do.".into(),
             rights: Rights {
                 hosts: vec![Host::Remotes, Host::Setting("server".into())],
                 items: ItemRights::READ | ItemRights::CREATE,

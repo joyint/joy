@@ -30,7 +30,7 @@ struct Gitea;
 impl Forge for Gitea {
     const ID: &'static str = "gitea";
     const DISPLAY: &'static str = "Gitea";
-    const README: &'static str = include_str!("../README.md");
+    const SUMMARY: &'static str = "Sign in to Gitea or Forgejo and see your repositories.";
     const HOSTS: &'static [&'static str] = &["codeberg.org"];
     const ENV: &'static [&'static str] = &["GITEA_TOKEN"];
     const COMMANDS: &'static [&'static str] = &[LIST, HELPER];

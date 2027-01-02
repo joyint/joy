@@ -33,7 +33,7 @@ struct GitLab;
 impl Forge for GitLab {
     const ID: &'static str = "gitlab";
     const DISPLAY: &'static str = "GitLab";
-    const README: &'static str = include_str!("../README.md");
+    const SUMMARY: &'static str = "Sign in to GitLab and see your projects.";
     const HOSTS: &'static [&'static str] = &["gitlab.com", "*.gitlab.com"];
     const ENV: &'static [&'static str] = &["GITLAB_TOKEN"];
     const COMMANDS: &'static [&'static str] = &[LIST, HELPER];

@@ -119,19 +119,14 @@ pub fn with_plugins(mut joy: Command) -> Command {
 
 fn command_of(id: &str, plugin: &Plugin) -> Result<Command> {
     let manifest = plugin.manifest();
-    let about = manifest.readme.lines().next().unwrap_or_default();
+    let summary = plain(&manifest.summary);
     let mut command = Command::new(id.to_string())
-        .about(plain(about))
+        .about(summary.clone())
         .long_about(format!(
             "{} {}\n\n{}",
             plain(&manifest.display),
             plain(&manifest.version),
-            manifest
-                .readme
-                .lines()
-                .map(plain)
-                .collect::<Vec<_>>()
-                .join("\n")
+            summary
         ))
         .subcommand_required(true)
         .arg_required_else_help(true);

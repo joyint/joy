@@ -21,6 +21,3 @@ pub mod mapping;
 mod plugin;
 pub mod store;
 pub mod sync;
-
-/// The plugin's own description, shown by joy.
-pub const README: &str = include_str!("../README.md");

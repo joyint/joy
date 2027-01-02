@@ -21,7 +21,7 @@ pub fn describe<F: Forge>(version: &str) -> Manifest {
         id: F::ID.to_string(),
         display: F::DISPLAY.to_string(),
         version: version.to_string(),
-        readme: F::README.to_string(),
+        summary: F::SUMMARY.to_string(),
         rights: Rights {
             hosts: named.chain(own).collect(),
             items: ItemRights::empty(),

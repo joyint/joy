@@ -75,7 +75,8 @@ pub struct NewRepository<'a> {
 pub trait Forge: 'static {
     const ID: &'static str;
     const DISPLAY: &'static str;
-    const README: &'static str;
+    /// One short line on what the plugin does.
+    const SUMMARY: &'static str;
     /// The servers the plugin reaches without a setting.
     const HOSTS: &'static [&'static str];
     /// The environment variables that may hold a token.
@@ -316,7 +317,7 @@ pub(crate) mod testing {
     impl Forge for Sample {
         const ID: &'static str = "sample";
         const DISPLAY: &'static str = "Sample";
-        const README: &'static str = "";
+        const SUMMARY: &'static str = "";
         const HOSTS: &'static [&'static str] = &["forge.example.com"];
         const ENV: &'static [&'static str] = &["SAMPLE_TOKEN"];
         const COMMANDS: &'static [&'static str] = &[];

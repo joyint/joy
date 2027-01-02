@@ -24,7 +24,7 @@ impl Plugin for Bi {
             id: "bi".into(),
             display: "Joy BI".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            readme: "Reports on milestones, pace and remaining work.".into(),
+            summary: "Reports on milestones, pace and remaining work.".into(),
             rights: Rights {
                 items: ItemRights::READ,
                 ..no_rights()

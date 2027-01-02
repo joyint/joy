@@ -36,7 +36,8 @@ interface plugin {
     id: string,
     display: string,
     version: string,
-    readme: string,
+    /// One short line on what the plugin does.
+    summary: string,
     rights: rights,
   }
 
