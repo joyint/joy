@@ -155,6 +155,19 @@ fn settings() -> Vec<Field> {
 }
 ```
 
+A `default` holds everywhere, on a platform too. A built-in value, written
+`global("client-id").per_server().built_in_for("https://github.com", "ID")` or
+`global("region").built_in("eu")`, is the maker's own and holds only on a
+person's computer where they set none; joy resolves it, so the plugin just asks
+for the key, and on a platform an administrator has to set the value first.
+
+A plugin can tell how it stands for a project. Export `State` with
+`export_state!` and answer `state::ready("Signed in.")`,
+`state::needs_sign_in("Nobody is signed in.", "login")`, `state::pending(..)` or
+`state::unknown(..)`; joy asks only when a list or page opens, gives it a few
+seconds and shows "could not check" otherwise. An output node `Node::copy(text)`
+holds up to 2000 characters to copy, which the CLI prints as they are.
+
 A plugin lists its settings with their kind in a table in every `README`, and
 `texts::table_differences` tells a test where the table differs from `settings`.
 
