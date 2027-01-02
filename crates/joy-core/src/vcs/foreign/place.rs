@@ -9,6 +9,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use super::Stop;
@@ -18,6 +19,7 @@ pub(super) const PATH: usize = 3000;
 const ENTRIES: usize = 2_000_000;
 const BYTES: u64 = 16 << 30;
 const LINK: usize = 4096;
+const FRESH: &str = ".joy-vcs.new";
 
 pub(super) enum Kind {
     Dir,
@@ -237,6 +239,79 @@ impl Dir {
         }
         target.truncate(len);
         Ok(target)
+    }
+
+    pub(super) fn again(&self) -> io::Result<Self> {
+        open_at(self.0.as_raw_fd(), c".", libc::O_DIRECTORY).map(Self)
+    }
+
+    /// Makes the directory `entry` and opens it.
+    pub(super) fn make(&self, entry: &OsStr) -> io::Result<Self> {
+        let c_name = name(entry)?;
+        self.writable()?;
+        // SAFETY: `c_name` ends in a zero byte.
+        done(unsafe { libc::mkdirat(self.0.as_raw_fd(), c_name.as_ptr(), 0o755) })?;
+        self.dir(entry)
+    }
+
+    /// Removes `entry` if it is an empty directory.
+    pub(super) fn remove_empty(&self, entry: &OsStr) -> io::Result<()> {
+        let entry = name(entry)?;
+        // SAFETY: `entry` ends in a zero byte.
+        done(unsafe { libc::unlinkat(self.0.as_raw_fd(), entry.as_ptr(), libc::AT_REMOVEDIR) })
+    }
+
+    /// Writes the file beside `entry` and puts it in its place. What stood
+    /// there, a link too, is replaced and not written to.
+    pub(super) fn write(&self, entry: &OsStr, bytes: &[u8], exec: bool) -> io::Result<()> {
+        self.writable()?;
+        self.remove_all(OsStr::new(FRESH))?;
+        let fresh = name(OsStr::new(FRESH))?;
+        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
+        let mode: libc::c_uint = if exec { 0o755 } else { 0o644 };
+        // SAFETY: `fresh` ends in a zero byte, and the descriptor is owned from
+        // here.
+        let mut file = unsafe {
+            let fd = libc::openat(
+                self.0.as_raw_fd(),
+                fresh.as_ptr(),
+                flags | libc::O_CLOEXEC,
+                mode,
+            );
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            File::from_raw_fd(fd)
+        };
+        io::Write::write_all(&mut file, bytes)?;
+        self.put(&fresh, entry)
+    }
+
+    pub(super) fn write_link(&self, entry: &OsStr, target: &[u8]) -> io::Result<()> {
+        self.writable()?;
+        self.remove_all(OsStr::new(FRESH))?;
+        let fresh = name(OsStr::new(FRESH))?;
+        let target = CString::new(target)?;
+        // SAFETY: both end in a zero byte.
+        done(unsafe { libc::symlinkat(target.as_ptr(), self.0.as_raw_fd(), fresh.as_ptr()) })?;
+        self.put(&fresh, entry)
+    }
+
+    fn put(&self, fresh: &CStr, entry: &OsStr) -> io::Result<()> {
+        let entry = name(entry)?;
+        let dir = self.0.as_raw_fd();
+        // SAFETY: both names end in a zero byte.
+        done(unsafe { libc::renameat(dir, fresh.as_ptr(), dir, entry.as_ptr()) })
+    }
+
+    fn writable(&self) -> io::Result<()> {
+        let mode = File::from(self.0.try_clone()?).metadata()?.mode();
+        if mode & 0o700 == 0o700 {
+            return Ok(());
+        }
+        let mode = (mode & 0o777 | 0o700) as libc::mode_t;
+        // SAFETY: the descriptor is open.
+        done(unsafe { libc::fchmod(self.0.as_raw_fd(), mode) })
     }
 
     fn unlink(&self, entry: &CStr, flags: i32) -> io::Result<()> {

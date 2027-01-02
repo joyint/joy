@@ -7,6 +7,7 @@
 
 #![cfg(unix)]
 
+mod bring;
 mod items;
 mod place;
 mod quarantine;
@@ -25,7 +26,8 @@ use git2::{Commit, Oid, Repository, Signature, Tree};
 use serde::{Deserialize, Serialize};
 
 use super::forge;
-use place::{unreadable_at, Budget, Dir};
+use bring::Mine;
+use place::{unreadable_at, Budget, Dir, Kind};
 use quarantine::Quarantine;
 use tree::Files;
 
@@ -49,6 +51,16 @@ pub struct CopyFacts {
     pub base: String,
     pub code_start: String,
     pub items_start: String,
+    /// What was taken of the code since the copy was last brought along.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_taken: Option<CodeTaken>,
+}
+
+/// The commit the branch of the copy went on from, and the one it stood on.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CodeTaken {
+    pub from: String,
+    pub tip: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,8 +150,10 @@ fn taken(result: Result<Took, Stop>) -> anyhow::Result<Took> {
 }
 
 /// Makes what is missing of `worktree` and `joywork` in `into`, and the local
-/// branch. A part that was made from another start than today's counts as
-/// missing.
+/// branch. A part that stands is brought to today's commit in place: what git
+/// ignores there and what is not taken yet stay. When both changed the same
+/// code, this fails and the copy stays as it is. A part without a readable
+/// repository is made anew.
 pub fn make_copy(
     plan: &CopyPlan,
     into: &Path,
@@ -161,16 +175,21 @@ fn make(plan: &CopyPlan, into: &Path, known: Option<&CopyFacts>) -> Result<CopyF
         .ok_or_else(|| anyhow::anyhow!("there is no branch {}", plan.base))?;
     let code_start = tip_here(&repo, plan.branch).unwrap_or(items_start);
     std::fs::create_dir_all(into).map_err(anyhow::Error::from)?;
-    let known = known.filter(|k| k.branch == plan.branch && k.base == plan.base);
+    let known = known.filter(|k| k.branch == plan.branch);
 
-    for (name, branch, start, was) in [
-        (CODE, plan.branch, code_start, known.map(|k| &k.code_start)),
-        (ITEMS, plan.base, items_start, known.map(|k| &k.items_start)),
-    ] {
-        let stands = std::fs::symlink_metadata(into.join(name)).is_ok_and(|m| m.is_dir());
-        if !stands || was.is_none_or(|was| *was != start.to_string()) {
-            fill(&repo, into, name, branch, start)?;
+    match (known, standing(into, CODE)) {
+        (Some(known), Some(part)) => bring_code(&repo, into, &part, known, code_start)?,
+        _ => fill(&repo, into, CODE, plan.branch, code_start)?,
+    }
+    match (known, standing(into, ITEMS)) {
+        (Some(known), Some(part)) => {
+            let facts = CopyFacts {
+                base: plan.base.to_string(),
+                ..known.clone()
+            };
+            bring_items(&repo, into, &part, &facts, items_start, Mine::Items)?
         }
+        _ => fill(&repo, into, ITEMS, plan.base, items_start)?,
     }
     let refname = format!("refs/heads/{}", plan.branch);
     if repo.refname_to_id(&refname).is_err() {
@@ -182,7 +201,110 @@ fn make(plan: &CopyPlan, into: &Path, known: Option<&CopyFacts>) -> Result<CopyF
         base: plan.base.to_string(),
         code_start: code_start.to_string(),
         items_start: items_start.to_string(),
+        code_taken: None,
     })
+}
+
+/// A part that can be worked in: its repository is there, and in `joywork` the
+/// directories joy writes.
+fn standing(copy: &Path, name: &str) -> Option<Dir> {
+    let part = Dir::open(copy).ok()?.dir(OsStr::new(name)).ok()?;
+    let own = part.dir(OsStr::new(".git")).ok()?;
+    own.dir(OsStr::new("objects")).ok()?;
+    own.dir(OsStr::new("refs")).ok()?;
+    if name == ITEMS {
+        let joy = part.dir(OsStr::new(".joy")).ok()?;
+        for written in WRITTEN.map(OsStr::new) {
+            match joy.kind(written) {
+                Ok(Kind::Dir) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return None,
+            }
+        }
+    }
+    Some(part)
+}
+
+fn bring_code(
+    repo: &Repository,
+    copy: &Path,
+    part: &Dir,
+    known: &CopyFacts,
+    now: Oid,
+) -> Result<(), Stop> {
+    let was = start_of(&known.code_start)?;
+    let refname = format!("refs/heads/{}", known.branch);
+    let own = part
+        .dir(OsStr::new(".git"))
+        .map_err(|e| unreadable_at(None, e))?;
+    let tip = quarantine::tip_of(&own, &refname).ok().flatten();
+    let taken = known.code_taken.as_ref();
+    let nothing_new = tip.is_some_and(|tip| {
+        tip == now || tip == was || taken.is_some_and(|t| t.tip == tip.to_string())
+    });
+    let (from, has) =
+        match tip {
+            _ if nothing_new || now == was => (was, taken.map_or(Ok(was), |t| start_of(&t.from))?),
+            Some(tip) if repo.graph_descendant_of(now, tip).unwrap_or(false) => (tip, tip),
+            _ => return Err(Stop::refused(
+                None,
+                "the branch moved in the project and the copy holds commits that are not taken yet",
+            )),
+        };
+    let (old, new) = (tree_of(repo, from)?, tree_of(repo, now)?);
+    let written = bring::files(repo, part, &old, &new, Mine::Code)?;
+    let behind = tip != Some(now) && (nothing_new || now != was);
+    if behind || (written && tip == Some(now)) {
+        point(repo, copy, CODE, part, &known.branch, has, now)?;
+    }
+    Ok(())
+}
+
+fn bring_items(
+    repo: &Repository,
+    copy: &Path,
+    part: &Dir,
+    known: &CopyFacts,
+    now: Oid,
+    mine: Mine,
+) -> Result<(), Stop> {
+    let was = start_of(&known.items_start)?;
+    let (old, new) = (tree_of(repo, was)?, tree_of(repo, now)?);
+    bring::files(repo, part, &old, &new, mine)?;
+    if was != now {
+        point(repo, copy, ITEMS, part, &known.base, was, now)?;
+    }
+    Ok(())
+}
+
+fn tree_of(repo: &Repository, commit: Oid) -> Result<Tree<'_>, Stop> {
+    repo.find_commit(commit).and_then(|c| c.tree()).map_err(git)
+}
+
+/// Lets the branch of a part stand on `tip`. The part has the commit `has`.
+fn point(
+    repo: &Repository,
+    copy: &Path,
+    name: &str,
+    part: &Dir,
+    branch: &str,
+    has: Oid,
+    tip: Oid,
+) -> Result<(), Stop> {
+    let fresh = copy.join(format!(".{name}.new"));
+    remove(&fresh)?;
+    let result = (|| {
+        let held = init(&fresh, "main")?;
+        send(repo, &held, tip, has)?;
+        let mut index = git2::Index::open(&held.path().join("index")).map_err(git)?;
+        index
+            .read_tree(&tree_of(repo, tip)?)
+            .and_then(|()| index.write())
+            .map_err(git)?;
+        bring::point(part, &held, branch, tip)
+    })();
+    let cleared = remove(&fresh);
+    result.and(cleared)
 }
 
 /// A full copy of the repository at `into/name`, as `git clone --no-hardlinks`
@@ -329,12 +451,12 @@ fn signature(repo: &Path, author: (&str, &str)) -> Result<Signature<'static>, St
 
 /// Takes the commits and the left-over files of `worktree` onto the branch,
 /// without what they change below `.joy`. `quarantine` is a place of our own
-/// that is gone afterwards. When `worktree` is no longer what the branch has, it
-/// is removed, so the next [`make_copy`] makes it anew.
+/// that is gone afterwards. `facts` then say what was taken; the copy itself is
+/// not touched, the next [`make_copy`] brings it along.
 pub fn take_branch(
     repo: &Path,
     copy: &Path,
-    facts: &CopyFacts,
+    facts: &mut CopyFacts,
     quarantine: &Path,
     author: (&str, &str),
     message: &str,
@@ -349,7 +471,7 @@ pub fn take_branch(
 fn branch_taken(
     repo_dir: &Path,
     copy: &Path,
-    facts: &CopyFacts,
+    facts: &mut CopyFacts,
     quarantine: &Path,
     author: (&str, &str),
     message: &str,
@@ -425,8 +547,13 @@ fn branch_taken(
             tip: new.to_string(),
         }
     };
-    if new != tip || !left_out.0.is_empty() {
-        copy.remove(OsStr::new(CODE))?;
+    if new != start || tip != start {
+        let from = facts.code_taken.take().map(|t| t.from);
+        facts.code_taken = Some(CodeTaken {
+            from: from.unwrap_or_else(|| start.to_string()),
+            tip: tip.to_string(),
+        });
+        facts.code_start = new.to_string();
     }
     Ok(left_out.with(taken))
 }
@@ -669,13 +796,17 @@ fn file_entry(path: &str, id: Oid) -> git2::IndexEntry {
     }
 }
 
-/// Makes `joywork` anew from the base branch; returns its start commit.
+/// Brings `joywork` to the base branch once its item changes were taken: what
+/// else it has below `.joy` is reset. Returns its start commit.
 pub fn renew_items(repo: &Path, copy: &Path, facts: &CopyFacts) -> anyhow::Result<String> {
     let renew = || -> Result<String, Stop> {
         let repo = ours(repo)?;
         let start = tip_here(&repo, &facts.base)
             .ok_or_else(|| anyhow::anyhow!("there is no branch {}", facts.base))?;
-        fill(&repo, copy, ITEMS, &facts.base, start)?;
+        match standing(copy, ITEMS) {
+            Some(part) => bring_items(&repo, copy, &part, facts, start, Mine::Taken)?,
+            None => fill(&repo, copy, ITEMS, &facts.base, start)?,
+        }
         Ok(start.to_string())
     };
     renew().map_err(Stop::into_error)

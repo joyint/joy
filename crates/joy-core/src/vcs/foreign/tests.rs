@@ -54,6 +54,8 @@ const ROUND_LOG: &str = include_str!("fixtures/round/log.yaml");
 struct World {
     dir: tempfile::TempDir,
     facts: CopyFacts,
+    /// The facts a take-over of the code left.
+    after: std::cell::RefCell<Option<CopyFacts>>,
 }
 
 fn put(root: &Path, path: &str, text: &str) {
@@ -96,7 +98,9 @@ impl World {
                 base: String::new(),
                 code_start: String::new(),
                 items_start: String::new(),
+                code_taken: None,
             },
+            after: Default::default(),
         };
         world.facts = world.make(None).unwrap();
         world
@@ -135,17 +139,67 @@ impl World {
 
     fn take_code_with(&self) -> Took {
         let quarantine = self.dir.path().join("quarantine");
+        let mut facts = self.facts.clone();
         let taken = take_branch(
             &self.repo(),
             &self.copy(),
-            &self.facts,
+            &mut facts,
             &quarantine,
             AUTHOR,
             "left over",
         )
         .unwrap();
         assert!(!quarantine.exists());
+        self.after.replace(Some(facts));
         taken
+    }
+
+    /// The copy as the next round finds it.
+    fn go_on(&mut self) {
+        let known = self.after.take().unwrap_or_else(|| self.facts.clone());
+        self.facts = self.make(Some(&known)).unwrap();
+    }
+
+    fn of_code(&self, path: &str) -> String {
+        std::fs::read_to_string(self.code().join(path)).unwrap()
+    }
+
+    fn of_items(&self, path: &str) -> String {
+        std::fs::read_to_string(self.items().join(path)).unwrap()
+    }
+
+    /// What git finds changed in a part, both commits and files.
+    fn changed(&self, part: &Path) -> Vec<String> {
+        let repo = Repository::open(part).unwrap();
+        let mut how = git2::StatusOptions::new();
+        how.include_untracked(true);
+        let found = repo.statuses(Some(&mut how)).unwrap();
+        found.iter().map(|s| s.path().unwrap().into()).collect()
+    }
+
+    fn tip_of(&self, part: &Path, branch: &str) -> String {
+        let repo = Repository::open(part).unwrap();
+        assert_eq!(repo.head().unwrap().shorthand().unwrap(), branch);
+        let tip = repo.head().unwrap().peel_to_commit().unwrap().id();
+        tip.to_string()
+    }
+
+    /// A commit on the branch of the job that the project got from elsewhere.
+    fn push_to_branch(&self, path: &str, text: &str) -> String {
+        let repo = Repository::open(self.repo()).unwrap();
+        let refname = format!("refs/heads/{BRANCH}");
+        let tip = repo.find_reference(&refname).unwrap();
+        let tip = tip.peel_to_commit().unwrap();
+        let blob = repo.blob(text.as_bytes()).unwrap();
+        let tree = git2::build::TreeUpdateBuilder::new()
+            .upsert(path, blob, git2::FileMode::Blob)
+            .create_updated(&repo, &tip.tree().unwrap())
+            .unwrap();
+        let tree = repo.find_tree(tree).unwrap();
+        let who = Signature::now("Anna", "anna@example.com").unwrap();
+        repo.commit(Some(&refname), &who, &who, "x", &tree, &[&tip])
+            .unwrap()
+            .to_string()
     }
 
     fn take(&self) -> Taken {
@@ -331,9 +385,9 @@ fn only_the_missing_part_is_made_and_a_broken_one_is_cleared() {
 }
 
 #[test]
-fn a_part_made_from_another_start_is_made_anew() {
+fn a_part_made_from_another_start_is_brought_along_in_place() {
     let world = World::new();
-    put(&world.code(), "notes.txt", "kept");
+    put(&world.items(), "build/out", "kept");
     put(&world.repo(), "src/crane.txt", "green\n");
     let now = commit_all(&world.repo(), "on");
     let facts = world.make(Some(&world.facts)).unwrap();
@@ -342,6 +396,9 @@ fn a_part_made_from_another_start_is_made_anew() {
         std::fs::read_to_string(world.items().join("src/crane.txt")).unwrap(),
         "green\n"
     );
+    assert_eq!(world.of_items("build/out"), "kept");
+    assert_eq!(world.tip_of(&world.items(), "main"), now.to_string());
+    assert!(world.changed(&world.items()).is_empty());
 }
 
 #[test]
@@ -435,14 +492,15 @@ fn commits_and_left_over_files_arrive() {
     assert_eq!(mode, 0o120000);
     assert_eq!(repo.find_blob(link).unwrap().content(), b"/etc/hostname");
 
-    assert!(!world.code().exists());
-    world.facts.code_start = tip.clone();
-    assert_eq!(world.make(Some(&world.facts)).unwrap().code_start, tip);
+    world.go_on();
+    assert_eq!(world.facts.code_start, tip);
+    assert!(world.changed(&world.code()).is_empty());
+    assert_eq!(world.of_code("src/a.tmp"), "ignored");
     assert_eq!(world.take_code(), Taken::Unchanged);
 }
 
 /// Instruction files of AI tools are written into the copy and hidden there
-/// only. They stay with the copy, which a hidden file alone leaves standing.
+/// only. They stay with the copy.
 #[test]
 fn files_hidden_in_the_copy_alone_are_readable_there_and_stay_there() {
     let mut world = World::new();
@@ -528,10 +586,16 @@ fn item_state_in_a_commit_is_left_out_and_the_rest_arrives() {
         );
         assert!(world.tree_path(&tip, ".JOY").is_none());
 
+        put(&world.code(), "build/out", "kept");
         let mut world = world;
-        world.facts.code_start = tip;
-        world.facts = world.make(Some(&world.facts)).unwrap();
+        world.go_on();
+        assert_eq!(world.of_code("build/out"), "kept");
+        assert_eq!(world.tip_of(&world.code(), BRANCH), tip);
+        assert!(world.changed(&world.code()).is_empty());
         assert_eq!(world.take_code(), Taken::Unchanged);
+        put(&world.code(), "three.txt", "3");
+        let three = commit_all(&world.code(), "three");
+        assert_eq!(moved(world.take_code()), three.to_string());
     }
 }
 
@@ -570,7 +634,10 @@ fn item_state_left_over_in_the_code_is_left_out() {
     let took = world.take_code_with();
     assert_eq!(took.taken, Taken::Unchanged);
     assert_eq!(took.left_out, [TASK_FILE, OTHER_FILE]);
-    assert!(!world.code().exists());
+    let mut world = world;
+    world.go_on();
+    assert!(world.changed(&world.code()).is_empty());
+    assert_eq!(world.take_code(), Taken::Unchanged);
 }
 
 #[test]
@@ -831,6 +898,262 @@ fn directories_nested_too_deep_are_refused_and_removed() {
     assert!(world.refuses_code().contains("deep"));
     remove(&world.code()).unwrap_or_else(|e| panic!("{}", e.into_error()));
     assert!(!world.code().exists());
+}
+
+// --- a copy that goes on
+
+#[test]
+fn files_the_platform_committed_are_the_copys_own_and_ignored_ones_stay() {
+    let mut world = World::new();
+    put(&world.code(), "build/out", "kept");
+    put(&world.code(), "src/new.txt", "new\n");
+    std::fs::remove_file(world.code().join("src/crane.txt")).unwrap();
+    std::fs::create_dir(world.code().join("empty")).unwrap();
+    let tip = moved(world.take_code());
+    world.go_on();
+    assert_eq!(world.tip_of(&world.code(), BRANCH), tip);
+    assert!(world.changed(&world.code()).is_empty());
+    assert_eq!(world.of_code("build/out"), "kept");
+    assert!(world.code().join("empty").exists());
+    assert_eq!(world.take_code(), Taken::Unchanged);
+}
+
+#[test]
+fn a_refused_result_stays_in_the_copy_and_can_be_put_right() {
+    let mut world = World::new();
+    put(&world.code(), "one.txt", "1");
+    commit_all(&world.code(), "one");
+    put(&world.code(), ".gitattributes", "*.bin filter=lfs\n");
+    put(&world.code(), "a.bin", "large");
+    world.refuses_code();
+    world.go_on();
+    assert_eq!(world.of_code("a.bin"), "large");
+    std::fs::remove_file(world.code().join("a.bin")).unwrap();
+    std::fs::remove_file(world.code().join(".gitattributes")).unwrap();
+    let tip = moved(world.take_code());
+    assert!(world.tree_path(&tip, "one.txt").is_some());
+}
+
+#[test]
+fn a_branch_that_moved_comes_into_the_copy_beside_what_is_left_there() {
+    let mut world = World::new();
+    put(&world.code(), "build/out", "kept");
+    put(&world.code(), "notes.txt", "left\n");
+    let tip = world.push_to_branch("src/crane.txt", "green\n");
+    world.go_on();
+    assert_eq!(world.facts.code_start, tip);
+    assert_eq!(world.tip_of(&world.code(), BRANCH), tip);
+    assert_eq!(world.of_code("src/crane.txt"), "green\n");
+    assert_eq!(world.of_code("build/out"), "kept");
+    assert_eq!(world.changed(&world.code()), ["notes.txt"]);
+    let tip = moved(world.take_code());
+    assert!(world.tree_path(&tip, "notes.txt").is_some());
+}
+
+#[test]
+fn what_both_changed_in_the_code_ends_the_setup_and_the_copy_stays() {
+    let world = World::new();
+    put(&world.code(), "src/crane.txt", "red\n");
+    put(&world.code(), "notes.txt", "left\n");
+    world.push_to_branch("src/crane.txt", "green\n");
+    let error = world.make(Some(&world.facts)).unwrap_err().to_string();
+    assert!(error.contains("src/crane.txt"), "{error}");
+    assert_eq!(world.of_code("src/crane.txt"), "red\n");
+    assert_eq!(world.of_code("notes.txt"), "left\n");
+
+    let world = World::new();
+    put(&world.code(), "one.txt", "1");
+    let one = commit_all(&world.code(), "one").to_string();
+    world.push_to_branch("src/crane.txt", "green\n");
+    let error = world.make(Some(&world.facts)).unwrap_err().to_string();
+    assert!(error.contains("not taken yet"), "{error}");
+    assert_eq!(world.tip_of(&world.code(), BRANCH), one);
+}
+
+#[test]
+fn files_and_directories_change_places_in_the_copy() {
+    let mut world = World::new();
+    world.push_to_branch("place", "a file\n");
+    world.go_on();
+    let repo = Repository::open(world.repo()).unwrap();
+    let refname = format!("refs/heads/{BRANCH}");
+    let commit = |change: &mut git2::build::TreeUpdateBuilder| {
+        let tip = repo.find_reference(&refname).unwrap();
+        let tip = tip.peel_to_commit().unwrap();
+        let tree = change.create_updated(&repo, &tip.tree().unwrap()).unwrap();
+        let tree = repo.find_tree(tree).unwrap();
+        let who = Signature::now("Anna", "anna@example.com").unwrap();
+        repo.commit(Some(&refname), &who, &who, "x", &tree, &[&tip])
+            .unwrap();
+    };
+    let blob = repo.blob(b"run\n").unwrap();
+    let mut change = git2::build::TreeUpdateBuilder::new();
+    change.remove("place");
+    commit(&mut change);
+    let mut change = git2::build::TreeUpdateBuilder::new();
+    change.upsert("place/run", blob, git2::FileMode::BlobExecutable);
+    change.upsert("link", blob, git2::FileMode::Link);
+    commit(&mut change);
+    world.go_on();
+    assert_eq!(world.of_code("place/run"), "run\n");
+    let mode = std::fs::metadata(world.code().join("place/run")).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o111, 0o111);
+    let link = std::fs::read_link(world.code().join("link")).unwrap();
+    assert_eq!(link, Path::new("run\n"));
+    assert!(world.changed(&world.code()).is_empty());
+
+    let mut change = git2::build::TreeUpdateBuilder::new();
+    change.remove("place/run");
+    commit(&mut change);
+    world.go_on();
+    assert!(!world.code().join("place").exists());
+    world.push_to_branch("place", "again\n");
+    world.go_on();
+    assert_eq!(world.of_code("place"), "again\n");
+    assert!(world.changed(&world.code()).is_empty());
+}
+
+#[test]
+fn a_copy_that_was_brought_along_can_be_brought_along_again() {
+    let mut world = World::new();
+    world.push_to_branch("place/run", "run\n");
+    world.go_on();
+    let before = world.facts.clone();
+    let repo = Repository::open(world.repo()).unwrap();
+    let refname = format!("refs/heads/{BRANCH}");
+    let tip = repo.find_reference(&refname).unwrap();
+    let tip = tip.peel_to_commit().unwrap();
+    let blob = repo.blob(b"a file\n").unwrap();
+    let mut change = git2::build::TreeUpdateBuilder::new();
+    change.remove("place");
+    change.upsert("other", blob, git2::FileMode::Blob);
+    let tree = change.create_updated(&repo, &tip.tree().unwrap()).unwrap();
+    let tree = repo.find_tree(tree).unwrap();
+    let who = Signature::now("Anna", "anna@example.com").unwrap();
+    repo.commit(Some(&refname), &who, &who, "x", &tree, &[&tip])
+        .unwrap();
+    world.push_to_branch("place", "a file\n");
+
+    world.make(Some(&before)).unwrap();
+    world.make(Some(&before)).unwrap();
+    assert_eq!(world.of_code("place"), "a file\n");
+    assert!(world.changed(&world.code()).is_empty());
+}
+
+#[test]
+fn no_link_in_the_copy_is_written_through() {
+    let outside = tempfile::tempdir().unwrap();
+    put(outside.path(), "crane.txt", "precious\n");
+    put(outside.path(), "index", "precious\n");
+
+    let mut world = World::new();
+    std::fs::remove_dir_all(world.code().join("src")).unwrap();
+    symlink(outside.path(), world.code().join("src")).unwrap();
+    let index = world.code().join(".git/index");
+    std::fs::remove_file(&index).unwrap();
+    symlink(outside.path().join("index"), &index).unwrap();
+    world.push_to_branch("src/crane.txt", "green\n");
+    let error = world.make(Some(&world.facts)).unwrap_err().to_string();
+    assert!(error.contains("src"), "{error}");
+
+    std::fs::remove_file(world.code().join("src")).unwrap();
+    put(&world.code(), "src/crane.txt", "blue\n");
+    world.go_on();
+    assert!(!std::fs::symlink_metadata(&index).unwrap().is_symlink());
+    for file in ["crane.txt", "index"] {
+        let text = std::fs::read_to_string(outside.path().join(file)).unwrap();
+        assert_eq!(text, "precious\n");
+    }
+}
+
+#[test]
+fn a_link_where_joy_writes_makes_that_part_anew_alone() {
+    let mut world = World::new();
+    put(&world.code(), "notes.txt", "kept");
+    let outside = world.dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let items = world.items().join(".joy/items");
+    std::fs::remove_dir_all(&items).unwrap();
+    symlink(&outside, &items).unwrap();
+    world.go_on();
+    assert!(world.items().join(TASK_FILE).exists());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    assert_eq!(world.of_code("notes.txt"), "kept");
+}
+
+/// A round that failed leaves its item changes; the record of it and answers
+/// of people arrive meanwhile.
+#[test]
+fn item_changes_that_are_not_taken_yet_meet_those_of_the_project() {
+    let mut world = World::new();
+    work_an_ordinary_round(&world);
+    put(&world.items(), "build/out", "kept");
+    let answer = "comments:\n- author: anna@example.com\n  date: 2027-01-01T23:40:00Z\n  text: Blue\n\njob:\n";
+    put(
+        &world.repo(),
+        JOB_FILE,
+        &START[5].1.replace("job:\n", answer),
+    );
+    let text = START[3].1.replace("status: new", "status: open");
+    assert_ne!(text, START[3].1);
+    put(&world.repo(), TASK_FILE, &text);
+    let other = START[4].1.replace("status: new", "status: open");
+    put(&world.repo(), OTHER_FILE, &other);
+    let now = commit_all(&world.repo(), "meanwhile").to_string();
+
+    world.go_on();
+    assert_eq!(world.tip_of(&world.items(), "main"), now);
+    assert_eq!(world.of_items("build/out"), "kept");
+    assert_eq!(world.of_items(OTHER_FILE), other);
+    assert_eq!(world.of_items(CHILD_FILE), ROUND_CHILD);
+    assert_eq!(world.of_items(LOG_FILE), ROUND_LOG);
+    assert!(!world.items().join(TASK_FILE).exists());
+    assert!(world.of_items(JOB_FILE).contains("text: Blue"));
+    assert_eq!(world.of_items(".gitignore"), "more\n");
+
+    moved(world.take());
+    let texts: BTreeSet<_> = world.job().comments.into_iter().map(|c| c.text).collect();
+    let wanted = ["Started the work", "Which colour?", "Blue"];
+    assert_eq!(texts, wanted.map(String::from).into());
+    let renamed: Item = serde_yaml_ng::from_str(&world.landed(TASK_RENAMED)).unwrap();
+    let round: Item = serde_yaml_ng::from_str(ROUND_TASK).unwrap();
+    assert_eq!(renamed.title, round.title);
+}
+
+#[test]
+fn a_renamed_item_of_the_project_keeps_the_change_of_the_copy() {
+    let mut world = World::new();
+    let mine = START[3].1.replace("priority: ", "effort: 3\npriority: ");
+    assert_ne!(mine, START[3].1);
+    world.work(TASK_FILE, &mine);
+    std::fs::remove_file(world.repo().join(TASK_FILE)).unwrap();
+    let theirs = START[3].1.replace("title: ", "title: Now ");
+    put(&world.repo(), TASK_RENAMED, &theirs);
+    commit_all(&world.repo(), "renamed");
+    world.go_on();
+    assert!(!world.items().join(TASK_FILE).exists());
+    let item: Item = serde_yaml_ng::from_str(&world.of_items(TASK_RENAMED)).unwrap();
+    assert!(item.title.starts_with("Now "));
+    assert_eq!(item.effort, Some(3));
+}
+
+#[test]
+fn once_taken_what_was_left_out_goes_and_ignored_files_stay() {
+    let world = World::new();
+    work_an_ordinary_round(&world);
+    world.work(OTHER_FILE, "id: RD-0004-75\n");
+    world.work(".joy/extra/deep/a.yaml", "a: b\n");
+    put(&world.items(), "build/out", "kept");
+    let took = world.take_with();
+    let tip = moved(took.taken);
+    let start = renew_items(&world.repo(), &world.copy(), &world.facts).unwrap();
+    assert_eq!(start, tip);
+    assert_eq!(world.tip_of(&world.items(), "main"), tip);
+    let changed = world.changed(&world.items());
+    assert!(!changed.iter().any(|p| p.contains("items/")), "{changed:?}");
+    assert!(!world.items().join(".joy/extra").exists());
+    assert_eq!(world.of_items("build/out"), "kept");
+    assert!(world.items().join(".joy/hooks/commit-msg").exists());
 }
 
 // --- item changes
