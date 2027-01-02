@@ -35,5 +35,9 @@ comments:
   date: 2027-01-02T01:13:22.116825376Z
   text: 'Built and green on feat/wasm-plugins: search order with built-ins first, signature section and check, permission per plugin and place, joy plugins and the commands and settings of every plugin, registry reader and builder, 256 MB memory limit. Verified with the unit, component and end-to-end tests, clippy and the guards. Open: a signing key has to be made by a person, the release workflow does not publish the registry yet, and the forge plugins are merged in the next step.'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T03:26:16.515552882Z
+  text: '[x] The forge plugins and the docs are merged. New: the keychain is a feature of joy-plugins, an unsigned registry layout, one-line summaries in the manifest, a contact state for a plugin that is not allowed yet, a build error for a missing built-in plugin. Component tests: 188 and 64 passed. The end-to-end tests have not run on the merged state.'
+
 description: Search order, Ed25519 section, consent per plugin and place, ls, install, remove, update, enable, disable, plugin commands and settings.
 
