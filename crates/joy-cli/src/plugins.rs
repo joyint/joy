@@ -285,7 +285,7 @@ pub fn acts_for_an_ai() -> bool {
 pub(crate) mod tests {
     use super::*;
 
-    fn empty_home() -> tempfile::TempDir {
+    pub(crate) fn empty_home() -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         for name in [
             "HOME",
@@ -298,20 +298,6 @@ pub(crate) mod tests {
         ] {
             std::env::set_var(name, home.path());
         }
-        home
-    }
-
-    /// A home where `address` is a server of the plugin github.
-    pub(crate) fn home_with_a_server(address: &str) -> tempfile::TempDir {
-        use joy_core::plugins::files::{Layer, PluginFiles, Server};
-        let home = empty_home();
-        let server = Server {
-            name: "Ours".into(),
-            address: address.into(),
-            values: Default::default(),
-        };
-        let files = PluginFiles::new("github").unwrap();
-        files.change_server(Layer::Person, &server).unwrap();
         home
     }
 

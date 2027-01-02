@@ -181,11 +181,12 @@ fn allow_line(remote: &str, asking: &Asking) -> String {
 
 /// The help line for a failed contact, `None` for a state nobody can act on.
 fn action_line(failure: Failure, remote: &str) -> Option<String> {
+    let asking = || crate::plugins::asking(crate::plugins::root().as_deref());
     match failure {
         Failure::NeedsSignIn | Failure::ScopeMissing | Failure::NeedsSso => {
-            Some(sign_in_line(remote, &Asking::rootless()))
+            Some(sign_in_line(remote, &asking()))
         }
-        Failure::PluginNotAllowed => Some(allow_line(remote, &Asking::rootless())),
+        Failure::PluginNotAllowed => Some(allow_line(remote, &asking())),
         other => other.guidance().map(str::to_string),
     }
 }
@@ -262,15 +263,48 @@ mod tests {
 
     #[test]
     fn a_listed_server_on_its_own_port_gets_the_command_of_its_plugin() {
-        let _home = crate::plugins::tests::home_with_a_server("http://git.example.org:8123");
+        use joy_core::plugins::files::{Layer, PluginFiles, Server};
+        let home = crate::plugins::tests::empty_home();
+        let root = home.path().join("shop");
+        let joy = joy_core::store::joy_dir(&root);
+        std::fs::create_dir_all(&joy).unwrap();
+        let project = joy_core::model::project::Project::new("Shop".into(), None);
+        let project = serde_yaml_ng::to_string(&project).unwrap();
+        std::fs::write(joy.join(joy_core::store::PROJECT_FILE), project).unwrap();
+        std::fs::write(joy.join(joy_core::store::CONFIG_DEFAULTS_FILE), "").unwrap();
+        std::env::set_current_dir(&root).unwrap();
+        let files = PluginFiles::new("github").unwrap();
+        for (layer, address) in [
+            (Layer::Person, "http://git.example.org:8123"),
+            (Layer::Project(&root), "https://git.example.net:8443"),
+        ] {
+            let server = Server {
+                name: "Ours".into(),
+                address: address.into(),
+                values: Default::default(),
+            };
+            files.change_server(layer, &server).unwrap();
+        }
         crate::plugins::register();
-        let error = contact_error(Failure::NeedsSignIn, "Sign in to sync.", None);
-        let refusal = Refusal::of("http://git.example.org:8123/acme/api.git", &error);
-        assert_eq!(refusal.host, "git.example.org");
-        assert_eq!(
-            refusal.action.as_deref(),
-            Some("run `joy github login --server http://git.example.org:8123`")
-        );
+        let action = |failure, address: &str| {
+            let error = contact_error(failure, "Not now.", None);
+            let refusal = Refusal::of(&format!("{address}/acme/api.git"), &error);
+            assert!(refusal.host.starts_with("git.example."));
+            refusal.action.unwrap()
+        };
+        for address in [
+            "http://git.example.org:8123",
+            "https://git.example.net:8443",
+        ] {
+            assert_eq!(
+                action(Failure::NeedsSignIn, address),
+                format!("run `joy github login --server {address}`")
+            );
+            assert_eq!(
+                action(Failure::PluginNotAllowed, address),
+                "run `joy plugins enable github`"
+            );
+        }
     }
 
     #[test]
