@@ -160,7 +160,7 @@ fn another_client_id_wants_a_new_sign_in() {
     let Err(Error::NeedsSignIn(text)) = call.run("sync", &[]) else {
         panic!("it goes on with the old sign-in");
     };
-    assert!(text.contains("client ID"), "{text}");
+    assert!(text.contains("client ID"));
     assert!(m.planner.borrow().requests.is_empty());
     let lines = texts(&call.run("status", &[]).unwrap());
     assert!(
@@ -199,7 +199,7 @@ fn without_a_sign_in_a_command_says_how_to_sign_in() {
     let Err(Error::NeedsSignIn(text)) = m.call().run("sync", &[]) else {
         panic!("it syncs without a sign-in");
     };
-    assert!(text.contains("joy msplanner login"), "{text}");
+    assert!(text.contains("joy msplanner login"));
     assert!(m.planner.borrow().requests.is_empty());
 }
 

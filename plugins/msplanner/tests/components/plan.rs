@@ -82,7 +82,7 @@ fn a_plan_of_another_company_asks_for_another_account() {
     let Err(Error::NeedsSignIn(text)) = m.call().run("sync", &[]) else {
         panic!("it syncs with the wrong account");
     };
-    assert!(text.contains("another company"), "{text}");
+    assert!(text.contains("another company"));
     let said = texts(&m.call().run("status", &[]).unwrap()).join("\n");
     assert!(said.contains("Problem: The account alice@example.com belongs to another"));
     assert!(m.planner.borrow().requests.is_empty());
