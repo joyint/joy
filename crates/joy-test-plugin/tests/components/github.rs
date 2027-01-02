@@ -3,11 +3,13 @@
 
 use std::sync::{Arc, Mutex};
 
+use base64ct::{Base64UrlUnpadded, Encoding};
 use joy_core::host::HostKind;
 use joy_core::plugins::remote::{Access, Asking, NewRepository, Release};
 use joy_core::plugins::Error;
 use joy_forge_fake::{Call, FakeForge, Reply};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::desk::{asking, enter, Desk};
 
@@ -143,6 +145,15 @@ impl Server {
             *self.refresh.lock().unwrap() = "gho_2-refresh".into();
             return granted("gho_2");
         }
+        if call.body.contains("grant_type=authorization_code") {
+            return match call.body.contains("code=c%2F2") {
+                true => {
+                    *self.good.lock().unwrap() = "gho_1".into();
+                    granted("gho_1")
+                }
+                false => Reply::json(200, r#"{"error":"bad_verification_code"}"#),
+            };
+        }
         let mut polls = self.polls.lock().unwrap();
         *polls += 1;
         match *polls {
@@ -196,6 +207,74 @@ fn a_code_to_type_signs_in_and_the_token_is_renewed_when_it_was_refused() {
         .unwrap();
     assert_eq!(second.secret, "gho_2");
     assert_eq!(*server.renewals.lock().unwrap(), 1);
+}
+
+/// The value of one part of a query or a form.
+fn part<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    text.split(['?', '&'])
+        .filter_map(|part| part.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value)
+}
+
+#[test]
+fn a_host_signs_in_in_two_steps() {
+    let desk = Desk::new();
+    let (_server, forge) = Server::start("");
+    let base = forge.base();
+    enter("github", &base, &[("client-id", "app")]);
+    let login = |more: &[(&str, &str)]| {
+        let args = [&[("server", base.as_str())], more].concat();
+        desk.run("github", "login", &args)
+    };
+    let accounts = || desk.plugin("github").accounts(&base, &asking()).unwrap();
+    let token_calls = || {
+        let mut calls = forge.calls();
+        calls.retain(|call| call.path == "/login/oauth/access_token");
+        calls
+    };
+
+    login(&[("start", "true"), ("suggest", "anna"), ("choose", "true")]).unwrap();
+
+    assert!(!forge.saw("POST", "/login/device/code"));
+    assert!(token_calls().is_empty() && accounts().is_empty());
+    let opened = desk.anna.opened.lock().unwrap().pop().unwrap();
+    assert!(opened.starts_with(&format!("{base}/login/oauth/authorize?")));
+    assert_eq!(part(&opened, "login"), Some("anna"));
+    assert_eq!(part(&opened, "prompt"), Some("select_account"));
+    assert_eq!(part(&opened, "state"), Some("state-1"));
+
+    let returned = [("returned", "state=state-1&code=c%2F2")];
+    assert!(login(&returned).unwrap().contains("as anna"));
+
+    let calls = token_calls();
+    assert_eq!(calls.len(), 1);
+    let verifier = part(&calls[0].body, "code_verifier").unwrap();
+    let challenge = Base64UrlUnpadded::encode_string(&Sha256::digest(verifier));
+    assert_eq!(part(&opened, "code_challenge"), Some(challenge.as_str()));
+    assert_eq!(
+        part(&calls[0].body, "redirect_uri"),
+        part(&opened, "redirect_uri")
+    );
+    let signed_in = accounts();
+    assert_eq!(signed_in.len(), 1);
+    assert_eq!(signed_in[0].login, "anna");
+    assert_eq!(signed_in[0].held_by.as_deref(), Some("joy"));
+    assert!(desk.anna.opened.lock().unwrap().is_empty());
+
+    let refused = login(&returned).unwrap_err().to_string();
+    assert!(refused.contains("is waiting"), "{refused}");
+    assert_eq!(token_calls().len(), 1);
+
+    login(&[("start", "true"), ("suggest", "anna"), ("choose", "false")]).unwrap();
+    let opened = desk.anna.opened.lock().unwrap().pop().unwrap();
+    assert_eq!(part(&opened, "login"), Some("anna"));
+    assert_eq!(part(&opened, "prompt"), None);
+    let refused = login(&[("returned", "state=state-1&error=access_denied")]);
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("was refused there"), "{refused}");
+    assert!(login(&returned).is_err());
+    assert_eq!(token_calls().len(), 1);
 }
 
 #[test]

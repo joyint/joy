@@ -23,6 +23,41 @@ use crate::site::{Site, CLIENT_SECRET};
 const BROWSER_S: u32 = 10 * 60;
 /// A token that ends within this time counts as ended.
 const SPARE_S: i64 = 60;
+/// The secret that waits between the two steps of a sign-in.
+const VERIFIER: &str = "sign-in-verifier";
+
+/// How much of a sign-in one call does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step<'a> {
+    /// All of it, waiting for the person.
+    Whole,
+    /// Opens the browser and ends.
+    Start,
+    /// Goes on with the query the browser came back with.
+    Returned(&'a str),
+}
+
+/// Where the verifier is between the two steps.
+trait Waiting {
+    fn set(&self, verifier: Option<&str>) -> Answer<()>;
+
+    fn get(&self) -> Answer<Option<String>>;
+}
+
+impl Waiting for Site {
+    fn set(&self, verifier: Option<&str>) -> Answer<()> {
+        Ok(secrets::set(
+            secrets::Scope::User,
+            &self.address,
+            VERIFIER,
+            verifier,
+        )?)
+    }
+
+    fn get(&self) -> Answer<Option<String>> {
+        Ok(secrets::get(secrets::Scope::User, &self.address, VERIFIER)?)
+    }
+}
 
 /// What a server hands out for a sign-in.
 #[derive(Clone, PartialEq, Eq)]
@@ -57,26 +92,50 @@ fn client_secret(site: &Site) -> Option<String> {
 }
 
 /// Signs a person in. `extra` is what the server wants besides the usual in the
-/// address the browser opens.
+/// address the browser opens. `None` when the sign-in is only started.
 pub fn sign_in(
     site: &Site,
     client_id: &str,
     scopes: &str,
     extra: &[(&str, &str)],
-) -> Answer<Grant> {
+    step: Step,
+) -> Answer<Option<Grant>> {
     let secret = client_secret(site);
-    match (&site.device, ui::open_redirect()) {
-        (Some(device), redirect) if secret.is_none() && returns_here(redirect.as_ref()) => {
-            with_code(site, client_id, scopes, device)
+    let secret = secret.as_deref();
+    let redirect = ui::open_redirect();
+    if let (Step::Whole, Some(device)) = (step, &site.device) {
+        if secret.is_none() && returns_here(redirect.as_ref()) {
+            return with_code(site, client_id, scopes, device).map(Some);
         }
-        (_, Some(redirect)) => {
-            with_browser(site, client_id, scopes, secret.as_deref(), &redirect, extra)
-        }
-        (_, None) => Err(Refused::new(
+    }
+    let redirect = redirect.ok_or_else(|| {
+        Refused::new(
             Why::Unavailable,
             format!("no browser can come back here from {}", site.name),
-        )),
-    }
+        )
+    })?;
+    let (verifier, came_back) = match step {
+        Step::Returned(query) => (take(site, site)?, query.to_string()),
+        Step::Start => {
+            let verifier = verifier();
+            site.set(Some(&verifier))?;
+            open(site, client_id, scopes, &redirect, &verifier, extra);
+            return Ok(None);
+        }
+        Step::Whole => {
+            let verifier = verifier();
+            open(site, client_id, scopes, &redirect, &verifier, extra);
+            say(format!(
+                "Waiting for you; you have {}.",
+                minutes(BROWSER_S.into())
+            ));
+            let came_back = ui::await_redirect(&redirect.state, BROWSER_S)
+                .ok_or_else(|| ended(site, "expired_token", ""))?;
+            (verifier, came_back)
+        }
+    };
+    let code = code(site, &came_back)?;
+    redeem(site, client_id, secret, &redirect.address, &code, &verifier).map(Some)
 }
 
 /// Whether the browser would come back to the person's own machine, or to
@@ -127,16 +186,28 @@ fn with_code(site: &Site, client_id: &str, scopes: &str, device: &str) -> Answer
     }
 }
 
-fn with_browser(
+/// The verifier of the started sign-in, which is good for one return.
+fn take(site: &Site, waiting: &impl Waiting) -> Answer<String> {
+    let verifier = waiting.get()?.ok_or_else(|| {
+        Refused::new(
+            Why::Denied,
+            format!("no sign-in to {} is waiting", site.name),
+        )
+    })?;
+    waiting.set(None)?;
+    Ok(verifier)
+}
+
+/// The address the browser opens.
+fn address(
     site: &Site,
     client_id: &str,
     scopes: &str,
-    secret: Option<&str>,
     redirect: &Redirect,
+    verifier: &str,
     extra: &[(&str, &str)],
-) -> Answer<Grant> {
-    let verifier = verifier();
-    let challenge = challenge(&verifier);
+) -> String {
+    let challenge = challenge(verifier);
     let mut query = vec![
         ("client_id", client_id),
         ("redirect_uri", redirect.address.as_str()),
@@ -147,28 +218,47 @@ fn with_browser(
         ("code_challenge_method", "S256"),
     ];
     query.extend(extra);
-    let address = format!("{}?{}", site.authorize, http::form(&query));
+    format!("{}?{}", site.authorize, http::form(&query))
+}
+
+fn open(
+    site: &Site,
+    client_id: &str,
+    scopes: &str,
+    redirect: &Redirect,
+    verifier: &str,
+    extra: &[(&str, &str)],
+) {
+    let address = address(site, client_id, scopes, redirect, verifier, extra);
     if !ui::open_url(&address) {
         say(format!("Open {address}"));
     }
-    say(format!(
-        "Waiting for you; you have {}.",
-        minutes(BROWSER_S.into())
-    ));
-    let came_back = ui::await_redirect(&redirect.state, BROWSER_S)
-        .ok_or_else(|| ended(site, "expired_token", ""))?;
-    if let Some(word) = from_query(&came_back, "error") {
-        let said = from_query(&came_back, "error_description").unwrap_or_default();
+}
+
+/// The code in the query the browser came back with.
+fn code(site: &Site, came_back: &str) -> Answer<String> {
+    if let Some(word) = from_query(came_back, "error") {
+        let said = from_query(came_back, "error_description").unwrap_or_default();
         return Err(ended(site, &word, &said));
     }
-    let code = from_query(&came_back, "code")
-        .ok_or_else(|| ended(site, "no_code", "the browser came back without a code"))?;
+    from_query(came_back, "code")
+        .ok_or_else(|| ended(site, "no_code", "the browser came back without a code"))
+}
+
+fn redeem(
+    site: &Site,
+    client_id: &str,
+    secret: Option<&str>,
+    redirect: &str,
+    code: &str,
+    verifier: &str,
+) -> Answer<Grant> {
     let mut form = vec![
         ("client_id", client_id),
-        ("code", code.as_str()),
-        ("code_verifier", verifier.as_str()),
+        ("code", code),
+        ("code_verifier", verifier),
         ("grant_type", "authorization_code"),
-        ("redirect_uri", redirect.address.as_str()),
+        ("redirect_uri", redirect),
     ];
     form.extend(secret.map(|secret| ("client_secret", secret)));
     match ask_token(site, &form)? {
@@ -422,6 +512,63 @@ pub fn reuse_s(expires_at: Option<&str>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct Kept(std::cell::RefCell<Option<String>>);
+
+    impl Waiting for Kept {
+        fn set(&self, verifier: Option<&str>) -> Answer<()> {
+            *self.0.borrow_mut() = verifier.map(str::to_string);
+            Ok(())
+        }
+
+        fn get(&self) -> Answer<Option<String>> {
+            Ok(self.0.borrow().clone())
+        }
+    }
+
+    fn site() -> Site {
+        crate::site::target::<crate::testing::Sample>("https://forge.example.com", &[])
+            .unwrap()
+            .site
+    }
+
+    #[test]
+    fn a_started_sign_in_goes_on_once_when_the_browser_comes_back() {
+        let (site, kept) = (site(), Kept::default());
+        let redirect = Redirect {
+            address: "https://joy.example.com/back".into(),
+            state: "s".into(),
+        };
+        kept.set(Some("verifier")).unwrap();
+        let opened = address(&site, "joy", "read", &redirect, "verifier", &[]);
+        let asked = opened.split_once('?').unwrap().1;
+        assert_eq!(from_query(asked, "state").as_deref(), Some("s"));
+        assert_eq!(
+            from_query(asked, "redirect_uri").as_deref(),
+            Some("https://joy.example.com/back")
+        );
+
+        let verifier = take(&site, &kept).unwrap();
+        assert_eq!(
+            from_query(asked, "code_challenge"),
+            Some(challenge(&verifier))
+        );
+        assert_eq!(code(&site, "state=s&code=c").unwrap(), "c");
+
+        assert_eq!(take(&site, &kept).unwrap_err().why, Why::Denied);
+    }
+
+    #[test]
+    fn a_sign_in_the_server_refuses_waits_no_longer() {
+        let (site, kept) = (site(), Kept::default());
+        kept.set(Some("verifier")).unwrap();
+        let refused = take(&site, &kept)
+            .and_then(|_| code(&site, "error=access_denied&state=s"))
+            .unwrap_err();
+        assert!(refused.message.contains("was refused there"));
+        assert_eq!(kept.get().unwrap(), None);
+    }
 
     fn now() -> DateTime<Utc> {
         "2027-01-01T10:00:00Z".parse().unwrap()

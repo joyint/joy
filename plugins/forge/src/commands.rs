@@ -13,7 +13,7 @@ use joy_plugin_sdk::{ui, Error};
 use crate::accounts::{self, Kept, Tokens};
 use crate::address::server_address;
 use crate::manifest::SERVER;
-use crate::oauth::{self, Grant};
+use crate::oauth::{self, Grant, Step};
 use crate::pick;
 use crate::refused::{Answer, Refused, Why};
 use crate::remote::{handles, servers, JOY};
@@ -30,6 +30,10 @@ const ALL: &str = "all";
 const SUGGEST: &str = "suggest";
 /// Whether the server shows the choice of accounts.
 const CHOOSE: &str = "choose";
+/// Opens the browser and ends, without waiting for the person.
+const START: &str = "start";
+/// The query the browser came back with after `start`.
+const RETURNED: &str = "returned";
 
 /// What a sign-in can be for.
 const USES: [(&str, Access); 4] = [
@@ -139,6 +143,7 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
             token: arg(TOKEN_STDIN),
             suggest: arg(SUGGEST),
             choose: arg(CHOOSE).map(|choose| choose == "true"),
+            step: step(args)?,
         })?),
         "logout" => logout::<F>(arg(SERVER), arg(ACCOUNT), arg(ALL) == Some("true"))?,
         "accounts" => list_accounts::<F>()?,
@@ -178,6 +183,24 @@ struct SignIn<'a> {
     token: Option<&'a str>,
     suggest: Option<&'a str>,
     choose: Option<bool>,
+    step: Step<'a>,
+}
+
+fn step(args: &[(String, String)]) -> Answer<Step<'_>> {
+    let arg = |name: &str| {
+        args.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    match (arg(START) == Some("true"), arg(RETURNED)) {
+        (false, None) => Ok(Step::Whole),
+        (true, None) => Ok(Step::Start),
+        (false, Some(query)) => Ok(Step::Returned(query)),
+        (true, Some(_)) => Err(Refused::new(
+            Why::Invalid,
+            "a sign-in is started or goes on, not both",
+        )),
+    }
 }
 
 /// The scopes in the settings of a server, else those the use needs.
@@ -211,7 +234,9 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
     let grant = match (asked.token, client_id) {
         (Some(token), _) => by_token(token),
         (None, Some(client_id)) => {
-            if let (Access::Read, Some(note)) = (asked.access, F::READS) {
+            if let (Access::Read, Some(note), Step::Whole | Step::Start) =
+                (asked.access, F::READS, asked.step)
+            {
                 say(note.to_string());
             }
             let extra = F::authorize_with(asked.suggest.or(expected), asked.choose);
@@ -219,9 +244,13 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
                 .iter()
                 .map(|(name, value)| (*name, value.as_str()))
                 .collect();
-            oauth::sign_in(&site, client_id, scopes, &extra)?
+            match oauth::sign_in(&site, client_id, scopes, &extra, asked.step)? {
+                Some(grant) => grant,
+                None => return Ok(format!("The sign-in to {} has started.", site.name)),
+            }
         }
-        (None, None) => by_hand::<F>(&site)?,
+        (None, None) if asked.step == Step::Whole => by_hand::<F>(&site)?,
+        (None, None) => return Err(not_registered::<F>(&site)),
     };
     let who = F::user(&site.api::<F>(Some(&grant.tokens.access)));
     let who = match client_id {
@@ -266,18 +295,20 @@ fn by_hand<F: Forge>(site: &Site) -> Answer<Grant> {
     let token = ui::ask(&format!("Access token for {}", site.name), true)
         .map(|token| token.trim().to_string())
         .filter(|token| !token.is_empty())
-        .ok_or_else(|| {
-            Refused::new(
-                Why::SignIn,
-                format!(
-                    "Joy is not registered at {}: set its client ID with `joy {} config`, \
-                     or enter an access token",
-                    site.name,
-                    F::ID
-                ),
-            )
-        })?;
+        .ok_or_else(|| not_registered::<F>(site))?;
     Ok(by_token(&token))
+}
+
+fn not_registered<F: Forge>(site: &Site) -> Refused {
+    Refused::new(
+        Why::SignIn,
+        format!(
+            "Joy is not registered at {}: set its client ID with `joy {} config`, \
+             or enter an access token",
+            site.name,
+            F::ID
+        ),
+    )
 }
 
 fn by_token(token: &str) -> Grant {
@@ -460,6 +491,31 @@ mod tests {
         };
         assert_eq!(keys("login"), [SERVER, ACCOUNT, FOR, TOKEN_STDIN]);
         assert_eq!(keys("logout"), [SERVER, ACCOUNT, ALL]);
+    }
+
+    #[test]
+    fn a_sign_in_is_done_whole_unless_a_step_is_named() {
+        let of = |args: &[(&str, &str)]| {
+            let args: Vec<_> = args
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            match step(&args) {
+                Ok(Step::Whole) => "whole".to_string(),
+                Ok(Step::Start) => "start".to_string(),
+                Ok(Step::Returned(query)) => format!("returned {query}"),
+                Err(refused) => refused.message,
+            }
+        };
+        assert_eq!(of(&[]), "whole");
+        assert_eq!(of(&[("start", "false")]), "whole");
+        assert_eq!(of(&[("start", "true")]), "start");
+        assert_eq!(of(&[("returned", "code=c")]), "returned code=c");
+        assert_eq!(of(&[("returned", "")]), "returned ");
+        assert_eq!(
+            of(&[("start", "true"), ("returned", "code=c")]),
+            "a sign-in is started or goes on, not both"
+        );
     }
 
     #[test]

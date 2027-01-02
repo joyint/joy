@@ -19,12 +19,14 @@ doctest = false
 joy-process = { workspace = true }
 
 [dev-dependencies]
+base64ct = { version = "1", features = ["alloc"] }
 joy-test-env = { path = "../joy-test-env" }
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 joy-core = { workspace = true }
 joy-forge-fake = { path = "../joy-forge-fake" }
 joy-plugins = { workspace = true, features = ["keychain"] }
 serde_json = { workspace = true }
+sha2 = "0.10"
 tempfile = "3"
 
 [[test]]
