@@ -1,0 +1,23 @@
+id: JOY-032C-1D
+
+title: The takeover of old forge sign-ins can hold up joy commands
+
+type: bug
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.096401508Z
+
+description: 'As long as the takeover is not complete, the first command of every hour waits for the keychain, up to 60 s on macOS and 5 s elsewhere. A server whose sign-in is simply not in the keychain keeps it open for good. Expected: servers that are not found do not keep it open, and a command without a person at the terminal does not wait.'
+

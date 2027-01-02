@@ -1,0 +1,23 @@
+id: JOY-0336-BD
+
+title: Close gaps in the checks of the plugins
+
+type: rework
+
+status: new
+
+priority: low
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.706799299Z
+
+description: just lint runs clippy for plugins/ without the tests, where bi/src/report/tests.rs fails. The WIT lies in crates/joy-plugins/wit and plugins/sdk/wit, and no check notices when the two differ.
+

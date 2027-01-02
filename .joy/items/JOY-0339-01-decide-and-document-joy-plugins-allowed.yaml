@@ -1,0 +1,23 @@
+id: JOY-0339-01
+
+title: Decide and document JOY_PLUGINS_ALLOWED
+
+type: rework
+
+status: new
+
+priority: low
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.896108969Z
+
+description: The variable skips the permission question for built-in and signed plugins, meant for CI. It is not documented.
+

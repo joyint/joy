@@ -1,0 +1,23 @@
+id: JOY-0333-74
+
+title: BI shows a dash for an empty value
+
+type: bug
+
+status: new
+
+priority: low
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.526997994Z
+
+description: 'joy bi report and joy bi velocity print a dash where the cycle time is empty. Expected: 0.'
+

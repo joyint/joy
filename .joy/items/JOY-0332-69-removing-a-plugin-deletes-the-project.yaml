@@ -1,0 +1,23 @@
+id: JOY-0332-69
+
+title: Removing a plugin deletes the project's own copy too
+
+type: bug
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.470665953Z
+
+description: joy plugins remove also deletes .joy/plugins/<id>/<id>.wasm, which may be a tracked file of the repository. The project also keeps format 7 after its last plugin member is gone, so older versions of joy still refuse it.
+

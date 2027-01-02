@@ -1,0 +1,23 @@
+id: JOY-0330-3A
+
+title: The registry may be read over plain http
+
+type: bug
+
+status: new
+
+priority: medium
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.355928372Z
+
+description: 'joy config set plugins.registry accepts http addresses; the list and its checksums then come over the same open channel. Expected: https, except for loopback.'
+

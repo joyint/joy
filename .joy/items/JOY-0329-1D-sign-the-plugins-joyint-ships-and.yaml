@@ -1,0 +1,23 @@
+id: JOY-0329-1D
+
+title: Sign the plugins Joyint ships and carry the maker's key
+
+type: rework
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:49.884928877Z
+
+description: 'joy knows no maker key (KNOWN in crates/joy-plugins/src/signature.rs is empty). Every plugin except the built-in ones shows "vendor unknown", asks for permission again after each update, and its stored sign-in is bound to the file. Needed: a key pair, the public half in KNOWN, the private half as a release secret, signing where the registry is laid out, and a check that fails when a release build knows no key.'
+

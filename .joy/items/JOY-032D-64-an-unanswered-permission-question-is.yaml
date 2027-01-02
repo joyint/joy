@@ -1,0 +1,23 @@
+id: JOY-032D-64
+
+title: An unanswered permission question is stored as a refusal
+
+type: bug
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+- review
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T07:27:50.170081467Z
+
+description: 'Person::allows answers only yes or no, so a question that timed out or was closed counts as the person''s no. Expected: no answer stores nothing and is reported as still open.'
+
