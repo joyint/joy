@@ -97,7 +97,7 @@ pub fn unfit_line(id: &str, mismatch: &Mismatch) -> String {
 pub fn short_path(path: &Path) -> String {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     match home.and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
-        Some(below) => format!("~/{}", below.display()),
+        Some(below) => Path::new("~").join(below).display().to_string(),
         None => path.display().to_string(),
     }
 }
@@ -316,7 +316,8 @@ pub(crate) mod tests {
         let (_home, machine) = example();
         let chosen = machine.first("example").unwrap();
         assert_eq!(
-            request(&chosen.found, chosen.plugin.manifest()),
+            request(&chosen.found, chosen.plugin.manifest())
+                .replace(std::path::MAIN_SEPARATOR, "/"),
             "\
 Example 1.2.3
 

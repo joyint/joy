@@ -744,7 +744,7 @@ mod tests {
             of(Error::refused("GitHub", "github")),
             (
                 "plugin_not_allowed",
-                "run `joy plugins enable github`".to_string()
+                format!("run `{JOY} plugins enable github`")
             )
         );
         let (_, action) = of(Error::NeedsSignIn(

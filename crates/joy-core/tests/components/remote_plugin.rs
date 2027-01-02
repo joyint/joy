@@ -3,6 +3,7 @@
 
 //! A plugin that handles every remote and is signed in as one account, or as
 //! nobody.
+#![cfg(unix)]
 
 use std::sync::Arc;
 
