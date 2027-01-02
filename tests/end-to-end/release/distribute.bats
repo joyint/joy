@@ -41,6 +41,16 @@ STANDIN
 version_of() { awk -v name="\"$1\"" '$1 == "name" && $3 == name { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock; }
 case "$1" in
     pkgid) echo "path+file:///x#$(version_of "${@: -1}")" ;;
+    # leaves the modules it was asked for
+    build)
+        packages=() to=target for=
+        while [ $# -gt 0 ]; do
+            case "$1" in -p) packages+=("$2") ;; --target-dir) to=$2 ;; --target) for=$2 ;; esac
+            shift
+        done
+        [ "$for" = wasm32-wasip2 ] || exit 0
+        mkdir -p "$to/$for/release"
+        for package in "${packages[@]}"; do : > "$to/$for/release/$package.wasm"; done ;;
     publish)
         crate="${@: -1}"
         [ "$crate" != "$(cat "$FAKE/fails" 2>/dev/null)" ] || { echo "error: the upload failed" >&2; exit 1; }

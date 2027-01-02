@@ -191,6 +191,7 @@ sync-wit:
 [private]
 _embed-plugins:
     cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea
+    mkdir -p crates/joy-plugins/embedded
     cp plugins/target/wasm32-wasip2/release/github.wasm plugins/target/wasm32-wasip2/release/gitlab.wasm plugins/target/wasm32-wasip2/release/gitea.wasm crates/joy-plugins/embedded/
 
 # Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
@@ -1077,7 +1078,7 @@ publish-crates version:
         # Git ignores the modules joy-plugins carries.
         dirty=()
         [ "$crate" != joy-plugins ] || dirty=(--allow-dirty)
-        if ! out=$(cargo publish -p "$crate" ${dirty[@]+"${dirty[@]}"} 2>&1); then
+        if ! out=$(cargo publish ${dirty[@]+"${dirty[@]}"} -p "$crate" 2>&1); then
             # Two cargo error variants both mean "version already published":
             # - "is already uploaded": registry rejected the upload
             # - "already exists on crates.io index": cargo's pre-check
