@@ -343,6 +343,7 @@ fn who(user: &Value, scopes: Option<Vec<String>>) -> Option<Who> {
             login: text(user, "login")?,
             name: text(user, "name"),
             addresses: public.into_iter().collect(),
+            held_by: None,
         },
         scopes,
     })

@@ -40,6 +40,8 @@ interface remote {
     login: string,
     name: option<string>,
     addresses: list<mail-address>,
+    /// What keeps the sign-in: `joy`, or the other tool by its name.
+    held-by: option<string>,
   }
 
   record release {

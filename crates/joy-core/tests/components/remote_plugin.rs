@@ -33,6 +33,7 @@ pub fn signed_in(login: &str, addresses: &[&str]) {
                 verified: true,
             })
             .collect(),
+        held_by: None,
     };
     register(Plugin {
         account: Some(account),

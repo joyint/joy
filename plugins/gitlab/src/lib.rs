@@ -259,6 +259,7 @@ fn who(user: &Value) -> Option<Who> {
             login: text(user, "username")?,
             name: text(user, "name"),
             addresses: primary.into_iter().collect(),
+            held_by: None,
         },
         scopes: None,
     })

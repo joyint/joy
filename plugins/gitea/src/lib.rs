@@ -247,6 +247,7 @@ fn who(user: &Value) -> Option<Who> {
             login: text(user, "login")?,
             name: text(user, "full_name"),
             addresses: Vec::new(),
+            held_by: None,
         },
         scopes: None,
     })

@@ -519,6 +519,7 @@ impl From<wit::Account> for core::Account {
                     verified: a.verified,
                 })
                 .collect(),
+            held_by: account.held_by,
         }
     }
 }
@@ -552,5 +553,21 @@ mod tests {
             new_server(&listed, "https://example.org").as_deref(),
             Some("example.org")
         );
+    }
+
+    #[test]
+    fn what_keeps_a_sign_in_is_passed_on_as_the_plugin_says_it() {
+        let held_by = |held_by: Option<&str>| {
+            core::Account::from(wit::Account {
+                id: "1".into(),
+                login: "anna".into(),
+                name: None,
+                addresses: Vec::new(),
+                held_by: held_by.map(str::to_string),
+            })
+            .held_by
+        };
+        assert_eq!(held_by(Some("gh")).as_deref(), Some("gh"));
+        assert_eq!(held_by(None), None);
     }
 }

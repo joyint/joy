@@ -16,7 +16,7 @@ use crate::manifest::SERVER;
 use crate::oauth::{self, Grant};
 use crate::pick;
 use crate::refused::{Answer, Refused, Why};
-use crate::remote::{handles, servers};
+use crate::remote::{handles, servers, JOY};
 use crate::say;
 use crate::site::{Site, Target};
 use crate::tools::{self, Login};
@@ -410,7 +410,7 @@ fn list_accounts<F: Forge>() -> Answer<Node> {
             rows.push(vec![login.into(), site.name.as_str().into(), by.into()]);
         };
         for kept in accounts::kept(&address) {
-            row(&kept.login, "joy");
+            row(&kept.login, JOY);
         }
         if let Some((name, _)) = tools::from_env::<F>(&site) {
             row("", name);

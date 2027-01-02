@@ -244,6 +244,7 @@ fn the_account_is_known_by_its_id_and_its_verified_addresses() {
     let listed = github.accounts(&forge.base(), &asking()).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, "7");
+    assert_eq!(listed[0].held_by.as_deref(), Some("joy"));
 
     let keys = [
         "7+old-name@users.noreply.127.0.0.1",
