@@ -23,7 +23,7 @@ On Windows, call `joy.exe`, never a bare `joy`: in PowerShell a bare `joy` opens
 - [12. Chats](#12-chats) - `chat`
 - [13. Merging branches](#13-merging-branches) - pull requests, forges
 - [14. Plugins](#14-plugins) - `plugins`, `github`, `gitlab`, `gitea`
-- [Bonus: Cross-Directory Queries](#bonus-cross-directory-queries-w)
+- [Bonus: Cross-Directory Queries](#bonus-cross-directory-queries--w)
 - [Bonus: Shell Completions](#bonus-shell-completions)
 - [Bonus: Machine-Readable Output](#bonus-machine-readable-output)
 - [Command Reference](#command-reference)
@@ -68,14 +68,17 @@ Joy creates a `.joy/` directory inside your repo:
 ```
 .joy/
 ├── project.yaml           Project name, acronym, members, settings
-├── config.defaults.yaml   Project defaults (committed)
-├── config.yaml            Personal overrides (gitignored)
+├── members/               One file per member
 ├── items/                 All your items live here (YAML files)
 ├── milestones/            Milestone definitions
-└── logs/                  Event log (audit trail)
+├── releases/              Release records
+├── logs/                  Event log (audit trail)
+├── config.defaults.yaml   Project defaults (committed)
+├── project.defaults.yaml  Joy's recommended project settings
+└── hooks/                 Git hooks of this clone (not committed)
 ```
 
-Everything is plain text, versioned with git. No database, no cloud dependency: if the working tree survives, the project plan survives.
+Joy adds the rest when you need it, for example `jobs/` with your first job and your own `config.yaml` (not committed) with your first setting. Everything is plain text, versioned with git. No database, no cloud dependency: if the working tree survives, the project plan survives.
 
 You can name the project as well:
 
@@ -160,11 +163,11 @@ joy add job "Implement recipe basics" CB-0002,CB-0003
 
 Jobs live in `.joy/jobs/` with IDs like `CB-JOB-0001-A3` and stay out of the normal views; `joy board show jobs` shows them (`-a` includes closed ones). A job is written with its assignee, its level and its budget, and it starts when you approve it (`joy approve <ID>`, new to open): on the Joyint platform an AI assignee then takes it at those terms, one job at a time, the most urgent first, and only between the start and the end the job was given (`--from` and `--until`, like on any item). Approving a job and accepting its result are always a person's steps. Start it yourself (`joy start <ID>`) to have exactly this job worked now. The assignee has to hold the `jobs` capability for you, and the level has to be one it may run at for you; joy checks that when the job is written or assigned, and again when you approve it, because a member can be changed in between. `joy show` on a job lists its scope, budget, and recorded activity; `joy show` on an item lists the jobs it belongs to. Closing a job asks per scope item whether to close that item too. Writing a job, or making an item one, and moving jobs through their gates are governed by the `jobs` capability, separate from `review`, so who accepts AI work and who accepts the product items can differ.
 
-The job of an AI member runs on a platform, and the platform is a member of the project: a platform member, named by its domain. A manager adds it once, with `joy project member add --platform https://app.joyint.com`; joy fetches the platform's public key from that address and you sign for it. Signing in a project on a Joyint platform does the same for you. `joy project member` lists persons, AI members, platforms and plugins in their own blocks.
+The job of an AI member runs on a platform, and the platform is a member of the project: a platform member, named by its domain. A manager adds it once, with `joy project member add --platform https://app.joyint.com`. Signing in a project on a Joyint platform does the same for you. `joy project member` lists persons, AI members, platforms and plugins in their own blocks.
 
-When you approve such a job, joy issues a token for its assignee in your name: valid seven days, for this one job, with what you allow the AI member as it stands. The token is sealed for the platform, so only that platform reads it, and it is stored at the job together with the platform (`runs_on`), the expiry and you as the opener. That needs your delegation to the assignee (`joy auth token add <NAME>`) and a platform member; with more than one platform you name it (`joy approve <ID> --platform <DOMAIN>`). Every step that hands the job back to its AI issues a fresh token: starting it yourself, sending it back from review, answering its question. With that token the AI takes the job and records its rounds as itself, for you, and it can write the job and the items the job names, nothing else. A token that expired, or one from before you changed what the AI member may do for you, is no token: the platform sends the job back to new and says why.
+Approving such a job also needs your delegation to the assignee (`joy auth token add <NAME>`); with more than one platform you name it (`joy approve <ID> --platform <DOMAIN>`). The approval holds for seven days, for this one job, with what you allow the AI member as it stands. Starting the job yourself, sending it back from review and answering its question renew it. When it has run out, or you have changed what the AI member may do for you, the platform sends the job back to new and says why: approve it again. In the job the AI can write the job and the items the job names, nothing else.
 
-`joy job revoke <ID>` takes a job back from its platform: token and platform are removed, the job is new again, and a comment says so. The platform ends its round when it next fetches and keeps the result branch. `joy board show jobs --json` shows the platform of each job (`runs_on`).
+`joy job revoke <ID>` takes a job back from its platform: the job is new again, and a comment says so. The platform ends its round when it next fetches and keeps the result branch. How a job reaches the platform is described on [joyint.com](https://joyint.com/joy/docs/workflow#how-a-job-reaches-the-platform).
 
 ---
 
@@ -216,7 +219,7 @@ Tags are comma-separated. Using `--tags` replaces all existing tags. Use `--tags
 
 ### Saved boards
 
-A saved board is a board you set up: what its groups are formed by (`--group`), the groups shown and their order (`--groups`), a pinned filter, and how it is laid out (`--tiles` or `--list`). `joy board show` and `joy kanban` take `--tree` to show children under their parents; no board stores it. A new board starts with every value of its group; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most. Each board is a file under `.joy/config/boards/` with an ID like `CB-BD-01-7C`; the file names members by member ID, never by address. The members listed in the file see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`, `ideas`) are code, not files, and their names cannot be the title of a saved board. A project whose members are not brought over yet has to be updated first (`joy update`).
+A saved board is a board you set up: what its groups are formed by (`--group`), the groups shown and their order (`--groups`), a pinned filter, and how it is laid out (`--tiles` or `--list`). `joy board show` and `joy kanban` take `--tree` to show children under their parents; no board stores it. A new board starts with every value of its group; an assignee board with you and the others assigned to items, a tag board with the first tags in use, five groups at most. Each board has an ID like `CB-BD-01-7C`. Its members see it and change it; with `everyone` all members see it, and only a member with the manage capability sets that. The fixed boards (`kanban`, `roadmap`, `jobs`, `decisions`, `ideas`) cannot be changed, and their names cannot be the title of a saved board. A project whose members are not brought over yet has to be updated first (`joy update`).
 
 ```sh
 joy board add "By tag" --group tag --groups ui,api       # You become its member
@@ -357,37 +360,20 @@ joy log CB-0005                  # Events for a specific item
 joy log --limit 50               # Show more entries
 ```
 
-Every joy command leaves a trace in `.joy/logs/`, timestamped to the millisecond in UTC (`joy log` shows your local time). Each clone writes a file of its own per branch and UTC day, so two people, two branches or two machines never append to the same file and merge without a conflict:
+Every command that changes something leaves a trace in `.joy/logs/`, and `joy log` shows it in your local time. The files are committed with your project and merge without a conflict, because every clone writes its own. Never edit them by hand.
 
-```
-.joy/logs/2026-03-11/1c9e04a2-7b30d5f1.yaml
-```
-
-```yaml
-branch: "main"
-day: 2026-03-11
-checksum: { value: "sha256:6f1d...", by: "claude delegated-by:mac@example.com", at: "2026-03-11T17:00:00.000Z", events: 4 }
-events:
-- { at: "2026-03-11T16:14:32.320Z", target: "CB-0005", event: item.created, by: "mac@example.com" }
-- { at: "2026-03-11T16:15:01.440Z", target: "CB-0005", event: item.status_changed, by: "mac@example.com", details: "new -> in-progress" }
-- { at: "2026-03-11T16:42:18.100Z", target: "CB-0005", event: comment.added, by: "pete@example.com" }
-- { at: "2026-03-11T17:00:00.000Z", target: "CB-0005", event: comment.added, by: "claude delegated-by:mac@example.com" }
-```
-
-The name is computed, nothing is remembered: the first part comes from the branch, the second from the machine and the folder of the clone. Once a day is over, `joy log flush` folds its files into one file per day, `.joy/logs/2026-03-11-<hash>.yaml`, named by its content and never changed again; each flush file names the one before it with its checksum. Flushing where all work comes together, usually the main branch, gives the fewest files; a file that arrives later gets a flush file of its own, and every event is still shown once. `joy log flush` also converts the day files of earlier joy versions (`.joy/logs/2026-03-11.log`), which joy keeps reading until then. `joy log` mentions the flush when days more than a month back are still open.
+Once a day is over, `joy log flush` folds its files into one file per day. Run it where all work comes together, usually on the main branch. `joy log` mentions the flush when days more than a month back are still open. It also converts the day files of earlier joy versions.
 
 ```sh
 joy log flush                    # Fold the closed UTC days into one file per day
 joy log verify                   # Check the checksums and links of the log files
 ```
 
-`joy log verify` recomputes every checksum and follows the links between the flush files; it shows the file and the problem where a line was changed by hand.
+`joy log verify` shows the file and the problem where a line was changed by hand. What the files hold is described on [joyint.com](https://joyint.com/joy/docs/architecture#event-log).
 
-When an item last changed, and who changed it, is read from the log too: `joy show`, `joy ls --updated 7d` and the boards show it, and the item file does not hold it.
+The log also says when an item last changed and who changed it: `joy show`, `joy ls --updated 7d` and the boards show it.
 
-The log records only structural facts: who did what, when, on which item. Titles, descriptions, and comment text are not written to the log - they live in the item file itself, behind whatever Crypt zone protects it. The log stays as a faithful audit trail even when item content is later encrypted. State transitions (`new -> in-progress`), member IDs, and item / milestone IDs do appear, because they are needed to interpret the event.
-
-These logs are committed to git with your project. Every team member's actions are recorded - a built-in audit trail. When an AI tool acts on behalf of a human, the log shows both identities via `delegated-by`.
+The log records who did what, when, and on which item. Titles, descriptions and comment texts are not in it, so an item you encrypt later leaves no trace of its text there. When an AI tool acts on behalf of a human, the log shows both identities via `delegated-by`.
 
 ### Commit-Msg Hook
 
@@ -404,21 +390,19 @@ The hook reads the project acronym from `.joy/project.yaml` and checks for the p
 git commit -m "chore: bump dependencies [no-item]"  # OK
 ```
 
-In multi-repo setups (umbrella with submodules), each subproject has its own acronym. CI can enforce the same rule with: `just lint-commits`
+In multi-repo setups (umbrella with submodules), each subproject has its own acronym.
 
-**Your own hooks keep running.** Joy owns `core.hooksPath`, because git's `core.hooksPath` replaces the hook location entirely: if Joy did not set it, Joy's check would not run at all. So Joy remembers the path it replaced in `.joy/hooks/chained-path` and every Joy hook runs the same hook from there afterwards. husky, lefthook and pre-commit keep working; Joy's check simply runs first, and the other hook's exit code is the hook's. Joy says this once, at `joy init`:
+**Your own hooks keep running.** husky, lefthook and pre-commit keep working: Joy's check runs first, then the hook you had. Joy says this once, at `joy init`:
 
 ```text
 joy installed its hooks and kept yours: .husky still runs after joy's.
 ```
 
-`.joy/hooks/` is gitignored, so the remembered path belongs to your checkout and never travels to the team.
+### What Joy does in your repository
 
-### Joy's git engine
+Joy commits, tags, fetches and pushes by itself and needs no `git` program for it. Three things are worth knowing:
 
-Joy does not run the `git` program. Everything Joy does with your repository - init, staging, commits, tags, fetch, push - goes through libgit2, so Joy works on a machine that has no git installed at all. Three consequences are worth knowing:
-
-- **Joy's own commits are not signed.** libgit2 cannot sign, so the commits Joy writes for you (`joy: add ...`, `bump to v1.2.3`) carry no GPG or SSH signature. A branch with "require signed commits" will refuse them. Your own `git commit` is unaffected.
+- **Joy's own commits are not signed.** The commits Joy writes for you (`joy: add ...`, `bump to v1.2.3`) carry no GPG or SSH signature. A branch with "require signed commits" will refuse them. Your own `git commit` is unaffected.
 - **Joy commits only what Joy wrote.** A `joy` command stages and commits its own files - `.joy/`, and for a release the version files you configured. Work you have staged yourself stays staged and stays yours.
 - **A command may wait before it contacts a forge.** Joy spaces its requests per host so a forge does not throttle you. On Codeberg that can be up to about two seconds before a single contact starts.
 
@@ -460,14 +444,13 @@ joy release show v1.0.0              # Show an existing release
 joy release ls                       # List all releases
 ```
 
-Configure which files Joy bumps in `.joy/project.yaml`:
+Say which files Joy bumps with `joy project set release.version-files package.json,server/Cargo.toml`, or in `.joy/project.yaml`:
 
 ```yaml
 release:
   version-files:
-  - crates/joy-core/Cargo.toml
-  - crates/joy-cli/Cargo.toml
-  - crates/joy-ai/Cargo.toml
+  - package.json
+  - server/Cargo.toml
 ```
 
 ### Editing and Deleting
@@ -530,14 +513,6 @@ joy project member add my-assistant
 
 An AI member used to be written `claude`. That spelling still works wherever a member is named, and joy says once what the member is called now.
 
-### The Trust Model
-
-Joy's AI Governance is built on five pillars: **Trustship** (who do I trust?), **Guardianship** (what do I protect against?), **Orchestration** (how do I steer work?), **Traceability** (what happened?), and **Settlement** (what did it cost?).
-
-Together they form the Trust Model - the configuration that governs how humans and AI agents collaborate. It scales naturally: a solo developer has implicit trust (one member, all capabilities, no gates). A team adds explicit trust (members with specific capabilities). An enterprise adds verified trust (gates, cost limits, audit trails). Same workflow, growing accountability.
-
-The rest of this mission covers the parts you can use today: identity (Trustship), the event log (Traceability), and capabilities (Trustship). Gates (Guardianship), cost tracking (Settlement), and AI dispatch (Orchestration) are covered in the [Vision](https://github.com/joyint/joy/blob/main/VISION.md#ai-governance-the-five-pillars).
-
 ### AI Identity
 
 AI tools are project members, known by a name instead of an address:
@@ -550,16 +525,10 @@ joy project member add my-assistant    # manual entry for an AI joy cannot detec
 When an AI runs a Joy command, it authenticates with the delegation token you handed it; the token tells the CLI which AI member is acting and which human delegated. There is no `--author` flag, and the AI does not need to repeat its identity per call. The event log traces accountability back to that human:
 
 ```
-[claude delegated-by:horst@joydev.com]
+[claude delegated-by:you@example.com]
 ```
 
 An AI member does what it is allowed and nothing else: an action whose capability it does not hold is refused, not just warned about. And **AI members never hold `manage`** (adding members, changing capabilities, modifying project settings). Management stays with people.
-
-### Chats, Sealing, and the Delegate Button
-
-Team chats live in the repository (`refs/joy/chats`) and are **always sealed**: every message is encrypted for the chat's participants with their member keys, on the writing device. A clone without an identity cannot persist a chat at all (`joy auth init` first). The Joyint platform never holds a chat key - it stores and transports sealed bytes; reading and writing happen in your app, with your unlocked seed. The same chat opens identically in the web app and the desktop app.
-
-An AI answers in a chat **only under an explicit delegation from the person addressing it**. In the apps, delegation is a button: open the AI member's card in Settings, press **Delegate**, and confirm with your own passphrase - that mints the delegation token behind the scenes. **Undelegate** revokes it immediately, running sessions included. Without your delegation, the AI does not appear in your @mention suggestions, and a mention typed anyway gets a refusal notice instead of a turn. Whatever a delegated AI does - chat replies, items, commits - is recorded as the AI member acting `delegated-by` you, never under your identity and never under an invented one.
 
 ### Keeping Instructions Current
 
@@ -580,7 +549,7 @@ joy update                       # Refresh anything that is stale
 ```
 
 `joy update` also updates joy itself, or names the command that does.
-See "Updating joy" below.
+See [10. Updating joy](#10-updating-joy).
 
 ---
 
@@ -597,7 +566,7 @@ joy project set name "Cookbox Pro"   # Set a value (requires manage)
 joy project set language de       # Change project language
 ```
 
-Settable keys: `name`, `description`, `language`. Read-only: `acronym`, `created`.
+Settable keys: `name`, `description`, `language`, `forge`, `privacy`, `docs.*` and `release.version-files`. Read-only: `created`. `acronym` can be set too; existing items keep their ID, new ones get the new prefix, and everybody has to sign in again.
 
 ### Members and Capabilities
 
@@ -664,12 +633,14 @@ Two people have a say, and both sign what they say with their own key:
    joy project member edit claude --project --model opus
    ```
 
-2. **You** say what it may do when it works for you, within what the project allows. Nobody needs `manage` for that:
+2. **You** say what it may do when it works for you, within what the project allows. You have to have delegated to it once (`joy auth token add claude`):
 
    ```sh
    joy project member edit claude --level proposing
    joy project member edit claude --rm-capability review
    ```
+
+   Its token names what it may do for you, so issue a new one afterwards, again with `joy auth token add claude`.
 
 The model works the same way round, without a signature, because a model is no permission. A member with `manage` sets it for everybody with `--project --model <model>`, and `--project --model ""` leaves the choice to each person. While the project names none, you pick your own:
 
@@ -709,21 +680,11 @@ status_rules:
     allow_ai: true
 ```
 
-Today only `allow_ai` is honored at runtime; more rule kinds (e.g. `requires_role`, `requires_ci`) are part of the vision and not yet enforced. The key follows the pattern `<from> -> <to>` using the lower-case status names.
-
-### Solo to Enterprise
-
-Joy scales to the level of ceremony you actually need:
-
-- **Solo:** one member, `capabilities: all`, no `status_rules`. Run `joy init` and start working.
-- **Small team:** add members with explicit capability sets (e.g. AI tools restricted to `implement review document`). AI members stay at the level they start with.
-- **Enterprise:** turn on gates (`status_rules`), lower the level the project allows its AI members, set `allow_ai: false` on transitions where humans must sign off, and rely on the event log for audit.
-
-The same workflow works at every scale - you only opt into more controls.
+The key follows the pattern `<from> -> <to>` using the lower-case status names.
 
 ### Authentication and Onboarding
 
-Joy uses passphrase-derived Ed25519 identity keys. You authenticate once per 24-hour session and every significant action is cryptographically signed.
+You sign in with a passphrase, once per 24-hour session.
 
 Every command that needs proof behaves the same way: with a session, nothing is asked; without one, the command asks for your passphrase (or takes `--passphrase`) and then makes the session itself, exactly as `joy auth` would, so the next command asks nothing. A passphrase you pass explicitly is always checked, session or not. Only under `--user` does a passphrase prove that one call and leave no session behind. Without a terminal and without a passphrase, the command stops with `run `joy auth`, or pass --passphrase`.
 
@@ -763,18 +724,10 @@ risk. (y/N)`; the default starts the entry over.
 | very good | from 60 bit |
 | excellent | from 64 bit |
 
-The estimate is zxcvbn's (Dropbox; Wheeler and Lowe, "zxcvbn: Low-Budget
-Password Strength Estimation", USENIX Security 2016), as the open source
-Rust crate `zxcvbn` implements it inside the `joy-passphrase` crate: it
-knows common passwords, dictionary words, names, keyboard walks, dates
-and repeats, and counts ten guesses per character of anything else.
-Green means that guessing offline, with the wrapped seed in hand and
-Joy's Argon2id parameters slowing every guess, is out of reach. It says
-nothing about quantum computers. The number has no ceiling: the line
-shows the estimate in whole bits, past 64 bit too. Four random words
-with spaces reach "excellent" (72 bit); a proverb of four words stays at "good"; twenty-five random
-characters reach it. The same line and the same question show in the
-app when a passphrase is chosen there.
+The estimate knows common passwords, names, keyboard walks, dates and
+repeats. Four random words with spaces reach "excellent"; a proverb of
+four words stays at "good". How it is made is described on
+[joyint.com](https://joyint.com/joy/docs/features#passphrase-strength).
 
 **Adding a human teammate:**
 
@@ -795,7 +748,7 @@ Pete redeems the OTP on his own machine, picks his own passphrase, and is ready 
 joy auth --otp AB7X-K3M2-PQ9Z    # Prompts for a new passphrase
 ```
 
-Each member you add this way is cryptographically attested by the admin's key - Joy rejects any member entry that was manually edited into `project.yaml` without going through `joy project member add`. This runs silently in the background; you only see it when something is wrong.
+Always add members with `joy project member add`: you sign for each one, and Joy rejects a member that was written into the files by hand.
 
 **Changing your passphrase:**
 
@@ -803,12 +756,9 @@ Each member you add this way is cryptographically attested by the admin's key - 
 joy auth passphrase              # Prompts for current, then new passphrase
 ```
 
-The wrap of your seed re-encrypts under the new passphrase KEK. Your
-identity keypair stays the same: the seed is the long-term secret, the
-passphrase is one of two keys that unwrap it. Existing
-attestations on your entry and Crypt zone wraps you have been granted
-remain valid. Existing sessions are invalidated; run `joy auth` once
-with the new passphrase.
+Everything you signed or encrypted stays valid, and so does your access
+to encrypted items. Your sessions end; run `joy auth` once with the new
+passphrase.
 
 **Recovering after a forgotten passphrase:**
 
@@ -816,9 +766,8 @@ with the new passphrase.
 joy auth recover --recovery-key  # Prompts for the recovery key + new passphrase
 ```
 
-The recovery key (shown once at `joy auth init`) unwraps the seed via
-its own KEK and re-wraps it under the new passphrase. Same keypair,
-no re-onboarding.
+You keep your identity and everything you have access to. Nobody has to
+add you again.
 
 **Non-interactive passphrase entry:**
 
@@ -846,18 +795,16 @@ joy auth recover --regenerate-key  # New recovery key; old one becomes useless
 
 **Removing a member:**
 
-If the removed member attested others, those attestations transfer automatically to you as the removing admin. No extra step, no ceremony.
-
 ```sh
-joy project member rm pete@example.com    # Requires your passphrase if there are orphans to re-attest
+joy project member rm pete@example.com    # Asks for your passphrase if the member had added others
 ```
 
 You cannot remove yourself; Joy prints the project's other manage members so you know who to ask.
 
 ### Anonymous privacy mode
 
-By default a project is `open`: each member entry in `.joy/project.yaml`
-carries the member's e-mail in cleartext. A project can instead run
+By default a project is `open`: the files under `.joy/members/` carry
+each member's e-mail in cleartext. A project can instead run
 `anonymous`, where no e-mail or name is written to the versioned files.
 
 ```bash
@@ -866,12 +813,10 @@ joy project set privacy anonymous    # or switch an existing project (needs auth
 joy project set privacy open         # switch back
 ```
 
-In anonymous mode each person goes by an opaque id (`m-<short>`) and
-their member file carries a one-way `email_tag` instead of the
-address; the cleartext e-mail lives only in `.joy/members.yaml`,
-encrypted per member. Joy resolves ids back to e-mails for you
-automatically while your session is active, never prints a raw id, and
-asks a viewer who cannot decrypt to authenticate.
+In anonymous mode each person goes by an opaque id, and the addresses
+are stored encrypted for the members. Joy shows you the addresses while
+your session is active, and asks a viewer who cannot decrypt to
+authenticate.
 
 What is and is not covered:
 
@@ -883,8 +828,8 @@ What is and is not covered:
 
 Adding a human member while anonymous is refused (it would write the
 e-mail in cleartext); add them in open mode and switch back. To honour a
-deletion request (GDPR Art. 17), erase a member's e-mail and name from
-`members.yaml` while keeping the opaque id and the audit trail:
+deletion request (GDPR Art. 17), erase a member's e-mail and name while
+keeping the opaque id and the audit trail:
 
 ```bash
 joy project member erase someone@example.com
@@ -923,7 +868,7 @@ export JOY_SESSION=<session_env>
 
 When both are set, `--session` wins. Tokens are multi-use within their TTL (default 24h); each redemption produces an independent session so the AI can run from multiple shells against the same delegation.
 
-If you suspect a delegation keypair has been compromised, rotate it. All prior tokens for that AI immediately become invalid:
+If you suspect a delegation keypair has been compromised, rotate it. All tokens you issued for that AI before become invalid at once:
 
 ```sh
 joy ai rotate claude
@@ -1032,11 +977,9 @@ another `joy update`) does the rest.
 
 ### A project from a newer joy
 
-`.joy/project.yaml` starts with `format: <n>`, the format of everything
-under `.joy`. A joy that reads a project with a higher number than it
-knows stops before it reads anything, with one sentence: the project
-needs a newer joy, install the update. A project without the line is format
-1, the one before member files.
+A joy that is too old for a project stops before it reads anything and
+says so in one sentence: the project needs a newer joy, install the
+update. See above for how.
 
 ### Two real flows
 
@@ -1053,9 +996,9 @@ needs a newer joy, install the update. A project without the line is format
 Some Joy items are sensitive: NDA-bound customer information, embargoed
 security incidents, multi-tenant work where one client's content must
 never be visible to another. Crypt is selective end-to-end encryption:
-anything you mark via `joy crypt add` is AES-256-GCM-encrypted on the
-spot, and stays ciphertext through the working directory, Git's index,
-every commit, every clone, and the forge.
+anything you mark via `joy crypt add` is encrypted on the spot, and
+stays ciphertext through the working directory, Git's index, every
+commit, every clone, and the forge.
 
 You opt in per item or per file/directory. Unmarked content stays plain.
 
@@ -1066,10 +1009,8 @@ joy crypt add CB-0123 --passphrase "..."
 # > Added CB-0123 to zone 'default'.
 ```
 
-After this call, `.joy/items/CB-0123-*.yaml` on disk is the
-`JOYCRYPT...` blob. Git stores those bytes verbatim. There is no Git
-filter, no `.gitattributes` rule, no `.git/config` wiring - Joy
-encrypts the file before Git ever sees it.
+After this call the item's file is encrypted on disk, and Git only ever
+sees the encrypted file.
 
 **Encrypt a file or whole directory:**
 
@@ -1136,7 +1077,6 @@ plaintext file it finds.
 ```sh
 joy crypt status                # zones, items in any zone, your access
 joy crypt ls                    # paths, items, members for the addressed zone
-joy crypt ls --unlocked         # files currently in plaintext on disk
 joy crypt zone ls               # per-zone summary
 ```
 
@@ -1151,34 +1091,29 @@ joy crypt zone ls
 ```
 
 Each zone has its own key. Granting to zone A says nothing about
-zone B even when both wraps live in the same `project.yaml`.
+zone B.
 
 **Grant and revoke access:**
 
 ```sh
-joy crypt grant bob@team.com    # X25519 ECDH wrap of the zone key for Bob
-joy crypt revoke bob@team.com   # Remove Bob's wrap (rotate the zone key after for forward secrecy)
+joy crypt grant bob@team.com    # Bob can read the zone
+joy crypt revoke bob@team.com   # Take the access back
 ```
 
-The grant uses Bob's `verify_key` from `project.yaml`; Bob just needs
-to have run `joy auth` at least once so his key material is published
-for the pairwise wrap.
+Bob has to have signed in with `joy auth` at least once. Revoking does
+not change the key of the zone: whoever already holds it can still open
+what the zone holds.
 
 **Grant access to an AI Tool (token-scoped):**
 
-AI Tools (Claude Code, Qwen, Mistral Vibe, Copilot, ...) work
-differently. Each operator has their own per-(operator, AI) delegation
-keypair, derived deterministically from the operator's seed at
-passphrase entry; the public key is registered once in `project.yaml`,
-the private key is never persisted. A `joy crypt grant claude
---zone customer-x` writes one wrap per operator-delegation, all in one
-commit. Each operator's tokens then pick up the access:
+You grant a zone to the AI member, and the token of everybody who has
+delegated to it picks up the access:
 
 ```sh
 joy auth token add claude             # token, default 24 hours
 joy auth token add claude --ttl 2     # token valid for 2 hours
-joy crypt grant   claude --zone customer-x    # per-operator wraps
-joy crypt revoke  claude --zone customer-x    # remove all of them
+joy crypt grant   claude --zone customer-x    # for everybody who delegated to it
+joy crypt revoke  claude --zone customer-x    # take the access back
 ```
 
 `--ttl` takes whole hours.
@@ -1186,39 +1121,27 @@ joy crypt revoke  claude --zone customer-x    # remove all of them
 **Rotation when something looks off:**
 
 ```sh
-joy ai rotate claude   # nuclear: every operator's delegation for claude is gone
+joy ai rotate claude            # your delegation to claude gets a new key
 ```
 
-Per-operator rotation - kills your outstanding tokens for one AI
-without touching teammates' delegations - is `joy auth delegation
-rotate <ai>`. `joy ai rotate <ai>` is the project-wide nuclear:
-every operator's delegation for that AI is gone.
+All tokens you issued for claude before are invalid then; the tokens of
+your teammates stay as they are. Grant claude its zones again and issue
+a new token.
 
 **No separate Crypt recovery.** Crypt access is tied to your Auth
 identity. As long as you can recover your identity via
 passphrase or the recovery key, every Crypt zone you have a wrap for
 remains decryptable. There is no second secret to lose.
 
-**Forge plaintext via Joyint (optional).** Variants A and B:
-
-- *Pure E2E (default).* Forge sees ciphertext. PR diffs / blame / web
-  view show binary garbage for marked content. Strongest privacy.
-- *Joyint as decrypt gateway.* Grant the platform a per-zone
-  platform-wrap from the Joyint Web UI. Joyint can then render
-  plaintext to authenticated reviewers in its UI, and decrypt-on-
-  mirror to GitHub/GitLab/Gitea per `joy int mirror add ... --decrypt`.
-  Audited and revocable. (Web UI lands with MS-03 WebUI Crypt parity.)
-
-Other forges never receive a wrap; there is no Joy-aware decrypt
-service running on GitHub. You either accept review tools showing
-binary garbage on those forges, or you mirror through Joyint with
-`--decrypt`.
+**On the forge.** A forge only sees the encrypted files, so a pull
+request shows marked content as binary. Read and review it in your
+clone.
 
 ---
 
 ## 12. Chats
 
-Team chats belong to the whole project: everyone in it is in them, new members too. A project starts without any; a team chat exists once someone creates one, in the app or with `joy chat new --team`; `joy chat new` alone starts a personal chat, as the app's New chat does. Chats live where the project lives: in the repository, on `refs/joy/chats`, sealed for their participants (see [8. AI Tool Integration](#chats-sealing-and-the-delegate-button)). The apps and the CLI open the same chats.
+Team chats belong to the whole project: everyone in it is in them, new members too. A project starts without any; a team chat exists once someone creates one, in the app or with `joy chat new --team`; `joy chat new` alone starts a personal chat, as the app's New chat does. Chats live where the project lives: in the repository, on `refs/joy/chats`, encrypted for their participants, so you need an identity (`joy auth init`) to read or write one. The apps and the CLI open the same chats.
 
 ```sh
 joy chat new Release planning --team   # Start a team chat
@@ -1242,7 +1165,7 @@ Reading fetches the chat from the forge first, so `show` and `ls` always print t
 
 ### AI Members in Chats
 
-An AI answers a mention (`@vibe ...` at the start of a message) only in the apps, and only under a delegation from the person addressing it: the app that sends the message starts the turn, on the platform for a platform project and on your machine for a local one, with your delegation, your key and your budget. The CLI has no chat session and no turn host, so `joy chat send` refuses a message that opens with the mention of an AI member and says why. A mention later in the text only refers to the AI and is sent as it is.
+An AI answers a mention (`@vibe ...` at the start of a message) only in the apps, and only when you have delegated to it. `joy chat send` refuses a message that opens with the mention of an AI member and says why. A mention later in the text only refers to the AI and is sent as it is.
 
 An AI can send from the CLI itself: with its session (`--session`, or `JOY_SESSION`) the message is posted as the AI member, marked as delegated by the person whose token the session came from.
 
@@ -1250,15 +1173,11 @@ An AI can send from the CLI itself: with its session (`--session`, or `JOY_SESSI
 
 Your items, comments and logs are files in your repository, so they take part in every merge. Two branches that touch the same item are a merge like any other, and joy resolves it: a status from one side and a comment from the other end up in one item, and where both sides changed the same field, the side whose last change in the log is newer wins. The log merges without joy at all: every clone writes its own file per branch and day.
 
-Locally this happens by itself. `joy init` teaches your clone the rules (`.gitattributes` plus a merge driver in your git config), and every `git merge`, `git pull` and `git rebase` uses them.
+In your clone this happens by itself once you have run `joy init`: every `git merge`, `git pull` and `git rebase` uses joy's rules.
 
-### Why the button on your forge needs help
+### When the button on your forge shows a conflict
 
-GitHub, GitLab and Gitea merge on their servers with plain git, and they do not run your merge driver: GitHub ignores the repository's `.gitattributes` altogether, GitLab reads only the built in rules, and Gitea would need joy installed on the server. So a pull request whose branch touched the same item as the target branch shows a conflict, and the merge button stays locked. What you would see there are conflict markers inside an item file, which is no place to decide anything.
-
-### What to do then
-
-Merge the target into your branch in your clone, where joy resolves the Joy files, and push:
+Forges merge without joy's rules, so a pull request can show a conflict where both branches touched the same item, and the merge button stays locked. Do not resolve it on the forge. Merge the target into your branch in your clone, where joy resolves the Joy files, and push:
 
 ```sh
 git switch <your branch>
@@ -1585,4 +1504,4 @@ The shape is `{"version": 1, "data": ...}`. Within a major Joy release, fields a
 
 Every command accepts `--user <MEMBER>` to name the member for that one call. Every command accepts the global `-w / --working-dir <PATH>` flag to run as if started from PATH.
 
-See also: `joy --help`, `joy <command> --help`, `docs/dev/vision/`
+See also: `joy --help`, `joy <command> --help`, and the documentation at [joyint.com/joy/docs](https://joyint.com/joy/docs).
