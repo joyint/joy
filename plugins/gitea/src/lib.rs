@@ -36,9 +36,12 @@ impl Forge for Gitea {
     const COMMANDS: &'static [&'static str] = &[LIST, HELPER];
     const TOOL: &'static str = "tea";
     const USERNAME: &'static str = "oauth2";
+    const CLIENT_IDS: &'static [(&'static str, &'static str)] = &[(
+        "https://codeberg.org",
+        "9cf771c7-6d91-459b-8947-05d45ec3637b",
+    )];
     const KNOWN: &'static [Known] = &[Known {
         address: "https://codeberg.org",
-        client_id: "9cf771c7-6d91-459b-8947-05d45ec3637b",
         also: &[],
     }];
     const PATHS: Paths = Paths {
@@ -433,6 +436,10 @@ mod tests {
         for (readme, german) in readmes {
             assert_eq!(
                 texts::table_differences::<Exported>(readme, german),
+                [""; 0]
+            );
+            assert_eq!(
+                texts::operators_chapter_differences(readme, german),
                 [""; 0]
             );
         }

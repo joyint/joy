@@ -14,3 +14,12 @@ Für die öffentlichen Server brauchst du keine davon. Setze sie mit `joy gitea 
 | `api-address` | Die Adresse der API des Servers, wenn sie nicht dort liegt, wo Joy sucht. Nur für einen eigenen Server nötig. | global, je Server |
 | `authorize-address` | Die Adresse, unter der du die Anmeldung bestätigst, wenn sie nicht dort liegt, wo Joy sucht. Nur für einen eigenen Server nötig. | global, je Server |
 | `token-address` | Die Adresse, unter der Joy nach deiner Bestätigung das Token holt, wenn sie nicht dort liegt, wo Joy sucht. Nur für einen eigenen Server nötig. | global, je Server |
+
+## Für Plattformbetreiber
+
+Diese Felder sehen nur Administratoren, in der Administration der Plattform. Joys eigene Registrierung bei Gitea gehört Joy auf einem Rechner und wird auf einer Plattform nie benutzt; die Plattform braucht also eine eigene Registrierung.
+
+1. Kopiere die Rückkehradresse aus der Administration. Sie hat die Form `<Adresse der Plattform>/auth/gitea/callback`.
+2. Registriere das Programm bei Gitea. Öffne **Settings > Applications** deines Kontos, suche **Manage OAuth2 Applications** und lege eine an. Bei Codeberg und anderen Forgejo-Servern ist es derselbe Ort. Trage die Rückkehradresse als Callback ein. Scopes: Gitea fragt bei der Registrierung nicht nach Scopes. Die Anmeldung fordert `read:user` und `write:repository` an.
+3. Trage die Client-ID in der Administration ein. Ist ein Client-Secret nötig? Ja. Lass **Confidential Client** gesetzt; das Secret wird nach dem Speichern einmal angezeigt. Trage es dort ebenfalls ein.
+4. Prüfe es, indem du dich auf der Plattform bei Gitea anmeldest. Solange das ein Administrator nicht getan hat, sagt die Anmeldung, dass ein Administrator sie erst einrichten muss.

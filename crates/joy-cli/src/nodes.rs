@@ -84,6 +84,11 @@ fn blocks(nodes: &[Node], width: usize) -> Vec<String> {
                 blocks.push(lines.join("\n"));
             }
             Node::Text { text } => blocks.push(wrapped(text, width)),
+            Node::Copy { label, text } => {
+                let lines = text.lines().map(clean).collect::<Vec<_>>().join("\n");
+                let lines = [label.as_deref().map(heading), Some(lines)];
+                blocks.push(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"));
+            }
             Node::Value { .. } => {}
         }
     }
@@ -487,6 +492,13 @@ mod tests {
                 "on 18 Sep.",
             ]
         );
+    }
+
+    #[test]
+    fn a_text_to_copy_is_printed_as_it_is() {
+        let long = "https://app.example.com/auth/github/callback https://app.example.com/more";
+        let node = Node::copy(&format!("{long}\nsecond\u{1b}[2J line"));
+        assert_eq!(lines(&node), [long, "second[2J line"]);
     }
 
     #[test]

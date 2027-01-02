@@ -21,7 +21,8 @@ use crate::services::{Caller, Services};
 use crate::state::{Grant, State, LARGEST_MEMORY};
 use crate::version::{self, Mismatch, Parts};
 
-pub use crate::bindings::plugin::{Argument, Command, Field, FieldScope, Manifest};
+pub use crate::bindings::plugin::{Argument, BuiltIn, Command, Field, FieldScope, Manifest};
+pub use crate::bindings::state::{PluginState, Word};
 
 /// A question that needs nothing from outside the plugin.
 const SAID_AT_ONCE: Duration = Duration::from_secs(5);
@@ -42,6 +43,21 @@ fn per_server_for_a_project(fields: &[Field]) -> Option<&Field> {
 }
 
 impl Field {
+    /// The value that comes with the plugin for the whole setting (`None`), or
+    /// for a known server.
+    pub fn built_in_value(&self, address: Option<&str>) -> Option<&str> {
+        let same =
+            |one: &str, other: &str| one.trim_end_matches('/') == other.trim_end_matches('/');
+        self.built_in
+            .iter()
+            .find(|shipped| match (shipped.address.as_deref(), address) {
+                (None, None) => true,
+                (Some(one), Some(other)) => same(one, other),
+                _ => false,
+            })
+            .map(|shipped| shipped.value.as_str())
+    }
+
     /// Whether the value says where requests to a listed server go.
     pub fn is_address(&self) -> bool {
         self.kind == "address" && self.per_server
@@ -226,6 +242,72 @@ impl Plugin {
                 let wake = bindings::wake::Wake::new(&mut *s, &i)?;
                 wake.joy_wake_wake().call_wake(s).await
             })
+        }))
+    }
+
+    /// The keys of the settings that come with a value from the plugin's maker
+    /// and have none where `config` gives no built-in value: the ones an
+    /// operator has to set.
+    pub fn missing_setup(&self, config: &dyn crate::services::Config) -> Vec<String> {
+        let fields = self.settings().unwrap_or_default();
+        let servers = config.servers();
+        let has = |key: &str, address: &str| {
+            servers
+                .iter()
+                .find(|server| {
+                    server.address.trim_end_matches('/') == address.trim_end_matches('/')
+                })
+                .and_then(|server| server.values.iter().find(|(name, _)| name == key))
+                .is_some_and(|(_, value)| !value.is_empty())
+        };
+        fields
+            .into_iter()
+            .filter(|field| {
+                field.built_in.iter().any(|shipped| match &shipped.address {
+                    None => config.get(&field.key).is_none(),
+                    Some(address) => !has(&field.key, address),
+                })
+            })
+            .map(|field| field.key)
+            .collect()
+    }
+
+    /// How the plugin stands for the open project. `None` for a plugin that says
+    /// nothing about it. Where a value of the plugin's maker is missing and does
+    /// not count here, joy answers `needs-setup` itself. A plugin that fails or
+    /// is too slow is `unknown`, never the last answer.
+    pub fn state(&self, scope: &Scope) -> Option<PluginState> {
+        if !self
+            .missing_setup(scope.services.config.as_ref())
+            .is_empty()
+        {
+            return Some(PluginState {
+                word: Word::NeedsSetup,
+                sentence: format!(
+                    "An administrator has to set up {} first.",
+                    self.manifest.display
+                ),
+                nodes: None,
+                command: None,
+            });
+        }
+        if !self.parts.state {
+            return None;
+        }
+        let answer = flat(self.call(self.grant(scope, &[]), SAID_AT_ONCE, |s, i| {
+            Box::pin(async move {
+                let state = bindings::state::State::new(&mut *s, &i)?;
+                state.joy_state_state().call_check(s).await
+            })
+        }));
+        Some(answer.unwrap_or_else(|error| {
+            tracing::debug!(plugin = %self.manifest.id, %error, "no state");
+            PluginState {
+                word: Word::Unknown,
+                sentence: format!("Could not check {}.", self.manifest.display),
+                nodes: None,
+                command: None,
+            }
         }))
     }
 

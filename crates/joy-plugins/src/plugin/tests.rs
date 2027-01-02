@@ -165,6 +165,7 @@ fn field(key: &str, scope: FieldScope, per_server: bool) -> Field {
         required: false,
         secret: false,
         default_value: None,
+        built_in: Vec::new(),
     }
 }
 

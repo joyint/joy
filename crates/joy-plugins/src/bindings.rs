@@ -75,3 +75,16 @@ pub mod wake {
         with: { "joy:types/types@1.0.0": super::offered::joy::types::types },
     });
 }
+
+pub mod state {
+    wasmtime::component::bindgen!({
+        path: "wit",
+        inline: "
+            package joy:host;
+            world state { export joy:state/state@1.0.0; }
+        ",
+        exports: { default: async },
+        with: { "joy:types/types@1.0.0": super::offered::joy::types::types },
+    });
+    pub use exports::joy::state::state::*;
+}

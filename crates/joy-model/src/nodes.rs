@@ -47,6 +47,9 @@ impl<T: Into<Scalar>> From<Option<T>> for Scalar {
     }
 }
 
+/// The most characters a node to copy holds.
+pub const COPY_LIMIT: usize = 2000;
+
 /// `hint` is one small line of words below the label or the figure. `view` is
 /// one of `plain`, `badge`, `sparkline`, `bar`, `line`, `pie`, `ranking`; the
 /// app refuses any other.
@@ -85,6 +88,13 @@ pub enum Node {
     Text {
         text: String,
     },
+    /// Plain text of several lines to copy, with no markup; the app offers a
+    /// copy button, the CLI prints it as it is.
+    Copy {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        text: String,
+    },
     Group {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
@@ -117,6 +127,22 @@ impl Node {
 
     pub fn text(text: impl Into<String>) -> Self {
         Node::Text { text: text.into() }
+    }
+
+    /// Text to copy, at most [`COPY_LIMIT`] characters; the rest is cut off.
+    pub fn copy(text: &str) -> Self {
+        Node::Copy {
+            label: None,
+            text: text.chars().take(COPY_LIMIT).collect(),
+        }
+    }
+
+    /// The label of a node to copy.
+    pub fn with_label(mut self, text: &str) -> Self {
+        if let Node::Copy { label, .. } = &mut self {
+            *label = Some(text.to_string());
+        }
+        self
     }
 
     pub fn group(label: &str, children: Vec<Node>) -> Self {
@@ -199,5 +225,23 @@ mod tests {
     fn whole_numbers_without_a_fraction_are_read() {
         let node: Node = serde_json::from_str(r#"{"kind":"value","value":3}"#).unwrap();
         assert!(matches!(node, Node::Value { value: Scalar::Number(n), .. } if n == 3.0));
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    #[test]
+    fn a_text_to_copy_holds_at_most_its_limit_and_keeps_its_lines() {
+        let node = Node::copy("one\ntwo").with_label("Return address");
+        let json = serde_json::to_value(&node).unwrap();
+        assert_eq!(json["kind"], "copy");
+        assert_eq!(json["label"], "Return address");
+        assert_eq!(json["text"], "one\ntwo");
+        let Node::Copy { text, .. } = Node::copy(&"x".repeat(COPY_LIMIT + 10)) else {
+            panic!("a copy node");
+        };
+        assert_eq!(text.chars().count(), COPY_LIMIT);
     }
 }

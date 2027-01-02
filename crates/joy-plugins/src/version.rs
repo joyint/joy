@@ -23,6 +23,7 @@ const PLUGIN: &str = "joy:plugin/plugin@1.0.0";
 const REMOTE: &str = "joy:remote/remote@1.0.0";
 const REPOSITORIES: &str = "joy:repositories/repositories@1.0.0";
 const WAKE: &str = "joy:wake/wake@1.0.0";
+const STATE: &str = "joy:state/state@1.0.0";
 
 /// The WASI release this joy offers; older ones of the same kind fit too.
 const WASI: (u64, u64, u64) = (0, 2, 12);
@@ -53,6 +54,7 @@ pub struct Parts {
     pub remote: bool,
     pub repositories: bool,
     pub wake: bool,
+    pub state: bool,
 }
 
 type Version = (u64, u64, u64);
@@ -190,6 +192,7 @@ pub fn check<'a>(
         remote: asked(REMOTE)?,
         repositories: asked(REPOSITORIES)?,
         wake: asked(WAKE)?,
+        state: asked(STATE)?,
     };
     if plugin_too_old {
         return Err(Mismatch::PluginTooOld);

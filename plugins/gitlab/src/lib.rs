@@ -39,9 +39,12 @@ impl Forge for GitLab {
     const COMMANDS: &'static [&'static str] = &[LIST, HELPER];
     const TOOL: &'static str = "glab";
     const USERNAME: &'static str = "oauth2";
+    const CLIENT_IDS: &'static [(&'static str, &'static str)] = &[(
+        "https://gitlab.com",
+        "299407d616bd7e050092e60b512a5e8e6c2d35bde91ae612f8e68e9b0dcef1dc",
+    )];
     const KNOWN: &'static [Known] = &[Known {
         address: "https://gitlab.com",
-        client_id: "299407d616bd7e050092e60b512a5e8e6c2d35bde91ae612f8e68e9b0dcef1dc",
         also: &["altssh.gitlab.com", "www.gitlab.com"],
     }];
     const PATHS: Paths = Paths {
@@ -485,6 +488,10 @@ mod tests {
         for (readme, german) in readmes {
             assert_eq!(
                 texts::table_differences::<Exported>(readme, german),
+                [""; 0]
+            );
+            assert_eq!(
+                texts::operators_chapter_differences(readme, german),
                 [""; 0]
             );
         }

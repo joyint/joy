@@ -66,7 +66,20 @@ interface plugin {
     per-server: bool,
     required: bool,
     secret: bool,
+    /// A default holds everywhere, on a platform too.
     default-value: option<string>,
+    /// Values the plugin's maker ships with it, which hold only on a computer,
+    /// where the person has set none: never on a platform. The host resolves
+    /// them; the plugin asks for the setting as for any other.
+    built-in: list<built-in>,
+  }
+
+  /// A value of a setting that comes with the plugin. Without an address it
+  /// holds for the whole setting; with one, for that known server of a
+  /// setting declared `per-server`.
+  record built-in {
+    address: option<string>,
+    value: string,
   }
 
   /// An argument of a command. It is no setting and has no scope.

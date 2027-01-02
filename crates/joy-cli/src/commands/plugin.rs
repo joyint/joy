@@ -470,6 +470,8 @@ struct Setting {
     value: Option<String>,
     /// Whether the value is the plugin's own default.
     default: bool,
+    /// Whether the value comes with the plugin and the person set none.
+    built_in: bool,
     personal: bool,
 }
 
@@ -595,30 +597,41 @@ fn set(
 
 fn settings_of(chosen: &Chosen, root: Option<&Path>, fields: &[Field]) -> Result<Vec<Setting>> {
     let files = Files::of(&chosen.plugin, root)?;
-    let servers = files.servers();
+    let own = Files::of(&chosen.plugin, root)?.without_built_in();
+    let (servers, own_servers) = (files.servers(), own.servers());
     let mut settings = Vec::new();
     for field in fields {
-        let setting = |server: Option<String>, set: Option<String>| Setting {
-            key: field.key.clone(),
-            label: field.label.clone(),
-            kind: kind_in_words(field),
-            server,
-            default: set.is_none(),
-            value: match field.secret {
-                true => None,
-                false => set.or_else(|| field.default_value.clone()),
-            },
-            personal: field.personal,
+        let setting = |server: Option<String>, set: Option<String>| {
+            let shipped = field.built_in_value(server.as_deref());
+            let built_in = set.is_none() && shipped.is_some();
+            Setting {
+                key: field.key.clone(),
+                label: field.label.clone(),
+                kind: kind_in_words(field),
+                server,
+                default: set.is_none() && !built_in,
+                built_in,
+                value: match field.secret {
+                    true => None,
+                    false => set
+                        .or_else(|| shipped.map(str::to_string))
+                        .or_else(|| field.default_value.clone()),
+                },
+                personal: field.personal,
+            }
         };
         match field.per_server {
             true => settings.extend(servers.iter().map(|server| {
-                let set = server.values.iter().find(|(key, _)| *key == field.key);
+                let set = own_servers
+                    .iter()
+                    .find(|one| one.address == server.address)
+                    .and_then(|one| one.values.iter().find(|(key, _)| *key == field.key));
                 setting(
                     Some(server.address.clone()),
                     set.map(|(_, value)| value.clone()),
                 )
             })),
-            false => settings.push(setting(None, files.get(&field.key))),
+            false => settings.push(setting(None, own.get(&field.key))),
         }
     }
     Ok(settings)
@@ -652,9 +665,10 @@ fn show(id: &str, settings: Vec<Setting>) -> Result<()> {
             Some(value) => plain(value),
             None => color::inactive("not set"),
         };
-        let note = match setting.default && setting.value.is_some() {
-            true => format!(" {}", color::inactive("[default]")),
-            false => String::new(),
+        let note = match (setting.built_in, setting.default && setting.value.is_some()) {
+            (true, _) => format!(" {}", color::inactive("[built in]")),
+            (_, true) => format!(" {}", color::inactive("[default]")),
+            _ => String::new(),
         };
         println!("{}{note}", color::key_value(&name, &value, 24));
         let about = format!("{} ({})", plain(&setting.label), setting.kind);
@@ -704,6 +718,7 @@ mod tests {
             required: false,
             secret: false,
             default_value: None,
+            built_in: Vec::new(),
         };
         assert_eq!(kind_in_words(&field), "project");
         field.personal = true;

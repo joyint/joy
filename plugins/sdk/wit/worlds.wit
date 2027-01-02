@@ -30,6 +30,11 @@ world remote-plugin {
   export joy:repositories/repositories@1.0.0;
 }
 
+world state-plugin {
+  include base;
+  export joy:state/state@1.0.0;
+}
+
 world sync-plugin {
   include base;
   export joy:wake/wake@1.0.0;

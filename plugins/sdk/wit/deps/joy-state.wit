@@ -1,0 +1,37 @@
+// Copyright (c) 2027 Joydev GmbH (joydev.com)
+// SPDX-License-Identifier: MIT
+
+package joy:state@1.0.0;
+
+/// Optional: how the plugin stands for one project and the person looking.
+interface state {
+  use joy:types/types@1.0.0.{error};
+
+  enum word {
+    ready,
+    /// A value of the plugin is missing. joy answers this itself where a value
+    /// that comes with the plugin does not count and the operator set none.
+    needs-setup,
+    needs-sign-in,
+    /// Waits for somebody outside.
+    pending,
+    /// Could not check. joy says it where the plugin fails or is too slow.
+    unknown,
+  }
+
+  record plugin-state {
+    word: word,
+    /// One short sentence for the person.
+    sentence: string,
+    /// Output nodes as JSON, shown below the sentence.
+    nodes: option<string>,
+    /// The name of one of the plugin's own commands that helps.
+    command: option<string>,
+  }
+
+  /// Asked when the plugin's page or the project's list of plugins opens,
+  /// never on a timer and never by a sync. It only reads; the plugin may renew
+  /// its stored sign-in while it answers. One or two requests, and joy allows
+  /// it a few seconds.
+  check: func() -> result<plugin-state, error>;
+}

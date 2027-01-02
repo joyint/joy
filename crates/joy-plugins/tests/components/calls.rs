@@ -30,7 +30,7 @@ fn a_module_says_who_it_is_and_what_it_wants() {
         .into_iter()
         .map(|field| field.key)
         .collect();
-    assert_eq!(keys, ["view", "server"]);
+    assert_eq!(keys, ["view", "server", "region", "client-id"]);
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn a_persons_setting_wins_over_the_projects() {
         .unwrap();
     assert_eq!(
         run(&plugin, &scope, "servers", &[]).unwrap(),
-        "https://git.example.org"
+        "https://git.example.org,https://git.example.com"
     );
 }
 
@@ -273,7 +273,10 @@ fn the_declaration_alone_decides_which_layer_counts() {
         ..Server::default()
     };
     files.change_server(Layer::Project(&root), &listed).unwrap();
-    assert_eq!(run(&plugin, &scope, "servers", &[]).unwrap(), "");
+    assert_eq!(
+        run(&plugin, &scope, "servers", &[]).unwrap(),
+        "https://git.example.com"
+    );
 
     change_setting(
         &plugin,
@@ -288,6 +291,100 @@ fn the_declaration_alone_decides_which_layer_counts() {
     assert!(!root.join(".joy/plugins/example/config.yaml").exists());
     let refused = change_setting(&plugin, None, "view", None, ValueFor::Me, Some("x"));
     assert!(matches!(refused, Err(Error::Unavailable(_))), "{refused:?}");
+}
+
+#[test]
+fn a_value_that_comes_with_the_plugin_holds_on_a_computer_and_never_on_a_platform() {
+    use joy_plugins::local::Files;
+    use joy_plugins::services::Config;
+
+    let _home = Home::new();
+    let plugin = example();
+    let computer = Files::of(&plugin, None).unwrap();
+    let platform = || Files::of(&plugin, None).unwrap().without_built_in();
+    let known = "https://git.example.com";
+    let shipped = |files: &Files| {
+        files
+            .servers()
+            .into_iter()
+            .find(|server| server.address == known)
+            .and_then(|server| {
+                let found = server.values.into_iter();
+                found.into_iter().find(|(key, _)| key == "client-id")
+            })
+            .map(|(_, value)| value)
+    };
+
+    assert_eq!(computer.get("region").as_deref(), Some("shipped-region"));
+    assert_eq!(shipped(&computer).as_deref(), Some("shipped-id"));
+    assert_eq!(platform().get("region"), None);
+    assert_eq!(shipped(&platform()), None);
+
+    let files = PluginFiles::new("example").unwrap();
+    files
+        .change_setting(Layer::Person, "region", Some("own-region"))
+        .unwrap();
+    let mut listed = Server {
+        name: "Ours".into(),
+        address: known.into(),
+        ..Server::default()
+    };
+    listed.values.insert("client-id".into(), String::new());
+    files.change_server(Layer::Person, &listed).unwrap();
+    assert_eq!(computer.get("region").as_deref(), Some("own-region"));
+    assert_eq!(shipped(&computer).as_deref(), Some("shipped-id"));
+    assert_eq!(platform().get("region").as_deref(), Some("own-region"));
+    assert_eq!(shipped(&platform()), None);
+
+    listed.values.insert("client-id".into(), "own-id".into());
+    files.change_server(Layer::Person, &listed).unwrap();
+    assert_eq!(shipped(&computer).as_deref(), Some("own-id"));
+    assert_eq!(shipped(&platform()).as_deref(), Some("own-id"));
+}
+
+#[test]
+fn a_plugin_says_how_it_stands_and_joy_answers_the_missing_setup_itself() {
+    use joy_plugins::local::Files;
+    use joy_plugins::Word;
+
+    let _home = Home::new();
+    let plugin = example();
+    let mut scope = scope(&plugin);
+    let state = plugin.state(&scope).unwrap();
+    assert_eq!(state.word, Word::NeedsSignIn);
+    assert_eq!(state.command.as_deref(), Some("get"));
+    assert!(plugin
+        .missing_setup(scope.services.config.as_ref())
+        .is_empty());
+
+    scope.services.config = Arc::new(Files::of(&plugin, None).unwrap().without_built_in());
+    let missing = plugin.missing_setup(scope.services.config.as_ref());
+    assert_eq!(missing, ["region", "client-id"]);
+    let state = plugin.state(&scope).unwrap();
+    assert_eq!(state.word, Word::NeedsSetup);
+    assert!(
+        state.sentence.contains("administrator"),
+        "{}",
+        state.sentence
+    );
+
+    let files = PluginFiles::new("example").unwrap();
+    files
+        .change_setting(Layer::Person, "region", Some("operator"))
+        .unwrap();
+    let mut listed = Server {
+        name: "Ours".into(),
+        address: "https://git.example.com".into(),
+        ..Server::default()
+    };
+    listed
+        .values
+        .insert("client-id".into(), "operator-id".into());
+    files.change_server(Layer::Person, &listed).unwrap();
+    assert!(plugin
+        .missing_setup(scope.services.config.as_ref())
+        .is_empty());
+    assert_eq!(plugin.state(&scope).unwrap().word, Word::NeedsSignIn);
 }
 
 #[test]

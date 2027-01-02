@@ -34,8 +34,13 @@ pub fn describe<F: Forge>(version: &str) -> Manifest {
 }
 
 pub fn settings<F: Forge>() -> Vec<Field> {
+    let client_id = F::CLIENT_IDS
+        .iter()
+        .fold(global(CLIENT_ID).per_server(), |setting, (address, id)| {
+            setting.built_in_for(address, id)
+        });
     let mut fields = settings![F::texts();
-        global(CLIENT_ID).per_server(),
+        client_id,
         global(CLIENT_SECRET).per_server().secret(),
         global(SCOPES).per_server(),
         global(API).per_server().address(),

@@ -282,15 +282,23 @@ fn by_hand<F: Forge>(site: &Site) -> Answer<Grant> {
 }
 
 fn not_registered<F: Forge>(site: &Site) -> Refused {
-    Refused::new(
-        Why::SignIn,
-        format!(
-            "Joy is not registered at {}: set its client ID with `joy {} config`, \
-             or enter an access token",
-            site.name,
-            F::ID
+    let shipped = F::CLIENT_IDS
+        .iter()
+        .any(|(address, _)| *address == site.address);
+    let message = match shipped {
+        true => format!(
+            "Joy is not set up for {} yet: an administrator has to set its client ID first",
+            site.name
         ),
-    )
+        false => format!(
+            "Joy is not registered at {0}: set its client ID with `joy {1} config set \
+             client-id <CLIENT_ID> --server {2}`, or enter an access token",
+            site.name,
+            F::ID,
+            site.address
+        ),
+    };
+    Refused::new(Why::SignIn, message)
 }
 
 fn by_token(token: &str) -> Grant {
@@ -541,5 +549,17 @@ mod tests {
         let offline = told(Why::Unreachable);
         assert!(offline.contains("neither checked nor stored"), "{offline}");
         assert!(!offline.contains("did not accept"), "{offline}");
+    }
+
+    #[test]
+    fn a_missing_client_id_says_who_sets_it_and_how() {
+        let shipped = crate::site::target::<Sample>("https://forge.example.com/a/b.git", &[]);
+        let said = not_registered::<Sample>(&shipped.unwrap().site).message;
+        assert!(said.contains("an administrator has to set"), "{said}");
+        let own = crate::site::target::<Sample>("https://git.example.org/a/b.git", &[]);
+        let said = not_registered::<Sample>(&own.unwrap().site).message;
+        let command =
+            "joy sample config set client-id <CLIENT_ID> --server https://git.example.org";
+        assert!(said.contains(command), "{said}");
     }
 }

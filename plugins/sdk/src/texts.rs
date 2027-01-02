@@ -99,6 +99,22 @@ pub fn kind_in_words(field: &crate::plugin::Field, german: bool) -> String {
     words.join(", ")
 }
 
+/// Where a README does not end with the chapter for platform operators, whose
+/// heading is `## For platform operators` or, in German, `## Für
+/// Plattformbetreiber`. Empty when it is the last chapter.
+pub fn operators_chapter_differences(readme: &str, german: bool) -> Vec<String> {
+    let heading = match german {
+        true => "## Für Plattformbetreiber",
+        false => "## For platform operators",
+    };
+    let last = readme.lines().rfind(|line| line.starts_with("## "));
+    match last {
+        Some(line) if line.trim() == heading => Vec::new(),
+        Some(line) => vec![format!("the last chapter is {line:?}, not {heading:?}")],
+        None => vec![format!("there is no chapter {heading:?}")],
+    }
+}
+
 /// Where the table under the settings heading of a README (rows of the form
 /// `| `key` | meaning | kind |`) differs from the plugin's own settings. Empty when they agree. A plugin
 /// without settings has no table.
@@ -224,6 +240,7 @@ mod tests {
             required: false,
             secret: false,
             default_value: None,
+            built_in: Vec::new(),
         }
     }
 

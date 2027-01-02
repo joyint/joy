@@ -39,6 +39,7 @@ pub struct Files {
     root: Option<PathBuf>,
     plugin: Option<Arc<Plugin>>,
     shared: Mutex<Option<SharedData>>,
+    built_in: bool,
 }
 
 impl Files {
@@ -50,7 +51,15 @@ impl Files {
             root: root.map(Path::to_path_buf),
             plugin: None,
             shared: Mutex::new(None),
+            built_in: true,
         })
+    }
+
+    /// The values a plugin's maker ships with it do not count: a host that is
+    /// not somebody's own computer says so here.
+    pub fn without_built_in(mut self) -> Files {
+        self.built_in = false;
+        self
     }
 
     pub fn of(plugin: &Arc<Plugin>, root: Option<&Path>) -> Result<Files, Error> {
@@ -101,6 +110,48 @@ impl Files {
     }
 }
 
+impl Files {
+    /// Where the person set no value, the one that comes with the plugin, also
+    /// for a known server the person never listed.
+    fn add_built_in(&self, servers: &mut Vec<Server>) {
+        let Some(plugin) = self.plugin.as_ref() else {
+            return;
+        };
+        let fields = plugin.settings().unwrap_or_default();
+        let same =
+            |one: &str, other: &str| one.trim_end_matches('/') == other.trim_end_matches('/');
+        for field in fields
+            .iter()
+            .filter(|field| field.per_server && !field.secret)
+        {
+            for shipped in field.built_in.iter() {
+                let Some(address) = shipped.address.as_deref() else {
+                    continue;
+                };
+                let at = match servers
+                    .iter()
+                    .position(|server| same(&server.address, address))
+                {
+                    Some(at) => at,
+                    None => {
+                        let name = address.split_once("://").map_or(address, |(_, name)| name);
+                        servers.push(Server {
+                            name: name.to_string(),
+                            address: address.to_string(),
+                            values: Default::default(),
+                        });
+                        servers.len() - 1
+                    }
+                };
+                let values = &mut servers[at].values;
+                if !values.iter().any(|(key, _)| *key == field.key) {
+                    values.push((field.key.clone(), shipped.value.clone()));
+                }
+            }
+        }
+    }
+}
+
 impl Config for Files {
     fn get(&self, key: &str) -> Option<String> {
         let field = self.declared(key)?;
@@ -108,7 +159,11 @@ impl Config for Files {
             return None;
         }
         let layers = read_layers(&field, self.root.as_deref());
-        self.files.setting_in_force(&layers, key)
+        let set = self.files.setting_in_force(&layers, key);
+        set.filter(|value| !value.is_empty()).or_else(|| {
+            let shipped = field.built_in_value(None);
+            shipped.filter(|_| self.built_in).map(str::to_string)
+        })
     }
 
     fn servers(&self) -> Vec<Server> {
@@ -121,7 +176,8 @@ impl Config for Files {
             .filter(|field| field.per_server && !field.secret)
             .map(|field| field.key)
             .collect();
-        self.files
+        let mut servers: Vec<Server> = self
+            .files
             .servers_in(Layer::Person)
             .into_iter()
             .map(|written| Server {
@@ -130,10 +186,14 @@ impl Config for Files {
                 values: written
                     .values
                     .into_iter()
-                    .filter(|(key, _)| per_server.contains(key))
+                    .filter(|(key, value)| per_server.contains(key) && !value.is_empty())
                     .collect(),
             })
-            .collect()
+            .collect();
+        if self.built_in {
+            self.add_built_in(&mut servers);
+        }
+        servers
     }
 }
 
@@ -293,6 +353,7 @@ mod tests {
             required: false,
             secret: false,
             default_value: None,
+            built_in: Vec::new(),
         }
     }
 

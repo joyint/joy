@@ -37,5 +37,8 @@ mod version;
 
 pub use adapter::{Hosting, Remotes};
 pub use net::{Network, Policy};
-pub use plugin::{Argument, Command, Field, FieldScope, LoadError, Manifest, Plugin, Scope};
+pub use plugin::{
+    Argument, BuiltIn, Command, Field, FieldScope, LoadError, Manifest, Plugin, PluginState, Scope,
+    Word,
+};
 pub use version::{Mismatch, Parts};

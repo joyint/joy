@@ -18,6 +18,7 @@ use joy_plugins::local::{package_command, Chosen, Found, Machine, PackageTask, S
 use joy_plugins::registry::{Offer, Registry};
 use joy_plugins::rights::{writes_items, Listed};
 use joy_plugins::signature;
+use joy_plugins::Word;
 use serde::Serialize;
 
 use crate::plugins::{
@@ -116,6 +117,9 @@ struct Row {
     /// Why it is not loaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     problem: Option<String>,
+    /// How the plugin stands in the open project, for one that is on there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<Stated>,
     #[serde(skip)]
     place: String,
     #[serde(skip)]
@@ -142,6 +146,7 @@ fn row(machine: &Machine, members: Option<&[String]>, found: &Found) -> Result<R
         permission: None,
         member: None,
         problem: None,
+        state: None,
         place: place(found),
         vendor_text: vendor(found),
     };
@@ -173,6 +178,61 @@ fn row(machine: &Machine, members: Option<&[String]>, found: &Found) -> Result<R
     Ok(row)
 }
 
+/// What a plugin says about its state.
+#[derive(Serialize)]
+struct Stated {
+    /// `ready`, `needs-setup`, `needs-sign-in`, `pending` or `unknown`.
+    word: &'static str,
+    sentence: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nodes: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+}
+
+fn stated(machine: &Machine, root: Option<&Path>, id: &str) -> Option<Stated> {
+    let chosen = machine.first(id).ok()?;
+    let scope = machine
+        .call(&chosen, &crate::plugins::asking(root), false)
+        .ok()?;
+    let state = chosen.plugin.state(&scope)?;
+    Some(Stated {
+        word: match state.word {
+            Word::Ready => "ready",
+            Word::NeedsSetup => "needs-setup",
+            Word::NeedsSignIn => "needs-sign-in",
+            Word::Pending => "pending",
+            Word::Unknown => "unknown",
+        },
+        sentence: state.sentence,
+        nodes: state
+            .nodes
+            .and_then(|text| serde_json::from_str(&text).ok()),
+        command: state.command,
+    })
+}
+
+/// Asks every plugin that is on in the project, side by side, so that a slow
+/// one does not hold the others.
+fn add_states(machine: &Machine, root: Option<&Path>, rows: &mut [Row]) {
+    let on = |row: &Row| row.permission == Some("allowed") && row.member != Some(false);
+    let asked: Vec<(usize, Option<Stated>)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| on(row))
+            .map(|(at, row)| {
+                let id = row.id.clone();
+                scope.spawn(move || (at, stated(machine, root, &id)))
+            })
+            .collect();
+        threads.into_iter().filter_map(|t| t.join().ok()).collect()
+    });
+    for (at, state) in asked {
+        rows[at].state = state;
+    }
+}
+
 fn ls(machine: &Machine, root: Option<&Path>) -> Result<()> {
     let members = match root {
         Some(root) => Some(member::plugins(&store::load_project(root)?)),
@@ -188,6 +248,7 @@ fn ls(machine: &Machine, root: Option<&Path>) -> Result<()> {
             rows.push(row(machine, members.as_deref(), &found)?);
         }
     }
+    add_states(machine, root, &mut rows);
     if output::is_json() {
         return output::emit(rows);
     }
@@ -220,6 +281,9 @@ fn print_row(row: &Row) {
             None => "",
         };
         line("State", &format!("{allowed}{member}"));
+    }
+    if let Some(state) = &row.state {
+        line("Standing", &plain(&state.sentence));
     }
     line("Place", &row.place);
     line("Vendor", &row.vendor_text);

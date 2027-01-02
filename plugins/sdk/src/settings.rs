@@ -20,13 +20,15 @@
 
 use std::marker::PhantomData;
 
-use crate::plugin::{Argument, Command, Field, FieldScope};
+use crate::plugin::{Argument, BuiltIn, Command, Field, FieldScope};
 use crate::texts::Texts;
 
 #[doc(hidden)]
 pub enum Global {}
 #[doc(hidden)]
 pub enum Project {}
+#[doc(hidden)]
+pub enum PerServer {}
 
 /// One setting. `Setting<Global>` may also be [`per_server`](Setting::per_server);
 /// a project setting cannot be.
@@ -47,6 +49,7 @@ fn setting<Kind>(key: &str, scope: FieldScope) -> Setting<Kind> {
             required: false,
             secret: false,
             default_value: None,
+            built_in: Vec::new(),
         },
         _kind: PhantomData,
     }
@@ -108,6 +111,8 @@ impl<Kind> Setting<Kind> {
         self
     }
 
+    /// Holds everywhere, on a platform too. A built-in value holds on a computer
+    /// only.
     pub fn default(mut self, value: &str) -> Self {
         self.field.default_value = Some(value.to_string());
         self
@@ -124,8 +129,33 @@ impl<Kind> Setting<Kind> {
 
 impl Setting<Global> {
     /// The value belongs to one server of the plugin's list.
-    pub fn per_server(mut self) -> Self {
+    pub fn per_server(mut self) -> Setting<PerServer> {
         self.field.per_server = true;
+        Setting {
+            field: self.field,
+            _kind: PhantomData,
+        }
+    }
+
+    /// The value that comes with the plugin, for a computer where the person
+    /// set none. Joy resolves it; the plugin just asks for the key.
+    pub fn built_in(mut self, value: &str) -> Self {
+        self.field.built_in.push(BuiltIn {
+            address: None,
+            value: value.to_string(),
+        });
+        self
+    }
+}
+
+impl Setting<PerServer> {
+    /// The value that comes with the plugin for one known server, for a
+    /// computer where the person set none.
+    pub fn built_in_for(mut self, address: &str, value: &str) -> Self {
+        self.field.built_in.push(BuiltIn {
+            address: Some(address.to_string()),
+            value: value.to_string(),
+        });
         self
     }
 }

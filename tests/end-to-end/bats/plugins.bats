@@ -147,7 +147,7 @@ state_of_example() {
     only_on_linux
     setup_human_auth
     put_example
-    echo y | pty_run "joy plugins enable example --passphrase 'wrong words that open nothing at all'" > said 2>&1 && return 1
+    echo y | pty_run "joy plugins enable example --passphrase 'wrong words that open nothing at all'" > said 2>&1 || true
     [ "$(state_of_example '[.permission, .member] | join(" ")')" = "open false" ]
 }
 

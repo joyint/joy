@@ -41,7 +41,8 @@ pub use bindings::joy::ui::ui;
 /// What every plugin implements; export it with [`export_plugin!`].
 pub mod plugin {
     pub use crate::bindings::plugin::exports::joy::plugin::plugin::{
-        Argument, Command, Field, FieldScope, Guest as Plugin, Host, ItemRights, Manifest, Rights,
+        Argument, BuiltIn, Command, Field, FieldScope, Guest as Plugin, Host, ItemRights, Manifest,
+        Rights,
     };
     pub use crate::settings::{arg, command, global, project};
 
@@ -76,7 +77,54 @@ pub mod wake {
     pub use crate::bindings::wake::exports::joy::wake::wake::Guest as Wake;
 }
 
+/// How the plugin stands for the open project; export it with
+/// [`export_state!`]. `ready("All is fine.")` and the other words below are all
+/// a plugin writes.
+pub mod state {
+    pub use crate::bindings::state::exports::joy::state::state::{
+        Guest as State, PluginState, Word,
+    };
+
+    fn said(word: Word, sentence: &str) -> PluginState {
+        PluginState {
+            word,
+            sentence: sentence.to_string(),
+            nodes: None,
+            command: None,
+        }
+    }
+
+    pub fn ready(sentence: &str) -> PluginState {
+        said(Word::Ready, sentence)
+    }
+
+    /// `command` is one of the plugin's own commands that signs in.
+    pub fn needs_sign_in(sentence: &str, command: &str) -> PluginState {
+        PluginState {
+            command: Some(command.to_string()),
+            ..said(Word::NeedsSignIn, sentence)
+        }
+    }
+
+    pub fn pending(sentence: &str) -> PluginState {
+        said(Word::Pending, sentence)
+    }
+
+    pub fn unknown(sentence: &str) -> PluginState {
+        said(Word::Unknown, sentence)
+    }
+
+    /// The state with output nodes shown below its sentence.
+    pub fn with_nodes(state: PluginState, nodes: &crate::nodes::Node) -> PluginState {
+        PluginState {
+            nodes: Some(crate::nodes::to_json(nodes)),
+            ..state
+        }
+    }
+}
+
 pub use bindings::plugin::export_plugin;
 pub use bindings::remote::export_remote;
 pub use bindings::repositories::export_repositories;
+pub use bindings::state::export_state;
 pub use bindings::wake::export_wake;
