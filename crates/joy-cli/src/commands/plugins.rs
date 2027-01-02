@@ -14,7 +14,7 @@ use joy_core::identity::Identity;
 use joy_core::plugins::Error;
 use joy_core::store;
 use joy_plugins::built_in::is_built_in;
-use joy_plugins::local::{Chosen, Found, Machine, Source, Standing};
+use joy_plugins::local::{package_command, Chosen, Found, Machine, PackageTask, Source, Standing};
 use joy_plugins::registry::{Offer, Registry};
 use joy_plugins::rights::{writes_items, Listed};
 use joy_plugins::signature;
@@ -308,8 +308,8 @@ fn remove(machine: &Machine, id: &str) -> Result<()> {
     }
     let packaged = here.iter().find(|found| found.source == Source::System);
     match packaged {
-        Some(found) if removed.is_empty() => bail!("{}", packaged_line(found, Task::Remove)),
-        Some(found) => crate::say_after(packaged_line(found, Task::Remove)),
+        Some(found) if removed.is_empty() => bail!("{}", packaged_line(found, PackageTask::Remove)),
+        Some(found) => crate::say_after(packaged_line(found, PackageTask::Remove)),
         None => {}
     }
     let files: Vec<String> = removed.iter().map(place).collect();
@@ -337,7 +337,7 @@ fn update(machine: &Machine, id: Option<&str>) -> Result<()> {
             None => {
                 let line = match here.first() {
                     Some(found) if found.source == Source::System => {
-                        packaged_line(found, Task::Update)
+                        packaged_line(found, PackageTask::Update)
                     }
                     Some(found) => format!(
                         "{id} was put into {} by hand, joy does not update it there.",
@@ -575,18 +575,12 @@ fn disable(machine: &Machine, root: Option<&Path>, id: &str) -> Result<()> {
     )
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Task {
-    Remove,
-    Update,
-}
-
 /// The sentence for a plugin a package put on this machine.
-fn packaged_line(found: &Found, task: Task) -> String {
+fn packaged_line(found: &Found, task: PackageTask) -> String {
     let id = &found.id;
     let does = match task {
-        Task::Remove => "removes",
-        Task::Update => "updates",
+        PackageTask::Remove => "removes",
+        PackageTask::Update => "updates",
     };
     let command = found
         .file
@@ -601,72 +595,9 @@ fn packaged_line(found: &Found, task: Task) -> String {
     }
 }
 
-fn package_command(file: &Path, id: &str, task: Task) -> Option<String> {
-    if cfg!(windows) {
-        let verb = match task {
-            Task::Remove => "uninstall",
-            Task::Update => "upgrade",
-        };
-        return Some(format!("winget {verb} joyint.{id}"));
-    }
-    let real = std::fs::canonicalize(file).ok()?;
-    if let Some(formula) = homebrew_formula(&real) {
-        return Some(match task {
-            Task::Remove => format!("brew uninstall {formula}"),
-            Task::Update => format!("brew upgrade {formula}"),
-        });
-    }
-    let path = real.to_str()?;
-    let (remove, update, package) = if let Some(out) = asked("pacman", &["-Qqo", path]) {
-        ("sudo pacman -R", "sudo pacman -Syu", out)
-    } else if let Some(out) = asked("dpkg", &["-S", path]) {
-        let package = out.split(':').next()?.to_string();
-        (
-            "sudo apt remove",
-            "sudo apt install --only-upgrade",
-            package,
-        )
-    } else {
-        let package = asked("rpm", &["-qf", "--qf", "%{NAME}", path])?;
-        ("sudo dnf remove", "sudo dnf upgrade", package)
-    };
-    let verb = match task {
-        Task::Remove => remove,
-        Task::Update => update,
-    };
-    Some(format!("{verb} {package}"))
-}
-
-/// The formula a file in Homebrew's Cellar belongs to.
-fn homebrew_formula(file: &Path) -> Option<String> {
-    let mut parts = file.iter().skip_while(|part| *part != "Cellar");
-    parts.next()?;
-    Some(parts.next()?.to_str()?.to_string())
-}
-
-/// What a package manager answers, `None` where it is not here or does not
-/// know the file.
-fn asked(program: &str, args: &[&str]) -> Option<String> {
-    let program = joy_process::resolve(program)?;
-    let out = joy_process::command(program).args(args).output().ok()?;
-    let text = String::from_utf8(out.stdout).ok()?;
-    let line = text.lines().next()?.trim().to_string();
-    (out.status.success() && !line.is_empty()).then_some(line)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_file_in_the_cellar_names_its_formula() {
-        let file = Path::new("/opt/homebrew/Cellar/joy-bi/1.0.0/lib/joy/plugins/bi/bi.wasm");
-        assert_eq!(homebrew_formula(file).as_deref(), Some("joy-bi"));
-        assert_eq!(
-            homebrew_formula(Path::new("/usr/lib/joy/plugins/bi/bi.wasm")),
-            None
-        );
-    }
 
     #[test]
     fn only_a_later_version_is_an_update() {

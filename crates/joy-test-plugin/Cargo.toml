@@ -22,7 +22,7 @@ joy-process = { workspace = true }
 joy-test-env = { path = "../joy-test-env" }
 joy-core = { workspace = true }
 joy-forge-fake = { path = "../joy-forge-fake" }
-joy-plugins = { workspace = true }
+joy-plugins = { workspace = true, features = ["keychain"] }
 serde_json = { workspace = true }
 tempfile = "3"
 

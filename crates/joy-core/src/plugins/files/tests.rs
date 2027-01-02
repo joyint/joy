@@ -58,6 +58,23 @@ fn the_later_layer_wins() {
 }
 
 #[test]
+fn one_layer_answers_for_itself() {
+    let home = home();
+    let root = home.path().join("project");
+    let files = files();
+    files
+        .change_setting(Layer::Project(&root), "pace", Some("1"))
+        .unwrap();
+    files
+        .change_setting(Layer::Person, "pace", Some("2"))
+        .unwrap();
+    let in_layer = |layer| files.setting_in(layer, "pace").unwrap();
+    assert_eq!(in_layer(Layer::Project(&root)).as_deref(), Some("1"));
+    assert_eq!(in_layer(Layer::Person).as_deref(), Some("2"));
+    assert_eq!(in_layer(Layer::PersonInProject(&root)), None);
+}
+
+#[test]
 fn a_change_keeps_what_else_the_file_holds() {
     let home = home();
     let path = files().settings_path(Layer::Person);

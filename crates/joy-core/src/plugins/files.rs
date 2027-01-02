@@ -110,6 +110,12 @@ impl PluginFiles {
             .find_map(|layer| scalar(layer.get(key)?))
     }
 
+    /// The value one layer holds, whichever is in force.
+    pub fn setting_in(&self, layer: Layer, key: &str) -> Result<Option<String>, Error> {
+        let settings = read_mapping(&self.settings_path(layer))?;
+        Ok(settings.get(key).and_then(scalar))
+    }
+
     /// The servers of all layers; for the same address the later layer's values
     /// win.
     pub fn servers(&self, root: Option<&Path>) -> Vec<Server> {

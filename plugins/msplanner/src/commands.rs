@@ -34,6 +34,9 @@ pub const COMMANDS: [(&str, &str); 4] = [
     ("sync", "Sync now, in both directions"),
 ];
 
+/// What joy asks the choices of to learn who is signed in.
+const ACCOUNT: &str = "account";
+
 const LOCK: &str = "sync";
 
 /// How long one wake-up may work, and how long a person's command.
@@ -45,6 +48,13 @@ const COMMAND_WAITS: Duration = Duration::from_secs(30);
 
 /// When to try again while nobody answers.
 const OFFLINE_RESTS_MS: u64 = 60 * 1000;
+
+fn shown(account: &auth::Account) -> String {
+    match account.expired {
+        true => format!("{}, expired", account.name),
+        false => account.name.clone(),
+    }
+}
 
 /// One call of the plugin.
 pub struct Call<'a> {
@@ -84,8 +94,7 @@ impl Call<'_> {
 
     fn status(&self) -> Result<Vec<Line>, Error> {
         let account = match auth::account(self.host)? {
-            Some(account) if account.expired => format!("{}, expired", account.name),
-            Some(account) => account.name,
+            Some(account) => shown(&account),
             None => "not signed in".into(),
         };
         let mut lines = vec![Line::Value {
@@ -272,8 +281,16 @@ impl Call<'_> {
             * 1000
     }
 
-    /// The person's plans whose title holds `query`: id and title.
+    /// The person's plans whose title holds `query`: id and title. Or the
+    /// account that is signed in.
     pub fn choices(&self, key: &str, query: Option<&str>) -> Result<Vec<(String, String)>, Error> {
+        if key == ACCOUNT {
+            let account = auth::account(self.host)?;
+            return Ok(account
+                .map(|one| (one.name.clone(), shown(&one)))
+                .into_iter()
+                .collect());
+        }
         if key != PLAN {
             return Ok(Vec::new());
         }

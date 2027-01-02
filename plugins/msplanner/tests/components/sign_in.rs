@@ -176,3 +176,19 @@ fn the_status_names_the_account_the_plan_and_what_is_wrong() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn joy_learns_who_is_signed_in() {
+    let m = signed_out();
+    assert!(m.call().choices("account", None).unwrap().is_empty());
+
+    m.planner.borrow_mut().device_answers = vec!["ok"];
+    m.call().run("login").unwrap();
+    assert_eq!(
+        m.call().choices("account", None).unwrap(),
+        [("alice@example.com".into(), "alice@example.com".into())]
+    );
+
+    m.call().run("logout").unwrap();
+    assert!(m.call().choices("account", None).unwrap().is_empty());
+}
