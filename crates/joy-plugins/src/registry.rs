@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::net::Network;
+use crate::servers::is_loopback;
 use crate::version::{self, Mismatch};
 use crate::{LoadError, Plugin};
 
@@ -110,6 +111,15 @@ impl Registry {
     }
 
     fn read(&self, address: &str) -> Result<Vec<u8>, Error> {
+        let uri: http::Uri = address
+            .parse()
+            .map_err(|_| Error::Invalid(format!("{address} is no address")))?;
+        let secure = uri.scheme() == Some(&http::uri::Scheme::HTTPS);
+        if !secure && !uri.host().is_some_and(is_loopback) {
+            return Err(Error::Invalid(format!(
+                "{address} is not encrypted; plugins are read over https"
+            )));
+        }
         let (status, body) = self
             .network
             .read(address, ANSWERS_WITHIN)
