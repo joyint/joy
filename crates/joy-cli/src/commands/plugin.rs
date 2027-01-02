@@ -618,6 +618,12 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_takes_a_value_that_is_not_offered() {
+        let fields = [field("window", "choice", true, false)];
+        assert_eq!(parse(&fields, &["5d"]).unwrap(), [some("5d")]);
+    }
+
+    #[test]
     fn a_name_nobody_has_is_an_unknown_command() {
         let joy = with_known_commands_only(<crate::Cli as clap::CommandFactory>::command());
         let error = joy.try_get_matches_from(["joy", "statsu"]).unwrap_err();

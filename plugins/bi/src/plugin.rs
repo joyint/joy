@@ -11,7 +11,7 @@ use joy_plugin_sdk::plugin::*;
 use joy_plugin_sdk::{context, project as joy, Error};
 
 use crate::project::{Item, Member, Milestone, Project, StatusChange};
-use crate::report::{self, Problem, FIELDS};
+use crate::report::{self, Problem};
 use crate::time::Clock;
 
 const SINCE_THE_BEGINNING: &str = "1970-01-01T00:00:00Z";
@@ -42,12 +42,12 @@ impl Plugin for Bi {
             command(
                 "milestone",
                 "Progress, burndown and likely end of a milestone",
-                vec![argument("id", "Milestone", "text")],
+                vec![argument("id", "Milestone", "choice")],
             ),
             command(
                 "velocity",
                 "Items done in a window such as 48h, 30d, 2w or 3m",
-                vec![argument("window", "Window", "text")],
+                vec![argument("window", "Window", "choice")],
             ),
             command("report", "The project over the last 8 weeks", vec![]),
             command(
@@ -64,10 +64,9 @@ impl Plugin for Bi {
 
     fn choices(key: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
         Ok(match key.as_str() {
-            "field" => FIELDS
-                .iter()
-                .map(|f| (f.to_string(), f.to_string()))
-                .collect(),
+            "field" => report::fields(),
+            "id" => report::milestones(&milestones()?),
+            "window" => report::windows(),
             _ => vec![],
         })
     }
@@ -161,16 +160,20 @@ fn items_and_milestones() -> Result<Project, Error> {
                 created: i.created,
             })
             .collect(),
-        milestones: joy::milestones()?
-            .into_iter()
-            .map(|m| Milestone {
-                id: m.id,
-                title: m.title,
-                date: m.date,
-            })
-            .collect(),
+        milestones: milestones()?,
         ..Project::default()
     })
+}
+
+fn milestones() -> Result<Vec<Milestone>, Error> {
+    Ok(joy::milestones()?
+        .into_iter()
+        .map(|m| Milestone {
+            id: m.id,
+            title: m.title,
+            date: m.date,
+        })
+        .collect())
 }
 
 joy_plugin_sdk::export_plugin!(Bi);
