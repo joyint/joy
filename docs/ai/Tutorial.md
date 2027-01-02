@@ -86,8 +86,6 @@ After session start:
 
 A session is only needed for writes. Read-only commands work without one: `joy ls`, `joy show`, `joy find`, `joy log`, `joy log verify`, `joy roadmap`, `joy config get`, `joy project`, `joy auth status`, `joy ai tutorial`, `joy forge status`, `joy forge plugins`, `joy plugins ls`.
 
-You cannot allow a plugin. When joy says that a plugin needs a permission first, pass on the command it names; a person runs it.
-
 ### Get a session
 
 Run this yourself to check if you are already a member:
@@ -318,7 +316,7 @@ The `Delegated-By:` line names the human operator who delegated to you for this 
 
 A plugin adds commands: `joy plugins ls` lists the plugins with their state and rights, `joy <plugin>` shows the commands of one, and `joy <plugin> <command> --json` answers as data. `joy bi report --json`, for example, gives the progress of the project, if the plugin is installed and allowed.
 
-A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person. When one is needed, name the command to your person.
+A plugin you run has at most your rights. Allowing and disabling a plugin and signing in with one (`joy <plugin> login`) are for a person: when joy says that a plugin needs a permission first, pass on the command it names.
 
 ## Minimum AI hygiene
 

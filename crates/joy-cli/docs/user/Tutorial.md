@@ -440,7 +440,7 @@ Both `bump` and `record` take an optional prerelease label (e.g. `alpha`, `beta`
 
 `joy release record` collects all items closed since the last release, groups them by type, lists contributors, and writes a snapshot to `.joy/releases/`. It shows the release and asks before it records; `--force` records without asking. Without an item closed since the last release there is nothing to record: it says so and makes no commit and no tag. Otherwise it commits the bumped files and creates the tag locally. At this point nothing has been pushed, so a failed check or typo can be rolled back with `git reset --hard HEAD~1 && git tag -d vX.Y.Z`.
 
-`joy release publish` pushes the commit and tag to the configured remote and creates the forge release. The forge is auto-detected from your git remotes - a single supported remote is used silently, multiple supported remotes prompt on a TTY (or require `--forge` in CI). Today only GitHub (via the `gh` CLI) has a publish backend; GitLab and Gitea are detection-aware but route to no-op until their backends land.
+`joy release publish` pushes the commit and tag to the configured remote and creates the forge release. The forge is auto-detected from your git remotes - a single supported remote is used silently, multiple supported remotes prompt on a TTY (or require `--forge` in CI). The plugin for the forge has to be allowed, see [14. Plugins](#signing-in-to-a-forge). Today only GitHub gets a release; on GitLab and Gitea joy pushes the tag and says that it publishes no release there yet.
 
 Override the auto-detection when you need to. The override lives in `project.yaml` for repeat runs, or on the command line for a one-shot:
 
@@ -1270,7 +1270,7 @@ The merge button turns green.
 
 ## 14. Plugins
 
-A plugin connects joy with another tool, or adds commands of its own. It is one file, a WebAssembly module, the same for Linux, macOS and Windows. It runs inside joy and reaches only what you allow: the servers it names, the items, and the programs it names. It cannot read your files.
+A plugin connects joy with another tool, or adds commands of its own. It runs inside joy and reaches only what you allow: the servers it names, the items, and the programs it names. It cannot read your files.
 
 Three plugins are built into joy: `github`, `gitlab` and `gitea` (which is also for Forgejo and Codeberg). Others you install when you want them.
 
@@ -1286,7 +1286,7 @@ joy plugins remove bi         # remove the file; its settings stay
 
 ### Installing a plugin
 
-`joy plugins install <ID>` downloads a plugin from `plugins.joyint.com`, checks that the file is the one the list there names, and puts it into your own plugin directory. joy contacts that server only when you install or update.
+`joy plugins install <ID>` downloads a plugin from `plugins.joyint.com`, checks the file, and puts it into your own plugin directory. joy contacts that server only when you install or update.
 
 ```
 $ joy plugins install bi
@@ -1430,6 +1430,8 @@ On your own server joy is not registered. `login` then asks for an access token,
 joy gitlab config set client-id <CLIENT_ID> --server https://git.example.com
 ```
 
+joy trusts the certificate authorities your system trusts; on Linux you can also name a certificate file with `joy config set ca.bundle <PATH>`, or a directory of them with `joy config set ca.directory <PATH>`.
+
 On a machine where nobody can sign in, such as a CI runner, set the token as an environment variable: `GH_TOKEN` or `GITHUB_TOKEN` for github.com, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` for your own GitHub server, `GITLAB_TOKEN` and `GITEA_TOKEN` for the others.
 
 You can sign in to several servers, and with several accounts on one server. `logout` ends only what joy itself holds. Where `gh`, `glab` or `tea` holds the sign-in, joy names the command that ends it.
@@ -1469,12 +1471,6 @@ joy msplanner config          # its settings: plan and interval
 ```
 
 Signing in to Microsoft is not possible yet: `joy msplanner login` answers that this version is not registered with Microsoft. Choosing a plan and `joy msplanner sync` need that sign-in, so there is no sync yet either.
-
-### Plugins in the app and on Joyint
-
-The app shows the same plugins under Settings, Project, Plugins: one tile for each, with its rights and a button for what comes next, such as Install, Allow, Enable or Sign in. Under Settings of a plugin, Personal is what counts for you, and Project what counts for everybody. On the desktop the app and the command line share plugins, permissions and settings.
-
-For a project on the Joyint platform the plugins run there. You install nothing, and you can use only the plugins the platform offers, not files of your own. GitHub, GitLab, Gitea and Joy BI are free for everybody. Every other plugin needs Joyint Teams, and a manager enables it for the project.
 
 ## Bonus: Cross-Directory Queries (`-w`)
 
