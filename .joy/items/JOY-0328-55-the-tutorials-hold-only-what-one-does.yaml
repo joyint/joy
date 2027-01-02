@@ -33,5 +33,9 @@ comments:
   date: 2027-01-02T01:44:41.506630651Z
   text: 'Result: both tutorials hold only operating joy; the background is on the website, the host kinds in ARCHITECTURE.md, the commit check in CONTRIBUTING.md. Wrong commands, settings, the directory tree, the effect of joy ai rotate and the approval gate corrected. The hygiene and commit rules stay in joy ai tutorial. Tutorial tests, format check and comment guard pass; every command checked against the help.'
 
+- author: claude delegated-by:horst.schwarz@joydev.com
+  date: 2027-01-02T01:46:01.643890591Z
+  text: 'Scope kept to the two lists: text outside them is back as it was. That includes what the tutorial says about joy ai rotate, which does not match the code and is reported.'
+
 description: joy tutorial and joy ai tutorial describe operating joy and nothing else. Background, file formats and the inside of joy are on the website; what concerns this repository is in CONTRIBUTING.md and ARCHITECTURE.md. Commands, options and settings named in both tutorials exist. What is planned is not in the tutorials.
 

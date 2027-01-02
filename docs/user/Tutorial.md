@@ -398,7 +398,7 @@ In multi-repo setups (umbrella with submodules), each subproject has its own acr
 joy installed its hooks and kept yours: .husky still runs after joy's.
 ```
 
-### What Joy does in your repository
+### Joy's git engine
 
 Joy commits, tags, fetches and pushes by itself and needs no `git` program for it. Three things are worth knowing:
 
@@ -444,7 +444,7 @@ joy release show v1.0.0              # Show an existing release
 joy release ls                       # List all releases
 ```
 
-Say which files Joy bumps with `joy project set release.version-files package.json,server/Cargo.toml`, or in `.joy/project.yaml`:
+Configure which files Joy bumps in `.joy/project.yaml`:
 
 ```yaml
 release:
@@ -525,7 +525,7 @@ joy project member add my-assistant    # manual entry for an AI joy cannot detec
 When an AI runs a Joy command, it authenticates with the delegation token you handed it; the token tells the CLI which AI member is acting and which human delegated. There is no `--author` flag, and the AI does not need to repeat its identity per call. The event log traces accountability back to that human:
 
 ```
-[claude delegated-by:you@example.com]
+[claude delegated-by:horst@joydev.com]
 ```
 
 An AI member does what it is allowed and nothing else: an action whose capability it does not hold is refused, not just warned about. And **AI members never hold `manage`** (adding members, changing capabilities, modifying project settings). Management stays with people.
@@ -803,8 +803,8 @@ You cannot remove yourself; Joy prints the project's other manage members so you
 
 ### Anonymous privacy mode
 
-By default a project is `open`: the files under `.joy/members/` carry
-each member's e-mail in cleartext. A project can instead run
+By default a project is `open`: each member entry in `.joy/project.yaml`
+carries the member's e-mail in cleartext. A project can instead run
 `anonymous`, where no e-mail or name is written to the versioned files.
 
 ```bash
@@ -868,7 +868,7 @@ export JOY_SESSION=<session_env>
 
 When both are set, `--session` wins. Tokens are multi-use within their TTL (default 24h); each redemption produces an independent session so the AI can run from multiple shells against the same delegation.
 
-If you suspect a delegation keypair has been compromised, rotate it. All tokens you issued for that AI before become invalid at once:
+If you suspect a delegation keypair has been compromised, rotate it. All prior tokens for that AI immediately become invalid:
 
 ```sh
 joy ai rotate claude
@@ -1121,12 +1121,13 @@ joy crypt revoke  claude --zone customer-x    # take the access back
 **Rotation when something looks off:**
 
 ```sh
-joy ai rotate claude            # your delegation to claude gets a new key
+joy ai rotate claude   # nuclear: every operator's delegation for claude is gone
 ```
 
-All tokens you issued for claude before are invalid then; the tokens of
-your teammates stay as they are. Grant claude its zones again and issue
-a new token.
+Per-operator rotation - kills your outstanding tokens for one AI
+without touching teammates' delegations - is `joy auth delegation
+rotate <ai>`. `joy ai rotate <ai>` is the project-wide nuclear:
+every operator's delegation for that AI is gone.
 
 **No separate Crypt recovery.** Crypt access is tied to your Auth
 identity. As long as you can recover your identity via
@@ -1173,7 +1174,7 @@ An AI can send from the CLI itself: with its session (`--session`, or `JOY_SESSI
 
 Your items, comments and logs are files in your repository, so they take part in every merge. Two branches that touch the same item are a merge like any other, and joy resolves it: a status from one side and a comment from the other end up in one item, and where both sides changed the same field, the side whose last change in the log is newer wins. The log merges without joy at all: every clone writes its own file per branch and day.
 
-In your clone this happens by itself once you have run `joy init`: every `git merge`, `git pull` and `git rebase` uses joy's rules.
+Locally this happens by itself. `joy init` teaches your clone the rules (`.gitattributes` plus a merge driver in your git config), and every `git merge`, `git pull` and `git rebase` uses them.
 
 ### When the button on your forge shows a conflict
 
