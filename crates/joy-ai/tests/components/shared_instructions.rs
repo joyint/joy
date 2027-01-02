@@ -584,6 +584,38 @@ fn one_file_under_both_names_keeps_the_instructions() {
     assert!(!is_tool_stale(root, "claude", "claude").unwrap());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_shared_files_in_a_former_place_stays() {
+    for (tool, link, target) in [
+        ("qwen", ".qwen/QWEN.md", "../AGENTS.md"),
+        ("copilot", ".github/copilot-instructions.md", "../AGENTS.md"),
+        ("qwen", ".qwen/skills", "../.agents/skills"),
+        ("qwen", ".qwen/skills/joy", "../../.agents/skills/joy"),
+        ("vibe", ".vibe/skills", "../.agents/skills"),
+        ("copilot", ".github/skills", "../.agents/skills"),
+        ("qwen", ".qwen/QWEN.md", "../.claude/CLAUDE.md"),
+        ("qwen", ".qwen/skills", "../.claude/skills"),
+    ] {
+        let dir = project(&[]);
+        let root = dir.path();
+        write(root, "AGENTS.md", "# Ours\n");
+        std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        for _ in 0..2 {
+            set_up(root, &["claude", tool]);
+            for tool in ["claude", tool] {
+                assert!(!is_tool_stale(root, tool, tool).unwrap(), "{link}: {tool}");
+            }
+            let text = read(root, "AGENTS.md");
+            assert!(text.starts_with("# Ours\n"), "{link}");
+            assert!(text.contains("data.session_env"), "{link}");
+            assert!(root.join(".agents/skills/joy/SKILL.md").is_file(), "{link}");
+            assert!(root.join(link).is_symlink(), "{link}");
+        }
+    }
+}
+
 #[test]
 fn a_project_below_the_top_of_its_repository_hides_its_own_file_only() {
     let dir = tempfile::tempdir().unwrap();

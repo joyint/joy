@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use crate::error::JoyError;
+use crate::init::SHARED_INSTRUCTIONS;
 use crate::managed_block::INSTRUCTIONS;
 use crate::store_fs;
 
@@ -18,6 +19,14 @@ const COPILOT_SETTINGS: &str = ".github/copilot/settings.json";
 const COPILOT_PROMPT: &str = ".github/prompts/joy.prompt.md";
 const COPILOT_ALLOW_KEY: &str = "allowTools";
 const COPILOT_ALLOWED: &[&str] = &["shell(joy:*)", "shell(jyn:*)"];
+
+/// What the tools read now.
+const IN_USE: &[&str] = &[
+    SHARED_INSTRUCTIONS,
+    ".claude/CLAUDE.md",
+    ".agents/skills/joy",
+    ".claude/skills/joy",
+];
 
 pub const INSTRUCTION_FILES: &[&str] = &[COPILOT_INSTRUCTIONS];
 
@@ -56,16 +65,22 @@ pub fn was_configured(root: &Path, tool: &str) -> bool {
     skill(tool).is_some_and(|dir| root.join(dir).join("SKILL.md").is_file())
 }
 
+/// Whether `rel` leads to a place the tools read now.
+fn in_use(root: &Path, rel: &str) -> bool {
+    let real = |rel: &str| std::fs::canonicalize(root.join(rel)).ok();
+    real(rel).is_some_and(|at| IN_USE.iter().any(|used| real(used).as_ref() == Some(&at)))
+}
+
 pub fn pending(root: &Path, tool: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if let Some(rel) = instructions(tool) {
+    if let Some(rel) = instructions(tool).filter(|rel| !in_use(root, rel)) {
         if store_fs::read_to_string(root.join(rel))
             .is_ok_and(|text| INSTRUCTIONS.body(&text).is_some())
         {
             out.push(rel);
         }
     }
-    out.extend(skill(tool).filter(|dir| root.join(dir).is_dir()));
+    out.extend(skill(tool).filter(|dir| root.join(dir).is_dir() && !in_use(root, dir)));
     if tool == "copilot" {
         if root.join(COPILOT_PROMPT).is_file() {
             out.push(COPILOT_PROMPT);
