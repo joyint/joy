@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use joy_plugin_sdk::nodes::to_json;
 use joy_plugin_sdk::plugin::*;
-use joy_plugin_sdk::{context, project as joy, Error};
+use joy_plugin_sdk::{context, project as joy, texts, Error};
 
 use crate::project::{Item, Member, Milestone, Project, StatusChange};
 use crate::report::{self, Problem};
@@ -24,7 +24,7 @@ impl Plugin for Bi {
             id: "bi".into(),
             display: "Joy BI".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            summary: "Reports on milestones, pace and remaining work.".into(),
+            summary: texts!().summary(),
             rights: Rights {
                 items: ItemRights::READ,
                 ..no_rights()
@@ -33,28 +33,16 @@ impl Plugin for Bi {
     }
 
     fn commands() -> Vec<Command> {
-        let command = |name: &str, summary: &str, args| Command {
+        let command = |name: &str, args| Command {
             name: name.into(),
-            summary: summary.into(),
+            summary: texts!().command(name),
             args,
         };
         vec![
-            command(
-                "milestone",
-                "Progress, burndown and likely end of a milestone",
-                vec![argument("id", "Milestone", "choice")],
-            ),
-            command(
-                "velocity",
-                "Items done in a window such as 48h, 30d, 2w or 3m",
-                vec![argument("window", "Window", "choice")],
-            ),
-            command("report", "The project over the last 8 weeks", vec![]),
-            command(
-                "group",
-                "Remaining items by a field",
-                vec![argument("field", "Field", "choice")],
-            ),
+            command("milestone", vec![argument("milestone", "id")]),
+            command("velocity", vec![argument("velocity", "window")]),
+            command("report", vec![]),
+            command("group", vec![argument("group", "field")]),
         ]
     }
 
@@ -64,9 +52,9 @@ impl Plugin for Bi {
 
     fn choices(key: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
         Ok(match key.as_str() {
-            "field" => report::fields(),
+            "field" => labelled(&key, &report::FIELDS),
             "id" => report::milestones(&milestones()?),
-            "window" => report::windows(),
+            "window" => labelled(&key, &report::WINDOWS),
             _ => vec![],
         })
     }
@@ -102,11 +90,17 @@ impl Plugin for Bi {
     }
 }
 
-fn argument(key: &str, label: &str, kind: &str) -> Field {
+/// Values of the plugin with their labels.
+fn labelled(key: &str, values: &[&str]) -> Vec<report::Choice> {
+    let label = |value: &&str| (value.to_string(), texts!().choice(key, value));
+    values.iter().map(label).collect()
+}
+
+fn argument(command: &str, key: &str) -> Field {
     Field {
         key: key.into(),
-        label: label.into(),
-        kind: kind.into(),
+        label: texts!().arg(command, key),
+        kind: "choice".into(),
         scope: FieldScope::User,
         personal: false,
         required: true,
@@ -177,3 +171,21 @@ fn milestones() -> Result<Vec<Milestone>, Error> {
 }
 
 joy_plugin_sdk::export_plugin!(Bi);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_texts_are_complete_in_every_language() {
+        for texts in [
+            include_str!("../texts.json"),
+            include_str!("../texts.de.json"),
+        ] {
+            assert_eq!(
+                texts::differences::<Bi>(texts, &["field", "window"]),
+                [""; 0]
+            );
+        }
+    }
+}

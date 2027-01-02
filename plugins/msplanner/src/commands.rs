@@ -20,19 +20,7 @@ pub const INTERVAL: &str = "interval";
 pub const INTERVAL_DEFAULT: u64 = 5;
 const INTERVAL_MOST: u64 = 24 * 60;
 
-/// The commands and what each does.
-pub const COMMANDS: [(&str, &str); 4] = [
-    (
-        "login",
-        "Sign in with a Microsoft account, for this project",
-    ),
-    ("logout", "Remove this project's Microsoft sign-in"),
-    (
-        "status",
-        "Who is signed in, which plan is used, and the last sync",
-    ),
-    ("sync", "Sync now, in both directions"),
-];
+pub const COMMANDS: [&str; 4] = ["login", "logout", "status", "sync"];
 
 /// What joy asks the choices of to learn who is signed in.
 const ACCOUNT: &str = "account";

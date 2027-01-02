@@ -11,7 +11,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::plugin::*;
 use joy_plugin_sdk::wake::Wake;
-use joy_plugin_sdk::{config, context, http, project, secrets, storage, ui, Error as JoyError};
+use joy_plugin_sdk::{
+    config, context, http, project, secrets, storage, texts, ui, Error as JoyError,
+};
 
 use crate::auth::{CLIENT_ID, GRAPH_ADDRESS, LOGIN_ADDRESS};
 use crate::commands::{Call, COMMANDS, INTERVAL, INTERVAL_DEFAULT, PLAN};
@@ -30,9 +32,7 @@ impl Plugin for Planner {
             id: "msplanner".into(),
             display: "MS Planner".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            summary:
-                "Keeps the items and the tasks of a Planner plan the same, in both directions."
-                    .into(),
+            summary: texts!().summary(),
             rights: Rights {
                 hosts: vec![
                     Host::Name(GRAPH_ADDRESS.into()),
@@ -47,9 +47,9 @@ impl Plugin for Planner {
     fn commands() -> Vec<Command> {
         COMMANDS
             .iter()
-            .map(|(name, summary)| Command {
+            .map(|name| Command {
                 name: (*name).into(),
-                summary: (*summary).into(),
+                summary: texts!().command(name),
                 args: vec![],
             })
             .collect()
@@ -59,7 +59,7 @@ impl Plugin for Planner {
         vec![
             Field {
                 key: PLAN.into(),
-                label: "Plan".into(),
+                label: texts!().setting(PLAN),
                 kind: "choice".into(),
                 scope: FieldScope::Project,
                 personal: false,
@@ -69,7 +69,7 @@ impl Plugin for Planner {
             },
             Field {
                 key: INTERVAL.into(),
-                label: "Minutes between two looks at Planner".into(),
+                label: texts!().setting(INTERVAL),
                 kind: "number".into(),
                 scope: FieldScope::Project,
                 personal: true,
@@ -349,5 +349,20 @@ impl host::Time for Joy {
 
     fn random(&self) -> u64 {
         RandomState::new().build_hasher().finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_texts_are_complete_in_every_language() {
+        for texts in [
+            include_str!("../texts.json"),
+            include_str!("../texts.de.json"),
+        ] {
+            assert_eq!(texts::differences::<Planner>(texts, &[]), [""; 0]);
+        }
     }
 }

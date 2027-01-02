@@ -43,63 +43,61 @@ const USES: [(&str, Access); 4] = [
     ("release", Access::Release),
 ];
 
-pub fn list() -> Vec<Command> {
-    let arg = |key: &str, label: &str| Field {
+pub fn list<F: Forge>() -> Vec<Command> {
+    let command = |name: &str, args: Vec<Field>| Command {
+        name: name.to_string(),
+        summary: F::texts().command(name),
+        args: args
+            .into_iter()
+            .map(|arg| Field {
+                label: F::texts().arg(name, &arg.key),
+                ..arg
+            })
+            .collect(),
+    };
+    vec![
+        command(
+            "login",
+            vec![
+                arg(SERVER),
+                arg(ACCOUNT),
+                Field {
+                    kind: "choice".to_string(),
+                    default_value: Some("write".to_string()),
+                    ..arg(FOR)
+                },
+                Field {
+                    secret: true,
+                    ..arg(TOKEN_STDIN)
+                },
+            ],
+        ),
+        command(
+            "logout",
+            vec![
+                arg(SERVER),
+                arg(ACCOUNT),
+                Field {
+                    kind: "bool".to_string(),
+                    ..arg(ALL)
+                },
+            ],
+        ),
+        command("accounts", vec![]),
+    ]
+}
+
+fn arg(key: &str) -> Field {
+    Field {
         key: key.to_string(),
-        label: label.to_string(),
+        label: String::new(),
         kind: "text".to_string(),
         scope: FieldScope::User,
         personal: false,
         required: false,
         secret: false,
         default_value: None,
-    };
-    let command = |name: &str, summary: &str, args| Command {
-        name: name.to_string(),
-        summary: summary.to_string(),
-        args,
-    };
-    let server = || arg(SERVER, "Server");
-    let account = || arg(ACCOUNT, "Account");
-    vec![
-        command(
-            "login",
-            "Sign in to a server",
-            vec![
-                server(),
-                account(),
-                Field {
-                    kind: "choice".to_string(),
-                    default_value: Some("write".to_string()),
-                    ..arg(
-                        FOR,
-                        "What the sign-in is for: read, write, create or release",
-                    )
-                },
-                Field {
-                    secret: true,
-                    ..arg(TOKEN_STDIN, "Access token, read from stdin")
-                },
-            ],
-        ),
-        command(
-            "logout",
-            "Sign out of a server",
-            vec![
-                server(),
-                account(),
-                Field {
-                    kind: "bool".to_string(),
-                    ..arg(ALL, "Sign out of every server")
-                },
-            ],
-        ),
-        command(
-            "accounts",
-            "List the accounts you are signed in with",
-            vec![],
-        ),
-    ]
+    }
 }
 
 /// The values an argument takes, each with its description.
@@ -482,7 +480,7 @@ mod tests {
 
     #[test]
     fn signing_in_and_out_takes_its_options() {
-        let commands = list();
+        let commands = list::<Sample>();
         let keys = |name: &str| -> Vec<&str> {
             let command = commands.iter().find(|command| command.name == name);
             let args = &command.unwrap().args;

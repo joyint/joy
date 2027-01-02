@@ -1,0 +1,31 @@
+{
+  "summary": "Listet die offenen Items auf und schickt sie an deinen Server.",
+  "settings": {
+    "server": "Der Server, der die Übersicht bekommt",
+    "limit": "Wie viele Items gezeigt werden"
+  },
+  "commands": {
+    "show": {
+      "summary": "Die offenen Items auflisten",
+      "args": {
+        "type": "Nur Items dieses Typs"
+      }
+    },
+    "login": {
+      "summary": "Den Access-Token deines Servers speichern"
+    },
+    "logout": {
+      "summary": "Den Access-Token entfernen"
+    },
+    "send": {
+      "summary": "Die offenen Items an deinen Server schicken"
+    }
+  },
+  "choices": {
+    "type": {
+      "story": "Storys",
+      "task": "Tasks",
+      "bug": "Bugs"
+    }
+  }
+}

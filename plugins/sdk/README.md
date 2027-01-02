@@ -141,6 +141,28 @@ them, `wake::Wake` is called regularly while a project is open. Each has its own
   view is one of `plain`, `badge`, `sparkline`, `bar`, `line`, `pie`, `ranking`.
 - An error carries one sentence for the person. Say in it what to do next.
 
+## Texts
+
+`texts.json` beside `Cargo.toml` holds the short texts of a plugin in English,
+and `texts!()` reads them when the plugin is built:
+
+```json
+{
+  "summary": "Counts the items of a project.",
+  "settings": { "<key>": "Label" },
+  "commands": {
+    "count": { "summary": "Count the items", "args": { "<key>": "Label" } }
+  },
+  "choices": { "<key>": { "<value>": "Label" } }
+}
+```
+
+`joy_plugin_sdk::texts!().command("count")` answers what the command does;
+`summary`, `setting`, `arg` and `choice` answer the other texts. A translation
+is a copy named `texts.<lang>.json`, such as `texts.de.json`, and lies beside the
+published plugin like `README.<lang>.md`. `texts::differences` tells a test what
+a file lacks.
+
 ## Limits
 
 | Call | Time |

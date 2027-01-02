@@ -19,7 +19,8 @@ use joy_plugin_sdk::exec;
 use joy_plugin_sdk::http::{encode, Response};
 use joy_plugin_sdk::remote::{Access, Account, MailAddress, Release};
 use joy_plugin_sdk::repositories::{Details, Repository};
-use joy_plugin_sdk::Error;
+use joy_plugin_sdk::texts::Texts;
+use joy_plugin_sdk::{texts, Error};
 use serde_json::{json, Value};
 
 const PAGE: usize = 100;
@@ -32,7 +33,6 @@ struct GitHub;
 impl Forge for GitHub {
     const ID: &'static str = "github";
     const DISPLAY: &'static str = "GitHub";
-    const SUMMARY: &'static str = "Sign in to GitHub, see your repositories and publish releases.";
     const HOSTS: &'static [&'static str] = &["github.com", "*.github.com"];
     const ENV: &'static [&'static str] = &[
         "GH_TOKEN",
@@ -57,6 +57,10 @@ impl Forge for GitHub {
         token: "/login/oauth/access_token",
         device: Some("/login/device/code"),
     };
+
+    fn texts() -> &'static Texts {
+        texts!()
+    }
 
     fn scopes(_: Access) -> &'static str {
         "repo user:email"
@@ -603,5 +607,15 @@ mod tests {
         assert_eq!(with(Some("anna"), Some(false)), [login]);
         assert_eq!(with(None, Some(true)), [prompt]);
         assert!(with(None, Some(false)).is_empty());
+    }
+
+    #[test]
+    fn the_texts_are_complete_in_every_language() {
+        for texts in [
+            include_str!("../texts.json"),
+            include_str!("../texts.de.json"),
+        ] {
+            assert_eq!(texts::differences::<Exported>(texts, &[]), [""; 0]);
+        }
     }
 }

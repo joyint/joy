@@ -10,6 +10,7 @@ joy_test_env::isolate!();
 #[doc(hidden)]
 pub mod bindings;
 pub mod http;
+pub mod texts;
 
 /// The output of a command.
 pub mod nodes {

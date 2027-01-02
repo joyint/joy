@@ -1,0 +1,21 @@
+{
+  "summary": "Hält die Items und die Aufgaben eines Planner-Plans gleich, in beide Richtungen.",
+  "settings": {
+    "plan": "Plan",
+    "interval": "Minuten zwischen zwei Abfragen bei Planner"
+  },
+  "commands": {
+    "login": {
+      "summary": "Mit einem Microsoft-Konto anmelden, für dieses Projekt"
+    },
+    "logout": {
+      "summary": "Die Microsoft-Anmeldung dieses Projekts entfernen"
+    },
+    "status": {
+      "summary": "Wer angemeldet ist, welcher Plan benutzt wird und wann zuletzt synchronisiert wurde"
+    },
+    "sync": {
+      "summary": "Jetzt in beide Richtungen synchronisieren"
+    }
+  }
+}

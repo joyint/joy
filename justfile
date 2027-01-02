@@ -199,11 +199,12 @@ _embed-plugins:
 # Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
 # (32 bytes in hex); only `--unsigned` leaves them without a signature. The
 # directory is what plugins.joyint.com serves.
-# Build and sign the plugins people install, and write them with their index.json into <directory> [--unsigned]
+# Build and sign the plugins people install, and write them with their index.json, READMEs and texts into <directory> [--unsigned]
 plugin-registry directory unsigned="":
     @case "{{unsigned}}" in ""|--unsigned) ;; *) echo "error: the only option is --unsigned" >&2; exit 1 ;; esac
     cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p bi -p msplanner
     cargo run --release -p joy-plugins --example registry -- {{unsigned}} "{{directory}}" plugins/target/wasm32-wasip2/release/bi.wasm plugins/target/wasm32-wasip2/release/msplanner.wasm
+    for id in bi msplanner; do cp plugins/$id/README*.md plugins/$id/texts*.json "{{directory}}/$id/" || exit 1; done
 
 # The gate before every push: the static checks and `just test`.
 # Run them, unless exactly these inputs passed before (--force)

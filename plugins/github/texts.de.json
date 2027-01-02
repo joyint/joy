@@ -1,0 +1,34 @@
+{
+  "summary": "Melde dich bei GitHub an, sieh deine Repositories und veröffentliche Releases.",
+  "settings": {
+    "client-id": "Client-ID",
+    "client-secret": "Client-Secret",
+    "scopes": "Scopes",
+    "api-address": "API-Adresse",
+    "authorize-address": "Authorize-Adresse",
+    "token-address": "Token-Adresse",
+    "device-address": "Device-Adresse"
+  },
+  "commands": {
+    "login": {
+      "summary": "Bei einem Server anmelden",
+      "args": {
+        "server": "Server",
+        "account": "Konto",
+        "for": "Wofür die Anmeldung ist: read, write, create oder release",
+        "token-stdin": "Access-Token, von stdin gelesen"
+      }
+    },
+    "logout": {
+      "summary": "Von einem Server abmelden",
+      "args": {
+        "server": "Server",
+        "account": "Konto",
+        "all": "Von allen Servern abmelden"
+      }
+    },
+    "accounts": {
+      "summary": "Die Konten zeigen, mit denen du angemeldet bist"
+    }
+  }
+}

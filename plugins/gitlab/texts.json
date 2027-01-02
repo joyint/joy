@@ -1,0 +1,34 @@
+{
+  "summary": "Sign in to GitLab and see your projects.",
+  "settings": {
+    "client-id": "Client ID",
+    "client-secret": "Client secret",
+    "scopes": "Scopes",
+    "api-address": "API address",
+    "authorize-address": "Authorize address",
+    "token-address": "Token address",
+    "device-address": "Device address"
+  },
+  "commands": {
+    "login": {
+      "summary": "Sign in to a server",
+      "args": {
+        "server": "Server",
+        "account": "Account",
+        "for": "What the sign-in is for: read, write, create or release",
+        "token-stdin": "Access token, read from stdin"
+      }
+    },
+    "logout": {
+      "summary": "Sign out of a server",
+      "args": {
+        "server": "Server",
+        "account": "Account",
+        "all": "Sign out of every server"
+      }
+    },
+    "accounts": {
+      "summary": "List the accounts you are signed in with"
+    }
+  }
+}
