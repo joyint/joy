@@ -21,7 +21,8 @@ use crate::services::{Caller, Services};
 use crate::state::{Grant, State, LARGEST_MEMORY};
 use crate::version::{self, Mismatch, Parts};
 
-pub use crate::bindings::plugin::{Command, Field, FieldScope, Manifest};
+pub use crate::bindings::plugin::{Argument, BuiltIn, Command, Field, FieldScope, Manifest};
+pub use crate::bindings::state::{PluginState, Word};
 
 /// A question that needs nothing from outside the plugin.
 const SAID_AT_ONCE: Duration = Duration::from_secs(5);
@@ -34,10 +35,32 @@ const COMMAND: Duration = Duration::from_secs(10 * 60);
 /// A sign-in, in which a person goes to a browser and back.
 const SIGN_IN: Duration = Duration::from_secs(16 * 60);
 
+/// The first setting a project would list per server, which no setting can be.
+fn per_server_for_a_project(fields: &[Field]) -> Option<&Field> {
+    fields
+        .iter()
+        .find(|field| field.per_server && field.scope == FieldScope::Project)
+}
+
 impl Field {
+    /// The value that comes with the plugin for the whole setting (`None`), or
+    /// for a known server.
+    pub fn built_in_value(&self, address: Option<&str>) -> Option<&str> {
+        let same =
+            |one: &str, other: &str| one.trim_end_matches('/') == other.trim_end_matches('/');
+        self.built_in
+            .iter()
+            .find(|shipped| match (shipped.address.as_deref(), address) {
+                (None, None) => true,
+                (Some(one), Some(other)) => same(one, other),
+                _ => false,
+            })
+            .map(|shipped| shipped.value.as_str())
+    }
+
     /// Whether the value says where requests to a listed server go.
     pub fn is_address(&self) -> bool {
-        self.kind == "server" && matches!(self.scope, FieldScope::Server)
+        self.kind == "address" && self.per_server
     }
 }
 
@@ -70,7 +93,7 @@ pub struct Plugin {
     parts: Parts,
     module: InstancePre<State>,
     addresses: OnceLock<Option<Vec<String>>>,
-    known: OnceLock<Vec<String>>,
+    declared: OnceLock<Vec<Field>>,
 }
 
 type Answer<'a, T> = Pin<Box<dyn Future<Output = wasmtime::Result<T>> + Send + 'a>>;
@@ -101,7 +124,7 @@ impl Plugin {
             parts,
             module,
             addresses: OnceLock::new(),
-            known: OnceLock::new(),
+            declared: OnceLock::new(),
         })
     }
 
@@ -121,10 +144,21 @@ impl Plugin {
     }
 
     /// The settings a person can change. The plugin answers without any rights.
+    /// A module that declares a setting per server for the project is refused.
     pub fn settings(&self) -> Result<Vec<Field>, Error> {
-        self.plugin_call(Grant::nothing(), SAID_AT_ONCE, |p, s| {
+        if let Some(declared) = self.declared.get() {
+            return Ok(declared.clone());
+        }
+        let declared = self.plugin_call(Grant::nothing(), SAID_AT_ONCE, |p, s| {
             Box::pin(async move { p.joy_plugin_plugin().call_settings(s).await })
-        })
+        })?;
+        if let Some(wrong) = per_server_for_a_project(&declared) {
+            return Err(Error::Failed(format!(
+                "the plugin {} declares {} per server for the project; only a global setting can be",
+                self.manifest.display, wrong.key
+            )));
+        }
+        Ok(self.declared.get_or_init(|| declared).clone())
     }
 
     /// The settings of a server that are addresses as well; `None` when the
@@ -138,14 +172,6 @@ impl Plugin {
             Some(addresses.map(|one| one.key).collect())
         });
         addresses.as_deref()
-    }
-
-    /// The servers the plugin knows without any settings.
-    pub fn known(&self) -> &[String] {
-        self.known.get_or_init(|| match self.parts.remote {
-            true => self.servers(None),
-            false => Vec::new(),
-        })
     }
 
     /// The values to choose from for a setting or an argument, with their
@@ -216,6 +242,72 @@ impl Plugin {
                 let wake = bindings::wake::Wake::new(&mut *s, &i)?;
                 wake.joy_wake_wake().call_wake(s).await
             })
+        }))
+    }
+
+    /// The keys of the settings that come with a value from the plugin's maker
+    /// and have none where `config` gives no built-in value: the ones an
+    /// operator has to set.
+    pub fn missing_setup(&self, config: &dyn crate::services::Config) -> Vec<String> {
+        let fields = self.settings().unwrap_or_default();
+        let servers = config.servers();
+        let has = |key: &str, address: &str| {
+            servers
+                .iter()
+                .find(|server| {
+                    server.address.trim_end_matches('/') == address.trim_end_matches('/')
+                })
+                .and_then(|server| server.values.iter().find(|(name, _)| name == key))
+                .is_some_and(|(_, value)| !value.is_empty())
+        };
+        fields
+            .into_iter()
+            .filter(|field| {
+                field.built_in.iter().any(|shipped| match &shipped.address {
+                    None => config.get(&field.key).is_none(),
+                    Some(address) => !has(&field.key, address),
+                })
+            })
+            .map(|field| field.key)
+            .collect()
+    }
+
+    /// How the plugin stands for the open project. `None` for a plugin that says
+    /// nothing about it. Where a value of the plugin's maker is missing and does
+    /// not count here, joy answers `needs-setup` itself. A plugin that fails or
+    /// is too slow is `unknown`, never the last answer.
+    pub fn state(&self, scope: &Scope) -> Option<PluginState> {
+        if !self
+            .missing_setup(scope.services.config.as_ref())
+            .is_empty()
+        {
+            return Some(PluginState {
+                word: Word::NeedsSetup,
+                sentence: format!(
+                    "An administrator has to set up {} first.",
+                    self.manifest.display
+                ),
+                nodes: None,
+                command: None,
+            });
+        }
+        if !self.parts.state {
+            return None;
+        }
+        let answer = flat(self.call(self.grant(scope, &[]), SAID_AT_ONCE, |s, i| {
+            Box::pin(async move {
+                let state = bindings::state::State::new(&mut *s, &i)?;
+                state.joy_state_state().call_check(s).await
+            })
+        }));
+        Some(answer.unwrap_or_else(|error| {
+            tracing::debug!(plugin = %self.manifest.id, %error, "no state");
+            PluginState {
+                word: Word::Unknown,
+                sentence: format!("Could not check {}.", self.manifest.display),
+                nodes: None,
+                command: None,
+            }
         }))
     }
 

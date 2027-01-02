@@ -14,13 +14,12 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate};
 use joy_core::guard::Action;
 use joy_core::host::{process_host, HostKind};
-use joy_core::plugins::files::{Layer, PluginFiles};
 use joy_core::plugins::Error;
 use joy_core::vcs::contact::host_of;
-use joy_plugins::local::{change_setting, Chosen, Files, Keychain, Machine};
+use joy_plugins::local::{change_setting, is_shared, Chosen, Files, Keychain, Machine, ValueFor};
 use joy_plugins::rights::writes_items;
-use joy_plugins::services::{Config, SecretScope, Secrets};
-use joy_plugins::{Command as PluginCommand, Field, FieldScope, Hosting, Plugin};
+use joy_plugins::services::Config;
+use joy_plugins::{Argument, Command as PluginCommand, Field, FieldScope, Hosting, Plugin};
 use serde::Serialize;
 
 use crate::contact_report::{remote_of_checkout, sign_in_line};
@@ -160,7 +159,7 @@ fn own_commands(plugin: &Plugin) -> Result<Vec<PluginCommand>, Error> {
 
 /// A required argument stands at its place, an optional one behind `--<key>`.
 /// A secret is never typed on the command line: its option only makes joy ask.
-fn argument(id: &str, field: &Field) -> Arg {
+fn argument(id: &str, field: &Argument) -> Arg {
     let mut help = plain(&field.label);
     if let Some(default) = &field.default_value {
         help.push_str(&format!(" [default: {}]", plain(default)));
@@ -188,7 +187,7 @@ fn argument(id: &str, field: &Field) -> Arg {
     }
 }
 
-fn arg_id(field: &Field) -> String {
+fn arg_id(field: &Argument) -> String {
     format!("plugin:{}", field.key)
 }
 
@@ -231,7 +230,7 @@ fn config_command(id: &str, fields: &[Field]) -> Command {
             .help(help)
             .value_parser(PossibleValuesParser::new(keys))
     };
-    let of_server = fields.iter().any(|field| field.scope == FieldScope::Server);
+    let of_server = fields.iter().any(|field| field.per_server);
     let server = |command: Command| match of_server {
         true => command.arg(
             Arg::new("server")
@@ -303,6 +302,7 @@ impl Refused {
             Some(Error::Denied(_)) => "denied",
             Some(Error::NeedsSignIn(_)) => "needs_sign_in",
             Some(Error::Unreachable(_)) => "offline",
+            Some(Error::TooManyRequests(_)) => "rate_limited",
             Some(Error::Unavailable(_)) => "unsupported",
             _ => "error",
         };
@@ -416,7 +416,7 @@ fn run_command(
 }
 
 /// The value of one argument; a secret is asked for now.
-fn given(field: &Field, matches: &ArgMatches) -> Result<Option<String>> {
+fn given(field: &Argument, matches: &ArgMatches) -> Result<Option<String>> {
     let name = arg_id(field);
     if field.secret {
         return match field.required || matches.get_flag(&name) {
@@ -461,12 +461,17 @@ fn secret(label: &str) -> Result<String> {
 struct Setting {
     key: String,
     label: String,
+    /// Where the value lives: `global` or `project`, with `own value` and
+    /// `per server` where they apply.
+    kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     server: Option<String>,
     /// The value in force; of a secret nothing is shown.
     value: Option<String>,
     /// Whether the value is the plugin's own default.
     default: bool,
+    /// Whether the value comes with the plugin and the person set none.
+    built_in: bool,
     personal: bool,
 }
 
@@ -485,7 +490,7 @@ fn config(machine: &Machine, root: Option<&Path>, id: &str, matches: &ArgMatches
     let Some(field) = fields.iter().find(|field| field.key == key) else {
         bail!("{id} has no setting {key}");
     };
-    if (field.scope == FieldScope::Server) != server.is_some() {
+    if field.per_server != server.is_some() {
         match server {
             Some(_) => bail!("{key} belongs to no server, leave out --server"),
             None => bail!("{key} belongs to a server: name it with --server <ADDRESS>"),
@@ -509,22 +514,21 @@ fn config(machine: &Machine, root: Option<&Path>, id: &str, matches: &ArgMatches
         Some(_) if field.secret => {
             bail!("{key} is a secret: leave the value out, {JOY} asks for it")
         }
-        Some(value) => Some(typed(field, value)?),
+        Some(value) => Some(typed(&field.key, &field.kind, value)?),
         None if field.secret => Some(secret(&field.label)?),
         None => bail!("{key} needs a value"),
     };
     set(machine, root, &chosen, field, server.as_deref(), value)
 }
 
-fn typed(field: &Field, value: &str) -> Result<String> {
-    match field.kind.as_str() {
+fn typed(key: &str, kind: &str, value: &str) -> Result<String> {
+    match kind {
         "number" => number(value)
             .map(str::to_string)
-            .map_err(|e| anyhow::anyhow!("'{value}' is not valid for '{}': {e}", field.key)),
-        "bool" if !matches!(value, "true" | "false") => bail!(
-            "'{value}' is not valid for '{}': expected true or false",
-            field.key
-        ),
+            .map_err(|e| anyhow::anyhow!("'{value}' is not valid for '{key}': {e}")),
+        "bool" if !matches!(value, "true" | "false") => {
+            bail!("'{value}' is not valid for '{key}': expected true or false")
+        }
         _ => Ok(value.to_string()),
     }
 }
@@ -545,39 +549,32 @@ fn set(
         chosen.plugin.check(&scope, key, value)?;
     }
     let value = value.as_deref();
-    let own = match server {
-        Some(server) if !field.secret => is_persons(chosen, root, field, server, value)?,
-        _ => false,
-    };
+    if field.scope == FieldScope::Global && process_host() == HostKind::Delegated {
+        bail!("only a person sets a global setting");
+    }
     if field.secret {
         let Some(server) = server else {
             bail!("{key} is a secret without a server, which only {id} itself stores");
         };
-        let secrets = Keychain::new(id, &chosen.found.holder(), root)?;
-        secrets.set(SecretScope::User, server, key, value)?;
+        let address = match server.contains("://") {
+            true => server.to_string(),
+            false => format!("https://{server}"),
+        };
+        Keychain::new(id, &chosen.found.holder(), root)?.set_for_server(&address, key, value)?;
     } else {
-        if own && process_host() == HostKind::Delegated {
-            bail!("only a person says where their sign-in goes");
-        }
-        if !field.personal && !own {
+        let whom = match field.personal || field.scope == FieldScope::Global {
+            true => ValueFor::Me,
+            false => ValueFor::Everybody,
+        };
+        let shared = is_shared(field, whom);
+        if shared {
             let Some(root) = root else {
                 bail!("{key} is set for a project, and no project is open here");
             };
             crate::auth_gate::enforce_at(root, &Action::ManageProject, "project")?;
         }
-        match server {
-            Some(server) => {
-                let layer = match (field.personal, root) {
-                    _ if own => Layer::Person,
-                    (false, Some(root)) => Layer::Project(root),
-                    (_, Some(root)) => Layer::PersonInProject(root),
-                    (_, None) => Layer::Person,
-                };
-                PluginFiles::new(id)?.change_server_value(layer, server, key, value)?;
-            }
-            None => change_setting(id, root, field.personal, key, value)?,
-        }
-        if let (false, Some(root)) = (field.personal || own, root) {
+        change_setting(&chosen.plugin, root, key, server, whom, value)?;
+        if let (true, Some(root)) = (shared, root) {
             let person = joy_core::identity::resolve_identity(root)?;
             joy_core::git_ops::auto_git_post_command(
                 root,
@@ -595,64 +592,63 @@ fn set(
         return output::emit(serde_json::json!({ "key": key, "value": shown }));
     }
     println!("{key} = {}", plain(shown));
-    if own {
-        println!("This counts for you alone: a project cannot send your sign-in elsewhere.");
-    }
     Ok(())
-}
-
-/// Whether the value of a server belongs into the person's own settings,
-/// because the project may not say it.
-fn is_persons(
-    chosen: &Chosen,
-    root: Option<&Path>,
-    field: &Field,
-    server: &str,
-    value: Option<&str>,
-) -> Result<bool> {
-    if !field.is_address() {
-        return Ok(false);
-    }
-    let plugin = &chosen.plugin;
-    if let Some(value) = value {
-        return Ok(!joy_plugins::project_may_say(plugin.known(), server, value));
-    }
-    let holds = |layer| {
-        let servers = PluginFiles::new(&plugin.manifest().id)?.servers_in(layer);
-        let mut listed = servers.iter().filter(|one| one.address == server);
-        anyhow::Ok(listed.any(|one| one.values.contains_key(&field.key)))
-    };
-    Ok(holds(Layer::Person)? && !root.map_or(Ok(false), |root| holds(Layer::Project(root)))?)
 }
 
 fn settings_of(chosen: &Chosen, root: Option<&Path>, fields: &[Field]) -> Result<Vec<Setting>> {
     let files = Files::of(&chosen.plugin, root)?;
-    let servers = files.servers();
+    let own = Files::of(&chosen.plugin, root)?.without_built_in();
+    let (servers, own_servers) = (files.servers(), own.servers());
     let mut settings = Vec::new();
     for field in fields {
-        let setting = |server: Option<String>, set: Option<String>| Setting {
-            key: field.key.clone(),
-            label: field.label.clone(),
-            server,
-            default: set.is_none(),
-            value: match field.secret {
-                true => None,
-                false => set.or_else(|| field.default_value.clone()),
-            },
-            personal: field.personal,
+        let setting = |server: Option<String>, set: Option<String>| {
+            let shipped = field.built_in_value(server.as_deref());
+            let built_in = set.is_none() && shipped.is_some();
+            Setting {
+                key: field.key.clone(),
+                label: field.label.clone(),
+                kind: kind_in_words(field),
+                server,
+                default: set.is_none() && !built_in,
+                built_in,
+                value: match field.secret {
+                    true => None,
+                    false => set
+                        .or_else(|| shipped.map(str::to_string))
+                        .or_else(|| field.default_value.clone()),
+                },
+                personal: field.personal,
+            }
         };
-        match field.scope {
-            FieldScope::Server => settings.extend(servers.iter().map(|server| {
-                let set = server.values.iter().find(|(key, _)| *key == field.key);
+        match field.per_server {
+            true => settings.extend(servers.iter().map(|server| {
+                let set = own_servers
+                    .iter()
+                    .find(|one| one.address == server.address)
+                    .and_then(|one| one.values.iter().find(|(key, _)| *key == field.key));
                 setting(
                     Some(server.address.clone()),
                     set.map(|(_, value)| value.clone()),
                 )
             })),
-            _ => settings.push(setting(None, files.get(&field.key))),
+            false => settings.push(setting(None, own.get(&field.key))),
         }
     }
     Ok(settings)
+}
+
+fn kind_in_words(field: &Field) -> String {
+    let mut words = vec![match field.scope {
+        FieldScope::Global => "global",
+        FieldScope::Project => "project",
+    }];
+    if field.personal {
+        words.push("own value");
+    }
+    if field.per_server {
+        words.push("per server");
+    }
+    words.join(", ")
 }
 
 fn show(id: &str, settings: Vec<Setting>) -> Result<()> {
@@ -669,12 +665,14 @@ fn show(id: &str, settings: Vec<Setting>) -> Result<()> {
             Some(value) => plain(value),
             None => color::inactive("not set"),
         };
-        let note = match setting.default && setting.value.is_some() {
-            true => format!(" {}", color::inactive("[default]")),
-            false => String::new(),
+        let note = match (setting.built_in, setting.default && setting.value.is_some()) {
+            (true, _) => format!(" {}", color::inactive("[built in]")),
+            (_, true) => format!(" {}", color::inactive("[default]")),
+            _ => String::new(),
         };
         println!("{}{note}", color::key_value(&name, &value, 24));
-        println!("  {}", color::inactive(&plain(&setting.label)));
+        let about = format!("{} ({})", plain(&setting.label), setting.kind);
+        println!("  {}", color::inactive(&about));
     }
     println!("{}", color::separator());
     Ok(())
@@ -684,20 +682,18 @@ fn show(id: &str, settings: Vec<Setting>) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn field(key: &str, kind: &str, required: bool, secret: bool) -> Field {
-        Field {
+    fn field(key: &str, kind: &str, required: bool, secret: bool) -> Argument {
+        Argument {
             key: key.into(),
             label: format!("The {key}"),
             kind: kind.into(),
-            scope: FieldScope::User,
-            personal: true,
             required,
             secret,
             default_value: None,
         }
     }
 
-    fn parse(fields: &[Field], args: &[&str]) -> Result<Vec<Option<String>>, clap::Error> {
+    fn parse(fields: &[Argument], args: &[&str]) -> Result<Vec<Option<String>>, clap::Error> {
         let mut command = Command::new("run");
         for field in fields {
             command = command.arg(argument("example", field));
@@ -708,6 +704,29 @@ mod tests {
             .iter()
             .map(|field| given(field, &matches).unwrap())
             .collect())
+    }
+
+    #[test]
+    fn a_setting_says_its_kind_in_words() {
+        let mut field = Field {
+            key: "plan".into(),
+            label: "Plan".into(),
+            kind: "text".into(),
+            scope: FieldScope::Project,
+            personal: false,
+            per_server: false,
+            required: false,
+            secret: false,
+            default_value: None,
+            built_in: Vec::new(),
+        };
+        assert_eq!(kind_in_words(&field), "project");
+        field.personal = true;
+        assert_eq!(kind_in_words(&field), "project, own value");
+        field.scope = FieldScope::Global;
+        field.personal = false;
+        field.per_server = true;
+        assert_eq!(kind_in_words(&field), "global, per server");
     }
 
     fn some(text: &str) -> Option<String> {
@@ -757,7 +776,7 @@ mod tests {
     fn a_required_argument_has_its_place_and_an_optional_one_its_name() {
         let fields = [
             field("window", "text", true, false),
-            field("server", "server", false, false),
+            field("server", "address", false, false),
             field("all", "bool", false, false),
             field("count", "number", false, false),
         ];
@@ -841,9 +860,9 @@ mod tests {
     #[test]
     fn a_setting_takes_only_values_of_its_kind() {
         let number = field("interval", "number", false, false);
-        assert_eq!(typed(&number, "15").unwrap(), "15");
-        assert!(typed(&number, "often").is_err());
+        assert_eq!(typed(&number.key, &number.kind, "15").unwrap(), "15");
+        assert!(typed(&number.key, &number.kind, "often").is_err());
         let flag = field("active", "bool", false, false);
-        assert!(typed(&flag, "yes").is_err());
+        assert!(typed(&flag.key, &flag.kind, "yes").is_err());
     }
 }

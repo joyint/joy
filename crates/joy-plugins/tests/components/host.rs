@@ -39,6 +39,9 @@ impl Home {
             std::env::remove_var(name);
             std::env::remove_var(name.to_uppercase());
         }
+        let programs = dir.path().join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        std::env::set_var("PATH", &programs);
         std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         for level in [git2::ConfigLevel::ProgramData, git2::ConfigLevel::System] {
             // SAFETY: one process per case, and nothing has read git config yet.
@@ -52,12 +55,12 @@ impl Home {
     }
 }
 
-pub fn example() -> Plugin {
-    Plugin::load(joy_test_plugin::EXAMPLE).unwrap()
+pub fn example() -> Arc<Plugin> {
+    Arc::new(Plugin::load(joy_test_plugin::EXAMPLE).unwrap())
 }
 
 /// What the person allowed: everything the example asks for.
-pub fn scope(plugin: &Plugin) -> Scope {
+pub fn scope(plugin: &Arc<Plugin>) -> Scope {
     Scope {
         rights: plugin.manifest().rights.clone(),
         caller: Caller {
@@ -72,7 +75,7 @@ pub fn scope(plugin: &Plugin) -> Scope {
         ],
         services: Services {
             zone: zone(),
-            config: Arc::new(Files::new("example", None).unwrap()),
+            config: Arc::new(Files::of(plugin, None).unwrap()),
             storage: Arc::new(Files::new("example", None).unwrap()),
             secrets: Arc::new(
                 Keychain::new("example", &Holder::Maker("example".into()), None).unwrap(),

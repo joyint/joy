@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::auth;
+use crate::auth::Entra;
 use crate::host::{Error, Host, Request, Response};
+use crate::query::encoded;
 
 const BASE: &str = "https://graph.microsoft.com/v1.0";
 
@@ -125,29 +126,24 @@ pub struct Details {
 
 pub struct Graph<'a> {
     host: &'a dyn Host,
-    client_id: &'a str,
+    entra: Entra<'a>,
     token: RefCell<Option<String>>,
     budget: Budget,
 }
 
 impl<'a> Graph<'a> {
     /// Looks for the sign-in with the first request.
-    pub fn new(host: &'a dyn Host, client_id: &'a str, budget: Budget) -> Graph<'a> {
+    pub fn new(entra: Entra<'a>, budget: Budget) -> Graph<'a> {
         Graph {
-            host,
-            client_id,
+            host: entra.host,
+            entra,
             token: RefCell::new(None),
             budget,
         }
     }
 
-    pub fn with_token(
-        host: &'a dyn Host,
-        client_id: &'a str,
-        token: &str,
-        budget: Budget,
-    ) -> Graph<'a> {
-        let graph = Graph::new(host, client_id, budget);
+    pub fn with_token(entra: Entra<'a>, token: &str, budget: Budget) -> Graph<'a> {
+        let graph = Graph::new(entra, budget);
         graph.token.replace(Some(token.to_string()));
         graph
     }
@@ -182,7 +178,7 @@ impl<'a> Graph<'a> {
         if let Some(token) = self.token.borrow().as_ref() {
             return Ok(token.clone());
         }
-        let token = auth::token(self.host, self.client_id).map_err(Problem::Stop)?;
+        let token = self.entra.token().map_err(Problem::Stop)?;
         self.token.replace(Some(token.clone()));
         Ok(token)
     }
@@ -220,7 +216,7 @@ impl<'a> Graph<'a> {
                 200..=299 => return Ok(answer),
                 401 if !renewed => {
                     renewed = true;
-                    let token = auth::renew(self.host, self.client_id).map_err(Problem::Stop)?;
+                    let token = self.entra.renew().map_err(Problem::Stop)?;
                     self.token.replace(Some(token));
                 }
                 429 | 503 => self.throttled(answer.header("Retry-After"))?,
@@ -261,6 +257,15 @@ impl<'a> Graph<'a> {
         })
     }
 
+    /// The id of the company the account is signed in to.
+    pub fn organization(&self) -> Result<String, Problem> {
+        self.list("/organization?$select=id")?
+            .first()
+            .map(|organization| text(organization, "id"))
+            .filter(|id| !id.is_empty())
+            .ok_or_else(unreadable)
+    }
+
     /// The plans the account sees.
     pub fn plans(&self) -> Result<Vec<Plan>, Problem> {
         Ok(self
@@ -271,12 +276,12 @@ impl<'a> Graph<'a> {
     }
 
     pub fn plan(&self, id: &str) -> Result<Plan, Problem> {
-        let path = format!("/planner/plans/{}", auth::encoded(id));
+        let path = format!("/planner/plans/{}", encoded(id));
         Ok(plan_of(&self.get(&path)?))
     }
 
     pub fn buckets(&self, plan: &str) -> Result<Vec<Bucket>, Problem> {
-        let path = format!("/planner/plans/{}/buckets", auth::encoded(plan));
+        let path = format!("/planner/plans/{}/buckets", encoded(plan));
         Ok(self.list(&path)?.iter().map(bucket_of).collect())
     }
 
@@ -287,12 +292,12 @@ impl<'a> Graph<'a> {
     }
 
     pub fn tasks(&self, plan: &str) -> Result<Vec<Task>, Problem> {
-        let path = format!("/planner/plans/{}/tasks", auth::encoded(plan));
+        let path = format!("/planner/plans/{}/tasks", encoded(plan));
         Ok(self.list(&path)?.iter().map(task_of).collect())
     }
 
     pub fn task(&self, id: &str) -> Result<Task, Problem> {
-        let path = format!("/planner/tasks/{}", auth::encoded(id));
+        let path = format!("/planner/tasks/{}", encoded(id));
         Ok(task_of(&self.get(&path)?))
     }
 
@@ -361,7 +366,7 @@ impl<'a> Graph<'a> {
 
     /// `fields` has Planner's own names.
     pub fn update_task(&self, task: &Task, fields: &Value) -> Result<(), Problem> {
-        let path = format!("/planner/tasks/{}", auth::encoded(&task.id));
+        let path = format!("/planner/tasks/{}", encoded(&task.id));
         self.call("PATCH", &path, Some(fields), Some(&task.etag))
             .map(drop)
     }
@@ -392,7 +397,7 @@ impl<'a> Graph<'a> {
     pub fn user_with(&self, email: &str) -> Result<Option<String>, Problem> {
         let quoted = email.replace('\'', "''");
         let filter = format!("mail eq '{quoted}' or userPrincipalName eq '{quoted}'");
-        let path = format!("/users?$select=id&$filter={}", auth::encoded(&filter));
+        let path = format!("/users?$select=id&$filter={}", encoded(&filter));
         Ok(self
             .list(&path)?
             .first()
@@ -402,7 +407,7 @@ impl<'a> Graph<'a> {
 }
 
 fn details_path(task: &str) -> String {
-    format!("/planner/tasks/{}/details", auth::encoded(task))
+    format!("/planner/tasks/{}/details", encoded(task))
 }
 
 fn longest_wait<'v>(answers: impl Iterator<Item = &'v Value>) -> Option<String> {

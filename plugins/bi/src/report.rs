@@ -264,7 +264,9 @@ impl<'a> Report<'a> {
     /// where both have more than two items.
     fn cycle_time(&self, all: &[&Item], window: &Window) -> Node {
         let Some((days, items)) = self.cycle(all, window.from, window.to) else {
-            return Node::value("Cycle time", "–").with_hint("Nothing started and done yet");
+            return Node::value("Cycle time", 0)
+                .with_unit("days")
+                .with_hint("Nothing started and done yet");
         };
         let hint = match self.cycle(all, window.before, window.from) {
             Some((before, earlier)) if items > 2 && earlier > 2 => {

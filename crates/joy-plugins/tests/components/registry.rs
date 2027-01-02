@@ -103,3 +103,12 @@ fn an_installed_plugin_lies_in_the_persons_directory() {
     assert!(library.put(&other, joy_test_plugin::EXAMPLE).is_err());
     assert!(library.find("other").is_empty());
 }
+
+#[test]
+fn a_registry_is_read_over_https_except_on_this_machine() {
+    let _home = Home::new();
+    let network = Arc::new(Network::new(Policy::default()));
+    let refused = Registry::new("http://plugins.example.com", network).index();
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("not encrypted"), "{refused}");
+}

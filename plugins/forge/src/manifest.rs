@@ -4,7 +4,8 @@
 //! What a plugin for a forge says about itself, and its settings: a list of
 //! servers, each with its app registration.
 
-use joy_plugin_sdk::plugin::{Field, FieldScope, Host, ItemRights, Manifest, Rights};
+use joy_plugin_sdk::plugin::{global, Field, Host, ItemRights, Manifest, Rights};
+use joy_plugin_sdk::settings;
 use joy_plugin_sdk::Error;
 
 use crate::address::server_address;
@@ -33,33 +34,23 @@ pub fn describe<F: Forge>(version: &str) -> Manifest {
 }
 
 pub fn settings<F: Forge>() -> Vec<Field> {
-    let field = |key, kind| field(key, F::texts().setting(key), kind);
-    let mut fields = vec![
-        field(CLIENT_ID, "text"),
-        field(CLIENT_SECRET, "text"),
-        field(SCOPES, "text"),
-        field(API, "server"),
-        field(AUTHORIZE, "server"),
-        field(TOKEN, "server"),
+    let client_id = F::CLIENT_IDS
+        .iter()
+        .fold(global(CLIENT_ID).per_server(), |setting, (address, id)| {
+            setting.built_in_for(address, id)
+        });
+    let mut fields = settings![F::texts();
+        client_id,
+        global(CLIENT_SECRET).per_server().secret(),
+        global(SCOPES).per_server(),
+        global(API).per_server().address(),
+        global(AUTHORIZE).per_server().address(),
+        global(TOKEN).per_server().address(),
     ];
-    fields[1].secret = true;
     if F::PATHS.device.is_some() {
-        fields.push(field(DEVICE, "server"));
+        fields.extend(settings![F::texts(); global(DEVICE).per_server().address()]);
     }
     fields
-}
-
-fn field(key: &str, label: String, kind: &str) -> Field {
-    Field {
-        key: key.to_string(),
-        label,
-        kind: kind.to_string(),
-        scope: FieldScope::Server,
-        personal: false,
-        required: false,
-        secret: false,
-        default_value: None,
-    }
 }
 
 pub fn check<F: Forge>(key: &str, value: &str) -> Result<(), Error> {

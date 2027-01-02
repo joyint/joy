@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat};
 
-use crate::auth;
+use crate::auth::{self, Entra, Rights, SignedIn, Step, CLIENT_ID};
 use crate::graph::{Budget, Graph};
 use crate::host::{Error, Host, Line};
+use crate::plan_link::{is_guid, PlanLink};
 use crate::store::{forget_account, links, Rest, State};
 use crate::sync::{self, End, Report};
 
-/// The setting for everybody: the id of the plan.
+/// The setting for everybody: the link to the plan, or its id.
 pub const PLAN: &str = "plan";
 /// The personal setting: the minutes between two looks at Planner.
 pub const INTERVAL: &str = "interval";
@@ -22,8 +23,19 @@ const INTERVAL_MOST: u64 = 24 * 60;
 
 pub const COMMANDS: [&str; 4] = ["login", "logout", "status", "sync"];
 
+/// The argument of `login` that asks for all rights at once.
+pub const ALL_RIGHTS: &str = "all-rights";
+/// Opens the browser and ends, without waiting for the person.
+const START: &str = "start";
+/// The query the browser came back with after `start`.
+const RETURNED: &str = "returned";
+
 /// What joy asks the choices of to learn who is signed in.
 const ACCOUNT: &str = "account";
+
+const APPROVAL_MISSING: &str =
+    "Your company has to approve MS Planner once. Until then nothing is \
+                                synced; after that the sync starts by itself.";
 
 const LOCK: &str = "sync";
 
@@ -47,13 +59,30 @@ fn shown(account: &auth::Account) -> String {
 /// One call of the plugin.
 pub struct Call<'a> {
     pub host: &'a dyn Host,
-    pub client_id: &'a str,
+}
+
+/// How the plugin stands for the project and the person, each with a sentence
+/// that says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    Ready(String),
+    /// A setting is missing.
+    NeedsSetup(String),
+    NeedsSignIn(String),
+    /// The company has not approved yet.
+    Pending {
+        sentence: String,
+        lines: Vec<Line>,
+        /// Whether the person has to sign in again after the approval.
+        then_sign_in: bool,
+    },
+    Unknown(String),
 }
 
 impl Call<'_> {
-    pub fn run(&self, command: &str) -> Result<Vec<Line>, Error> {
+    pub fn run(&self, command: &str, args: &[(String, String)]) -> Result<Vec<Line>, Error> {
         match command {
-            "login" => self.login(),
+            "login" => self.login(args),
             "logout" => self.logout(),
             "status" => self.status(),
             "sync" => self.sync(),
@@ -63,12 +92,35 @@ impl Call<'_> {
         }
     }
 
-    fn login(&self) -> Result<Vec<Line>, Error> {
-        let name = auth::login(self.host, self.client_id)?;
+    fn entra(&self) -> Entra<'_> {
+        Entra {
+            host: self.host,
+            client_id: auth::client_id(self.host),
+            tenant: self.plan().ok().and_then(|plan| plan.tenant),
+        }
+    }
+
+    fn login(&self, args: &[(String, String)]) -> Result<Vec<Line>, Error> {
+        let entra = self.entra();
+        let all_rights = arg(args, ALL_RIGHTS) == Some("true");
+        let Some(SignedIn { name, rights }) = entra.login(step(args)?, all_rights)? else {
+            return Ok(vec![Line::Text(
+                "The sign-in to Microsoft has started.".into(),
+            )]);
+        };
         forget_account(self.host)?;
-        Ok(vec![Line::Text(format!(
+        let mut lines = vec![Line::Text(format!(
             "Signed in to Microsoft as {name}, for this project."
-        ))])
+        ))];
+        match rights {
+            Ok(Rights::Granted(_)) => {}
+            Ok(Rights::Missing) => {
+                lines.push(Line::Text(APPROVAL_MISSING.into()));
+                lines.extend(entra.pending(&entra.usable()?));
+            }
+            Err(error) => lines.push(Line::Text(unchecked(&error))),
+        }
+        Ok(lines)
     }
 
     fn logout(&self) -> Result<Vec<Line>, Error> {
@@ -81,6 +133,7 @@ impl Call<'_> {
     }
 
     fn status(&self) -> Result<Vec<Line>, Error> {
+        let standing = self.standing()?;
         let account = match auth::account(self.host)? {
             Some(account) => shown(&account),
             None => "not signed in".into(),
@@ -89,7 +142,7 @@ impl Call<'_> {
             label: "Microsoft account",
             value: account,
         }];
-        let plan = self.plan().ok();
+        let plan = self.plan().ok().map(|plan| plan.id);
         let encrypted = match &plan {
             Some(plan) => self.encrypted_with_task(plan)?,
             None => 0,
@@ -121,13 +174,75 @@ impl Call<'_> {
                 ),
             });
         }
-        if let Some(error) = state.rest.and_then(|rest| rest.error) {
+        let problem = match &standing {
+            Standing::Ready(_) => state
+                .rest
+                .and_then(|rest| rest.error)
+                .map(|error| error.text().to_string()),
+            Standing::Pending { .. } => None,
+            Standing::NeedsSetup(text) | Standing::NeedsSignIn(text) | Standing::Unknown(text) => {
+                Some(text.clone())
+            }
+        };
+        if let Some(value) = problem {
             lines.push(Line::Value {
                 label: "Problem",
-                value: error.text().to_string(),
+                value,
             });
         }
+        if let Standing::Pending {
+            sentence,
+            lines: more,
+            ..
+        } = standing
+        {
+            lines.push(Line::Value {
+                label: "Approval",
+                value: "pending".into(),
+            });
+            lines.push(Line::Text(sentence));
+            lines.extend(more);
+        }
         Ok(lines)
+    }
+
+    /// Asks Microsoft at most once, for a new token where the kept one is
+    /// spent.
+    pub fn standing(&self) -> Result<Standing, Error> {
+        let entra = self.entra();
+        if let Err(error) = entra.client_id() {
+            return Ok(Standing::NeedsSetup(sentence(error.text())));
+        }
+        if auth::account(self.host)?.is_none() {
+            if let Some(lines) = entra.blocked()? {
+                return Ok(Standing::Pending {
+                    sentence: "Your company has to approve MS Planner before anybody can sign in. \
+                               Sign in again after that."
+                        .into(),
+                    lines,
+                    then_sign_in: true,
+                });
+            }
+        }
+        let account = match entra.usable() {
+            Ok(account) => account,
+            Err(error) => return Ok(stands_with(&error)),
+        };
+        match entra.rights() {
+            Ok(Rights::Granted(_)) => {}
+            Ok(Rights::Missing) => {
+                return Ok(Standing::Pending {
+                    sentence: APPROVAL_MISSING.into(),
+                    lines: entra.pending(&account),
+                    then_sign_in: false,
+                })
+            }
+            Err(error) => return Ok(stands_with(&error)),
+        }
+        Ok(match self.plan() {
+            Ok(_) => Standing::Ready(format!("Signed in to Microsoft as {}.", account.name)),
+            Err(error) => Standing::NeedsSetup(sentence(error.text())),
+        })
     }
 
     fn encrypted_with_task(&self, plan: &str) -> Result<usize, Error> {
@@ -140,7 +255,7 @@ impl Call<'_> {
     }
 
     fn sync(&self) -> Result<Vec<Line>, Error> {
-        let plan = self.plan()?;
+        let plan = self.plan()?.id;
         if !self.host.lock(LOCK, COMMAND_WAITS) {
             return Err(Error::Unavailable(
                 "another sync of this project is running on this machine; try again in a moment"
@@ -155,7 +270,7 @@ impl Call<'_> {
     fn sync_locked(&self, plan: &str) -> Result<Vec<Line>, Error> {
         let mut state = State::load(self.host, plan)?;
         let budget = Budget::new(self.host, COMMAND_WORKS, true);
-        let graph = Graph::new(self.host, self.client_id, budget);
+        let graph = Graph::new(self.entra(), budget);
         if let Some(Rest { until, error: None }) = state.rest {
             if graph.wait_until(until).is_err() {
                 return Ok(vec![wait_line(until)]);
@@ -183,7 +298,7 @@ impl Call<'_> {
 
     /// Joy's wake-up call: about once a second while the project is open.
     pub fn wake(&self) -> Result<(), Error> {
-        let plan = self.plan()?;
+        let plan = self.plan()?.id;
         let state = State::load(self.host, &plan)?;
         if let Some(rest) = state
             .rest
@@ -203,7 +318,7 @@ impl Call<'_> {
     fn wake_locked(&self, plan: &str) -> Result<(), Error> {
         let mut state = State::load(self.host, plan)?;
         let budget = Budget::new(self.host, WAKE_WORKS, false);
-        let graph = Graph::new(self.host, self.client_id, budget);
+        let graph = Graph::new(self.entra(), budget);
         let (_, end) = match self.due(&state) {
             Due::Nothing => return Ok(()),
             Due::Everything => sync::everything(self.host, &graph, &mut state),
@@ -246,18 +361,16 @@ impl Call<'_> {
         result.and(saved)
     }
 
-    fn plan(&self) -> Result<String, Error> {
-        self.host
-            .setting(PLAN)
-            .map(|plan| plan.trim().to_string())
-            .filter(|plan| !plan.is_empty())
-            .ok_or_else(|| {
-                Error::Unavailable(
-                    "no plan is chosen for this project yet; a manager chooses it in the settings \
-                     of MS Planner"
-                        .into(),
-                )
-            })
+    fn plan(&self) -> Result<PlanLink, Error> {
+        let plan = self.host.setting(PLAN).unwrap_or_default();
+        match plan.trim() {
+            "" => Err(Error::Unavailable(
+                "no plan is chosen for this project yet; a manager chooses it in the settings of \
+                 MS Planner"
+                    .into(),
+            )),
+            plan => plan_of(plan),
+        }
     }
 
     fn interval_ms(&self) -> u64 {
@@ -297,7 +410,13 @@ impl Call<'_> {
     /// Whether the setting takes the value.
     pub fn check(&self, key: &str, value: &str) -> Result<(), Error> {
         match key {
-            PLAN => self.check_plan(value.trim()),
+            CLIENT_ID if is_guid(value.trim()) => Ok(()),
+            CLIENT_ID => Err(Error::Invalid(
+                "this is no client ID; Microsoft shows it as \"Application (client) ID\" in the \
+                 registration"
+                    .into(),
+            )),
+            PLAN => self.check_plan(value),
             INTERVAL => minutes(value).map(drop).ok_or_else(|| {
                 Error::Invalid(format!(
                     "the interval is a whole number of minutes from 1 to {INTERVAL_MOST}"
@@ -309,20 +428,36 @@ impl Call<'_> {
         }
     }
 
-    fn check_plan(&self, id: &str) -> Result<(), Error> {
+    /// A plan nobody can look up yet, because the approval is missing or the
+    /// account belongs to another company, is taken as it is.
+    fn check_plan(&self, text: &str) -> Result<(), Error> {
         use crate::graph::Problem;
-        let graph = self.question();
-        if !id.is_empty() {
-            match graph.plan(id) {
-                Ok(_) => return Ok(()),
-                Err(Problem::NotFound | Problem::Refused(_)) => {}
-                Err(problem) => return Err(problem.into()),
-            }
+        let plan = plan_of(text)?;
+        let entra = Entra {
+            tenant: None,
+            ..self.entra()
+        };
+        if auth::account(self.host)?.is_none() && entra.blocked()?.is_some() {
+            return Ok(());
+        }
+        let account = entra.usable()?;
+        let entra = Entra {
+            tenant: plan.tenant,
+            ..entra
+        };
+        if !entra.is_of(&account.tenant) || entra.rights()? == Rights::Missing {
+            return Ok(());
+        }
+        let graph = Graph::new(entra, Budget::of_a_question(self.host));
+        match graph.plan(&plan.id) {
+            Ok(_) => return Ok(()),
+            Err(Problem::NotFound | Problem::Refused(_)) => {}
+            Err(problem) => return Err(problem.into()),
         }
         let plans = graph.plans()?;
         if plans.is_empty() {
             return Err(Error::Invalid(
-                "this Microsoft account sees no plan with this id, nor any other".into(),
+                "this Microsoft account does not see this plan, nor any other".into(),
             ));
         }
         let known: Vec<String> = plans
@@ -330,13 +465,13 @@ impl Call<'_> {
             .map(|plan| format!("{} ({})", plan.id, plan.title))
             .collect();
         Err(Error::Invalid(format!(
-            "this Microsoft account sees no plan with this id; its plans are {}",
+            "this Microsoft account does not see this plan; its plans are {}",
             known.join(", ")
         )))
     }
 
     fn question(&self) -> Graph<'_> {
-        Graph::new(self.host, self.client_id, Budget::of_a_question(self.host))
+        Graph::new(self.entra(), Budget::of_a_question(self.host))
     }
 }
 
@@ -345,6 +480,58 @@ enum Due {
     Nothing,
     JoyChanges,
     Everything,
+}
+
+fn arg<'v>(args: &'v [(String, String)], name: &str) -> Option<&'v str> {
+    args.iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+fn step(args: &[(String, String)]) -> Result<Step<'_>, Error> {
+    match (arg(args, START) == Some("true"), arg(args, RETURNED)) {
+        (false, None) => Ok(Step::Whole),
+        (true, None) => Ok(Step::Start),
+        (false, Some(query)) => Ok(Step::Returned(query)),
+        (true, Some(_)) => Err(Error::Invalid(
+            "a sign-in is started or goes on, not both".into(),
+        )),
+    }
+}
+
+fn plan_of(text: &str) -> Result<PlanLink, Error> {
+    PlanLink::parse(text).ok_or_else(|| {
+        Error::Invalid(
+            "this is neither the link to a plan nor the id of one; open the plan in Planner and \
+             copy its link"
+                .into(),
+        )
+    })
+}
+
+fn stands_with(error: &Error) -> Standing {
+    match error {
+        Error::NeedsSignIn(text) => Standing::NeedsSignIn(sentence(text)),
+        error => Standing::Unknown(sentence(&unchecked(error))),
+    }
+}
+
+/// The text of an error as a sentence of its own.
+fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    let text = first.unwrap_or_default() + letters.as_str();
+    match text.ends_with('.') {
+        true => text,
+        false => text + ".",
+    }
+}
+
+fn unchecked(error: &Error) -> String {
+    format!(
+        "Could not check whether your company has approved MS Planner: {}",
+        error.text()
+    )
 }
 
 fn minutes(text: &str) -> Option<u64> {

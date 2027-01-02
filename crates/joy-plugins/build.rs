@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 //! Puts the built-in plugins into the crate: the finished modules in
-//! `embedded/`, and in joy's repository without them freshly built ones.
+//! `embedded/`, and in joy's repository without them freshly built ones. Their
+//! README, translations and icon come from `plugins/<id>/` in joy's repository
+//! and from `embedded/<id>/` in the published crate.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const BUILT_IN: &[&str] = &["github", "gitlab", "gitea"];
+const BUILT_IN: &[&str] = &["github", "gitlab", "gitea", "bi"];
 
 fn main() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo names the crate"));
@@ -36,14 +38,43 @@ fn main() {
             false => embedded.join(format!("{id}.wasm")),
             true => out.join(format!("wasm32-wasip2/release/{id}.wasm")),
         };
+        let mut files = String::new();
+        for (name, path) in files_of(id, &embedded, &plugins) {
+            write!(files, "({name:?}, include_bytes!({path:?}) as &[u8]), ")
+                .expect("a string takes text");
+        }
         writeln!(
             list,
-            "    BuiltIn {{ id: {id:?}, module: include_bytes!({module:?}) }},"
+            "    BuiltIn {{ id: {id:?}, module: include_bytes!({module:?}), files: &[{files}] }},"
         )
         .expect("a string takes text");
     }
     list.push_str("];\n");
     std::fs::write(out.join("built_in.rs"), list).expect("the output directory is writable");
+}
+
+/// The README, its translations and the icon of a plugin, by their names.
+fn files_of(id: &str, embedded: &Path, plugins: &Path) -> Vec<(String, PathBuf)> {
+    let own = plugins.join(id);
+    let dir = match own.join("README.md").is_file() {
+        true => own,
+        false => embedded.join(id),
+    };
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+        .filter(|(name, path)| {
+            path.is_file()
+                && (name.starts_with("README") && name.ends_with(".md")
+                    || ["favicon.svg", "favicon.png"].contains(&name.as_str()))
+        })
+        .collect();
+    files.sort();
+    files
 }
 
 fn build(plugins: &Path, ids: &[&str], out: &Path) {

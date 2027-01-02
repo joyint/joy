@@ -17,7 +17,7 @@ use joy_core::model::project::{Member, MemberCapabilities};
 use joy_core::plugins::remote::Asking;
 use joy_core::plugins::Error;
 use joy_core::store::{load_project, save_project};
-use joy_plugins::local::{Found, Library, Machine, Person, Places, Source, Unlocked};
+use joy_plugins::local::{Found, Library, Machine, Person, Places, Source, Standing, Unlocked};
 use joy_plugins::services::{Nobody, Ui};
 use joy_plugins::{Hosting, Manifest, Network, Policy, Scope};
 
@@ -54,9 +54,10 @@ impl Person for AtDesk {
         Arc::new(Nobody)
     }
 
-    fn allows(&self, _: &Found, _: &Manifest) -> bool {
+    fn allows(&self, _: &Found, _: &Manifest) -> Option<bool> {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        self.answers.lock().unwrap().remove(0)
+        let mut answers = self.answers.lock().unwrap();
+        (!answers.is_empty()).then(|| answers.remove(0))
     }
 
     fn unlock(&self, _: &Path, _: HostKind) -> Result<Unlocked, Error> {
@@ -166,6 +167,19 @@ fn a_person_is_asked_once() {
 }
 
 #[test]
+fn a_question_nobody_answered_stores_nothing() {
+    let case = Case::new(&[]);
+    let open = case.machine.allowed_one("example", HostKind::Interactive);
+    assert!(matches!(open, Err(Error::NotAllowed(_))));
+    let found = case.machine.first("example").unwrap();
+    let rights = &found.plugin.manifest().rights;
+    assert_eq!(
+        case.machine.permissions().standing(&found.found, rights),
+        Ok(Standing::Open)
+    );
+}
+
+#[test]
 fn a_name_without_a_plugin_loads_none() {
     let case = Case::new(&[]);
     let translated = joy_core::store::cache_base_dir()
@@ -234,15 +248,17 @@ fn a_question_about_a_remote_asks_first() {
 }
 
 #[test]
-fn a_plugin_that_writes_has_to_be_a_member_first() {
+fn a_plugin_that_is_no_member_only_reads() {
     let case = Case::new(&[true]);
     let asking = case.project();
     std::env::set_var("JOY_USER", DEVELOPER);
-    let refused = case.call(&asking).err().unwrap().to_string();
-    assert!(refused.contains("has to add it first"), "{refused}");
-    let chosen = case.machine.first("example").unwrap();
-    let signing_in = case.machine.call(&chosen, &asking, false).unwrap();
-    assert!(run(&chosen.plugin, &signing_in, "create", &[("title", "A")]).is_err());
+    let scope = case.call(&asking).unwrap();
+    let plugin = case.machine.first("example").unwrap().plugin;
+    assert!(run(&plugin, &scope, "create", &[("title", "A")]).is_err());
+    assert!(joy_core::items::load_items(asking.root.as_ref().unwrap())
+        .unwrap()
+        .is_empty());
+    assert_eq!(case.person.unlocked.load(Ordering::Relaxed), 0);
 }
 
 #[test]

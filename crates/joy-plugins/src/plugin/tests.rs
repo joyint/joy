@@ -49,6 +49,10 @@ fn run_short(command: &'static str) -> (Result<(), Ended>, bool) {
     }
     std::env::set_var("LOCALAPPDATA", home.path());
     std::env::set_var("APPDATA", home.path());
+    std::env::set_var("USERPROFILE", home.path());
+    let programs = home.path().join("programs");
+    std::fs::create_dir(&programs).unwrap();
+    std::env::set_var("PATH", &programs);
     let plugin = Plugin::load(joy_test_plugin::EXAMPLE).unwrap();
     let (asked, was_asked) = channel();
     let files = Arc::new(Files::new("example", None).unwrap());
@@ -148,4 +152,30 @@ fn a_call_on_the_windows_thread_is_warned_about() {
     let said = said.0.lock().unwrap();
     let warned = |line: &String| line.contains("window's thread") && line.contains("plugin call");
     assert!(said.iter().any(warned), "{said:?}");
+}
+
+fn field(key: &str, scope: FieldScope, per_server: bool) -> Field {
+    Field {
+        key: key.into(),
+        label: key.into(),
+        kind: "text".into(),
+        scope,
+        personal: false,
+        per_server,
+        required: false,
+        secret: false,
+        default_value: None,
+        built_in: Vec::new(),
+    }
+}
+
+#[test]
+fn only_a_global_setting_can_be_declared_per_server() {
+    let fields = [
+        field("view", FieldScope::Project, false),
+        field("client-id", FieldScope::Global, true),
+    ];
+    assert!(per_server_for_a_project(&fields).is_none());
+    let wrong = [field("plan", FieldScope::Project, true)];
+    assert_eq!(per_server_for_a_project(&wrong).unwrap().key, "plan");
 }

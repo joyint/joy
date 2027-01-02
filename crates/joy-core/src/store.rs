@@ -732,7 +732,14 @@ pub fn save_project(
         .and_then(|text| serde_yaml_ng::from_str(&text).ok());
     // A format the file already says stays said. Member files need 2, and 4
     // once they say their type. A project in format 1 says nothing.
-    let said = existing.as_ref().map(format_of).unwrap_or(1);
+    // Only a plugin member needs 7, which goes with the last one.
+    let has_plugin = project
+        .member_values()
+        .any(|m| m.kind == crate::model::project::MemberKind::Plugin);
+    let said = match existing.as_ref().map(format_of).unwrap_or(1) {
+        FORMAT_PLUGIN_MEMBER if !has_plugin => FORMAT_PLUGIN_MEMBER - 1,
+        said => said,
+    };
     let shape = project.member_file_shape();
     let needed = match (in_files, shape) {
         (false, _) => said,
@@ -741,9 +748,6 @@ pub fn save_project(
             said.max(FORMAT_MEMBER_IDENTITY)
         }
     };
-    let has_plugin = project
-        .member_values()
-        .any(|m| m.kind == crate::model::project::MemberKind::Plugin);
     if has_plugin && !project.members_say_their_type() {
         return Err(JoyError::Other(crate::migrations::needs_an_update(
             "A plugin that changes items",

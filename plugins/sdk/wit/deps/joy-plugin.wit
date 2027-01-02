@@ -41,17 +41,53 @@ interface plugin {
     rights: rights,
   }
 
-  enum field-scope { project, user, server }
+  /// Where a setting is kept, and the only place joy reads it from.
+  enum field-scope {
+    /// On the machine the plugin runs on, the same in every project.
+    global,
+    /// In the project, shared through Git.
+    project,
+  }
 
+  /// A setting. The plugin's own declaration decides where its value lives.
   record field {
     key: string,
     label: string,
-    /// `text`, `number`, `bool`, `choice` or `server`. For `server` joy opens
-    /// the network to the address entered there.
+    /// `text`, `number`, `bool`, `choice` or `address`. For `address` joy opens
+    /// the network to the web address entered there.
     kind: string,
     scope: field-scope,
-    /// Everybody may set a value of their own.
+    /// Each person may set a value of their own, which is never shared: for a
+    /// global setting the value of the machine, for a project setting one over
+    /// the shared value.
     personal: bool,
+    /// The value belongs to one server of the plugin's list. Only with
+    /// `global`; a module that declares it with `project` is refused.
+    per-server: bool,
+    required: bool,
+    secret: bool,
+    /// A default holds everywhere, on a platform too.
+    default-value: option<string>,
+    /// Values the plugin's maker ships with it, which hold only on a computer,
+    /// where the person has set none: never on a platform. The host resolves
+    /// them; the plugin asks for the setting as for any other.
+    built-in: list<built-in>,
+  }
+
+  /// A value of a setting that comes with the plugin. Without an address it
+  /// holds for the whole setting; with one, for that known server of a
+  /// setting declared `per-server`.
+  record built-in {
+    address: option<string>,
+    value: string,
+  }
+
+  /// An argument of a command. It is no setting and has no scope.
+  record argument {
+    key: string,
+    label: string,
+    /// `text`, `number`, `bool`, `choice` or `address`.
+    kind: string,
     required: bool,
     secret: bool,
     default-value: option<string>,
@@ -60,7 +96,7 @@ interface plugin {
   record command {
     name: string,
     summary: string,
-    args: list<field>,
+    args: list<argument>,
   }
 
   /// Called without any rights.

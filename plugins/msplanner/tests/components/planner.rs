@@ -5,12 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use base64ct::{Base64UrlUnpadded, Encoding};
 use msplanner::host::{Request, Response};
+use msplanner::query::parameter;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 pub const PLAN: &str = "plan-1";
 const GRAPH: &str = "https://graph.microsoft.com/v1.0";
-const LOGIN: &str = "https://login.microsoftonline.com/organizations/oauth2/v2.0";
+const LOGIN: &str = "https://login.microsoftonline.com/";
+/// The company of the plan and of its people.
+pub const TENANT: &str = "aaaabbbb-0000-cccc-1111-dddd2222eeee";
 
 #[derive(Debug, Clone, Default)]
 pub struct Task {
@@ -46,8 +51,15 @@ pub struct Planner {
     pub throttled_in_batch: usize,
     pub token: String,
     pub refresh_refused: Option<&'static str>,
-    /// What the login server says to each question for a device's token.
-    pub device_answers: Vec<&'static str>,
+    /// Microsoft's number for the approval that is missing.
+    pub not_approved: Option<u64>,
+    /// What the sign-in page hands back instead of a code, `None` in it when
+    /// the person never comes back.
+    pub page: Option<Option<&'static str>>,
+    /// The company of the one who signs in, if not the plan's.
+    pub other_tenant: Option<&'static str>,
+    /// The challenge and the return address of the code handed out.
+    signing_in: Option<(String, String)>,
     next: u64,
 }
 
@@ -107,7 +119,8 @@ impl Planner {
             found.map(|(_, value)| value.as_str())
         };
         if let Some(path) = request.url.strip_prefix(LOGIN) {
-            return self.login(path, &String::from_utf8_lossy(&request.body));
+            let (_, page) = path.split_once("/oauth2/v2.0").expect("a login page");
+            return self.login(page, &String::from_utf8_lossy(&request.body));
         }
         let path = request
             .url
@@ -118,6 +131,18 @@ impl Planner {
         }
         let body = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         self.graph(request.method, path, &body, header("If-Match"))
+    }
+
+    /// The sign-in page: the query it sends the browser back with.
+    pub fn browse(&mut self, url: &str) -> Option<String> {
+        let (_, query) = url.split_once("/oauth2/v2.0/authorize?").expect("the page");
+        let asked = |name: &str| parameter(query, name).unwrap_or_default();
+        assert_eq!(asked("response_type"), "code");
+        assert_eq!(asked("code_challenge_method"), "S256");
+        assert_eq!(asked("prompt"), "select_account");
+        self.signing_in = Some((asked("code_challenge"), asked("redirect_uri")));
+        let says = self.page.unwrap_or(Some("code=the-code"))?;
+        Some(format!("{says}&state={}", asked("state")))
     }
 
     fn login(&mut self, path: &str, form: &str) -> Response {
@@ -132,32 +157,33 @@ impl Planner {
             });
             json_answer(200, &body)
         };
-        match path {
-            "/devicecode" => json_answer(
-                200,
-                &json!({
-                    "device_code": "device", "user_code": "ABCD-1234",
-                    "verification_uri": "https://login.example.com/device",
-                    "expires_in": 900, "interval": 5,
-                }),
-            ),
-            "/token" if form.contains("device_code=device") => {
-                match self.device_answers.remove(0) {
-                    "ok" => {
-                        self.token = "first".into();
-                        grant("first")
-                    }
-                    code => says(code),
-                }
+        let sent = |name: &str| parameter(form, name).unwrap_or_default();
+        match (path, sent("grant_type").as_str()) {
+            ("/token", "authorization_code") => {
+                let (challenge, back) = self.signing_in.take().expect("a sign-in");
+                let verifier = Sha256::digest(sent("code_verifier").as_bytes());
+                assert_eq!(Base64UrlUnpadded::encode_string(&verifier), challenge);
+                assert_eq!(sent("redirect_uri"), back);
+                self.token = "first".into();
+                grant("first")
             }
-            "/token" if form.contains("grant_type=refresh_token") => match self.refresh_refused {
-                Some(code) => says(code),
-                None => {
-                    self.next += 1;
-                    self.token = format!("token-{}", self.next);
-                    grant(&self.token)
+            ("/token", "refresh_token") => {
+                let scope = sent("scope");
+                assert_eq!(scope, "Tasks.ReadWrite User.ReadBasic.All offline_access");
+                if let Some(number) = self.not_approved {
+                    let said = format!("AADSTS{number}: nobody approved it\r\nTrace");
+                    let body = json!({
+                        "error": "invalid_grant", "error_description": said, "error_codes": [number],
+                    });
+                    return json_answer(400, &body);
                 }
-            },
+                if let Some(code) = self.refresh_refused {
+                    return says(code);
+                }
+                self.next += 1;
+                self.token = format!("token-{}", self.next);
+                grant(&self.token)
+            }
             _ => error(404, "no such page"),
         }
     }
@@ -179,6 +205,10 @@ impl Planner {
         match (method, steps.as_slice()) {
             ("POST", ["$batch"]) => self.batch(body),
             ("GET", ["me"]) => json_answer(200, &json!({ "mail": "alice@example.com" })),
+            ("GET", ["organization"]) => {
+                let id = self.other_tenant.unwrap_or(TENANT);
+                json_answer(200, &json!({ "value": [{ "id": id }] }))
+            }
             ("GET", ["me", "planner", "plans"]) => json_answer(
                 200,
                 &json!({ "value": [

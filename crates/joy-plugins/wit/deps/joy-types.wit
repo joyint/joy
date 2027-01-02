@@ -10,6 +10,8 @@ interface types {
     denied(string),
     needs-sign-in(string),
     unreachable(string),
+    /// The other side takes no more requests for a while.
+    too-many-requests(string),
     not-found(string),
     conflict(string),
     /// Not possible on this host, whoever asks.

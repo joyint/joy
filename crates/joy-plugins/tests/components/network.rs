@@ -50,12 +50,21 @@ fn a_server_given_with_the_command_is_reached_and_no_other() {
 
 #[test]
 fn a_server_from_the_settings_is_reached() {
+    use joy_plugins::local::ValueFor;
+
     let _home = Home::new();
     let server = hello();
     let plugin = example();
     let scope = scope(&plugin);
-    joy_plugins::local::change_setting("example", None, true, "server", Some(&server.base()))
-        .unwrap();
+    joy_plugins::local::change_setting(
+        &plugin,
+        None,
+        "server",
+        None,
+        ValueFor::Me,
+        Some(&server.base()),
+    )
+    .unwrap();
     assert_eq!(
         run(&plugin, &scope, "get", &[("url", &server.base())]).unwrap(),
         "200 hello"

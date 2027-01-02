@@ -284,6 +284,16 @@ fn a_silent_keychain_is_asked_again_later_and_an_answer_only_once() {
 }
 
 #[test]
+fn a_well_known_server_nobody_noted_does_not_keep_the_takeover_open() {
+    let (home, _config) = home();
+    let silent = Stores::default();
+    silent.silent.set(true);
+    take_over_once(&silent).unwrap();
+    let marker = home.path().join("state/joy/plugins/forge-accounts-2027-01");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), DONE);
+}
+
+#[test]
 fn the_servers_of_forges_yaml_become_settings() {
     let (_home, config) = home();
     let yaml = "\
@@ -304,7 +314,7 @@ forges:
 
     take_over_once(&Stores::default()).unwrap();
 
-    let servers = PluginFiles::new("gitea").unwrap().servers(None);
+    let servers = PluginFiles::new("gitea").unwrap().servers_in(Layer::Person);
     assert_eq!(
         servers,
         [Server {
@@ -319,7 +329,10 @@ forges:
             ]),
         }]
     );
-    assert!(PluginFiles::new("github").unwrap().servers(None).is_empty());
+    assert!(PluginFiles::new("github")
+        .unwrap()
+        .servers_in(Layer::Person)
+        .is_empty());
     let config = std::fs::read_to_string(store::global_config_path()).unwrap();
     assert_eq!(config, "ca:\n  bundle: /etc/example/ca.pem\n");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), yaml);
@@ -341,7 +354,7 @@ fn a_setting_the_person_made_is_not_changed() {
 
     take_over_once(&Stores::default()).unwrap();
 
-    assert_eq!(files.servers(None), [own]);
+    assert_eq!(files.servers_in(Layer::Person), [own]);
     let config = std::fs::read_to_string(store::global_config_path()).unwrap();
     assert_eq!(config, "ca:\n  directory: /etc/mine\n");
 }

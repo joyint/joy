@@ -296,11 +296,14 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 name = "msplanner"
 version = "1.0.0"
 dependencies = [
+ "base64ct",
  "chrono",
  "joy-plugin-sdk",
  "joy-test-env",
  "serde",
  "serde_json",
+ "sha2",
+ "wasip2",
 ]
 
 [[package]]

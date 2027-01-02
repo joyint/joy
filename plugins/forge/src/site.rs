@@ -22,8 +22,6 @@ pub const DEVICE: &str = "device-address";
 /// A server the plugin recognises without asking.
 pub struct Known {
     pub address: &'static str,
-    /// Joy's own app registration there.
-    pub client_id: &'static str,
     /// Other names of the same server.
     pub also: &'static [&'static str],
 }
@@ -51,7 +49,7 @@ pub struct Site {
     pub scopes: Option<String>,
     /// The plugin knows it, or it is in the settings.
     pub listed: bool,
-    /// The plugin knows it, or the person's own settings list it.
+    /// The plugin knows it, or the machine's settings list it.
     pub own: bool,
 }
 
@@ -127,7 +125,7 @@ impl Site {
             authorize: format!("{address}{}", paths.authorize),
             token: format!("{address}{}", paths.token),
             device: paths.device.map(|path| format!("{address}{path}")),
-            client_id: known.map(|known| known.client_id.to_string()),
+            client_id: None,
             scopes: None,
             listed: known.is_some(),
             own: known.is_some(),
@@ -139,7 +137,7 @@ impl Site {
     fn listed<F: Forge>(server: &Server) -> Option<Site> {
         let mut site = Site::at::<F>(&server_address(&server.address)?);
         site.listed = true;
-        site.own |= !server.shared;
+        site.own = true;
         for (key, value) in &server.values {
             let value = value.trim();
             if value.is_empty() {
@@ -177,12 +175,11 @@ mod tests {
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect(),
-            shared: false,
         }
     }
 
     #[test]
-    fn a_known_server_signs_in_with_joys_own_registration() {
+    fn a_known_server_is_recognised_and_its_registration_comes_from_the_settings() {
         for url in [
             "https://forge.example.com/acme/api.git",
             "git@forge.example.com:acme/api.git",
@@ -190,7 +187,7 @@ mod tests {
         ] {
             let target = target::<Sample>(url, &[]).unwrap();
             assert_eq!(target.site.address, "https://forge.example.com", "{url}");
-            assert_eq!(target.site.client_id.as_deref(), Some("joy"), "{url}");
+            assert_eq!(target.site.client_id, None, "{url}");
             assert_eq!(target.path.as_deref(), Some("acme/api"), "{url}");
             assert!(target.site.listed);
         }
@@ -233,5 +230,18 @@ mod tests {
         let target = target::<Sample>("https://forge.example.com", &servers).unwrap();
         assert_eq!(target.site.client_id.as_deref(), Some("ours"));
         assert_eq!(target.path, None);
+    }
+
+    #[test]
+    fn a_known_server_has_the_registration_the_host_gives_and_nothing_else() {
+        let url = "https://forge.example.com/acme/api.git";
+        let given = [server("https://forge.example.com", &[(CLIENT_ID, "joy")])];
+        let found = target::<Sample>(url, &given).unwrap();
+        assert_eq!(found.site.client_id.as_deref(), Some("joy"));
+        let found = target::<Sample>(url, &[]).unwrap();
+        assert_eq!(found.site.client_id, None);
+        let empty = [server("https://forge.example.com", &[(CLIENT_ID, "")])];
+        let found = target::<Sample>(url, &empty).unwrap();
+        assert_eq!(found.site.client_id, None);
     }
 }

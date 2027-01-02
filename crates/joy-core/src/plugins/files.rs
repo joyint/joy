@@ -102,12 +102,13 @@ impl PluginFiles {
         }
     }
 
-    /// The value in force, `None` when no layer holds one.
-    pub fn setting(&self, root: Option<&Path>, key: &str) -> Option<String> {
-        self.layers(root)
-            .into_iter()
+    /// The value in force among `layers`, the later one winning; `None` when
+    /// none holds one. Which layers count is the caller's to say.
+    pub fn setting_in_force(&self, layers: &[Layer], key: &str) -> Option<String> {
+        layers
+            .iter()
             .rev()
-            .find_map(|layer| scalar(layer.get(key)?))
+            .find_map(|layer| scalar(self.layer(*layer).get(key)?))
     }
 
     /// The value one layer holds, whichever is in force.
@@ -116,35 +117,9 @@ impl PluginFiles {
         Ok(settings.get(key).and_then(scalar))
     }
 
-    /// The servers of all layers as they are written; for the same address the
-    /// later layer's values win.
-    pub fn servers(&self, root: Option<&Path>) -> Vec<Server> {
-        let mut servers: Vec<Server> = Vec::new();
-        for layer in self.layers(root) {
-            for server in listed_servers(&layer) {
-                match servers.iter_mut().find(|s| s.address == server.address) {
-                    Some(known) => {
-                        known.name = server.name;
-                        known.values.extend(server.values);
-                    }
-                    None => servers.push(server),
-                }
-            }
-        }
-        servers
-    }
-
     /// The servers one layer lists.
     pub fn servers_in(&self, layer: Layer) -> Vec<Server> {
         listed_servers(&self.layer(layer))
-    }
-
-    fn layers(&self, root: Option<&Path>) -> Vec<Mapping> {
-        let mut layers = Vec::new();
-        layers.extend(root.map(Layer::Project));
-        layers.push(Layer::Person);
-        layers.extend(root.map(Layer::PersonInProject));
-        layers.into_iter().map(|layer| self.layer(layer)).collect()
     }
 
     fn layer(&self, layer: Layer) -> Mapping {

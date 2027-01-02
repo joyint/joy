@@ -82,11 +82,11 @@ fn take_over_once(secrets: &dyn Secrets) -> Result<(), Error> {
         .map(|dir| dir.join("forge-tokens.json"))
         .find(|path| path.is_file());
     let mut complete = true;
-    for host in hosts(&instances, file.as_deref()) {
+    for (host, noted) in hosts(&instances, file.as_deref()) {
         let taken = take_over_host(&host, &instances, file.as_deref(), secrets);
         if let Err(error) = taken {
             tracing::warn!(%host, %error, "a sign-in of an older joy waits for the next try");
-            complete = false;
+            complete &= !noted;
         }
     }
     let word = match complete {
@@ -228,7 +228,7 @@ fn take_over_servers(instances: &[Instance]) -> Result<(), Error> {
         };
         let known = KNOWN.iter().any(|(host, _)| *host == instance.host);
         let files = PluginFiles::new(&instance.kind)?;
-        let there = files.servers(None);
+        let there = files.servers_in(Layer::Person);
         let listed = there.iter().any(|one| one.address == server.address);
         if !listed && !(known && server.values.is_empty()) {
             files.change_server(Layer::Person, &server)?;
@@ -267,28 +267,30 @@ fn take_over_ca(instances: &[Instance]) -> Result<(), Error> {
     crate::items::write_atomic(&path, text.as_bytes()).map_err(|e| unwritable(&path, &e))
 }
 
-/// The hosts somebody may be signed in to. The keychain cannot be listed, so it
-/// is asked for the well-known ones and for every host an older joy has noted
-/// here.
-fn hosts(instances: &[Instance], file: Option<&Path>) -> BTreeSet<String> {
+/// The hosts somebody may be signed in to, each with whether an older joy has
+/// noted it here. The keychain cannot be listed, so it is asked for the
+/// well-known ones too; where those are not found, nothing waits for them.
+fn hosts(instances: &[Instance], file: Option<&Path>) -> BTreeMap<String, bool> {
     let mut hosts: BTreeSet<String> = instances.iter().map(|one| one.host.clone()).collect();
-    hosts.extend(KNOWN.iter().map(|(host, _)| host.to_string()));
     if let Some(Ok(document)) = file.map(read_document) {
         hosts.extend(names(&document["hosts"]));
     }
-    let Ok(dir) = crate::auth::session::app_state_dir() else {
-        return hosts;
-    };
-    let noted = |file: &str| read_document(&dir.join(file)).unwrap_or_default();
-    let contacts = noted("forge-state.json");
-    hosts.extend(names(&contacts["hosts"]));
-    hosts.extend(names(&contacts["tokens"]));
-    hosts.extend(
-        names(&noted("forge-logins.json"))
-            .iter()
-            .filter_map(|remote| Some(remote.split_once('/')?.0.to_string())),
-    );
-    hosts
+    if let Ok(dir) = crate::auth::session::app_state_dir() {
+        let noted = |file: &str| read_document(&dir.join(file)).unwrap_or_default();
+        let contacts = noted("forge-state.json");
+        hosts.extend(names(&contacts["hosts"]));
+        hosts.extend(names(&contacts["tokens"]));
+        hosts.extend(
+            names(&noted("forge-logins.json"))
+                .iter()
+                .filter_map(|remote| Some(remote.split_once('/')?.0.to_string())),
+        );
+    }
+    let mut all: BTreeMap<String, bool> = hosts.into_iter().map(|host| (host, true)).collect();
+    for (host, _) in KNOWN {
+        all.entry(host.to_string()).or_insert(false);
+    }
+    all
 }
 
 fn names(value: &Value) -> Vec<String> {

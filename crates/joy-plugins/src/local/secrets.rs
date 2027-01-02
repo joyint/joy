@@ -88,7 +88,8 @@ impl Keychain {
                 .project
                 .as_deref()
                 .ok_or_else(|| Error::Unavailable("no project is open".into()))?,
-            _ => "",
+            SecretScope::Server => "for a server",
+            SecretScope::User => "",
         };
         let whose = format!("{}\n{project}\n{address}\n{key}", self.holder);
         let whose = hex::encode(Sha256::digest(whose.as_bytes()));
@@ -130,9 +131,6 @@ impl Keychain {
 
 impl Secrets for Keychain {
     fn get(&self, scope: SecretScope, address: &str, key: &str) -> Result<Option<String>, Error> {
-        if scope == SecretScope::Server {
-            return Ok(None);
-        }
         let entry = self.entry(scope, address, key)?;
         let asked = entry.clone();
         match in_store(move || keychain::get(SERVICE, &asked)) {
@@ -142,6 +140,35 @@ impl Secrets for Keychain {
     }
 
     fn set(
+        &self,
+        scope: SecretScope,
+        address: &str,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), Error> {
+        if scope == SecretScope::Server {
+            return Err(Error::Denied(
+                "a server's secret is set by the person with `joy <plugin> config set`, \
+                 never by the plugin"
+                    .into(),
+            ));
+        }
+        self.write(scope, address, key, value)
+    }
+}
+
+impl Keychain {
+    /// What the person enters for a server, which the plugin may only read.
+    pub fn set_for_server(
+        &self,
+        address: &str,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), Error> {
+        self.write(SecretScope::Server, address, key, value)
+    }
+
+    fn write(
         &self,
         scope: SecretScope,
         address: &str,
@@ -228,5 +255,29 @@ mod tests {
         assert_eq!(kept.as_deref(), Some("s3cr3t"));
         keychain.set(user, server, "token", None).unwrap();
         assert_eq!(keychain.get(user, server, "token").unwrap(), None);
+    }
+
+    #[test]
+    fn a_secret_the_person_sets_for_a_server_is_read_by_the_plugin_and_never_set_by_it() {
+        let home = tempfile::tempdir().unwrap();
+        for name in ["HOME", "XDG_STATE_HOME", "LOCALAPPDATA"] {
+            std::env::set_var(name, home.path());
+        }
+        let server = "https://git.example.com";
+        let person = Keychain::new("example", &Holder::Joy, None).unwrap();
+        let plugin = Keychain::new("example", &Holder::Joy, None).unwrap();
+
+        person
+            .set_for_server(server, "client-secret", Some("s3cr3t"))
+            .unwrap();
+
+        let read = plugin.get(SecretScope::Server, server, "client-secret");
+        assert_eq!(read.unwrap().as_deref(), Some("s3cr3t"));
+        let refused = plugin.set(SecretScope::Server, server, "client-secret", Some("x"));
+        assert!(matches!(refused, Err(Error::Denied(_))), "{refused:?}");
+        let kept = plugin.get(SecretScope::Server, server, "client-secret");
+        assert_eq!(kept.unwrap().as_deref(), Some("s3cr3t"));
+        let own = plugin.get(SecretScope::User, server, "client-secret");
+        assert_eq!(own.unwrap(), None);
     }
 }

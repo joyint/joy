@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use joy_plugin_sdk::nodes::to_json;
 use joy_plugin_sdk::plugin::*;
-use joy_plugin_sdk::{context, project as joy, texts, Error};
+use joy_plugin_sdk::{context, project as joy, settings, texts, Error};
 
 use crate::project::{Item, Member, Milestone, Project, StatusChange};
 use crate::report::{self, Problem};
@@ -33,21 +33,17 @@ impl Plugin for Bi {
     }
 
     fn commands() -> Vec<Command> {
-        let command = |name: &str, args| Command {
-            name: name.into(),
-            summary: texts!().command(name),
-            args,
-        };
+        let texts = texts!();
         vec![
-            command("milestone", vec![argument("milestone", "id")]),
-            command("velocity", vec![argument("velocity", "window")]),
-            command("report", vec![]),
-            command("group", vec![argument("group", "field")]),
+            command(texts, "milestone", vec![arg("id").choice().required()]),
+            command(texts, "velocity", vec![arg("window").choice().required()]),
+            command(texts, "report", vec![]),
+            command(texts, "group", vec![arg("field").choice().required()]),
         ]
     }
 
     fn settings() -> Vec<Field> {
-        vec![]
+        settings![]
     }
 
     fn choices(key: String, _: Option<String>) -> Result<Vec<(String, String)>, Error> {
@@ -94,19 +90,6 @@ impl Plugin for Bi {
 fn labelled(key: &str, values: &[&str]) -> Vec<report::Choice> {
     let label = |value: &&str| (value.to_string(), texts!().choice(key, value));
     values.iter().map(label).collect()
-}
-
-fn argument(command: &str, key: &str) -> Field {
-    Field {
-        key: key.into(),
-        label: texts!().arg(command, key),
-        kind: "choice".into(),
-        scope: FieldScope::User,
-        personal: false,
-        required: true,
-        secret: false,
-        default_value: None,
-    }
 }
 
 fn with_changes() -> Result<Project, Error> {
@@ -186,6 +169,17 @@ mod tests {
                 texts::differences::<Bi>(texts, &["field", "window"]),
                 [""; 0]
             );
+        }
+    }
+
+    #[test]
+    fn the_readmes_list_no_setting_as_there_is_none() {
+        let readmes = [
+            (include_str!("../README.md"), false),
+            (include_str!("../README.de.md"), true),
+        ];
+        for (readme, german) in readmes {
+            assert_eq!(texts::table_differences::<Bi>(readme, german), [""; 0]);
         }
     }
 }

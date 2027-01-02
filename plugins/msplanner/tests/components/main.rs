@@ -5,10 +5,13 @@
 
 joy_test_env::isolate!();
 
+mod approval;
 mod encrypted;
 mod machine;
 mod parts;
+mod plan;
 mod planner;
 mod sign_in;
+mod standing;
 mod sync;
 mod wake;

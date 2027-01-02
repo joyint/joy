@@ -10,21 +10,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::plugin::*;
+use joy_plugin_sdk::state::{self, PluginState, State, Word};
 use joy_plugin_sdk::wake::Wake;
 use joy_plugin_sdk::{
-    config, context, http, project, secrets, storage, texts, ui, Error as JoyError,
+    config, context, http, project, secrets, settings, storage, texts, ui, Error as JoyError,
 };
 
 use crate::auth::{CLIENT_ID, GRAPH_ADDRESS, LOGIN_ADDRESS};
-use crate::commands::{Call, COMMANDS, INTERVAL, INTERVAL_DEFAULT, PLAN};
-use crate::host::{self, Error, Line, Request, Response, Scope};
+use crate::commands::{Call, Standing, ALL_RIGHTS, COMMANDS, INTERVAL, INTERVAL_DEFAULT, PLAN};
+use crate::host::{self, Error, Line, Redirect, Request, Response, Scope};
 
 struct Planner;
 
-const CALL: Call = Call {
-    host: &Joy,
-    client_id: CLIENT_ID,
-};
+const CALL: Call = Call { host: &Joy };
 
 impl Plugin for Planner {
     fn describe() -> Manifest {
@@ -47,36 +45,24 @@ impl Plugin for Planner {
     fn commands() -> Vec<Command> {
         COMMANDS
             .iter()
-            .map(|name| Command {
-                name: (*name).into(),
-                summary: texts!().command(name),
-                args: vec![],
+            .map(|name| {
+                let args = match *name {
+                    "login" => vec![arg(ALL_RIGHTS).bool()],
+                    _ => vec![],
+                };
+                command(texts!(), name, args)
             })
             .collect()
     }
 
     fn settings() -> Vec<Field> {
-        vec![
-            Field {
-                key: PLAN.into(),
-                label: texts!().setting(PLAN),
-                kind: "choice".into(),
-                scope: FieldScope::Project,
-                personal: false,
-                required: true,
-                secret: false,
-                default_value: None,
-            },
-            Field {
-                key: INTERVAL.into(),
-                label: texts!().setting(INTERVAL),
-                kind: "number".into(),
-                scope: FieldScope::Project,
-                personal: true,
-                required: false,
-                secret: false,
-                default_value: Some(INTERVAL_DEFAULT.to_string()),
-            },
+        settings![
+            global(CLIENT_ID),
+            project(PLAN).required(),
+            project(INTERVAL)
+                .number()
+                .personal()
+                .default(&INTERVAL_DEFAULT.to_string()),
         ]
     }
 
@@ -88,8 +74,8 @@ impl Plugin for Planner {
         CALL.check(&key, &value).map_err(to_joy)
     }
 
-    fn run(command: String, _: Vec<(String, String)>) -> Result<String, JoyError> {
-        CALL.run(&command)
+    fn run(command: String, args: Vec<(String, String)>) -> Result<String, JoyError> {
+        CALL.run(&command, &args)
             .map(|lines| nodes(&lines))
             .map_err(to_joy)
     }
@@ -101,25 +87,57 @@ impl Wake for Planner {
     }
 }
 
+impl State for Planner {
+    fn check() -> Result<PluginState, JoyError> {
+        CALL.standing().map(state_of).map_err(to_joy)
+    }
+}
+
+fn state_of(standing: Standing) -> PluginState {
+    match standing {
+        Standing::Ready(sentence) => state::ready(&sentence),
+        Standing::NeedsSetup(sentence) => PluginState {
+            word: Word::NeedsSetup,
+            ..state::unknown(&sentence)
+        },
+        Standing::NeedsSignIn(sentence) => state::needs_sign_in(&sentence, "login"),
+        Standing::Pending {
+            sentence,
+            lines,
+            then_sign_in,
+        } => PluginState {
+            command: then_sign_in.then(|| "login".into()),
+            ..state::with_nodes(state::pending(&sentence), &node(&lines))
+        },
+        Standing::Unknown(sentence) => state::unknown(&sentence),
+    }
+}
+
 joy_plugin_sdk::export_plugin!(Planner);
+joy_plugin_sdk::export_state!(Planner);
 joy_plugin_sdk::export_wake!(Planner);
 
 fn nodes(lines: &[Line]) -> String {
+    to_json(&node(lines))
+}
+
+fn node(lines: &[Line]) -> Node {
     let mut nodes: Vec<Node> = lines
         .iter()
         .map(|line| match line {
             Line::Text(text) => Node::text(text.clone()),
             Line::Value { label, value } => Node::value(label, value.clone()),
+            Line::Copy { label, text } => Node::copy(text).with_label(label),
         })
         .collect();
-    to_json(&match nodes.len() {
+    match nodes.len() {
         1 => nodes.remove(0),
         _ => Node::Group {
             label: None,
             children: nodes,
             view: None,
         },
-    })
+    }
 }
 
 fn to_joy(error: Error) -> JoyError {
@@ -139,7 +157,7 @@ fn of_joy(error: JoyError) -> Error {
     match error {
         JoyError::Denied(text) => Error::Denied(text),
         JoyError::NeedsSignIn(text) => Error::NeedsSignIn(text),
-        JoyError::Unreachable(text) => Error::Unreachable(text),
+        JoyError::Unreachable(text) | JoyError::TooManyRequests(text) => Error::Unreachable(text),
         JoyError::NotFound(text) => Error::NotFound(text),
         JoyError::Conflict(text) => Error::Conflict(text),
         JoyError::Unavailable(text) => Error::Unavailable(text),
@@ -334,6 +352,28 @@ impl host::Screen for Joy {
     }
 }
 
+impl host::Browser for Joy {
+    fn redirect(&self) -> Option<Redirect> {
+        ui::open_redirect().map(|redirect| Redirect {
+            address: redirect.address,
+            state: redirect.state,
+        })
+    }
+
+    fn open(&self, url: &str) -> bool {
+        ui::open_url(url)
+    }
+
+    fn came_back(&self, state: &str, wait: Duration) -> Option<String> {
+        let wait = u32::try_from(wait.as_secs()).unwrap_or(u32::MAX);
+        ui::await_redirect(state, wait)
+    }
+
+    fn unguessable(&self) -> Vec<u8> {
+        wasip2::random::random::get_random_bytes(32)
+    }
+}
+
 impl host::Time for Joy {
     fn now(&self) -> u64 {
         SystemTime::now()
@@ -364,5 +404,46 @@ mod tests {
         ] {
             assert_eq!(texts::differences::<Planner>(texts, &[]), [""; 0]);
         }
+    }
+
+    #[test]
+    fn the_readmes_list_the_settings_with_their_kind() {
+        let readmes = [
+            (include_str!("../README.md"), false),
+            (include_str!("../README.de.md"), true),
+        ];
+        for (readme, german) in readmes {
+            assert_eq!(texts::table_differences::<Planner>(readme, german), [""; 0]);
+            assert_eq!(
+                texts::operators_chapter_differences(readme, german),
+                [""; 0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_state_says_which_command_helps_and_carries_the_text_to_copy() {
+        let state = state_of(Standing::NeedsSignIn("Nobody.".into()));
+        assert_eq!(
+            (state.word, state.command.as_deref()),
+            (Word::NeedsSignIn, Some("login"))
+        );
+        let copy = Line::Copy {
+            label: "For the IT",
+            text: "one\ntwo".into(),
+        };
+        let state = state_of(Standing::Pending {
+            sentence: "Wait.".into(),
+            lines: vec![Line::Text("Forward it.".into()), copy],
+            then_sign_in: false,
+        });
+        assert_eq!((state.word, state.command), (Word::Pending, None));
+        let nodes: Node = serde_json::from_str(&state.nodes.unwrap()).unwrap();
+        let Node::Group { children, .. } = nodes else {
+            panic!("a group");
+        };
+        assert_eq!(children[1], Node::copy("one\ntwo").with_label("For the IT"));
+        let state = state_of(Standing::NeedsSetup("No ID.".into()));
+        assert_eq!((state.word, state.command), (Word::NeedsSetup, None));
     }
 }

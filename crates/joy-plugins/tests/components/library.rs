@@ -148,6 +148,29 @@ fn a_folder_cannot_replace_a_built_in_plugin() {
 }
 
 #[test]
+fn bi_is_built_in_and_asks_to_read_only() {
+    let case = Case::new();
+    let found = case.library().find("bi");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].source, Source::BuiltIn);
+    let rights = found[0].load().unwrap().manifest().rights.clone();
+    assert!(!joy_plugins::rights::writes_items(&rights));
+    assert!(rights.hosts.is_empty());
+}
+
+#[test]
+fn every_built_in_plugin_hands_out_its_readme_and_bi_its_icon() {
+    for plugin in built_in() {
+        assert!(plugin.file("README.md").is_some(), "{}", plugin.id);
+    }
+    let bi = built_in().iter().find(|plugin| plugin.id == "bi").unwrap();
+    assert!(bi.file("README.de.md").is_some());
+    assert!(bi.file("favicon.png").unwrap().starts_with(b"\x89PNG"));
+    assert!(bi.file("favicon.svg").unwrap().starts_with(b"<svg"));
+    assert!(bi.file("other").is_none());
+}
+
+#[test]
 fn a_file_that_is_no_plugin_says_so_without_being_started() {
     let case = Case::new();
     case.put("person", b"hello");
@@ -165,7 +188,7 @@ fn a_replaced_file_is_read_again() {
 }
 
 #[test]
-fn removing_leaves_the_settings_and_the_system() {
+fn removing_leaves_the_settings_the_project_and_the_system() {
     let case = Case::new();
     for place in ["project", "person", "system"] {
         case.put(place, joy_test_plugin::EXAMPLE);
@@ -173,9 +196,14 @@ fn removing_leaves_the_settings_and_the_system() {
     let settings = case.home.path().join("project/example/config.yaml");
     std::fs::write(&settings, "pace: 1\n").unwrap();
     let removed = case.library().remove("example").unwrap();
-    assert_eq!(removed.len(), 2);
-    assert_eq!(case.sources(), [Source::System]);
+    assert_eq!(removed.len(), 1);
+    assert_eq!(case.sources(), [Source::Project, Source::System]);
     assert!(settings.is_file());
+    assert!(case
+        .home
+        .path()
+        .join("project/example/example.wasm")
+        .is_file());
     assert!(!case.home.path().join("person/example").exists());
 }
 

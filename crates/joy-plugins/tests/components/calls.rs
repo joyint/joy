@@ -24,7 +24,13 @@ fn a_module_says_who_it_is_and_what_it_wants() {
     assert!(manifest.rights.vouches_identity);
     assert!(plugin.parts().remote && plugin.parts().repositories && plugin.parts().wake);
     assert_eq!(plugin.commands().unwrap()[0].name, "get");
-    assert!(plugin.settings().unwrap().is_empty());
+    let keys: Vec<String> = plugin
+        .settings()
+        .unwrap()
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+    assert_eq!(keys, ["view", "server", "region", "client-id"]);
 }
 
 #[test]
@@ -117,7 +123,13 @@ fn items_are_read_and_written_as_far_as_allowed() {
 #[cfg(unix)]
 #[test]
 fn only_the_named_command_runs_and_no_shell_reads_it() {
-    let _home = Home::new();
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = Home::new();
+    let programs = home.path().join("programs");
+    let echo = programs.join("echo");
+    std::fs::write(&echo, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n").unwrap();
+    std::fs::set_permissions(&echo, std::fs::Permissions::from_mode(0o700)).unwrap();
     let plugin = example();
     let mut scope = scope(&plugin);
     let said = run(&plugin, &scope, "exec", &[("name", "$HOME; ls")]).unwrap();
@@ -181,22 +193,41 @@ fn a_lock_ends_with_the_call_that_took_it() {
 
 #[test]
 fn a_persons_setting_wins_over_the_projects() {
-    use joy_plugins::local::{change_setting, Files};
+    use joy_plugins::local::{change_setting, Files, ValueFor};
 
     let home = Home::new();
     let root = home.path().join("project");
     std::fs::create_dir_all(root.join(".joy")).unwrap();
     let plugin = example();
     let mut scope = scope(&plugin);
-    scope.services.config = Arc::new(Files::new("example", Some(&root)).unwrap());
+    scope.services.config = Arc::new(Files::of(&plugin, Some(&root)).unwrap());
     let read = || run(&plugin, &scope, "setting", &[("key", "view")]).unwrap();
 
     assert_eq!(read(), "");
-    change_setting("example", Some(&root), false, "view", Some("all")).unwrap();
+    change_setting(
+        &plugin,
+        Some(&root),
+        "view",
+        None,
+        ValueFor::Everybody,
+        Some("all"),
+    )
+    .unwrap();
     assert_eq!(read(), "all");
-    change_setting("example", Some(&root), true, "view", Some("mine")).unwrap();
+    assert!(root
+        .join(".joy/plugins/example/config.defaults.yaml")
+        .exists());
+    change_setting(
+        &plugin,
+        Some(&root),
+        "view",
+        None,
+        ValueFor::Me,
+        Some("mine"),
+    )
+    .unwrap();
     assert_eq!(read(), "mine");
-    change_setting("example", Some(&root), true, "view", None).unwrap();
+    change_setting(&plugin, Some(&root), "view", None, ValueFor::Me, None).unwrap();
     assert_eq!(read(), "all");
 
     let server = Server {
@@ -206,12 +237,154 @@ fn a_persons_setting_wins_over_the_projects() {
     };
     PluginFiles::new("example")
         .unwrap()
-        .change_server(Layer::Project(&root), &server)
+        .change_server(Layer::Person, &server)
         .unwrap();
     assert_eq!(
         run(&plugin, &scope, "servers", &[]).unwrap(),
-        "https://git.example.org"
+        "https://git.example.org,https://git.example.com"
     );
+}
+
+#[test]
+fn the_declaration_alone_decides_which_layer_counts() {
+    use joy_plugins::local::{change_setting, Files, ValueFor};
+
+    let home = Home::new();
+    let root = home.path().join("project");
+    std::fs::create_dir_all(root.join(".joy")).unwrap();
+    let plugin = example();
+    let mut scope = scope(&plugin);
+    scope.services.config = Arc::new(Files::of(&plugin, Some(&root)).unwrap());
+    let read = |key: &str| run(&plugin, &scope, "setting", &[("key", key)]).unwrap();
+    let files = PluginFiles::new("example").unwrap();
+
+    files
+        .change_setting(Layer::Project(&root), "server", Some("https://one.example"))
+        .unwrap();
+    files
+        .change_setting(Layer::Person, "view", Some("mine"))
+        .unwrap();
+    assert_eq!(read("server"), "");
+    assert_eq!(read("view"), "");
+
+    let listed = Server {
+        name: "Ours".into(),
+        address: "https://git.example.org".into(),
+        ..Server::default()
+    };
+    files.change_server(Layer::Project(&root), &listed).unwrap();
+    assert_eq!(
+        run(&plugin, &scope, "servers", &[]).unwrap(),
+        "https://git.example.com"
+    );
+
+    change_setting(
+        &plugin,
+        None,
+        "server",
+        None,
+        ValueFor::Me,
+        Some("https://two.example"),
+    )
+    .unwrap();
+    assert_eq!(read("server"), "https://two.example");
+    assert!(!root.join(".joy/plugins/example/config.yaml").exists());
+    let refused = change_setting(&plugin, None, "view", None, ValueFor::Me, Some("x"));
+    assert!(matches!(refused, Err(Error::Unavailable(_))), "{refused:?}");
+}
+
+#[test]
+fn a_value_that_comes_with_the_plugin_holds_on_a_computer_and_never_on_a_platform() {
+    use joy_plugins::local::Files;
+    use joy_plugins::services::Config;
+
+    let _home = Home::new();
+    let plugin = example();
+    let computer = Files::of(&plugin, None).unwrap();
+    let platform = || Files::of(&plugin, None).unwrap().without_built_in();
+    let known = "https://git.example.com";
+    let shipped = |files: &Files| {
+        files
+            .servers()
+            .into_iter()
+            .find(|server| server.address == known)
+            .and_then(|server| {
+                let found = server.values.into_iter();
+                found.into_iter().find(|(key, _)| key == "client-id")
+            })
+            .map(|(_, value)| value)
+    };
+
+    assert_eq!(computer.get("region").as_deref(), Some("shipped-region"));
+    assert_eq!(shipped(&computer).as_deref(), Some("shipped-id"));
+    assert_eq!(platform().get("region"), None);
+    assert_eq!(shipped(&platform()), None);
+
+    let files = PluginFiles::new("example").unwrap();
+    files
+        .change_setting(Layer::Person, "region", Some("own-region"))
+        .unwrap();
+    let mut listed = Server {
+        name: "Ours".into(),
+        address: known.into(),
+        ..Server::default()
+    };
+    listed.values.insert("client-id".into(), String::new());
+    files.change_server(Layer::Person, &listed).unwrap();
+    assert_eq!(computer.get("region").as_deref(), Some("own-region"));
+    assert_eq!(shipped(&computer).as_deref(), Some("shipped-id"));
+    assert_eq!(platform().get("region").as_deref(), Some("own-region"));
+    assert_eq!(shipped(&platform()), None);
+
+    listed.values.insert("client-id".into(), "own-id".into());
+    files.change_server(Layer::Person, &listed).unwrap();
+    assert_eq!(shipped(&computer).as_deref(), Some("own-id"));
+    assert_eq!(shipped(&platform()).as_deref(), Some("own-id"));
+}
+
+#[test]
+fn a_plugin_says_how_it_stands_and_joy_answers_the_missing_setup_itself() {
+    use joy_plugins::local::Files;
+    use joy_plugins::Word;
+
+    let _home = Home::new();
+    let plugin = example();
+    let mut scope = scope(&plugin);
+    let state = plugin.state(&scope).unwrap();
+    assert_eq!(state.word, Word::NeedsSignIn);
+    assert_eq!(state.command.as_deref(), Some("get"));
+    assert!(plugin
+        .missing_setup(scope.services.config.as_ref())
+        .is_empty());
+
+    scope.services.config = Arc::new(Files::of(&plugin, None).unwrap().without_built_in());
+    let missing = plugin.missing_setup(scope.services.config.as_ref());
+    assert_eq!(missing, ["region", "client-id"]);
+    let state = plugin.state(&scope).unwrap();
+    assert_eq!(state.word, Word::NeedsSetup);
+    assert!(
+        state.sentence.contains("administrator"),
+        "{}",
+        state.sentence
+    );
+
+    let files = PluginFiles::new("example").unwrap();
+    files
+        .change_setting(Layer::Person, "region", Some("operator"))
+        .unwrap();
+    let mut listed = Server {
+        name: "Ours".into(),
+        address: "https://git.example.com".into(),
+        ..Server::default()
+    };
+    listed
+        .values
+        .insert("client-id".into(), "operator-id".into());
+    files.change_server(Layer::Person, &listed).unwrap();
+    assert!(plugin
+        .missing_setup(scope.services.config.as_ref())
+        .is_empty());
+    assert_eq!(plugin.state(&scope).unwrap().word, Word::NeedsSignIn);
 }
 
 #[test]

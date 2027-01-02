@@ -23,6 +23,7 @@ mod cache;
 #[cfg(feature = "keychain")]
 pub mod local;
 pub mod net;
+pub mod package;
 mod plugin;
 pub mod registry;
 pub mod rights;
@@ -31,10 +32,13 @@ mod servers;
 pub mod services;
 pub mod signature;
 mod state;
+pub mod text;
 mod version;
 
 pub use adapter::{Hosting, Remotes};
 pub use net::{Network, Policy};
-pub use plugin::{Command, Field, FieldScope, LoadError, Manifest, Plugin, Scope};
-pub use servers::project_may_say;
+pub use plugin::{
+    Argument, BuiltIn, Command, Field, FieldScope, LoadError, Manifest, Plugin, PluginState, Scope,
+    Word,
+};
 pub use version::{Mismatch, Parts};

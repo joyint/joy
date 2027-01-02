@@ -18,6 +18,7 @@ use joy_plugins::local::{package_command, Chosen, Found, Machine, PackageTask, S
 use joy_plugins::registry::{Offer, Registry};
 use joy_plugins::rights::{writes_items, Listed};
 use joy_plugins::signature;
+use joy_plugins::Word;
 use serde::Serialize;
 
 use crate::plugins::{
@@ -36,8 +37,8 @@ pub struct PluginsArgs {
 enum PluginsCommand {
     /// List the plugins with their place, vendor and rights
     Ls,
-    /// Install a plugin on this machine
-    Install(IdArgs),
+    /// Install a plugin on this machine, from the registry or from a file
+    Install(InstallArgs),
     /// Remove a plugin from this machine; its settings stay
     Remove(IdArgs),
     /// Update the installed plugins, or only one
@@ -46,6 +47,12 @@ enum PluginsCommand {
     Enable(EnableArgs),
     /// Take a plugin out of the project, or its permission back
     Disable(IdArgs),
+}
+
+#[derive(clap::Args)]
+struct InstallArgs {
+    /// Plugin ID (e.g. msplanner), or a .wasm or ZIP file of a plugin
+    what: String,
 }
 
 #[derive(clap::Args)]
@@ -79,7 +86,7 @@ pub fn run(args: PluginsArgs) -> Result<()> {
     let machine = machine(root)?;
     match args.command {
         PluginsCommand::Ls => ls(&machine, root),
-        PluginsCommand::Install(args) => install(&machine, &args.id),
+        PluginsCommand::Install(args) => install(&machine, &args.what),
         PluginsCommand::Remove(args) => remove(&machine, &args.id),
         PluginsCommand::Update(args) => update(&machine, args.id.as_deref()),
         PluginsCommand::Enable(args) => enable(&machine, root, &args.id, args.force),
@@ -110,6 +117,9 @@ struct Row {
     /// Why it is not loaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     problem: Option<String>,
+    /// How the plugin stands in the open project, for one that is on there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<Stated>,
     #[serde(skip)]
     place: String,
     #[serde(skip)]
@@ -128,11 +138,15 @@ fn row(machine: &Machine, members: Option<&[String]>, found: &Found) -> Result<R
             Source::System => "system",
         },
         file: found.file.clone(),
-        vendor: found.maker.clone(),
+        vendor: found
+            .maker
+            .as_deref()
+            .map(|maker| signature::shown(maker).to_string()),
         rights: None,
         permission: None,
         member: None,
         problem: None,
+        state: None,
         place: place(found),
         vendor_text: vendor(found),
     };
@@ -164,6 +178,61 @@ fn row(machine: &Machine, members: Option<&[String]>, found: &Found) -> Result<R
     Ok(row)
 }
 
+/// What a plugin says about its state.
+#[derive(Serialize)]
+struct Stated {
+    /// `ready`, `needs-setup`, `needs-sign-in`, `pending` or `unknown`.
+    word: &'static str,
+    sentence: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nodes: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+}
+
+fn stated(machine: &Machine, root: Option<&Path>, id: &str) -> Option<Stated> {
+    let chosen = machine.first(id).ok()?;
+    let scope = machine
+        .call(&chosen, &crate::plugins::asking(root), false)
+        .ok()?;
+    let state = chosen.plugin.state(&scope)?;
+    Some(Stated {
+        word: match state.word {
+            Word::Ready => "ready",
+            Word::NeedsSetup => "needs-setup",
+            Word::NeedsSignIn => "needs-sign-in",
+            Word::Pending => "pending",
+            Word::Unknown => "unknown",
+        },
+        sentence: state.sentence,
+        nodes: state
+            .nodes
+            .and_then(|text| serde_json::from_str(&text).ok()),
+        command: state.command,
+    })
+}
+
+/// Asks every plugin that is on in the project, side by side, so that a slow
+/// one does not hold the others.
+fn add_states(machine: &Machine, root: Option<&Path>, rows: &mut [Row]) {
+    let on = |row: &Row| row.permission == Some("allowed") && row.member != Some(false);
+    let asked: Vec<(usize, Option<Stated>)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| on(row))
+            .map(|(at, row)| {
+                let id = row.id.clone();
+                scope.spawn(move || (at, stated(machine, root, &id)))
+            })
+            .collect();
+        threads.into_iter().filter_map(|t| t.join().ok()).collect()
+    });
+    for (at, state) in asked {
+        rows[at].state = state;
+    }
+}
+
 fn ls(machine: &Machine, root: Option<&Path>) -> Result<()> {
     let members = match root {
         Some(root) => Some(member::plugins(&store::load_project(root)?)),
@@ -179,6 +248,7 @@ fn ls(machine: &Machine, root: Option<&Path>) -> Result<()> {
             rows.push(row(machine, members.as_deref(), &found)?);
         }
     }
+    add_states(machine, root, &mut rows);
     if output::is_json() {
         return output::emit(rows);
     }
@@ -211,6 +281,9 @@ fn print_row(row: &Row) {
             None => "",
         };
         line("State", &format!("{allowed}{member}"));
+    }
+    if let Some(state) = &row.state {
+        line("Standing", &plain(&state.sentence));
     }
     line("Place", &row.place);
     line("Vendor", &row.vendor_text);
@@ -264,8 +337,61 @@ fn offer_of(offers: &[Offer], id: &str) -> Result<Offer> {
     }
 }
 
-fn install(machine: &Machine, id: &str) -> Result<()> {
-    refuse_built_in(id)?;
+/// The file `what` names, where it is a `.wasm` or a ZIP file.
+fn local_file(what: &str) -> Result<Option<PathBuf>> {
+    let path = Path::new(what);
+    let ends = |ending: &str| {
+        path.extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(ending))
+    };
+    if !ends("wasm") && !ends("zip") {
+        return Ok(None);
+    }
+    if !path.is_file() {
+        bail!("{what} is no file");
+    }
+    Ok(Some(path.to_path_buf()))
+}
+
+fn install_file(machine: &Machine, file: &Path) -> Result<()> {
+    let size = std::fs::metadata(file)?.len();
+    if size > joy_plugins::package::LARGEST as u64 {
+        bail!("{} is larger than 16 MB", short_path(file));
+    }
+    let bytes = std::fs::read(file)?;
+    let is_zip = file
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+    let (named, module) = match is_zip {
+        true => {
+            let unpacked = joy_plugins::package::unpack(&bytes).map_err(anyhow::Error::msg)?;
+            (Some(unpacked.id), unpacked.module)
+        }
+        false => (None, bytes),
+    };
+    let offer = Offer::of(&module).map_err(|e| anyhow::anyhow!("{}: {e}", short_path(file)))?;
+    if let Some(named) = named.filter(|named| *named != offer.id) {
+        bail!(
+            "The file is named {named}.wasm, but the plugin in it is called {}.",
+            offer.id
+        );
+    }
+    if semver::Version::parse(&offer.version).is_err() {
+        bail!(
+            "The plugin's version {} is none; it has to look like 1.2.0.",
+            offer.version
+        );
+    }
+    let id = offer.id.clone();
+    refuse_built_in(&id)?;
+    offer
+        .fits()
+        .map_err(|mismatch| anyhow::anyhow!(unfit_line(&id, &mismatch)))?;
+    refuse_installed(machine, &id)?;
+    put(machine, &offer, &module)
+}
+
+fn refuse_installed(machine: &Machine, id: &str) -> Result<()> {
     let here = machine.library().find(id);
     if let Some(found) = here
         .iter()
@@ -276,24 +402,37 @@ fn install(machine: &Machine, id: &str) -> Result<()> {
             place(found)
         );
     }
+    Ok(())
+}
+
+fn put(machine: &Machine, offer: &Offer, module: &[u8]) -> Result<()> {
+    let file = machine.library().put(offer, module)?;
+    let about = format!(
+        "Installed {} {} in {}, vendor {}.",
+        plain(&offer.name),
+        offer.version,
+        short_path(&file),
+        match signature::maker(module, &signature::known()) {
+            Some(maker) => format!("{}, signature valid", signature::shown(maker)),
+            None => "unknown".to_string(),
+        }
+    );
+    say(&offer.id, Some(&offer.version), true, &about)
+}
+
+fn install(machine: &Machine, id: &str) -> Result<()> {
+    if let Some(file) = local_file(id)? {
+        return install_file(machine, &file);
+    }
+    refuse_built_in(id)?;
+    refuse_installed(machine, id)?;
     let registry = registry();
     let offer = offer_of(&registry.index()?.plugins, id)?;
     offer
         .fits()
         .map_err(|mismatch| anyhow::anyhow!(unfit_line(id, &mismatch)))?;
     let module = registry.module(&offer)?;
-    let file = machine.library().put(&offer, &module)?;
-    let about = format!(
-        "Installed {} {} in {}, vendor {}.",
-        plain(&offer.name),
-        offer.version,
-        short_path(&file),
-        match signature::maker(&module, &signature::known()) {
-            Some(maker) => format!("{maker}, signature valid"),
-            None => "unknown".to_string(),
-        }
-    );
-    say(id, Some(&offer.version), true, &about)
+    put(machine, &offer, &module)
 }
 
 fn remove(machine: &Machine, id: &str) -> Result<()> {
@@ -305,6 +444,19 @@ fn remove(machine: &Machine, id: &str) -> Result<()> {
     let removed = machine.library().remove(id)?;
     for found in &removed {
         machine.permissions().forget(found)?;
+    }
+    let project = here.iter().find(|found| found.source == Source::Project);
+    match project {
+        Some(found) if removed.is_empty() => bail!(
+            "{id} is a file of this project, in {}; joy does not remove it. \
+             `{JOY} plugins disable {id}` takes it out of use",
+            place(found)
+        ),
+        Some(found) => crate::say_after(format!(
+            "The copy in {} belongs to the project and stays.",
+            place(found)
+        )),
+        None => {}
     }
     let packaged = here.iter().find(|found| found.source == Source::System);
     match packaged {
@@ -445,13 +597,20 @@ fn enable(machine: &Machine, root: Option<&Path>, id: &str, force: bool) -> Resu
         Some(root) if writes_items(&first.plugin.manifest().rights) => may_join(root, id)?,
         _ => false,
     };
-    let mut person = None;
+    // Before anything is stored: a person who cannot add the member is not
+    // asked, and nothing is answered for them.
+    let mut person = match (joins, root) {
+        (true, Some(root)) => Some(manager(root)?),
+        _ => None,
+    };
     let chosen = match force {
         true => {
             let Some(root) = root else {
                 bail!("--force needs a project in which you may manage");
             };
-            person = Some(manager(root)?);
+            if person.is_none() {
+                person = Some(manager(root)?);
+            }
             let rights = &first.plugin.manifest().rights;
             machine.permissions().answer(&first.found, rights, true)?;
             first
@@ -598,6 +757,19 @@ fn packaged_line(found: &Found, task: PackageTask) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wasm_or_zip_file_is_installed_and_an_id_is_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("example.wasm");
+        std::fs::write(&file, b"x").unwrap();
+        let named = file.to_str().unwrap();
+        assert_eq!(local_file(named).unwrap(), Some(file.clone()));
+        assert_eq!(local_file("msplanner").unwrap(), None);
+        let missing = dir.path().join("none.zip");
+        let error = local_file(missing.to_str().unwrap()).unwrap_err();
+        assert!(error.to_string().ends_with("is no file"), "{error}");
+    }
 
     #[test]
     fn only_a_later_version_is_an_update() {

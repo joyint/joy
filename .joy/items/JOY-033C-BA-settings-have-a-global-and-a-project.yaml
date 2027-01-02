@@ -1,0 +1,19 @@
+id: JOY-033C-BA
+
+title: Settings have a global and a project kind, and the declaration alone decides where a value lives
+
+type: task
+
+status: new
+
+priority: high
+
+capabilities:
+- implement
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T16:58:35.444718895Z
+
+description: A plugin declares each setting as global or project. Global values live in the person's own config, project values in the project's files, and only the layer the declaration allows counts. A global set needs no project and makes no commit. A server's secret is kept by joy on the person's command and the plugin only reads it. Plugin READMEs list their settings with their kind.
+

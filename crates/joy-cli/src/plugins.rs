@@ -111,8 +111,8 @@ pub fn place(found: &Found) -> String {
 
 pub fn vendor(found: &Found) -> String {
     match (&found.maker, &found.file) {
-        (Some(maker), Some(_)) => format!("{maker}, signature valid"),
-        (Some(maker), None) => maker.clone(),
+        (Some(maker), Some(_)) => format!("{}, signature valid", signature::shown(maker)),
+        (Some(maker), None) => signature::shown(maker).to_string(),
         (None, _) => "unknown".to_string(),
     }
 }
@@ -163,10 +163,10 @@ fn request(found: &Found, manifest: &Manifest) -> String {
     text
 }
 
-/// Text of a plugin without control characters, which could rewrite what a
-/// terminal shows.
+/// Text of a plugin without control or invisible formatting characters, which
+/// could rewrite what a terminal shows.
 pub fn plain(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+    joy_plugins::text::plain(text)
 }
 
 struct AtTerminal;
@@ -176,11 +176,11 @@ impl Person for AtTerminal {
         Arc::new(Terminal::default())
     }
 
-    fn allows(&self, found: &Found, manifest: &Manifest) -> bool {
+    fn allows(&self, found: &Found, manifest: &Manifest) -> Option<bool> {
         let mut out = std::io::stderr();
         let _ = writeln!(out, "{}", request(found, manifest));
         let stdin = std::io::stdin();
-        crate::prompt::yes_or_no("Allow?", false, &mut stdin.lock(), &mut out).unwrap_or(false)
+        crate::prompt::answer("Allow?", false, &mut stdin.lock(), &mut out).ok()?
     }
 
     fn is_missed(&self, manifest: &Manifest) {
@@ -298,6 +298,14 @@ pub(crate) mod tests {
         ] {
             std::env::set_var(name, home.path());
         }
+        std::env::set_var("USERPROFILE", home.path());
+        let programs = home.path().join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        std::env::set_var("PATH", &programs);
+        for name in ["http_proxy", "https_proxy", "all_proxy"] {
+            std::env::remove_var(name);
+            std::env::remove_var(name.to_uppercase());
+        }
         home
     }
 
@@ -335,9 +343,16 @@ Example 1.2.3
     }
 
     #[test]
+    fn a_built_in_plugin_names_its_company_as_vendor() {
+        let (_home, machine) = example();
+        let chosen = machine.first("github").unwrap();
+        assert_eq!(vendor(&chosen.found), "Joydev GmbH");
+    }
+
+    #[test]
     fn a_plugin_cannot_rewrite_the_question() {
         assert_eq!(
-            plain("graph\u{1b}[2K\r.example.com\n"),
+            plain("graph\u{1b}[2K\r.example.com\n\u{202e}"),
             "graph[2K.example.com"
         );
     }

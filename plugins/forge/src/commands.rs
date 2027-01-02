@@ -6,7 +6,7 @@
 use joy_plugin_sdk::config;
 use joy_plugin_sdk::context::{self, Presence};
 use joy_plugin_sdk::nodes::{to_json, Node, Scalar};
-use joy_plugin_sdk::plugin::{Command, Field, FieldScope};
+use joy_plugin_sdk::plugin::{arg, command, Command};
 use joy_plugin_sdk::remote::Access;
 use joy_plugin_sdk::{ui, Error};
 
@@ -44,60 +44,20 @@ const USES: [(&str, Access); 4] = [
 ];
 
 pub fn list<F: Forge>() -> Vec<Command> {
-    let command = |name: &str, args: Vec<Field>| Command {
-        name: name.to_string(),
-        summary: F::texts().command(name),
-        args: args
-            .into_iter()
-            .map(|arg| Field {
-                label: F::texts().arg(name, &arg.key),
-                ..arg
-            })
-            .collect(),
-    };
+    let command = |name: &str, args| command(F::texts(), name, args);
     vec![
         command(
             "login",
             vec![
                 arg(SERVER),
                 arg(ACCOUNT),
-                Field {
-                    kind: "choice".to_string(),
-                    default_value: Some("write".to_string()),
-                    ..arg(FOR)
-                },
-                Field {
-                    secret: true,
-                    ..arg(TOKEN_STDIN)
-                },
+                arg(FOR).choice().default("write"),
+                arg(TOKEN_STDIN).secret(),
             ],
         ),
-        command(
-            "logout",
-            vec![
-                arg(SERVER),
-                arg(ACCOUNT),
-                Field {
-                    kind: "bool".to_string(),
-                    ..arg(ALL)
-                },
-            ],
-        ),
+        command("logout", vec![arg(SERVER), arg(ACCOUNT), arg(ALL).bool()]),
         command("accounts", vec![]),
     ]
-}
-
-fn arg(key: &str) -> Field {
-    Field {
-        key: key.to_string(),
-        label: String::new(),
-        kind: "text".to_string(),
-        scope: FieldScope::User,
-        personal: false,
-        required: false,
-        secret: false,
-        default_value: None,
-    }
 }
 
 /// The values an argument takes, each with its description.
@@ -134,7 +94,7 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
             .filter(|value| !value.is_empty())
     };
     let node = match command {
-        "login" => Node::text(login::<F>(&SignIn {
+        "login" => login::<F>(&SignIn {
             server: arg(SERVER),
             account: arg(ACCOUNT),
             access: use_of(arg(FOR))?,
@@ -142,7 +102,7 @@ pub fn run<F: Forge>(command: &str, args: &[(String, String)]) -> Result<String,
             suggest: arg(SUGGEST),
             choose: arg(CHOOSE).map(|choose| choose == "true"),
             step: step(args)?,
-        })?),
+        })?,
         "logout" => logout::<F>(arg(SERVER), arg(ACCOUNT), arg(ALL) == Some("true"))?,
         "accounts" => list_accounts::<F>()?,
         other => return Err(Error::NotFound(format!("there is no command {other}"))),
@@ -209,7 +169,7 @@ fn scopes_at<F: Forge>(site: &Site, access: Access) -> &str {
     }
 }
 
-fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
+fn login<F: Forge>(asked: &SignIn) -> Answer<Node> {
     let expected = asked.account;
     match context::current().presence {
         Presence::Person => {}
@@ -249,7 +209,12 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
                 .collect();
             match oauth::sign_in(&site, client_id, scopes, &extra, asked.step)? {
                 Some(grant) => grant,
-                None => return Ok(format!("The sign-in to {} has started.", site.name)),
+                None => {
+                    return Ok(Node::text(format!(
+                        "The sign-in to {} has started.",
+                        site.name
+                    )))
+                }
             }
         }
         (None, None) if asked.step == Step::Whole => by_hand::<F>(&site)?,
@@ -288,9 +253,23 @@ fn login<F: Forge>(asked: &SignIn) -> Answer<String> {
         };
     }
     let done = format!("Signed in to {} as {}.", site.name, account.login);
+    let source = match client_id {
+        Some(_) => "browser",
+        None => "token",
+    };
+    let login = account.login.clone();
     accounts::sign_in(&site.address, account, &grant.tokens)?;
     pick::forget(&site);
-    Ok(done)
+    Ok(Node::group(
+        "Sign-in",
+        vec![
+            Node::text(done),
+            Node::value("State", "signed-in"),
+            Node::value("Login", login),
+            Node::value("Source", source),
+            Node::value("Stored in", JOY),
+        ],
+    ))
 }
 
 /// Where joy has no app registration the person hands over an access token.
@@ -303,15 +282,23 @@ fn by_hand<F: Forge>(site: &Site) -> Answer<Grant> {
 }
 
 fn not_registered<F: Forge>(site: &Site) -> Refused {
-    Refused::new(
-        Why::SignIn,
-        format!(
-            "Joy is not registered at {}: set its client ID with `joy {} config`, \
-             or enter an access token",
-            site.name,
-            F::ID
+    let shipped = F::CLIENT_IDS
+        .iter()
+        .any(|(address, _)| *address == site.address);
+    let message = match shipped {
+        true => format!(
+            "Joy is not set up for {} yet: an administrator has to set its client ID first",
+            site.name
         ),
-    )
+        false => format!(
+            "Joy is not registered at {0}: set its client ID with `joy {1} config set \
+             client-id <CLIENT_ID> --server {2}`, or enter an access token",
+            site.name,
+            F::ID,
+            site.address
+        ),
+    };
+    Refused::new(Why::SignIn, message)
 }
 
 fn by_token(token: &str) -> Grant {
@@ -328,7 +315,7 @@ fn by_token(token: &str) -> Grant {
 fn not_kept<F: Forge>(site: &Site, refused: Refused) -> Refused {
     let message = match refused.why {
         Why::SignIn => format!("{} did not accept this token", F::DISPLAY),
-        Why::Unreachable => format!(
+        Why::Unreachable | Why::TooMany => format!(
             "{} could not be reached, so this {} token was neither checked nor stored ({})",
             site.name,
             F::DISPLAY,
@@ -562,5 +549,17 @@ mod tests {
         let offline = told(Why::Unreachable);
         assert!(offline.contains("neither checked nor stored"), "{offline}");
         assert!(!offline.contains("did not accept"), "{offline}");
+    }
+
+    #[test]
+    fn a_missing_client_id_says_who_sets_it_and_how() {
+        let shipped = crate::site::target::<Sample>("https://forge.example.com/a/b.git", &[]);
+        let said = not_registered::<Sample>(&shipped.unwrap().site).message;
+        assert!(said.contains("an administrator has to set"), "{said}");
+        let own = crate::site::target::<Sample>("https://git.example.org/a/b.git", &[]);
+        let said = not_registered::<Sample>(&own.unwrap().site).message;
+        let command =
+            "joy sample config set client-id <CLIENT_ID> --server https://git.example.org";
+        assert!(said.contains(command), "{said}");
     }
 }

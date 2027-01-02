@@ -131,8 +131,46 @@ them, `wake::Wake` is called regularly while a project is open. Each has its own
 
 ## Commands, settings and output
 
-`commands` and `settings` are lists of `Field`. Its `kind` is `text`, `number`,
-`bool`, `choice` or `server`.
+`commands` is a list of `Command` with `Argument`s, `settings` a list of `Field`.
+Their `kind` is `text`, `number`, `bool`, `choice` or `address` (a web address the
+plugin may reach).
+
+A setting is one of two kinds, and the declaration alone decides where its value
+lives:
+
+- `global(key)`: the person's own value on this machine, the same in every
+  project. It needs no project and is never written into a repository.
+  `.per_server()` keeps one value for each server.
+- `project(key)`: the value of one project, shared with everybody through Git.
+  `.personal()` makes it the person's own value for that project, which is not
+  shared.
+
+```rust
+fn settings() -> Vec<Field> {
+    settings![
+        global("server").address(),
+        project("plan").choice().required(),
+        project("interval").number().personal().default("5"),
+    ]
+}
+```
+
+A `default` holds everywhere, on a platform too. A built-in value, written
+`global("client-id").per_server().built_in_for("https://github.com", "ID")` or
+`global("region").built_in("eu")`, is the maker's own and holds only on a
+person's computer where they set none; joy resolves it, so the plugin just asks
+for the key, and on a platform an administrator has to set the value first.
+A host that is not a person's own computer starts joy with `JOY_BUILT_IN_VALUES=off`, and then joy treats these values as missing, just as on a platform.
+
+A plugin can tell how it stands for a project. Export `State` with
+`export_state!` and answer `state::ready("Signed in.")`,
+`state::needs_sign_in("Nobody is signed in.", "login")`, `state::pending(..)` or
+`state::unknown(..)`; joy asks only when a list or page opens, gives it a few
+seconds and shows "could not check" otherwise. An output node `Node::copy(text)`
+holds up to 2000 characters to copy, which the CLI prints as they are.
+
+A plugin lists its settings with their kind in a table in every `README`, and
+`texts::table_differences` tells a test where the table differs from `settings`.
 
 - A required argument has its place on the command line, an optional one is
   `--key <value>`, a `bool` is a switch, and a secret is asked for.

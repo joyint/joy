@@ -213,7 +213,10 @@ fn a_stopped_command_keeps_what_is_done() {
 fn one_sync_at_a_time_runs_on_a_machine() {
     let m = with_items(1, 10);
     m.locked_elsewhere.set(true);
-    assert!(matches!(m.call().run("sync"), Err(Error::Unavailable(_))));
+    assert!(matches!(
+        m.call().run("sync", &[]),
+        Err(Error::Unavailable(_))
+    ));
     assert_eq!(m.call().wake(), Ok(()));
     assert!(m.planner.borrow().requests.is_empty());
 }

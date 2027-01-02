@@ -1207,16 +1207,16 @@ The merge button turns green.
 
 A plugin connects joy with another tool, or adds commands of its own. It runs inside joy and reaches only what you allow: the servers it names, the items, and the programs it names. It cannot read your files.
 
-Three plugins are built into joy: `github`, `gitlab` and `gitea` (which is also for Forgejo and Codeberg). Others you install when you want them.
+Four plugins are built into joy: `github`, `gitlab` and `gitea` (which is also for Forgejo and Codeberg), and `bi`. Others you install when you want them.
 
 ```sh
 joy plugins ls                # every plugin with its state, place, vendor and rights
-joy plugins install bi        # download a plugin for yourself
-joy bi                        # the commands of the plugin
+joy plugins install msplanner # download a plugin for yourself
+joy bi                        # the commands of a plugin
 joy bi velocity 30d           # run one
 joy plugins update            # update all installed plugins
 joy plugins disable bi        # take the permission back
-joy plugins remove bi         # remove the file; its settings stay
+joy plugins remove msplanner  # remove the file; its settings stay
 ```
 
 ### Installing a plugin
@@ -1224,16 +1224,15 @@ joy plugins remove bi         # remove the file; its settings stay
 `joy plugins install <ID>` downloads a plugin from `plugins.joyint.com`, checks the file, and puts it into your own plugin directory. joy contacts that server only when you install or update.
 
 ```
-$ joy plugins install bi
-Installed Joy BI 1.0.0 in ~/.local/share/joy/plugins/bi/bi.wasm, vendor unknown.
+$ joy plugins install msplanner
+Installed MS Planner 1.0.0 in ~/.local/share/joy/plugins/msplanner/msplanner.wasm, vendor Joydev GmbH, signature valid.
 ```
 
 Today these can be installed:
 
 | Plugin | What it does |
 |--------|--------------|
-| `bi` | Joy BI: reports on milestones, pace and remaining work |
-| `msplanner` | MS Planner: keeps the items of a project and the tasks of a Microsoft Planner plan the same; [not ready yet](#example-ms-planner) |
+| `msplanner` | MS Planner: keeps the items of a project and the tasks of a Microsoft Planner plan the same, see [Example: MS Planner](#example-ms-planner) |
 
 A plugin from somebody else is a file you put in place yourself, see [Where plugins lie](#where-plugins-lie).
 
@@ -1245,8 +1244,8 @@ Before a plugin runs for the first time, joy shows what it may do and asks you:
 $ joy bi velocity 30d
 Joy BI 1.0.0
 
-  Place        ~/.local/share/joy/plugins/bi/bi.wasm
-  Vendor       unknown
+  Place        built into joy
+  Vendor       Joydev GmbH
   Network      none
   Items        read
   Commands     none
@@ -1260,7 +1259,7 @@ Allow? (y/N)
 - **Commands** lists the programs on your machine it may start, with all their arguments.
 - **Environment** and **Identity** appear only when a plugin reads environment variables, or tells joy who you are.
 
-`joy plugins enable <ID>` asks the same question right away. Your answer counts on this machine, for this file at this place. joy asks again when an update wants more rights, when the file moves, and after every change of a file whose vendor is unknown.
+`joy plugins enable <ID>` asks the same question right away. `--force` allows it without the question, and only a member who may manage the project can use it. Your answer counts on this machine, for this file at this place. joy asks again when an update wants more rights, when the file moves, and after every change of a file whose vendor is unknown.
 
 If you say no, the plugin does not run, and joy does not ask again by itself. `joy plugins enable <ID>` does.
 
@@ -1286,8 +1285,8 @@ After that everybody allows it on their own machine, and enters their passphrase
 
 ```sh
 joy plugins update            # every installed plugin
-joy plugins update bi         # only this one
-joy plugins remove bi
+joy plugins update msplanner  # only this one
+joy plugins remove msplanner
 ```
 
 The built-in plugins come with joy, so `joy update` renews them, and they cannot be removed. Where a package manager installed a plugin, joy names the command of that package manager instead.
@@ -1303,7 +1302,12 @@ joy msplanner config set interval 15   # change one
 joy msplanner config set interval none # take your value back
 ```
 
-A setting belongs either to the project or to you. A project setting is the same for everybody, and changing it needs the `manage` capability. It lies in `.joy/plugins/<ID>/config.defaults.yaml` and is committed. Your own setting lies in `.joy/plugins/<ID>/config.yaml`, which Git ignores. Set one outside a project and it goes to `~/.config/joy/plugins/<ID>/config.yaml` and counts for every project where you set nothing else.
+Every setting is one of two kinds, and the plugin says which. `joy <PLUGIN> config` shows the kind of each.
+
+- A **global** setting is yours on this machine and the same in every project. It lies in `~/.config/joy/plugins/<ID>/config.yaml`. Setting it needs no project and no capability, and it writes nothing into a repository. A server's client ID is of this kind.
+- A **project** setting belongs to one project. It is the same for everybody, lies in `.joy/plugins/<ID>/config.defaults.yaml` and is committed, and changing it needs the `manage` capability. Where a plugin marks it as your own value, it lies in `.joy/plugins/<ID>/config.yaml` instead, which Git ignores.
+
+Only the place of its kind counts: a value in another file is not read. An AI member never sets a global setting.
 
 A secret is never typed into the command: leave the value out, and joy asks for it. Passwords and tokens are kept in the keychain of your system, not in these files.
 
@@ -1318,7 +1322,7 @@ joy looks in this order and takes the first file it finds:
 | You | `~/.local/share/joy/plugins/<ID>/<ID>.wasm`, on Windows `%LOCALAPPDATA%\joy\plugins\<ID>\<ID>.wasm` |
 | System | `/usr/lib/joy/plugins`, or the place your package manager uses |
 
-Directory and file carry the plugin's ID. To use a plugin you got as a file, put it at one of these places:
+Where your own copy and a system copy come from the same vendor, the newer version counts. Directory and file carry the plugin's ID. To use a plugin you got as a file, install it with `joy plugins install <FILE>`, or put it at one of these places:
 
 ```sh
 mkdir -p ~/.local/share/joy/plugins/digest
@@ -1359,7 +1363,7 @@ Signed in to github.com as anna.
 
 You can open the address on any other machine too. Where a server has no such code, your browser opens and comes back to joy by itself.
 
-On your own server joy is not registered. `login` then asks for an access token, which you create in your account there. To sign in through the browser instead, register an application for joy on the server and tell the plugin its client ID:
+On your own server joy is not registered. `login` then asks for an access token, which you create in your account there. To sign in through the browser instead, register an application for joy on the server and tell the plugin its client ID. It is a global setting, so it needs no project and no capability:
 
 ```sh
 joy gitlab config set client-id <CLIENT_ID> --server https://git.example.com
@@ -1375,10 +1379,9 @@ You can sign in to several servers, and with several accounts on one server. `lo
 
 ### Example: Joy BI
 
-Joy BI reads the items and counts. It contacts no server and changes nothing.
+Joy BI is built into joy. It reads the items and counts. It contacts no server and changes nothing.
 
 ```sh
-joy plugins install bi
 joy bi report                 # the project over the last 8 weeks
 joy bi milestone CB-MS-01     # progress, burndown and likely end
 joy bi velocity 2w            # items done in a window: 48h, 30d, 2w, 3m
@@ -1403,11 +1406,14 @@ MS Planner changes items, so a manager adds it to the project:
 ```sh
 joy plugins install msplanner
 joy plugins enable msplanner
-joy msplanner status          # who is signed in, which plan, the last sync
-joy msplanner config          # its settings: plan and interval
+joy msplanner config set client-id <CLIENT_ID>   # on a computer; see below
+joy msplanner login                              # opens your browser
+joy msplanner config set plan "<LINK>"           # a manager: the link to the plan
+joy msplanner sync                               # syncs now
+joy msplanner status                             # who is signed in, which plan, the last sync
 ```
 
-Signing in to Microsoft is not possible yet: `joy msplanner login` answers that this version is not registered with Microsoft. Choosing a plan and `joy msplanner sync` need that sign-in, so there is no sync yet either.
+MS Planner does not come with a client ID, the name of a program registered at Microsoft. On a computer you set it yourself with the first command; on a platform an administrator enters it. `login` then opens your browser for your Microsoft work account, and the sign-in counts for this project alone. A manager enters the link to the plan with `config set plan`. If your company has not approved MS Planner yet, `status` has a text to forward to its IT, and nothing is synced until it has approved. Nobody has tried this against Microsoft yet, so it may not work as described. The plugin's README has the rest.
 
 ## Bonus: Cross-Directory Queries (`-w`)
 

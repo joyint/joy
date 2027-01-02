@@ -171,7 +171,15 @@ pub trait Settings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
     Text(String),
-    Value { label: &'static str, value: String },
+    Value {
+        label: &'static str,
+        value: String,
+    },
+    /// Several lines to hand on.
+    Copy {
+        label: &'static str,
+        text: String,
+    },
 }
 
 pub trait Screen {
@@ -181,6 +189,25 @@ pub trait Screen {
     fn cancelled(&self) -> bool;
 }
 
+/// Where a sign-in page sends the browser back to, and what it hands back
+/// unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redirect {
+    pub address: String,
+    pub state: String,
+}
+
+pub trait Browser {
+    /// `None` where no browser can come back.
+    fn redirect(&self) -> Option<Redirect>;
+    /// Answers whether a browser was opened.
+    fn open(&self, url: &str) -> bool;
+    /// The query the browser came back with, `None` when it did not in time.
+    fn came_back(&self, state: &str, wait: Duration) -> Option<String>;
+    /// 32 bytes that nobody can guess.
+    fn unguessable(&self) -> Vec<u8>;
+}
+
 pub trait Time {
     /// Milliseconds since 1970.
     fn now(&self) -> u64;
@@ -188,6 +215,6 @@ pub trait Time {
     fn random(&self) -> u64;
 }
 
-pub trait Host: Project + Network + Storage + Secrets + Settings + Screen + Time {}
+pub trait Host: Project + Network + Storage + Secrets + Settings + Screen + Browser + Time {}
 
-impl<T: Project + Network + Storage + Secrets + Settings + Screen + Time> Host for T {}
+impl<T: Project + Network + Storage + Secrets + Settings + Screen + Browser + Time> Host for T {}

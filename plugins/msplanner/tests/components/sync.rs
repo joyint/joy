@@ -553,12 +553,15 @@ fn two_items_with_one_task_settle_on_the_one_it_names() {
 #[test]
 fn without_a_plan_or_with_a_lost_one_the_sync_says_so() {
     let m = Machine::new();
-    m.settings.borrow_mut().clear();
-    assert!(matches!(m.call().run("sync"), Err(Error::Unavailable(_))));
+    m.settings.borrow_mut().remove("plan");
+    assert!(matches!(
+        m.call().run("sync", &[]),
+        Err(Error::Unavailable(_))
+    ));
     m.settings
         .borrow_mut()
         .insert("plan".into(), "plan-9".into());
-    assert!(matches!(m.call().run("sync"), Err(Error::NotFound(_))));
+    assert!(matches!(m.call().run("sync", &[]), Err(Error::NotFound(_))));
 }
 
 #[test]
@@ -608,7 +611,10 @@ fn a_server_in_trouble_changes_nothing_in_joy() {
     m.sync();
     let before = (m.items.borrow().clone(), m.shared.borrow().clone());
     m.planner.borrow_mut().instead = vec![error(502, "bad gateway")];
-    assert!(matches!(m.call().run("sync"), Err(Error::Unreachable(_))));
+    assert!(matches!(
+        m.call().run("sync", &[]),
+        Err(Error::Unreachable(_))
+    ));
     assert_eq!(
         before,
         (m.items.borrow().clone(), m.shared.borrow().clone())

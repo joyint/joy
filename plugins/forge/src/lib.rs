@@ -89,6 +89,10 @@ pub trait Forge: 'static {
     const USERNAME: &'static str;
     /// What a person should know before a sign-in that is only to read.
     const READS: Option<&'static str> = None;
+    /// Joy's own app registration at a known server, by its address. It
+    /// comes with the plugin as a built-in value of the client ID setting,
+    /// which joy gives only where the person's computer is the host.
+    const CLIENT_IDS: &'static [(&'static str, &'static str)] = &[];
     const KNOWN: &'static [Known];
     const PATHS: Paths;
 
@@ -336,9 +340,10 @@ pub(crate) mod testing {
         const COMMANDS: &'static [&'static str] = &[];
         const TOOL: &'static str = "sample";
         const USERNAME: &'static str = "sample";
+        const CLIENT_IDS: &'static [(&'static str, &'static str)] =
+            &[("https://forge.example.com", "joy")];
         const KNOWN: &'static [Known] = &[Known {
             address: "https://forge.example.com",
-            client_id: "joy",
             also: &["ssh.forge.example.com"],
         }];
         const PATHS: Paths = Paths {

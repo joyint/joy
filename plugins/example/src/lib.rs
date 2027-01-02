@@ -9,6 +9,7 @@ use joy_plugin_sdk::nodes::{to_json, Node};
 use joy_plugin_sdk::plugin::*;
 use joy_plugin_sdk::remote::*;
 use joy_plugin_sdk::repositories::*;
+use joy_plugin_sdk::state::{self, PluginState, State};
 use joy_plugin_sdk::storage::Scope;
 use joy_plugin_sdk::wake::Wake;
 use joy_plugin_sdk::{config, context, exec, http, project, secrets, storage, ui, Error};
@@ -62,12 +63,10 @@ impl Plugin for Example {
         vec![Command {
             name: "get".into(),
             summary: "Read an address".into(),
-            args: vec![Field {
+            args: vec![Argument {
                 key: "url".into(),
                 label: "Address".into(),
                 kind: "text".into(),
-                scope: FieldScope::User,
-                personal: false,
                 required: true,
                 secret: false,
                 default_value: None,
@@ -76,7 +75,35 @@ impl Plugin for Example {
     }
 
     fn settings() -> Vec<Field> {
-        vec![]
+        let field = |key: &str, kind: &str, scope, personal| Field {
+            key: key.into(),
+            label: key.into(),
+            kind: kind.into(),
+            scope,
+            personal,
+            per_server: false,
+            required: false,
+            secret: false,
+            default_value: None,
+            built_in: Vec::new(),
+        };
+        let mut shipped = field("region", "text", FieldScope::Global, false);
+        shipped.built_in.push(BuiltIn {
+            address: None,
+            value: "shipped-region".into(),
+        });
+        let mut client = field("client-id", "text", FieldScope::Global, false);
+        client.per_server = true;
+        client.built_in.push(BuiltIn {
+            address: Some(KNOWN.into()),
+            value: "shipped-id".into(),
+        });
+        vec![
+            field("view", "text", FieldScope::Project, true),
+            field("server", "address", FieldScope::Global, false),
+            shipped,
+            client,
+        ]
     }
 
     fn choices(key: String, query: Option<String>) -> Result<Vec<(String, String)>, Error> {
@@ -318,7 +345,19 @@ impl Wake for Example {
     }
 }
 
+impl State for Example {
+    fn check() -> Result<PluginState, Error> {
+        Ok(
+            match secrets::get(secrets::Scope::User, KNOWN, secrets::ACCESS_TOKEN)? {
+                Some(_) => state::ready("Signed in."),
+                None => state::needs_sign_in("Nobody is signed in.", "get"),
+            },
+        )
+    }
+}
+
 joy_plugin_sdk::export_plugin!(Example);
 joy_plugin_sdk::export_remote!(Example);
 joy_plugin_sdk::export_repositories!(Example);
 joy_plugin_sdk::export_wake!(Example);
+joy_plugin_sdk::export_state!(Example);

@@ -292,11 +292,11 @@ impl Library {
         Ok(file)
     }
 
-    /// Removes the plugin's files of the person and the project. The ones
-    /// removed come back.
+    /// Removes the plugin's file of the person; a file of the project is the
+    /// project's own. The ones removed come back.
     pub fn remove(&self, id: &str) -> Result<Vec<Found>, Error> {
         let mut own = self.find(id);
-        own.retain(|found| matches!(found.source, Source::Project | Source::Person));
+        own.retain(|found| found.source == Source::Person);
         for file in own.iter().filter_map(|found| found.file.as_deref()) {
             std::fs::remove_file(file)
                 .map_err(|e| Error::Failed(format!("{} cannot be removed: {e}", file.display())))?;

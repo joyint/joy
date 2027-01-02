@@ -78,3 +78,17 @@ pub mod wake {
         default_bindings_module: "::joy_plugin_sdk::bindings::wake",
     });
 }
+
+pub mod state {
+    wit_bindgen::generate!({
+        path: "wit",
+        inline: "
+            package joy:sdk;
+            world state-part { export joy:state/state@1.0.0; }
+        ",
+        with: { "joy:types/types@1.0.0": super::joy::types::types },
+        export_macro_name: "export_state",
+        pub_export_macro: true,
+        default_bindings_module: "::joy_plugin_sdk::bindings::state",
+    });
+}

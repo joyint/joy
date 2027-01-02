@@ -29,9 +29,8 @@ pub use redirect::Redirects;
 pub use secrets::{Holder, Keychain};
 pub use takeover::take_over;
 
-use crate::servers;
 use crate::services::{Config, Server, Storage, StorageScope, Zone};
-use crate::Plugin;
+use crate::{Field, FieldScope, Plugin};
 
 /// Settings and data in joy's own files. One value serves one call of the
 /// plugin: shared data is read once, and again after the plugin took a lock.
@@ -40,18 +39,36 @@ pub struct Files {
     root: Option<PathBuf>,
     plugin: Option<Arc<Plugin>>,
     shared: Mutex<Option<SharedData>>,
+    built_in: bool,
+}
+
+/// The variable that turns the values plugins ship with them off: set to `off`
+/// by a host that is not somebody's own computer.
+const BUILT_IN_VALUES: &str = "JOY_BUILT_IN_VALUES";
+
+/// Whether built-in values count, given the value of [`BUILT_IN_VALUES`].
+fn built_in_counts(value: Option<&str>) -> bool {
+    value != Some("off")
 }
 
 impl Files {
     /// `root` is the open project. Without the plugin itself nobody can say
-    /// which of a server's values the project may set, so none of them counts.
+    /// where a setting lives, so none of them counts.
     pub fn new(plugin: &str, root: Option<&Path>) -> Result<Files, Error> {
         Ok(Files {
             files: PluginFiles::new(plugin)?,
             root: root.map(Path::to_path_buf),
             plugin: None,
             shared: Mutex::new(None),
+            built_in: built_in_counts(std::env::var(BUILT_IN_VALUES).ok().as_deref()),
         })
+    }
+
+    /// The values a plugin's maker ships with it do not count: a host that is
+    /// not somebody's own computer says so here.
+    pub fn without_built_in(mut self) -> Files {
+        self.built_in = false;
+        self
     }
 
     pub fn of(plugin: &Arc<Plugin>, root: Option<&Path>) -> Result<Files, Error> {
@@ -89,38 +106,103 @@ impl Files {
     }
 }
 
+impl Files {
+    /// What the plugin declared under `key`; nothing where it declared none,
+    /// or does not say.
+    fn declared(&self, key: &str) -> Option<Field> {
+        let plugin = self.plugin.as_ref()?;
+        plugin
+            .settings()
+            .ok()?
+            .into_iter()
+            .find(|field| field.key == key)
+    }
+}
+
+impl Files {
+    /// Where the person set no value, the one that comes with the plugin, also
+    /// for a known server the person never listed.
+    fn add_built_in(&self, servers: &mut Vec<Server>) {
+        let Some(plugin) = self.plugin.as_ref() else {
+            return;
+        };
+        let fields = plugin.settings().unwrap_or_default();
+        let same =
+            |one: &str, other: &str| one.trim_end_matches('/') == other.trim_end_matches('/');
+        for field in fields
+            .iter()
+            .filter(|field| field.per_server && !field.secret)
+        {
+            for shipped in field.built_in.iter() {
+                let Some(address) = shipped.address.as_deref() else {
+                    continue;
+                };
+                let at = match servers
+                    .iter()
+                    .position(|server| same(&server.address, address))
+                {
+                    Some(at) => at,
+                    None => {
+                        let name = address.split_once("://").map_or(address, |(_, name)| name);
+                        servers.push(Server {
+                            name: name.to_string(),
+                            address: address.to_string(),
+                            values: Default::default(),
+                        });
+                        servers.len() - 1
+                    }
+                };
+                let values = &mut servers[at].values;
+                if !values.iter().any(|(key, _)| *key == field.key) {
+                    values.push((field.key.clone(), shipped.value.clone()));
+                }
+            }
+        }
+    }
+}
+
 impl Config for Files {
     fn get(&self, key: &str) -> Option<String> {
-        self.files.setting(self.root.as_deref(), key)
+        let field = self.declared(key)?;
+        if field.per_server || field.secret {
+            return None;
+        }
+        let layers = read_layers(&field, self.root.as_deref());
+        let set = self.files.setting_in_force(&layers, key);
+        set.filter(|value| !value.is_empty()).or_else(|| {
+            let shipped = field.built_in_value(None);
+            shipped.filter(|_| self.built_in).map(str::to_string)
+        })
     }
 
     fn servers(&self) -> Vec<Server> {
-        let root = self.root.as_deref();
-        let layer = |shared, layer| servers::Layer {
-            shared,
-            servers: self.files.servers_in(layer),
-        };
-        let mut layers = Vec::new();
-        layers.extend(root.map(|root| layer(true, Layer::Project(root))));
-        layers.push(layer(false, Layer::Person));
-        layers.extend(root.map(|root| layer(true, Layer::PersonInProject(root))));
-        if layers
-            .iter()
-            .all(|one| !one.shared || one.servers.is_empty())
-        {
-            return servers::in_force(layers, &[], &[]);
+        let per_server: Vec<String> = self
+            .plugin
+            .as_ref()
+            .and_then(|plugin| plugin.settings().ok())
+            .into_iter()
+            .flatten()
+            .filter(|field| field.per_server && !field.secret)
+            .map(|field| field.key)
+            .collect();
+        let mut servers: Vec<Server> = self
+            .files
+            .servers_in(Layer::Person)
+            .into_iter()
+            .map(|written| Server {
+                name: written.name,
+                address: written.address,
+                values: written
+                    .values
+                    .into_iter()
+                    .filter(|(key, value)| per_server.contains(key) && !value.is_empty())
+                    .collect(),
+            })
+            .collect();
+        if self.built_in {
+            self.add_built_in(&mut servers);
         }
-        let plugin = self.plugin.as_ref();
-        match plugin.and_then(|plugin| Some((plugin.known(), plugin.addresses()?))) {
-            Some((known, addresses)) => servers::in_force(layers, known, addresses),
-            None => {
-                let shared = layers.iter_mut().filter(|one| one.shared);
-                shared
-                    .flat_map(|one| &mut one.servers)
-                    .for_each(|server| server.values.clear());
-                servers::in_force(layers, &[], &[])
-            }
-        }
+        servers
     }
 }
 
@@ -181,21 +263,145 @@ pub fn zone() -> Zone {
     })
 }
 
-/// Changes one setting where joy keeps it: a personal one for this person in
-/// this project, or without a project in all; any other for everybody in the
-/// project.
+/// The files a setting is read from: only those its declaration allows.
+fn read_layers<'a>(field: &Field, root: Option<&'a Path>) -> Vec<Layer<'a>> {
+    match (field.scope, root) {
+        (FieldScope::Global, _) => vec![Layer::Person],
+        (FieldScope::Project, Some(root)) if field.personal => {
+            vec![Layer::Project(root), Layer::PersonInProject(root)]
+        }
+        (FieldScope::Project, Some(root)) => vec![Layer::Project(root)],
+        (FieldScope::Project, None) => Vec::new(),
+    }
+}
+
+/// For whom a setting's value is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueFor {
+    /// The project's value, the same for everybody and versioned with the
+    /// project. Only a project setting has one.
+    Everybody,
+    /// The person's own value: over the project's for a project setting that
+    /// allows it, the one value on this machine for a global one.
+    Me,
+}
+
+/// Whether a value written for `whom` is shared through the project's Git.
+pub fn is_shared(field: &Field, whom: ValueFor) -> bool {
+    layer_for(field, whom).is_ok_and(|layer| layer == LayerOf::Project)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayerOf {
+    Person,
+    Project,
+    PersonInProject,
+}
+
+fn layer_for(field: &Field, whom: ValueFor) -> Result<LayerOf, Error> {
+    match (field.scope, whom) {
+        (FieldScope::Global, _) => Ok(LayerOf::Person),
+        (FieldScope::Project, ValueFor::Everybody) => Ok(LayerOf::Project),
+        (FieldScope::Project, ValueFor::Me) if field.personal => Ok(LayerOf::PersonInProject),
+        (FieldScope::Project, ValueFor::Me) => Err(Error::Invalid(format!(
+            "{} is the same for everybody in the project, so nobody sets it for themselves",
+            field.key
+        ))),
+    }
+}
+
+/// Changes one setting where its declaration says it lives: a global one in the
+/// machine's file and never in a repository, a project one in the project's
+/// files. `whom` chooses between the project's value for everybody and the
+/// person's own value where the declaration has both; the other is refused.
+/// `server` names the server of a setting declared per server.
 pub fn change_setting(
-    plugin: &str,
+    plugin: &Plugin,
     root: Option<&Path>,
-    personal: bool,
     key: &str,
+    server: Option<&str>,
+    whom: ValueFor,
     value: Option<&str>,
 ) -> Result<(), Error> {
-    let layer = match (personal, root) {
-        (true, Some(root)) => Layer::PersonInProject(root),
-        (true, None) => Layer::Person,
-        (false, Some(root)) => Layer::Project(root),
-        (false, None) => return Err(Error::Unavailable("no project is open".into())),
+    let field = plugin
+        .settings()?
+        .into_iter()
+        .find(|field| field.key == key)
+        .ok_or_else(|| Error::Invalid(format!("{} has no setting {key}", plugin.manifest().id)))?;
+    let files = PluginFiles::new(&plugin.manifest().id)?;
+    match (field.per_server, server) {
+        (true, Some(server)) => {
+            return files.change_server_value(Layer::Person, server, key, value);
+        }
+        (true, None) => return Err(Error::Invalid(format!("{key} belongs to a server"))),
+        (false, Some(_)) => return Err(Error::Invalid(format!("{key} belongs to no server"))),
+        (false, None) => {}
+    }
+    let kind = layer_for(&field, whom)?;
+    let layer = match (kind, root) {
+        (LayerOf::Person, _) => Layer::Person,
+        (_, None) => return Err(Error::Unavailable("no project is open".into())),
+        (LayerOf::Project, Some(root)) => Layer::Project(root),
+        (LayerOf::PersonInProject, Some(root)) => Layer::PersonInProject(root),
     };
-    PluginFiles::new(plugin)?.change_setting(layer, key, value)
+    files.change_setting(layer, key, value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(scope: FieldScope, personal: bool) -> Field {
+        Field {
+            key: "view".into(),
+            label: "View".into(),
+            kind: "text".into(),
+            scope,
+            personal,
+            per_server: false,
+            required: false,
+            secret: false,
+            default_value: None,
+            built_in: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn built_in_values_count_unless_the_host_says_off() {
+        assert!(built_in_counts(None));
+        assert!(built_in_counts(Some("on")));
+        assert!(built_in_counts(Some("")));
+        assert!(!built_in_counts(Some("off")));
+    }
+
+    #[test]
+    fn the_declaration_allows_and_the_caller_chooses_for_whom() {
+        use FieldScope::{Global, Project};
+        let value = |field: &Field, whom| layer_for(field, whom).map(|kind| kind as u8);
+        let (both, shared, global) = (
+            field(Project, true),
+            field(Project, false),
+            field(Global, true),
+        );
+        assert_eq!(
+            value(&both, ValueFor::Everybody),
+            Ok(LayerOf::Project as u8)
+        );
+        assert_eq!(
+            value(&both, ValueFor::Me),
+            Ok(LayerOf::PersonInProject as u8)
+        );
+        assert_eq!(
+            value(&shared, ValueFor::Everybody),
+            Ok(LayerOf::Project as u8)
+        );
+        assert!(value(&shared, ValueFor::Me).is_err());
+        assert_eq!(
+            value(&global, ValueFor::Everybody),
+            Ok(LayerOf::Person as u8)
+        );
+        assert_eq!(value(&global, ValueFor::Me), Ok(LayerOf::Person as u8));
+        assert!(is_shared(&both, ValueFor::Everybody) && !is_shared(&both, ValueFor::Me));
+        assert!(!is_shared(&global, ValueFor::Me));
+    }
 }

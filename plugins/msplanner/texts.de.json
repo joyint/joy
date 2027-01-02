@@ -1,12 +1,16 @@
 {
   "summary": "Hält die Items und die Aufgaben eines Planner-Plans gleich, in beide Richtungen.",
   "settings": {
-    "plan": "Plan",
+    "client-id": "Client-ID des bei Microsoft registrierten Programms",
+    "plan": "Link zum Plan",
     "interval": "Minuten zwischen zwei Abfragen bei Planner"
   },
   "commands": {
     "login": {
-      "summary": "Mit einem Microsoft-Konto anmelden, für dieses Projekt"
+      "summary": "Mit einem Microsoft-Konto anmelden, für dieses Projekt",
+      "args": {
+        "all-rights": "Alle Rechte auf einmal anfragen, wenn deine Firma Mitarbeitern die Freigabe erlaubt"
+      }
     },
     "logout": {
       "summary": "Die Microsoft-Anmeldung dieses Projekts entfernen"

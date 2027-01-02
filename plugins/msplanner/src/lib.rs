@@ -12,12 +12,15 @@
 #[cfg(test)]
 joy_test_env::isolate!();
 
+pub mod approval;
 pub mod auth;
 pub mod commands;
 pub mod graph;
 pub mod host;
 pub mod mapping;
+pub mod plan_link;
 #[cfg(any(target_arch = "wasm32", test))]
 mod plugin;
+pub mod query;
 pub mod store;
 pub mod sync;

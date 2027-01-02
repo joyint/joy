@@ -47,9 +47,10 @@ impl Forge for GitHub {
         "GitHub grants read and write in one scope, so this sign in asks for both. \
          joy never pushes without an explicit action.",
     );
+    const CLIENT_IDS: &'static [(&'static str, &'static str)] =
+        &[("https://github.com", "Ov23liNJt50pUmo28YPy")];
     const KNOWN: &'static [Known] = &[Known {
         address: "https://github.com",
-        client_id: "Ov23liNJt50pUmo28YPy",
         also: &["ssh.github.com", "www.github.com"],
     }];
     const PATHS: Paths = Paths {
@@ -616,6 +617,24 @@ mod tests {
             include_str!("../texts.de.json"),
         ] {
             assert_eq!(texts::differences::<Exported>(texts, &[]), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn the_readmes_list_the_settings_with_their_kind() {
+        let readmes = [
+            (include_str!("../README.md"), false),
+            (include_str!("../README.de.md"), true),
+        ];
+        for (readme, german) in readmes {
+            assert_eq!(
+                texts::table_differences::<Exported>(readme, german),
+                [""; 0]
+            );
+            assert_eq!(
+                texts::operators_chapter_differences(readme, german),
+                [""; 0]
+            );
         }
     }
 }

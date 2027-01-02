@@ -326,7 +326,8 @@ fn ask_token(site: &Site, form: &[(&str, &str)]) -> Answer<Reply> {
 /// the status is told.
 fn unusable(site: &Site, response: &Response) -> Refused {
     let why = match response.status {
-        429 | 500.. => Why::Unreachable,
+        429 => Why::TooMany,
+        500.. => Why::Unreachable,
         _ => Why::Failed,
     };
     Refused::new(

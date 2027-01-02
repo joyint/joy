@@ -64,8 +64,8 @@ impl Person for AtDesk {
         self.0.clone()
     }
 
-    fn allows(&self, _: &Found, _: &Manifest) -> bool {
-        true
+    fn allows(&self, _: &Found, _: &Manifest) -> Option<bool> {
+        Some(true)
     }
 
     fn unlock(&self, _: &Path, _: HostKind) -> Result<Unlocked, Error> {
@@ -98,6 +98,9 @@ impl Desk {
             std::env::remove_var(name);
             std::env::remove_var(name.to_uppercase());
         }
+        let programs = home.path().join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        std::env::set_var("PATH", &programs);
         let anna = Arc::new(Anna::default());
         let places = Places {
             project: None,

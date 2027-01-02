@@ -33,9 +33,10 @@ const DELEGATION: &str = "delegation";
 pub trait Person: Send + Sync {
     fn ui(&self) -> Arc<dyn Ui>;
 
-    /// Shows what the plugin wants and answers whether the person allows it.
-    /// Called only where a person can answer.
-    fn allows(&self, found: &Found, manifest: &Manifest) -> bool;
+    /// Shows what the plugin wants and answers whether the person allows it,
+    /// `None` when the question went unanswered. Called only where a person
+    /// can answer.
+    fn allows(&self, found: &Found, manifest: &Manifest) -> Option<bool>;
 
     /// The plugin was needed and nobody could be asked to allow it.
     fn is_missed(&self, _manifest: &Manifest) {}
@@ -147,7 +148,9 @@ impl Machine {
         if now != Standing::Open {
             return Ok(now);
         }
-        let allowed = self.person.allows(found, manifest);
+        let Some(allowed) = self.person.allows(found, manifest) else {
+            return Ok(Standing::Open);
+        };
         self.permissions.answer(found, &manifest.rights, allowed)?;
         Ok(match allowed {
             true => Standing::Allowed,
@@ -165,8 +168,8 @@ impl Machine {
         };
         let caller = identity::resolve_identity(root).map_err(failed)?;
         scope.caller.member = Some(caller.person().id().to_string()).filter(|id| !id.is_empty());
-        if acts && writes_items(&scope.rights) {
-            let id = &chosen.plugin.manifest().id;
+        let id = &chosen.plugin.manifest().id;
+        if acts && writes_items(&scope.rights) && is_member(root, id) {
             scope.services.project = Some(self.as_member(id, root, asking.host, caller)?);
         }
         Ok(scope)
@@ -369,6 +372,12 @@ impl Hosting for Machine {
             }
         }
     }
+}
+
+/// Whether the plugin is a member of the project; without that it reads only.
+fn is_member(root: &Path, id: &str) -> bool {
+    store::load_project(root)
+        .is_ok_and(|project| auth::plugin::plugins(&project).contains(&id.to_string()))
 }
 
 fn for_an_ai(host: HostKind) -> bool {
