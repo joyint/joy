@@ -57,7 +57,7 @@ fn register(plugin: Plugin) {
 }
 
 impl RemotePlugins for Plugin {
-    fn list(&self) -> Vec<Arc<dyn RemotePlugin>> {
+    fn list(&self, _: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
         vec![Arc::new(self.clone())]
     }
 }

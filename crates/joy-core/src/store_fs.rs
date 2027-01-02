@@ -7,7 +7,7 @@
 //! With the feature `confined-store` links on the way from the project
 //! directory to such a file are refused instead of followed, and so is `..`. On
 //! Linux every directory on that way is opened in turn and held until the file
-//! is reached, and only a plain file of at most [`MAX_READ`] bytes is opened to
+//! is reached, and only a plain file of at most `MAX_READ` bytes is opened to
 //! read; elsewhere the way is checked before the access. Without the feature,
 //! and for any other path, these are the functions of `std::fs`.
 
@@ -19,6 +19,7 @@ use std::path::{Component, Path, PathBuf};
 const CONFINED: bool = cfg!(feature = "confined-store");
 
 /// The longest file that is opened to read.
+#[cfg(target_os = "linux")]
 pub const MAX_READ: u64 = 64 * 1024 * 1024;
 
 /// The names in the project directory under which joy reads and writes.

@@ -114,6 +114,9 @@ _test-end-to-end:
         cargo nextest run --no-fail-fast --release -p joy-end-to-end "$@"
     fi
     if [ "$group" = all ] || [ "$group" = bats ]; then
+        # the plugin and the registry of plugins.bats
+        cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p example
+        cargo build --release -p joy-plugins --example registry
         if [ "${OS:-}" = Windows_NT ]; then
             rustc -O -o target/release/run-script.exe tests/end-to-end/bats/run_script.rs
         fi
@@ -190,7 +193,8 @@ sync-wit:
 [private]
 _embed-plugins:
     cargo build --release --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2 --target-dir plugins/target -p github -p gitlab -p gitea
-    for id in github gitlab gitea; do cp "plugins/target/wasm32-wasip2/release/$id.wasm" crates/joy-plugins/embedded/ || exit 1; done
+    mkdir -p crates/joy-plugins/embedded
+    cp plugins/target/wasm32-wasip2/release/github.wasm plugins/target/wasm32-wasip2/release/gitlab.wasm plugins/target/wasm32-wasip2/release/gitea.wasm crates/joy-plugins/embedded/
 
 # Every module is signed with the key whose seed is in JOY_PLUGIN_SIGNING_KEY
 # (32 bytes in hex). The directory is what plugins.joyint.com serves.

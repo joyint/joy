@@ -8,32 +8,37 @@
 //!   the host (platform: project+adapter, desktop: project root+entrypoint).
 //!   Its config FINGERPRINT (key, model, adapter) is checked: a change respawns
 //!   the lane so no turn runs with a stale secret.
-//! * ONE SESSION PER CHAT inside a lane. A live session gets only the DELTA
-//!   prompt, a fresh one replays the full transcript (`.joy/chats` is the
-//!   truth, the agent session a cache).
+//! * ONE SESSION PER CHAT inside a lane, one prompt at a time per chat; turns of
+//!   different chats run side by side. A live session gets only what it does
+//!   not know yet, a fresh one the full transcript (`.joy/chats` is the truth,
+//!   the agent session a cache).
+//! * With [`LaneConfig::store`] the sessions outlive the process: a new one
+//!   resumes or loads them where the agent offers it ([`store`]).
 //! * A dead lane (container stop, process exit) is normal: the next turn
-//!   respawns once and replays.
+//!   respawns once.
 //!
 //! Hosts supply what differs as data: the spawn command (registry entrypoint,
 //! or bridged through a long-lived `docker exec`), a prepare hook for the spawn
 //! descriptor, a preamble for fresh sessions.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use agent_client_protocol::schema::v1::SetSessionModeRequest;
 use agent_client_protocol::schema::v1::{
-    CancelNotification, ContentBlock, Cost, Implementation, InitializeRequest, NewSessionRequest,
-    PermissionOptionId, PermissionOptionKind, PromptRequest, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
-    SessionConfigKind, SessionConfigSelectOptions, SessionNotification, SessionUpdate,
+    CancelNotification, ContentBlock, Cost, Implementation, InitializeRequest, LoadSessionRequest,
+    NewSessionRequest, PermissionOptionId, PermissionOptionKind, PromptRequest,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    ResumeSessionRequest, SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption,
+    SessionConfigSelectOptions, SessionId, SessionModeState, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, StopReason, TextContent, ToolKind,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{AcpAgent, Agent, ConnectionTo};
 use joy_chat::turns::PromptLines;
-use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use tokio::sync::{mpsc, oneshot};
 
@@ -42,9 +47,11 @@ use crate::turn_engine::{TurnActivity, TurnOutcome, TurnSink, WireActivity};
 // The questions a turn puts to its present person: the registry and the answer
 // vocabulary, in their own file.
 mod gate;
+mod store;
 mod wire;
 pub use gate::{answer_from_person, GateChoice, OpenGate, PresentPerson, TurnGate};
 use gate::{gate_question, offers_allow};
+pub use store::{read_store, LaneStore, StoredSession};
 
 /// What the `tool_call` notification said about a call, so the permission
 /// request that follows can be judged on facts: vibe sends title, kind and
@@ -663,6 +670,7 @@ pub fn answer_job_permission(
 
 /// How a lane's agent process comes to life. Everything here is DATA the
 /// host supplies; the machine never guesses.
+#[derive(Clone)]
 pub struct LaneConfig {
     /// The full command line (the registry entrypoint, locally or behind
     /// `docker exec`), parsed by `AcpAgent::from_str`.
@@ -685,35 +693,12 @@ pub struct LaneConfig {
     /// the delegated JOY_SESSION, the git identity and the tool's state
     /// directory into the spawn descriptor.
     pub prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
-    /// File that keeps the sessions of this lane ([`LaneStore`]). None: memory
-    /// only.
+    /// File that keeps the sessions of this lane ([`LaneStore`]), in a directory
+    /// that exists. None: memory only.
     pub store: Option<PathBuf>,
 }
 
-/// What [`LaneConfig::store`] holds: the sessions of a lane by chat id.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct LaneStore {
-    pub version: u32,
-    pub chats: BTreeMap<String, StoredSession>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StoredSession {
-    /// The tool's own session id.
-    pub session: String,
-    /// The message ids the session has seen.
-    pub known: BTreeSet<String>,
-    pub model: Option<String>,
-}
-
-/// The store at `path`; a missing or broken file is an empty store.
-pub fn read_store(path: &Path) -> LaneStore {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
+#[derive(Clone)]
 pub struct TurnRequest {
     pub chat_id: String,
     /// The message id of the turn: every event this turn streams names it, so
@@ -756,8 +741,14 @@ enum Answer {
     LaneDown(String),
 }
 
+/// The turn of one chat that runs or waits in a lane; the next turn of the chat
+/// starts once every holder is gone.
+type Seat = Arc<tokio::sync::OwnedMutexGuard<()>>;
+
 struct QueuedTurn {
-    request: TurnRequest,
+    /// None: only start the tool.
+    request: Option<TurnRequest>,
+    seat: Option<Seat>,
     respond: oneshot::Sender<Answer>,
     /// The longest silence the agent may keep once the lane has taken the turn;
     /// the lane measures it, not the waiter.
@@ -874,17 +865,22 @@ struct Lane {
     tx: mpsc::UnboundedSender<QueuedTurn>,
 }
 
+/// The turn order of every chat with a turn running or waiting.
+type Seats<K> = HashMap<(K, String), Weak<tokio::sync::Mutex<()>>>;
+
 /// Per-process lane registry, keyed as the host scopes lanes (platform:
 /// project+adapter; desktop: root+entrypoint). Dead lanes are cleaned up lazily
 /// on the next turn.
 pub struct LaneSet<K: std::hash::Hash + Eq + Clone> {
     lanes: Mutex<HashMap<K, Lane>>,
+    seats: Mutex<Seats<K>>,
 }
 
 impl<K: std::hash::Hash + Eq + Clone> Default for LaneSet<K> {
     fn default() -> Self {
         Self {
             lanes: Mutex::new(HashMap::new()),
+            seats: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -903,24 +899,58 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
         request: TurnRequest,
         idle: std::time::Duration,
     ) -> anyhow::Result<TurnOutcome> {
+        let seat = self.seat(&key, &request.chat_id).await;
+        let mut request = request;
+        request.ready = request.ready.map(once);
+        self.run(&key, fingerprint, config, Some((request, seat)), idle)
+            .await
+    }
+
+    /// Start the keyed lane's tool and initialize it, without a turn.
+    pub async fn warm(
+        &self,
+        key: K,
+        fingerprint: u64,
+        config: &LaneConfig,
+        idle: std::time::Duration,
+    ) -> anyhow::Result<()> {
+        self.run(&key, fingerprint, config, None, idle)
+            .await
+            .map(|_| ())
+    }
+
+    /// Wait until no earlier turn of the chat runs, in whatever lane.
+    async fn seat(&self, key: &K, chat_id: &str) -> Seat {
+        let order = {
+            let mut seats = lock(&self.seats);
+            seats.retain(|_, order| order.strong_count() > 0);
+            let slot = seats.entry((key.clone(), chat_id.to_string()));
+            let slot = slot.or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let order = Arc::new(tokio::sync::Mutex::new(()));
+                *slot = Arc::downgrade(&order);
+                order
+            })
+        };
+        Arc::new(order.lock_owned().await)
+    }
+
+    async fn run(
+        &self,
+        key: &K,
+        fingerprint: u64,
+        config: &LaneConfig,
+        turn: Option<(TurnRequest, Seat)>,
+        idle: std::time::Duration,
+    ) -> anyhow::Result<TurnOutcome> {
         // why the latest attempt's lane failed, from that lane's own answer
         let mut reason = String::new();
         for _attempt in 0..2 {
             let (respond, rx) = oneshot::channel();
+            let (request, seat) = turn.clone().unzip();
             let queued = QueuedTurn {
-                request: TurnRequest {
-                    chat_id: request.chat_id.clone(),
-                    turn_id: request.turn_id.clone(),
-                    prompt_full: request.prompt_full.clone(),
-                    prompt_delta: request.prompt_delta.clone(),
-                    mode: request.mode,
-                    max_price_cents: request.max_price_cents,
-                    activity: request.activity.clone(),
-                    present: request.present.clone(),
-                    model: request.model.clone(),
-                    lines: request.lines.clone(),
-                    ready: request.ready.clone(),
-                },
+                request,
+                seat,
                 respond,
                 idle,
             };
@@ -942,17 +972,6 @@ impl<K: std::hash::Hash + Eq + Clone> LaneSet<K> {
             }
         }
         anyhow::bail!("acp chat lane could not be established: {reason}")
-    }
-
-    /// Start the keyed lane's tool and initialize it, without a turn.
-    pub async fn warm(
-        &self,
-        _key: K,
-        _fingerprint: u64,
-        _config: &LaneConfig,
-        _idle: std::time::Duration,
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("a lane does not start without a turn yet")
     }
 
     /// Forget every lane whose key fails the predicate (the desktop drops
@@ -1006,36 +1025,20 @@ fn spawn_lane_thread(
     config: &LaneConfig,
     mut rx: mpsc::UnboundedReceiver<QueuedTurn>,
 ) -> Result<(), String> {
-    let command = config.command.clone();
-    let adapter = config.adapter.clone();
-    let cwd = config.cwd.clone();
-    let client_name = config.client_name.clone();
-    let client_version = config.client_version.clone();
-    let fresh_preamble = config.fresh_preamble.clone();
-    let prepare = config.prepare.clone();
-    let program = agent_program(&command);
+    let config = config.clone();
+    let program = agent_program(&config.command);
     let shown = program.clone();
     std::thread::Builder::new()
         .name("acp-lane".into())
         .spawn(move || {
-            let mut answering: Option<oneshot::Sender<Answer>> = None;
+            let mut answering = Answering::default();
             let ended = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
                 Err(e) => Ok(Err(format!("lane runtime: {e} (agent '{program}')"))),
                 Ok(runtime) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    runtime.block_on(run_lane(
-                        command,
-                        adapter,
-                        cwd,
-                        client_name,
-                        client_version,
-                        fresh_preamble,
-                        prepare,
-                        &mut rx,
-                        &mut answering,
-                    ))
+                    runtime.block_on(run_lane(config, &mut rx, &mut answering))
                 })),
             };
             let reason = match ended {
@@ -1055,7 +1058,7 @@ fn spawn_lane_thread(
             // this queue and goes to a fresh lane. Then drained: a turn sent
             // before the close is answered here.
             rx.close();
-            if let Some(respond) = answering.take() {
+            for respond in answering.into_values() {
                 let _ = respond.send(Answer::LaneDown(reason.clone()));
             }
             while let Some(queued) = rx.blocking_recv() {
@@ -1066,41 +1069,900 @@ fn spawn_lane_thread(
         .map_err(|e| format!("lane thread: {e} (agent '{shown}')"))
 }
 
-/// The lane body: one ACP connection, sessions per chat, turns in arrival
-/// order. Ends when the turn channel closes or the transport dies; the Err is
-/// the reason handed to the running and queued turns.
-#[allow(clippy::too_many_arguments)]
+/// The responders of the turns a lane has taken and not yet answered.
+type Answering = HashMap<u64, oneshot::Sender<Answer>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `call` for the first time only.
+fn once(call: Arc<dyn Fn() + Send + Sync>) -> Arc<dyn Fn() + Send + Sync> {
+    let called = std::sync::atomic::AtomicBool::new(false);
+    Arc::new(move || {
+        if !called.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            call();
+        }
+    })
+}
+
+/// Which ways back into a saved session the agent offers.
+#[derive(Clone, Copy)]
+struct Offers {
+    resume: bool,
+    load: bool,
+}
+
+/// The session of one chat in the running tool.
+struct Session {
+    id: SessionId,
+    /// The session modes the agent offers, so a turn can put it into the mode
+    /// its level means.
+    modes: Vec<String>,
+    /// The model set on the session. None: the tool's own.
+    pinned: Option<String>,
+    /// The model the session runs on, as far as known.
+    model: Option<String>,
+    /// The message ids the session has seen. None: unknown.
+    known: Option<BTreeSet<String>>,
+    /// Came back from an earlier process and had no prompt since.
+    reopened: bool,
+}
+
+impl Session {
+    /// What the live session is told for `turn`. None: only a fresh session can
+    /// take it.
+    fn next_prompt(&self, turn: &TurnRequest) -> Option<String> {
+        if self.pinned.is_some() && turn.model.is_none() {
+            return None;
+        }
+        match &turn.lines {
+            Some(lines) => Some(lines.without(self.known.as_ref()?)),
+            // a member who never spoke replays the full transcript
+            None => Some(
+                turn.prompt_delta
+                    .clone()
+                    .unwrap_or_else(|| turn.prompt_full.clone()),
+            ),
+        }
+    }
+}
+
+/// What a session has cost before the running turn. The agent names cumulative
+/// values, so a turn costs the newest minus these. None: the next value the
+/// agent names decides where the session stands.
+#[derive(Clone, Copy, Default)]
+struct Meter {
+    cents: Option<u64>,
+    tokens: Option<u64>,
+    /// The cents billed before the session was reopened.
+    saved: Option<u64>,
+}
+
+impl Meter {
+    const NEW: Meter = Meter {
+        cents: Some(0),
+        tokens: Some(0),
+        saved: None,
+    };
+
+    fn reopened(saved: Option<u64>) -> Self {
+        Self {
+            saved,
+            ..Self::default()
+        }
+    }
+
+    fn billed(&self) -> Option<u64> {
+        self.cents.or(self.saved)
+    }
+
+    fn start(&mut self, cost: Option<&Cost>, used: u64) {
+        if let (None, Some(cost)) = (self.cents, cost) {
+            let named = turn_cents(cost.amount, 0);
+            self.cents = Some(match self.saved {
+                // below what was billed the agent counts from zero again
+                Some(saved) if named < saved => 0,
+                Some(saved) => saved,
+                None => named,
+            });
+        }
+        self.tokens.get_or_insert(used);
+    }
+
+    /// A prompt goes out. Everything a reopened session has named `before` is
+    /// of earlier turns.
+    fn begin(&mut self, before: Option<&Collected>, reopened: bool) {
+        if let (true, Some(before)) = (reopened, before) {
+            if let Some(cost) = &before.cost {
+                self.cents = Some(turn_cents(cost.amount, 0));
+            }
+            if self.tokens.is_some() {
+                self.tokens = Some(before.used);
+            }
+        }
+    }
+
+    /// The cents and tokens of the turn that ended. Remainders below a cent
+    /// carry forward.
+    fn bill(&mut self, state: &Collected) -> (Option<u64>, u64) {
+        let cents = state.cost.as_ref().map(|cost| {
+            let billed = self.cents.unwrap_or(0);
+            let turn = turn_cents(cost.amount, billed);
+            self.cents = Some(billed + turn);
+            turn
+        });
+        let tokens = state.used.saturating_sub(self.tokens.unwrap_or(0));
+        self.tokens = Some(state.used);
+        (cents, tokens)
+    }
+}
+
+/// How a turn left the lane.
+struct Ran {
+    answer: Answer,
+    /// Why the lane takes no further turn. Turns already running end first.
+    closing: Option<String>,
+}
+
+/// Why a turn ended before its prompt.
+enum Stopped {
+    /// The lane failed: the turn may go to a fresh one.
+    Down(String),
+    Login,
+}
+
+impl From<Stopped> for Ran {
+    fn from(stopped: Stopped) -> Self {
+        match stopped {
+            Stopped::Down(reason) => Self {
+                answer: Answer::LaneDown(reason.clone()),
+                closing: Some(reason),
+            },
+            Stopped::Login => Self {
+                answer: Answer::Turn(Ok(login_required_outcome())),
+                closing: Some(
+                    "an earlier turn on this lane needed a login and closed it".to_string(),
+                ),
+            },
+        }
+    }
+}
+
+struct RunningTurn<'a> {
+    id: u64,
+    /// The chat whose session counts what it knows.
+    counted: Option<String>,
+    _seat: Option<Seat>,
+    work: Pin<Box<dyn Future<Output = Ran> + 'a>>,
+}
+
+/// The turns in progress, driven by the lane itself.
+#[derive(Default)]
+struct Running<'a>(VecDeque<RunningTurn<'a>>);
+
+impl<'a> Running<'a> {
+    async fn next(&mut self) -> (RunningTurn<'a>, Ran) {
+        std::future::poll_fn(|cx| {
+            for at in 0..self.0.len() {
+                if let std::task::Poll::Ready(ran) = self.0[at].work.as_mut().poll(cx) {
+                    if let Some(turn) = self.0.remove(at) {
+                        return std::task::Poll::Ready((turn, ran));
+                    }
+                }
+            }
+            // another turn is asked first next time
+            if self.0.len() > 1 {
+                self.0.rotate_left(1);
+            }
+            std::task::Poll::Pending
+        })
+        .await
+    }
+}
+
+/// One running tool: what its sessions share.
+struct Tool {
+    config: LaneConfig,
+    program: String,
+    behaviour: &'static dyn crate::adapter_behaviour::ToolBehaviour,
+    state_dir: Option<PathBuf>,
+    wire: Arc<wire::Wire>,
+    buffers: Arc<Mutex<HashMap<String, Collected>>>,
+    modes: Arc<Mutex<HashMap<String, joy_chat::model::AgentMode>>>,
+    meters: Arc<Mutex<HashMap<String, Meter>>>,
+    live: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<TurnActivity>>>>,
+    pulses: Arc<Mutex<HashMap<String, Arc<Liveness>>>>,
+    present: Arc<Mutex<HashMap<String, (PresentPerson, String)>>>,
+    /// chat id -> its session between two turns; a running turn holds its own.
+    sessions: Mutex<HashMap<String, Session>>,
+}
+
+impl Tool {
+    /// Why a lane ends itself on an agent that stays silent: the turns behind it
+    /// move on instead of waiting for ever.
+    fn went_silent(&self, liveness: &Liveness, cancel_unanswered: bool) -> String {
+        let program = &self.program;
+        if liveness.taken.elapsed() >= TURN_HARD_LIMIT {
+            format!(
+                "the turn ran past its limit of {} s (agent '{program}')",
+                TURN_HARD_LIMIT.as_secs()
+            )
+        } else if cancel_unanswered {
+            format!(
+                "the agent did not answer the cancel within {} s (agent '{program}')",
+                IDLE_CANCEL_GRACE.as_secs()
+            )
+        } else {
+            format!(
+                "the agent did not answer for {} s (agent '{program}')",
+                liveness.silent_for().as_secs()
+            )
+        }
+    }
+
+    /// An error answer to a setup step.
+    fn refused(&self, error: &agent_client_protocol::Error) -> Stopped {
+        let reason = format!("{} (agent '{}')", wire::said(error), self.program);
+        eprintln!("joyint: acp lane ended: {reason}");
+        Stopped::Down(reason)
+    }
+
+    fn billed_cents(&self, sid: &str) -> u64 {
+        lock(&self.meters)
+            .get(sid)
+            .and_then(|meter| meter.cents)
+            .unwrap_or(0)
+    }
+
+    fn take_saved(&self, chat_id: &str) -> Option<StoredSession> {
+        store::take(self.config.store.as_deref()?, chat_id)
+    }
+
+    fn save(&self, chat_id: &str, session: StoredSession) {
+        if let Some(path) = &self.config.store {
+            store::put(path, chat_id, session);
+        }
+    }
+
+    fn keep(&self, offers: Offers, chat_id: &str, session: Session) {
+        if let (Some(known), true) = (&session.known, offers.resume || offers.load) {
+            self.save(
+                chat_id,
+                StoredSession {
+                    session: session.id.0.to_string(),
+                    known: known.clone(),
+                    model: session.pinned.clone(),
+                    cents: lock(&self.meters)
+                        .get(session.id.0.as_ref())
+                        .and_then(Meter::billed),
+                },
+            );
+        }
+        lock(&self.sessions).insert(chat_id.to_string(), session);
+    }
+
+    /// Nobody took the chat's last answer, so the chat does not hold it.
+    fn forget_chat(&self, chat_id: &str) {
+        self.take_saved(chat_id);
+        let session = lock(&self.sessions).remove(chat_id);
+        if let Some(session) = session {
+            self.drop_session(&session.id);
+        }
+    }
+
+    fn drop_session(&self, id: &SessionId) {
+        let sid = id.0.as_ref();
+        lock(&self.buffers).remove(sid);
+        lock(&self.modes).remove(sid);
+        lock(&self.meters).remove(sid);
+        lock(&self.pulses).remove(sid);
+    }
+
+    /// The session of the turn's chat with the turn's model, and what it is
+    /// told: the live one, else the saved one, else a fresh one. It is in no
+    /// list until the turn has ended.
+    async fn open_session(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        offers: Offers,
+        turn: &TurnRequest,
+        liveness: &Arc<Liveness>,
+        idle: std::time::Duration,
+    ) -> Result<(Session, String), Stopped> {
+        let live = lock(&self.sessions).remove(&turn.chat_id);
+        let saved = self.take_saved(&turn.chat_id);
+        let mut opened = None;
+        if let Some(session) = live {
+            match session.next_prompt(turn) {
+                Some(prompt) => opened = Some((session, prompt)),
+                None => self.drop_session(&session.id),
+            }
+        } else if let Some(saved) = saved.filter(|_| turn.lines.is_some()) {
+            opened = self
+                .reopen(connection, offers, turn, saved, liveness, idle)
+                .await?
+                .and_then(|session| session.next_prompt(turn).map(|prompt| (session, prompt)));
+        }
+        let (mut session, prompt) = match opened {
+            Some(opened) => opened,
+            None => {
+                let session = self.create(connection, liveness, idle).await?;
+                // the chat history IS the resume, led once by the host's
+                // preamble if it has one
+                let full = match &turn.lines {
+                    Some(lines) => lines.full(),
+                    None => turn.prompt_full.clone(),
+                };
+                let first = match &self.config.fresh_preamble {
+                    Some(preamble) => format!("{preamble}\n\n{full}"),
+                    None => full,
+                };
+                (session, first)
+            }
+        };
+        self.pin_model(connection, turn, &mut session, liveness, idle)
+            .await?;
+        Ok((session, prompt))
+    }
+
+    async fn create(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        liveness: &Liveness,
+        idle: std::time::Duration,
+    ) -> Result<Session, Stopped> {
+        let created = while_heard(
+            liveness,
+            idle,
+            connection
+                .send_request(NewSessionRequest::new(self.config.cwd.clone()))
+                .block_task(),
+        )
+        .await;
+        match created {
+            None => Err(Stopped::Down(self.went_silent(liveness, false))),
+            // Not a broken lane: the agent wants its login first. The turn ends
+            // without a reply and says so; the login happens outside this lane,
+            // so the next turn starts a fresh one.
+            Some(Err(e)) if wants_login(&e) => Err(Stopped::Login),
+            Some(Err(e)) => Err(self.refused(&e)),
+            Some(Ok(created)) => {
+                lock(&self.meters).insert(created.session_id.0.to_string(), Meter::NEW);
+                Ok(Session {
+                    id: created.session_id,
+                    modes: mode_ids(created.modes.as_ref()),
+                    pinned: None,
+                    model: None,
+                    known: Some(BTreeSet::new()),
+                    reopened: false,
+                })
+            }
+        }
+    }
+
+    /// Bring a saved session back. None: the agent cannot, and the chat starts
+    /// over.
+    async fn reopen(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        offers: Offers,
+        turn: &TurnRequest,
+        saved: StoredSession,
+        liveness: &Arc<Liveness>,
+        idle: std::time::Duration,
+    ) -> Result<Option<Session>, Stopped> {
+        if saved.model.is_some() && turn.model.is_none() {
+            return Ok(None);
+        }
+        let id = SessionId::new(saved.session.clone());
+        let cwd = self.config.cwd.clone();
+        // the agent may replay the session while it loads it
+        lock(&self.pulses).insert(saved.session.clone(), liveness.clone());
+        lock(&self.meters).insert(saved.session.clone(), Meter::reopened(saved.cents));
+        let answered = if offers.resume {
+            let request = ResumeSessionRequest::new(id.clone(), cwd);
+            while_heard(
+                liveness,
+                idle,
+                connection.send_request(request).block_task(),
+            )
+            .await
+            .map(|answer| answer.map(|opened| (opened.modes, opened.config_options)))
+        } else if offers.load {
+            let request = LoadSessionRequest::new(id.clone(), cwd);
+            while_heard(
+                liveness,
+                idle,
+                connection.send_request(request).block_task(),
+            )
+            .await
+            .map(|answer| answer.map(|opened| (opened.modes, opened.config_options)))
+        } else {
+            self.drop_session(&id);
+            return Ok(None);
+        };
+        match answered {
+            Some(Ok((modes, options))) => Ok(Some(Session {
+                id,
+                modes: mode_ids(modes.as_ref()),
+                model: current_model(options.as_deref()).or_else(|| saved.model.clone()),
+                pinned: saved.model,
+                known: Some(saved.known),
+                reopened: true,
+            })),
+            None => Err(Stopped::Down(self.went_silent(liveness, false))),
+            Some(Err(e)) if wants_login(&e) => {
+                self.save(&turn.chat_id, saved);
+                Err(Stopped::Login)
+            }
+            Some(Err(e)) => {
+                tracing::warn!(
+                    chat = %turn.chat_id,
+                    error = %wire::said(&e),
+                    "the saved session did not load; the chat starts over with its whole text"
+                );
+                self.drop_session(&id);
+                Ok(None)
+            }
+        }
+    }
+
+    /// The pinned model is SESSION config, set before the prompt: the spawn env
+    /// only suggests a default and an agent with persisted chat state ignores
+    /// it. A refused pin is an error the person must see, never a silently
+    /// different model.
+    async fn pin_model(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        turn: &TurnRequest,
+        session: &mut Session,
+        liveness: &Liveness,
+        idle: std::time::Duration,
+    ) -> Result<(), Stopped> {
+        let Some(model) = &turn.model else {
+            return Ok(());
+        };
+        if session.model.as_ref() != Some(model) {
+            let request =
+                SetSessionConfigOptionRequest::new(session.id.clone(), "model", model.as_str());
+            match while_heard(
+                liveness,
+                idle,
+                connection.send_request(request).block_task(),
+            )
+            .await
+            {
+                None => return Err(Stopped::Down(self.went_silent(liveness, false))),
+                Some(Err(e)) => return Err(self.refused(&e)),
+                Some(Ok(_)) => session.model = Some(model.clone()),
+            }
+        }
+        session.pinned = Some(model.clone());
+        Ok(())
+    }
+
+    /// Run one turn to its end. It shares the connection with the turns of other
+    /// chats and waits for none of them.
+    async fn turn(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        offers: Offers,
+        turn: TurnRequest,
+        liveness: Arc<Liveness>,
+        idle: std::time::Duration,
+    ) -> Ran {
+        let wire_mark = self.wire.mark();
+        let turn_started = std::time::Instant::now();
+        let (mut session, prompt) = match self
+            .open_session(connection, offers, &turn, &liveness, idle)
+            .await
+        {
+            Ok(opened) => opened,
+            Err(stopped) => return stopped.into(),
+        };
+        let session_id = session.id.clone();
+        let sid_key = session_id.0.to_string();
+        lock(&self.modes).insert(sid_key.clone(), turn.mode);
+        // The turn's level reaches the tool itself: an agent that never
+        // asks (Claude in plan mode) otherwise runs in the mode its
+        // setup file says. Set on EVERY turn: the agent may leave a
+        // mode on its own (plan mode ends itself), and a stale cache
+        // would run it less restricted than the level.
+        match crate::level_enforcement::pick_session_mode(
+            session.modes.iter().map(String::as_str),
+            turn.mode,
+        ) {
+            Some(mode_id) => {
+                match while_heard(
+                    &liveness,
+                    idle,
+                    connection
+                        .send_request(SetSessionModeRequest::new(session_id.clone(), mode_id))
+                        .block_task(),
+                )
+                .await
+                {
+                    None => {
+                        return Stopped::Down(self.went_silent(&liveness, false)).into();
+                    }
+                    Some(Ok(_)) => tracing::info!(mode = mode_id, "session mode set for the turn"),
+                    Some(Err(e)) => tracing::warn!(
+                        mode = mode_id,
+                        error = %e,
+                        "the agent refused the session mode; permission answers govern"
+                    ),
+                }
+            }
+            None => tracing::info!(
+                turn_mode = ?turn.mode,
+                "the agent advertises no session mode for this level; permission answers govern"
+            ),
+        }
+        // The live wire opens with the turn: the notification handler
+        // queues into this turn's channel; THIS loop is the only
+        // deliverer, in order, and drains before it responds.
+        lock(&self.pulses).insert(sid_key.clone(), liveness.clone());
+        liveness.touch();
+        let (act_tx, mut act_rx) = mpsc::unbounded_channel::<TurnActivity>();
+        {
+            let mut wires = lock(&self.live);
+            if turn.activity.is_some() {
+                wires.insert(sid_key.clone(), act_tx.clone());
+            } else {
+                wires.remove(&sid_key);
+            }
+        }
+        // the present person rides only a turn with a live wire: a
+        // question nobody can see is never asked
+        {
+            let mut people = lock(&self.present);
+            match (&turn.present, &turn.activity) {
+                (Some(person), Some(_)) => {
+                    people.insert(sid_key.clone(), (person.clone(), turn.turn_id.clone()));
+                }
+                _ => {
+                    people.remove(&sid_key);
+                }
+            }
+        }
+        // the map holds the one live sender; removing it later
+        // closes the wire and ends the drain
+        drop(act_tx);
+        let mut live_open = turn.activity.is_some();
+        let before = lock(&self.buffers).insert(sid_key.clone(), Collected::default());
+        lock(&self.meters)
+            .entry(sid_key.clone())
+            .or_default()
+            .begin(before.as_ref(), session.reopened);
+        // Per-message spend cap: drive the prompt while watching this
+        // turn's spend (cumulative UsageUpdate minus the session's
+        // prior total); above `max_price_cents` send `session/cancel`.
+        // The agent stops the turn and the shared lane stays healthy.
+        let cap_cents = turn.max_price_cents;
+        if let Some(ready) = &turn.ready {
+            ready();
+        }
+        let prompt_fut = connection
+            .send_request(PromptRequest::new(
+                session_id.clone(),
+                vec![ContentBlock::Text(TextContent::new(prompt))],
+            ))
+            .block_task();
+        tokio::pin!(prompt_fut);
+        let mut capped = false;
+        let mut idle_cancelled = false;
+        // when the grace for the idle cancel runs out: set ONCE,
+        // when the cancel goes out, so no other branch of the loop
+        // can restart it
+        let mut grace_ends: Option<tokio::time::Instant> = None;
+        // A live view that did not take a delivery in time gets nothing
+        // more, and the record ends as timed out unless an end is
+        // named. In the prompt (one idle span per delivery) that counts
+        // as silence and cancels the prompt; in the tail (one shared
+        // span) nothing is left to cancel.
+        let mut view_stuck = false;
+        // None: the agent never answered the idle cancel within the
+        // grace; the turn ends with what streamed and the lane dies
+        let prompted = loop {
+            let mut cancel_now = false;
+            tokio::select! {
+                r = &mut prompt_fut => break Some(r),
+                _ = tokio::time::sleep_until(liveness.deadline(idle)), if !idle_cancelled => {
+                    if liveness.expired(idle) {
+                        tracing::warn!(
+                            silent_s = liveness.silent_for().as_secs(),
+                            total_s = liveness.taken.elapsed().as_secs(),
+                            "acp chat turn idle; cancelling the agent's turn and keeping what streamed"
+                        );
+                        cancel_now = true;
+                    }
+                }
+                _ = tokio::time::sleep_until(grace_ends.unwrap_or_else(tokio::time::Instant::now)),
+                    if grace_ends.is_some() =>
+                {
+                    tracing::warn!("acp agent did not answer the idle cancel; ending the turn with what streamed");
+                    break None;
+                }
+                queued = act_rx.recv(), if live_open => {
+                    match queued {
+                        Some(event) => {
+                            if let Some(sink) = &turn.activity {
+                                // a delivery gets the idle span like every
+                                // other step, so it holds the loop (and
+                                // the spend tick) at most that long
+                                let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
+                                if tokio::time::timeout_at(liveness.span_from_now(idle), delivery)
+                                    .await
+                                    .is_err()
+                                {
+                                    tracing::warn!(
+                                        "the live view did not take the turn's activity; cancelling the turn"
+                                    );
+                                    view_stuck = true;
+                                    live_open = false;
+                                    cancel_now = true;
+                                }
+                            }
+                        }
+                        None => live_open = false,
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(250)),
+                    if cap_cents > 0 && !capped =>
+                {
+                    let cur = lock(&self.buffers)
+                        .get(&sid_key)
+                        .and_then(|c| c.cost.as_ref().map(|x| x.amount))
+                        .unwrap_or(0.0);
+                    // same arithmetic as the billing below: rounded
+                    // cumulative minus what earlier turns billed
+                    let turn_cents = turn_cents(cur, self.billed_cents(&sid_key));
+                    if turn_cents > cap_cents {
+                        capped = true;
+                        // best effort: a failed send just means we
+                        // keep awaiting; the timeout bounds the turn
+                        let _ = connection.send_notification(
+                            CancelNotification::new(session_id.clone()),
+                        );
+                        liveness.cancelled.send_replace(true);
+                    }
+                }
+            }
+            if cancel_now && !idle_cancelled {
+                idle_cancelled = true;
+                grace_ends = Some(tokio::time::Instant::now() + IDLE_CANCEL_GRACE);
+                let _ = connection.send_notification(CancelNotification::new(session_id.clone()));
+                // a question still waiting for its person ends with
+                // the turn
+                liveness.cancelled.send_replace(true);
+            }
+        };
+        // A capped turn is a DELIBERATE stop: the agent may answer the
+        // cancel with Ok or a JSON-RPC error; both drain what streamed
+        // and keep the lane. Only a non-capped error poisons the
+        // connection.
+        //
+        // The wire closes with the turn: removing the sender ends the
+        // queue, then DRAIN what streamed, so every event is delivered
+        // before the result and nothing overtakes the reply. A view
+        // that does not take the tail within its shared span gets
+        // nothing more and the record ends as timed out unless an end
+        // is named.
+        lock(&self.live).remove(&sid_key);
+        lock(&self.pulses).remove(&sid_key);
+        // questions the prompt outlived end unanswered; their
+        // waiters find this turn gone and record nothing
+        let person = lock(&self.present).remove(&sid_key);
+        if let Some((person, turn_id)) = person {
+            person.gate.settle_turn(&turn_id);
+        }
+        // the tail (drain and plan) shares one idle span, cut at the
+        // hard limit: a view that takes it all loses nothing, also
+        // after an unanswered cancel; at the hard limit the tail may
+        // not be delivered. A slow view cannot stretch the turn.
+        let tail_until = liveness.span_from_now(idle);
+        if let (Some(sink), false) = (&turn.activity, view_stuck) {
+            while let Some(event) = act_rx.recv().await {
+                let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
+                if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
+                    tracing::warn!("the live view did not take the turn's activity");
+                    view_stuck = true;
+                    break;
+                }
+            }
+        }
+        // The agent refused the prompt until its login: a turn that
+        // ended without a reply for a named cause, not a failure.
+        let login_required =
+            !capped && !idle_cancelled && matches!(&prompted, Some(Err(e)) if wants_login(e));
+        let stop_ok = matches!(prompted, Some(Ok(_))) || capped || idle_cancelled || login_required;
+        // The 250ms poll may cancel just as the agent finishes: only a
+        // Cancelled stop (or a cancel answered with an error) really
+        // cut the turn short; a whole reply gets no "stopped" notice.
+        let truncated = match &prompted {
+            Some(Ok(resp)) => resp.stop_reason == StopReason::Cancelled,
+            Some(Err(_)) => capped || idle_cancelled,
+            None => true,
+        };
+        // A turn the host had to end says so in its record, so a
+        // reply-less message is a cut turn, never one that never
+        // happened.
+        //
+        // an agent that never answered the cancel is stuck: end the
+        // lane after answering; the next turn respawns and replays
+        let unanswered = prompted.is_none();
+        let ended = if login_required {
+            Some(ENDED_AUTH_REQUIRED.to_string())
+        } else if idle_cancelled && truncated {
+            Some("idle-timeout".to_string())
+        } else if capped && truncated {
+            Some("capped".to_string())
+        } else if view_stuck {
+            // the live view missed events: the person must see it
+            Some("idle-timeout".to_string())
+        } else {
+            None
+        };
+        let ended_shown = match (&ended, &prompted) {
+            (Some(ended), _) => ended.clone(),
+            (None, Some(Err(e))) => format!("error: {}", wire::said(e)),
+            (None, None) => "no answer to the cancel".to_string(),
+            (None, Some(Ok(_))) => "cancelled".to_string(),
+        };
+        let result = if stop_ok {
+            let state = lock(&self.buffers).remove(&sid_key).unwrap_or_default();
+            // Per-turn cost = the session's cumulative amount in
+            // rounded cents minus what earlier turns billed, so
+            // remainders carry forward. The amount is treated as
+            // ~cents: a spend ceiling needs no FX precision.
+            let (cost_cents, tokens) = lock(&self.meters)
+                .entry(sid_key.clone())
+                .or_default()
+                .bill(&state);
+            let mut state = state;
+            state.ended = ended;
+            // The tool's own plan hand-over and control tags in the
+            // reply, normalised into the one record
+            // (`crate::adapter_behaviour`). The plan goes onto the wire
+            // as the turn's last event, so a live view shows it before
+            // the reply lands.
+            crate::adapter_behaviour::finish_turn(
+                self.behaviour,
+                &self.config.cwd,
+                self.state_dir.as_deref(),
+                &mut state,
+            );
+            if let (Some(sink), Some(plan), false) = (&turn.activity, &state.plan, view_stuck) {
+                let delivery = sink.deliver(WireActivity::of(
+                    &turn.turn_id,
+                    &TurnActivity::Plan { text: plan.clone() },
+                ));
+                if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
+                    tracing::warn!("the live view did not take the turn's plan");
+                    // a cause already named (capped, auth) stays
+                    state
+                        .ended
+                        .get_or_insert_with(|| "idle-timeout".to_string());
+                }
+            }
+            let mut output = state.into_outcome();
+            output.cost_cents = cost_cents;
+            output.tokens = (tokens > 0).then_some(tokens);
+            output.capped = capped && truncated;
+            Ok(output)
+        } else {
+            Err(anyhow::anyhow!(
+                "acp prompt: {}",
+                prompted
+                    .as_ref()
+                    .and_then(|r| r.as_ref().err())
+                    .map(wire::said)
+                    .unwrap_or_default()
+            ))
+        };
+        let failed = result.is_err() || unanswered;
+        // A turn that did not end with the agent's own answer says what
+        // went over the wire until then: the silence alone explains
+        // nothing.
+        if failed || truncated {
+            tracing::warn!(
+                target: "joy_ai::acp_wire",
+                chat = %turn.chat_id,
+                turn = %turn.turn_id,
+                ended = %ended_shown,
+                seconds = turn_started.elapsed().as_secs(),
+                wire = %self.wire.trail(wire_mark, turn_started),
+                "acp turn ended without the agent's answer"
+            );
+        }
+        let closing = if login_required {
+            Some("an earlier turn on this lane needed a login and closed it".to_string())
+        } else if let Err(e) = &result {
+            Some(format!(
+                "an earlier turn on this lane failed and closed it: {e}"
+            ))
+        } else if unanswered {
+            // the running turn keeps what streamed; the turns
+            // queued behind it learn why the lane ended
+            Some(self.went_silent(&liveness, true))
+        } else {
+            None
+        };
+        // What the session knows is certain only when the agent ended the
+        // prompt itself and keeps it: a refused prompt is none of its history.
+        let in_session = matches!(
+            &prompted,
+            Some(Ok(resp)) if resp.stop_reason != StopReason::Refusal
+        );
+        session.reopened = false;
+        session.known = match (&turn.lines, session.known.take()) {
+            (Some(lines), Some(mut known)) if in_session => {
+                known.extend(lines.lines.iter().map(|line| line.id.clone()));
+                known.insert(turn.turn_id.clone());
+                Some(known)
+            }
+            _ => None,
+        };
+        if closing.is_none() && (turn.lines.is_none() || session.known.is_some()) {
+            self.keep(offers, &turn.chat_id, session);
+        } else {
+            self.drop_session(&session.id);
+        }
+        Ran {
+            answer: Answer::Turn(result),
+            closing,
+        }
+    }
+}
+
+fn mode_ids(modes: Option<&SessionModeState>) -> Vec<String> {
+    modes
+        .map(|state| {
+            state
+                .available_modes
+                .iter()
+                .map(|mode| mode.id.0.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn current_model(options: Option<&[SessionConfigOption]>) -> Option<String> {
+    options?
+        .iter()
+        .find(|option| option.id.0.as_ref() == "model")
+        .and_then(|option| match &option.kind {
+            SessionConfigKind::Select(select) => Some(select.current_value.0.to_string()),
+            _ => None,
+        })
+}
+
+/// The lane body: one ACP connection, one session per chat, the turns of
+/// different chats side by side. Ends when the turn channel closes or the
+/// transport dies; the Err is the reason handed to the running and queued turns.
 async fn run_lane(
-    command: String,
-    adapter: String,
-    cwd: PathBuf,
-    client_name: String,
-    client_version: String,
-    fresh_preamble: Option<String>,
-    prepare: Option<Arc<dyn Fn(AcpAgent) -> AcpAgent + Send + Sync>>,
+    config: LaneConfig,
     rx: &mut mpsc::UnboundedReceiver<QueuedTurn>,
-    answering: &mut Option<oneshot::Sender<Answer>>,
+    answering: &mut Answering,
 ) -> Result<(), String> {
-    // what THIS tool does differently from the protocol, normalised
-    // once per turn when it ends (`crate::adapter_behaviour`)
-    let behaviour = crate::adapter_behaviour::behaviour_for(&adapter);
-    let agent = match AcpAgent::from_str(&command) {
+    let agent = match AcpAgent::from_str(&config.command) {
         Ok(agent) => agent,
         Err(e) => {
-            let reason = format!("{e} (agent '{}')", agent_program(&command));
+            let reason = format!("{e} (agent '{}')", agent_program(&config.command));
             eprintln!("joyint: acp lane refused: {reason}");
             return Err(reason);
         }
     };
-    let agent = match prepare {
+    let agent = match &config.prepare {
         Some(hook) => hook(agent),
         None => agent,
     };
     // where this lane's tool keeps its state: the only place the host
     // reads a file the tool names (`crate::adapter_behaviour`)
-    let state_dir = crate::adapters::by_adapter(&adapter)
+    let state_dir = crate::adapters::by_adapter(&config.adapter)
         .and_then(|spec| spec.state_env)
-        .and_then(|var| lane_state_dir(&agent, &adapter, var));
+        .and_then(|var| lane_state_dir(&agent, &config.adapter, var));
     // what goes over the wire, for the turn that ends without an answer
     let wire = Arc::new(wire::Wire::new());
     let agent = {
@@ -1113,9 +1975,8 @@ async fn run_lane(
     // requests carry the session id, so concurrent chats never mix
     let buffers: Arc<Mutex<HashMap<String, Collected>>> = Arc::default();
     let modes: Arc<Mutex<HashMap<String, joy_chat::model::AgentMode>>> = Arc::default();
-    // per-SESSION advertised session modes: what the agent offered at
-    // session/new, so a turn can put it into the mode its level means
-    let mut advertised: HashMap<String, Vec<String>> = HashMap::new();
+    let meters: Arc<Mutex<HashMap<String, Meter>>> = Arc::default();
+    let notify_meters = meters.clone();
     // per-SESSION live-activity wires: the running turn listens on the
     // receiving end and owns delivery order + drain; the notification handler
     // only queues.
@@ -1136,12 +1997,28 @@ async fn run_lane(
     let perm_present = present.clone();
     let perm_live = live.clone();
 
-    // The turn channel and the running turn's responder belong to the lane
-    // thread, not the connection: the connection drops its own before returning
-    // its error, and the thread answers both with the reason once the lane
-    // ended.
-    let command_shown = command.clone();
-    let program = agent_program(&command);
+    // The turn channel and the responders of the running turns belong to the
+    // lane thread, not the connection: the connection drops its own before
+    // returning its error, and the thread answers all with the reason once the
+    // lane ended.
+    let program = agent_program(&config.command);
+    let program_shown = program.clone();
+    let lane = Tool {
+        // what THIS tool does differently from the protocol, normalised
+        // once per turn when it ends (`crate::adapter_behaviour`)
+        behaviour: crate::adapter_behaviour::behaviour_for(&config.adapter),
+        config,
+        program,
+        state_dir,
+        wire,
+        buffers,
+        modes,
+        meters,
+        live,
+        pulses,
+        present,
+        sessions: Mutex::default(),
+    };
     // the turn whose failure or login ended a lane that was up: the
     // turns still queued behind it get this as their reason
     let mut closed_by: Option<String> = None;
@@ -1157,6 +2034,11 @@ async fn run_lane(
                     .get(&sid)
                 {
                     pulse.touch();
+                }
+                if let SessionUpdate::UsageUpdate(usage) = &notification.update {
+                    if let Some(meter) = lock(&notify_meters).get_mut(&sid) {
+                        meter.start(usage.cost.as_ref(), usage.used);
+                    }
                 }
                 let events = {
                     let mut map = notes.lock().unwrap_or_else(|e| e.into_inner());
@@ -1251,8 +2133,10 @@ async fn run_lane(
                             .get(&sid)
                             .is_some_and(|(_, running)| *running == turn_id);
                         if still_running {
-                            if let Some(state) =
-                                records.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&sid)
+                            if let Some(state) = records
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .get_mut(&sid)
                             {
                                 state.record_permission(
                                     &question.call,
@@ -1305,523 +2189,91 @@ async fn run_lane(
             },
             agent_client_protocol::on_receive_request!(),
         )
-        .connect_with(agent, |connection: ConnectionTo<Agent>| async move {
-            // initialize runs under the clock of the first turn the lane
-            // takes: a lane is only ever started with a turn queued
-            let mut initialized = false;
-            // chat id -> live agent session
-            let mut sessions: HashMap<String, agent_client_protocol::schema::v1::SessionId> =
-                HashMap::new();
-            // session id -> cents already BILLED: a turn's cents are the
-            // rounded cumulative minus what earlier turns billed, so sub-cent
-            // remainders carry forward (loss at most half a cent per SESSION).
-            let mut session_billed_cents: HashMap<String, u64> = HashMap::new();
-            let mut session_tokens: HashMap<String, u64> = HashMap::new();
-            // the lane ends itself on an agent that stays silent: the turns
-            // queued behind it move on instead of waiting for ever
-            let went_silent = |liveness: &Liveness, cancel_unanswered: bool| {
-                if liveness.taken.elapsed() >= TURN_HARD_LIMIT {
-                    format!(
-                        "the turn ran past its limit of {} s (agent '{program}')",
-                        TURN_HARD_LIMIT.as_secs()
-                    )
-                } else if cancel_unanswered {
-                    format!(
-                        "the agent did not answer the cancel within {} s (agent '{program}')",
-                        IDLE_CANCEL_GRACE.as_secs()
-                    )
-                } else {
-                    format!(
-                        "the agent did not answer for {} s (agent '{program}')",
-                        liveness.silent_for().as_secs()
-                    )
-                }
-            };
-            while let Some(QueuedTurn {
-                request: turn,
-                respond,
-                idle,
-            }) = next_waited(rx).await
-            {
-                *answering = Some(respond);
+        .connect_with(agent, async move |connection: ConnectionTo<Agent>| {
+            let mut offers: Option<Offers> = None;
+            let mut running = Running::default();
+            let mut taken: u64 = 0;
+            let mut open = true;
+            loop {
+                let queued = tokio::select! {
+                    biased;
+                    (ended, ran) = running.next(), if !running.0.is_empty() => {
+                        if let Some(reason) = ran.closing {
+                            // closed before the answer: a turn that arrives now
+                            // goes to a fresh lane instead of this dying queue
+                            rx.close();
+                            open = false;
+                            while let Ok(queued) = rx.try_recv() {
+                                let _ = queued.respond.send(Answer::LaneDown(reason.clone()));
+                            }
+                            closed_by_turn.get_or_insert(reason);
+                        }
+                        let answered = answering
+                            .remove(&ended.id)
+                            .is_some_and(|respond| respond.send(ran.answer).is_ok());
+                        if let (false, Some(chat_id)) = (answered, &ended.counted) {
+                            lane.forget_chat(chat_id);
+                        }
+                        continue;
+                    }
+                    queued = next_waited(rx), if open => queued,
+                    else => break,
+                };
+                let Some(QueuedTurn {
+                    request,
+                    seat,
+                    respond,
+                    idle,
+                }) = queued
+                else {
+                    open = false;
+                    continue;
+                };
+                taken += 1;
+                answering.insert(taken, respond);
                 // the clock starts here, when the lane takes the turn
                 let liveness = Arc::new(Liveness::new());
-                if !initialized {
-                    let init = while_heard(
-                        &liveness,
-                        idle,
-                        connection
-                            .send_request(
-                                InitializeRequest::new(ProtocolVersion::V1).client_info(
-                                    Implementation::new(client_name.clone(), client_version.clone()),
-                                ),
-                            )
-                            .block_task(),
-                    )
-                    .await;
-                    match init {
-                        None => {
-                            *closed_by_turn = Some(went_silent(&liveness, false));
-                            break;
-                        }
-                        Some(init) => {
-                            init?;
-                        }
-                    }
-                    initialized = true;
-                }
-                let wire_mark = wire.mark();
-                let turn_started = std::time::Instant::now();
-                let (session_id, prompt) = match sessions.get(&turn.chat_id) {
-                    Some(sid) => (
-                        sid.clone(),
-                        // a live session: only the delta; a member who
-                        // never spoke replays the full transcript
-                        turn.prompt_delta
-                            .clone()
-                            .unwrap_or_else(|| turn.prompt_full.clone()),
-                    ),
+                let offered = match offers {
+                    Some(offered) => offered,
+                    // the first turn starts the tool for all that follow
                     None => {
-                        let created = match while_heard(
+                        let client = Implementation::new(
+                            lane.config.client_name.clone(),
+                            lane.config.client_version.clone(),
+                        );
+                        let init = while_heard(
                             &liveness,
                             idle,
                             connection
-                                .send_request(NewSessionRequest::new(cwd.clone()))
+                                .send_request(
+                                    InitializeRequest::new(ProtocolVersion::V1).client_info(client),
+                                )
                                 .block_task(),
                         )
-                        .await
-                        {
-                            None => {
-                                *closed_by_turn = Some(went_silent(&liveness, false));
-                                break;
-                            }
-                            Some(Ok(created)) => created,
-                            // Not a broken lane: the agent wants its login
-                            // first. The turn ends without a reply and says so;
-                            // the login happens outside this lane, so the next
-                            // turn starts a fresh one.
-                            Some(Err(e)) if wants_login(&e) => {
-                                // closed before the answer: a turn that
-                                // arrives now goes to a fresh lane
-                                rx.close();
-                                if let Some(respond) = answering.take() {
-                                    let _ = respond.send(Answer::Turn(Ok(login_required_outcome())));
-                                }
-                                *closed_by_turn = Some(
-                                    "an earlier turn on this lane needed a login and closed it"
-                                        .into(),
-                                );
-                                break;
-                            }
-                            Some(Err(e)) => Err(e)?,
-                        };
-                        // The pinned model is SESSION config, set before the
-                        // first prompt: the spawn env only suggests a default
-                        // and an agent with persisted chat state ignores it. A
-                        // refused pin is an error the person must see, never a
-                        // silently different model.
-                        if let Some(model) = &turn.model {
-                            let pinned = while_heard(
-                                &liveness,
-                                idle,
-                                connection
-                                    .send_request(SetSessionConfigOptionRequest::new(
-                                        created.session_id.clone(),
-                                        "model",
-                                        model.as_str(),
-                                    ))
-                                    .block_task(),
-                            )
-                            .await;
-                            match pinned {
-                                None => {
-                                    *closed_by_turn = Some(went_silent(&liveness, false));
-                                    break;
-                                }
-                                Some(pinned) => {
-                                    pinned?;
-                                }
-                            }
-                        }
-                        if let Some(state) = &created.modes {
-                            advertised.insert(
-                                created.session_id.0.to_string(),
-                                state.available_modes.iter().map(|m| m.id.0.to_string()).collect(),
-                            );
-                        }
-                        sessions.insert(turn.chat_id.clone(), created.session_id.clone());
-                        // fresh session: the chat history IS the resume,
-                        // led once by the host's preamble if it has one
-                        let first = match &fresh_preamble {
-                            Some(preamble) => format!("{preamble}\n\n{}", turn.prompt_full),
-                            None => turn.prompt_full.clone(),
-                        };
-                        (created.session_id, first)
-                    }
-                };
-                let sid_key = session_id.0.to_string();
-                modes
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(sid_key.clone(), turn.mode);
-                // The turn's level reaches the tool itself: an agent that never
-                // asks (Claude in plan mode) otherwise runs in the mode its
-                // setup file says. Set on EVERY turn: the agent may leave a
-                // mode on its own (plan mode ends itself), and a stale cache
-                // would run it less restricted than the level.
-                let offered = advertised.get(&sid_key).cloned().unwrap_or_default();
-                match crate::level_enforcement::pick_session_mode(
-                    offered.iter().map(String::as_str),
-                    turn.mode,
-                ) {
-                    Some(mode_id) => {
-                        match while_heard(
-                            &liveness,
-                            idle,
-                            connection
-                                .send_request(SetSessionModeRequest::new(session_id.clone(), mode_id))
-                                .block_task(),
-                        )
-                        .await
-                        {
-                            None => {
-                                *closed_by_turn = Some(went_silent(&liveness, false));
-                                break;
-                            }
-                            Some(Ok(_)) => tracing::info!(mode = mode_id, "session mode set for the turn"),
-                            Some(Err(e)) => tracing::warn!(
-                                mode = mode_id,
-                                error = %e,
-                                "the agent refused the session mode; permission answers govern"
-                            ),
-                        }
-                    }
-                    None => tracing::info!(
-                        turn_mode = ?turn.mode,
-                        "the agent advertises no session mode for this level; permission answers govern"
-                    ),
-                }
-                // The live wire opens with the turn: the notification handler
-                // queues into this turn's channel; THIS loop is the only
-                // deliverer, in order, and drains before it responds.
-                pulses
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(sid_key.clone(), liveness.clone());
-                liveness.touch();
-                let (act_tx, mut act_rx) = mpsc::unbounded_channel::<TurnActivity>();
-                {
-                    let mut wires = live.lock().unwrap_or_else(|e| e.into_inner());
-                    if turn.activity.is_some() {
-                        wires.insert(sid_key.clone(), act_tx.clone());
-                    } else {
-                        wires.remove(&sid_key);
-                    }
-                }
-                // the present person rides only a turn with a live wire: a
-                // question nobody can see is never asked
-                {
-                    let mut people = present.lock().unwrap_or_else(|e| e.into_inner());
-                    match (&turn.present, &turn.activity) {
-                        (Some(person), Some(_)) => {
-                            people.insert(sid_key.clone(), (person.clone(), turn.turn_id.clone()));
-                        }
-                        _ => {
-                            people.remove(&sid_key);
-                        }
-                    }
-                }
-                // the map holds the one live sender; removing it later
-                // closes the wire and ends the drain
-                drop(act_tx);
-                let mut live_open = turn.activity.is_some();
-                buffers
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(sid_key.clone(), Collected::default());
-                // Per-message spend cap: drive the prompt while watching this
-                // turn's spend (cumulative UsageUpdate minus the session's
-                // prior total); above `max_price_cents` send `session/cancel`.
-                // The agent stops the turn and the shared lane stays healthy.
-                let cap_cents = turn.max_price_cents;
-                let billed_before = session_billed_cents.get(&sid_key).copied().unwrap_or(0);
-                if let Some(ready) = &turn.ready {
-                    ready();
-                }
-                let prompt_fut = connection
-                    .send_request(PromptRequest::new(
-                        session_id.clone(),
-                        vec![ContentBlock::Text(TextContent::new(prompt))],
-                    ))
-                    .block_task();
-                tokio::pin!(prompt_fut);
-                let mut capped = false;
-                let mut idle_cancelled = false;
-                // when the grace for the idle cancel runs out: set ONCE,
-                // when the cancel goes out, so no other branch of the loop
-                // can restart it
-                let mut grace_ends: Option<tokio::time::Instant> = None;
-                // A live view that did not take a delivery in time gets nothing
-                // more, and the record ends as timed out unless an end is
-                // named. In the prompt (one idle span per delivery) that counts
-                // as silence and cancels the prompt; in the tail (one shared
-                // span) nothing is left to cancel.
-                let mut view_stuck = false;
-                // None: the agent never answered the idle cancel within the
-                // grace; the turn ends with what streamed and the lane dies
-                let prompted = loop {
-                    let mut cancel_now = false;
-                    tokio::select! {
-                        r = &mut prompt_fut => break Some(r),
-                        _ = tokio::time::sleep_until(liveness.deadline(idle)), if !idle_cancelled => {
-                            if liveness.expired(idle) {
-                                tracing::warn!(
-                                    silent_s = liveness.silent_for().as_secs(),
-                                    total_s = liveness.taken.elapsed().as_secs(),
-                                    "acp chat turn idle; cancelling the agent's turn and keeping what streamed"
-                                );
-                                cancel_now = true;
-                            }
-                        }
-                        _ = tokio::time::sleep_until(grace_ends.unwrap_or_else(tokio::time::Instant::now)),
-                            if grace_ends.is_some() =>
-                        {
-                            tracing::warn!("acp agent did not answer the idle cancel; ending the turn with what streamed");
-                            break None;
-                        }
-                        queued = act_rx.recv(), if live_open => {
-                            match queued {
-                                Some(event) => {
-                                    if let Some(sink) = &turn.activity {
-                                        // a delivery gets the idle span like every
-                                        // other step, so it holds the loop (and
-                                        // the spend tick) at most that long
-                                        let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
-                                        if tokio::time::timeout_at(liveness.span_from_now(idle), delivery)
-                                            .await
-                                            .is_err()
-                                        {
-                                            tracing::warn!(
-                                                "the live view did not take the turn's activity; cancelling the turn"
-                                            );
-                                            view_stuck = true;
-                                            live_open = false;
-                                            cancel_now = true;
-                                        }
-                                    }
-                                }
-                                None => live_open = false,
-                            }
-                        }
-                        _ = tokio::time::sleep(std::time::Duration::from_millis(250)),
-                            if cap_cents > 0 && !capped =>
-                        {
-                            let cur = buffers
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .get(&sid_key)
-                                .and_then(|c| c.cost.as_ref().map(|x| x.amount))
-                                .unwrap_or(0.0);
-                            // same arithmetic as the billing below: rounded
-                            // cumulative minus what earlier turns billed
-                            let turn_cents = turn_cents(cur, billed_before);
-                            if turn_cents > cap_cents {
-                                capped = true;
-                                // best effort: a failed send just means we
-                                // keep awaiting; the timeout bounds the turn
-                                let _ = connection.send_notification(
-                                    CancelNotification::new(session_id.clone()),
-                                );
-                                liveness.cancelled.send_replace(true);
-                            }
-                        }
-                    }
-                    if cancel_now && !idle_cancelled {
-                        idle_cancelled = true;
-                        grace_ends = Some(tokio::time::Instant::now() + IDLE_CANCEL_GRACE);
-                        let _ = connection.send_notification(CancelNotification::new(session_id.clone()));
-                        // a question still waiting for its person ends with
-                        // the turn
-                        liveness.cancelled.send_replace(true);
-                    }
-                };
-                // A capped turn is a DELIBERATE stop: the agent may answer the
-                // cancel with Ok or a JSON-RPC error; both drain what streamed
-                // and keep the lane. Only a non-capped error poisons the
-                // connection.
-                //
-                // The wire closes with the turn: removing the sender ends the
-                // queue, then DRAIN what streamed, so every event is delivered
-                // before the result and nothing overtakes the reply. A view
-                // that does not take the tail within its shared span gets
-                // nothing more and the record ends as timed out unless an end
-                // is named.
-                live.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&sid_key);
-                pulses
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&sid_key);
-                // questions the prompt outlived end unanswered; their
-                // waiters find this turn gone and record nothing
-                let person = present
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&sid_key);
-                if let Some((person, turn_id)) = person {
-                    person.gate.settle_turn(&turn_id);
-                }
-                // the tail (drain and plan) shares one idle span, cut at the
-                // hard limit: a view that takes it all loses nothing, also
-                // after an unanswered cancel; at the hard limit the tail may
-                // not be delivered. A slow view cannot stretch the turn.
-                let tail_until = liveness.span_from_now(idle);
-                if let (Some(sink), false) = (&turn.activity, view_stuck) {
-                    while let Some(event) = act_rx.recv().await {
-                        let delivery = sink.deliver(WireActivity::of(&turn.turn_id, &event));
-                        if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
-                            tracing::warn!("the live view did not take the turn's activity");
-                            view_stuck = true;
+                        .await;
+                        let Some(init) = init else {
+                            *closed_by_turn = Some(lane.went_silent(&liveness, false));
                             break;
+                        };
+                        let able = init?.agent_capabilities;
+                        *offers.insert(Offers {
+                            resume: able.session_capabilities.resume.is_some(),
+                            load: able.load_session,
+                        })
+                    }
+                };
+                match request {
+                    Some(turn) => running.0.push_back(RunningTurn {
+                        id: taken,
+                        counted: turn.lines.is_some().then(|| turn.chat_id.clone()),
+                        _seat: seat,
+                        work: Box::pin(lane.turn(&connection, offered, turn, liveness, idle)),
+                    }),
+                    None => {
+                        if let Some(respond) = answering.remove(&taken) {
+                            let _ = respond.send(Answer::Turn(Ok(TurnOutcome::default())));
                         }
                     }
-                }
-                // The agent refused the prompt until its login: a turn that
-                // ended without a reply for a named cause, not a failure.
-                let login_required = !capped
-                    && !idle_cancelled
-                    && matches!(&prompted, Some(Err(e)) if wants_login(e));
-                let stop_ok =
-                    matches!(prompted, Some(Ok(_))) || capped || idle_cancelled || login_required;
-                // The 250ms poll may cancel just as the agent finishes: only a
-                // Cancelled stop (or a cancel answered with an error) really
-                // cut the turn short; a whole reply gets no "stopped" notice.
-                let truncated = match &prompted {
-                    Some(Ok(resp)) => resp.stop_reason == StopReason::Cancelled,
-                    Some(Err(_)) => capped || idle_cancelled,
-                    None => true,
-                };
-                // A turn the host had to end says so in its record, so a
-                // reply-less message is a cut turn, never one that never
-                // happened.
-                //
-                // an agent that never answered the cancel is stuck: end the
-                // lane after answering; the next turn respawns and replays
-                let unanswered = prompted.is_none();
-                let ended = if login_required {
-                    Some(ENDED_AUTH_REQUIRED.to_string())
-                } else if idle_cancelled && truncated {
-                    Some("idle-timeout".to_string())
-                } else if capped && truncated {
-                    Some("capped".to_string())
-                } else if view_stuck {
-                    // the live view missed events: the person must see it
-                    Some("idle-timeout".to_string())
-                } else {
-                    None
-                };
-                let ended_shown = match (&ended, &prompted) {
-                    (Some(ended), _) => ended.clone(),
-                    (None, Some(Err(e))) => format!("error: {}", wire::said(e)),
-                    (None, None) => "no answer to the cancel".to_string(),
-                    (None, Some(Ok(_))) => "cancelled".to_string(),
-                };
-                let result = if stop_ok {
-                    let state = buffers
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(&sid_key)
-                        .unwrap_or_default();
-                    // Per-turn cost = the session's cumulative amount in
-                    // rounded cents minus what earlier turns billed, so
-                    // remainders carry forward. The amount is treated as
-                    // ~cents: a spend ceiling needs no FX precision.
-                    let cost_cents = state.cost.as_ref().map(|c| {
-                        let billed = session_billed_cents.get(&sid_key).copied().unwrap_or(0);
-                        let turn = turn_cents(c.amount, billed);
-                        session_billed_cents.insert(sid_key.clone(), billed + turn);
-                        turn
-                    });
-                    let tokens = {
-                        let prev = session_tokens.get(&sid_key).copied().unwrap_or(0);
-                        session_tokens.insert(sid_key.clone(), state.used);
-                        state.used.saturating_sub(prev)
-                    };
-                    let mut state = state;
-                    state.ended = ended;
-                    // The tool's own plan hand-over and control tags in the
-                    // reply, normalised into the one record
-                    // (`crate::adapter_behaviour`). The plan goes onto the wire
-                    // as the turn's last event, so a live view shows it before
-                    // the reply lands.
-                    crate::adapter_behaviour::finish_turn(behaviour, &cwd, state_dir.as_deref(), &mut state);
-                    if let (Some(sink), Some(plan), false) = (&turn.activity, &state.plan, view_stuck) {
-                        let delivery = sink.deliver(WireActivity::of(
-                            &turn.turn_id,
-                            &TurnActivity::Plan { text: plan.clone() },
-                        ));
-                        if tokio::time::timeout_at(tail_until, delivery).await.is_err() {
-                            tracing::warn!("the live view did not take the turn's plan");
-                            // a cause already named (capped, auth) stays
-                            state.ended.get_or_insert_with(|| "idle-timeout".to_string());
-                        }
-                    }
-                    let mut output = state.into_outcome();
-                    output.cost_cents = cost_cents;
-                    output.tokens = (tokens > 0).then_some(tokens);
-                    output.capped = capped && truncated;
-                    Ok(output)
-                } else {
-                    Err(anyhow::anyhow!(
-                        "acp prompt: {}",
-                        prompted
-                            .as_ref()
-                            .and_then(|r| r.as_ref().err())
-                            .map(wire::said)
-                            .unwrap_or_default()
-                    ))
-                };
-                let failed = result.is_err() || unanswered;
-                // A turn that did not end with the agent's own answer says what
-                // went over the wire until then: the silence alone explains
-                // nothing.
-                if failed || truncated {
-                    tracing::warn!(
-                        target: "joy_ai::acp_wire",
-                        chat = %turn.chat_id,
-                        turn = %turn.turn_id,
-                        ended = %ended_shown,
-                        seconds = turn_started.elapsed().as_secs(),
-                        wire = %wire.trail(wire_mark, turn_started),
-                        "acp turn ended without the agent's answer"
-                    );
-                }
-                let closing = if login_required {
-                    Some("an earlier turn on this lane needed a login and closed it".to_string())
-                } else if let Err(e) = &result {
-                    Some(format!("an earlier turn on this lane failed and closed it: {e}"))
-                } else if unanswered {
-                    // the running turn keeps what streamed; the turns
-                    // queued behind it learn why the lane ended
-                    Some(went_silent(&liveness, true))
-                } else {
-                    None
-                };
-                if closing.is_some() {
-                    // closed before the answer: a turn that arrives now
-                    // goes to a fresh lane instead of this dying queue
-                    rx.close();
-                }
-                if let Some(respond) = answering.take() {
-                    let _ = respond.send(Answer::Turn(result));
-                }
-                if let Some(closing) = closing {
-                    // a failed prompt poisons the connection state, and a
-                    // login happens outside this lane: end the lane; the
-                    // next turn respawns and replays
-                    *closed_by_turn = Some(closing);
-                    break;
                 }
             }
             Ok(())
@@ -1839,11 +2291,7 @@ async fn run_lane(
         );
     }
     if let Err(e) = connect {
-        let reason = format!(
-            "{} (agent '{}')",
-            wire::said(&e),
-            agent_program(&command_shown)
-        );
+        let reason = format!("{} (agent '{}')", wire::said(&e), program_shown);
         eprintln!("joyint: acp lane ended: {reason}");
         return Err(reason);
     }
@@ -2178,7 +2626,8 @@ mod lane_error_tests {
     fn queued(chat: &str) -> (QueuedTurn, oneshot::Receiver<Answer>) {
         let (respond, rx) = oneshot::channel();
         let turn = QueuedTurn {
-            request: TurnRequest {
+            seat: None,
+            request: Some(TurnRequest {
                 chat_id: chat.into(),
                 turn_id: "t".into(),
                 prompt_full: "hi".into(),
@@ -2190,7 +2639,7 @@ mod lane_error_tests {
                 model: None,
                 lines: None,
                 ready: None,
-            },
+            }),
             respond,
             idle: std::time::Duration::from_secs(20),
         };
@@ -2224,7 +2673,7 @@ mod lane_error_tests {
             drop(left_rx);
             drop(tx);
             let next = next_waited(&mut rx).await.expect("the waited turn");
-            assert_eq!(next.request.chat_id, "waited");
+            assert_eq!(next.request.expect("a turn").chat_id, "waited");
             assert!(next_waited(&mut rx).await.is_none());
         });
     }
@@ -2463,6 +2912,43 @@ mod lane_error_tests {
 mod tests {
     use super::*;
 
+    /// The baseline is what the running turn is billed and capped against.
+    #[test]
+    fn a_reopened_session_is_billed_from_where_it_stood() {
+        let named = |amount: f64| Collected {
+            cost: Some(Cost::new(amount, "USD")),
+            ..Default::default()
+        };
+        // (billed when saved, named before the prompt, named in the turn,
+        // baseline, billed for the turn)
+        for (saved, before, first, baseline, billed) in [
+            (Some(10), Some(0.12), 0.15, 12, 3),
+            (Some(10), Some(0.0), 0.15, 0, 15),
+            (Some(10), None, 0.15, 10, 5),
+            (Some(10), None, 0.10, 10, 0),
+            (Some(10), None, 0.05, 0, 5),
+            (None, None, 0.15, 15, 0),
+        ] {
+            let mut meter = Meter::reopened(saved);
+            let earlier = before.map(named);
+            if let Some(earlier) = &earlier {
+                meter.start(earlier.cost.as_ref(), 0);
+            }
+            meter.begin(earlier.as_ref(), true);
+            let first = named(first);
+            meter.start(first.cost.as_ref(), 0);
+            assert_eq!(meter.cents, Some(baseline), "{saved:?} {before:?}");
+            assert_eq!(meter.bill(&first).0, Some(billed));
+        }
+        // a turn without a cost leaves the decision to the next one
+        let mut meter = Meter::reopened(Some(10));
+        meter.begin(None, true);
+        assert_eq!(meter.bill(&Collected::default()).0, None);
+        assert_eq!(meter.billed(), Some(10));
+        meter.start(named(0.15).cost.as_ref(), 0);
+        assert_eq!(meter.cents, Some(10));
+    }
+
     #[test]
     fn the_state_dir_is_what_the_spawn_descriptor_sets() {
         let docker = AcpAgent::from_str(
@@ -2475,6 +2961,36 @@ mod tests {
         );
         let bare = AcpAgent::from_str("vibe-acp").unwrap();
         assert_eq!(state_dir_of(&bare, "VIBE_HOME"), None);
+    }
+
+    #[test]
+    fn the_state_dir_is_found_in_a_command_in_json_form() {
+        let spec = |args: serde_json::Value, env: serde_json::Value| {
+            let spec = serde_json::json!({
+                "name": "agent", "command": "docker", "args": args, "env": env,
+            });
+            AcpAgent::from_str(&spec.to_string()).unwrap()
+        };
+        let state = Some(PathBuf::from("/state/my tools/qwen"));
+        let named = spec(
+            serde_json::json!(["exec", "-i", "--env", "QWEN_HOME", "c", "qwen", "--acp"]),
+            serde_json::json!([{ "name": "QWEN_HOME", "value": "/state/my tools/qwen" }]),
+        );
+        let given = spec(
+            serde_json::json!([
+                "exec",
+                "--env",
+                "QWEN_HOME=/state/my tools/qwen",
+                "c",
+                "qwen"
+            ]),
+            serde_json::json!([]),
+        );
+        let var = crate::adapters::by_adapter("qwen")
+            .and_then(|tool| tool.state_env)
+            .unwrap();
+        assert_eq!(lane_state_dir(&named, "qwen", var), state);
+        assert_eq!(lane_state_dir(&given, "qwen", var), state);
     }
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

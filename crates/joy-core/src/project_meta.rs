@@ -135,7 +135,7 @@ pub fn normalize_forge_value(value: &str) -> Result<Option<String>> {
     if trimmed == "none" {
         return Ok(Some("none".to_string()));
     }
-    let plugins = crate::plugins::remote::all();
+    let plugins = crate::plugins::remote::all(&crate::plugins::remote::Asking::rootless());
     if plugins.iter().any(|plugin| plugin.id() == trimmed) {
         return Ok(Some(trimmed.to_string()));
     }

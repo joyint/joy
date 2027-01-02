@@ -250,16 +250,17 @@ fn refuse_built_in(id: &str) -> Result<()> {
 }
 
 fn registry() -> Registry {
-    Registry::new(&store::load_config().plugins.registry, network())
+    Registry::new(&registry_address(), network())
+}
+
+fn registry_address() -> String {
+    store::load_config_at(root().as_deref()).plugins.registry
 }
 
 fn offer_of(offers: &[Offer], id: &str) -> Result<Offer> {
     match offers.iter().find(|offer| offer.id == id) {
         Some(offer) => Ok(offer.clone()),
-        None => bail!(
-            "{} has no plugin {id}",
-            store::load_config().plugins.registry
-        ),
+        None => bail!("{} has no plugin {id}", registry_address()),
     }
 }
 
@@ -397,10 +398,7 @@ fn update_one(
         .ok()
         .map(|plugin| plugin.manifest().version.clone());
     let Some(offer) = offers.iter().find(|offer| offer.id == *id) else {
-        let text = format!(
-            "{id} is not in {}, it stays as it is.",
-            store::load_config().plugins.registry
-        );
+        let text = format!("{id} is not in {}, it stays as it is.", registry_address());
         return Ok((id.clone(), now, false, text));
     };
     if now

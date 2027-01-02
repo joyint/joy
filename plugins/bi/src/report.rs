@@ -23,6 +23,34 @@ const REMAINING: [&str; 5] = ["new", "open", "in-progress", "review", "deferred"
 /// What `group` counts by.
 pub const FIELDS: [&str; 6] = ["status", "type", "priority", "assignee", "milestone", "tag"];
 
+/// The windows `velocity` offers; it takes every other one as well.
+const WINDOWS: [(&str, &str); 5] = [
+    ("48h", "48 hours"),
+    ("1w", "1 week"),
+    ("2w", "2 weeks"),
+    ("1m", "1 month"),
+    ("3m", "3 months"),
+];
+
+/// A value and how a person reads it.
+pub type Choice = (String, String);
+
+pub fn fields() -> Vec<Choice> {
+    FIELDS.map(|f| (f.to_string(), f.to_string())).into()
+}
+
+pub fn windows() -> Vec<Choice> {
+    WINDOWS
+        .map(|(value, label)| (value.to_string(), label.to_string()))
+        .into()
+}
+
+pub fn milestones(all: &[Milestone]) -> Vec<Choice> {
+    all.iter()
+        .map(|m| (m.id.clone(), m.title.clone()))
+        .collect()
+}
+
 pub fn milestone(project: &Project, clock: &Clock, id: &str) -> Result<Node, Problem> {
     Report::new(project, clock).milestone(id)
 }

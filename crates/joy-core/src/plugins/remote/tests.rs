@@ -55,17 +55,13 @@ impl RemotePlugin for Fake {
 struct Fakes;
 
 impl RemotePlugins for Fakes {
-    fn list(&self) -> Vec<Arc<dyn RemotePlugin>> {
-        vec![
-            Arc::new(Fake {
-                id: "one",
-                server: "one.example.com",
-            }),
-            Arc::new(Fake {
-                id: "two",
-                server: "example.com",
-            }),
-        ]
+    fn list(&self, asking: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
+        let fake = |id, server| Arc::new(Fake { id, server }) as Arc<dyn RemotePlugin>;
+        let mut plugins = vec![fake("one", "one.example.com"), fake("two", "example.com")];
+        if asking.root.is_some() {
+            plugins.push(fake("of-the-project", "git.example.org"));
+        }
+        plugins
     }
 }
 
@@ -76,8 +72,8 @@ fn remotes(url: &str) -> Vec<(String, String)> {
 #[test]
 fn without_a_registration_nobody_answers() {
     let asking = Asking::rootless();
-    assert!(all().is_empty());
-    assert!(by_id("one").is_none());
+    assert!(all(&asking).is_empty());
+    assert!(by_id("one", &asking).is_none());
     assert!(responsible(
         None,
         &remotes("https://one.example.com/acme/api.git"),
@@ -105,8 +101,22 @@ fn the_projects_word_decides_before_the_address() {
 }
 
 #[test]
+fn a_project_brings_plugins_of_its_own() {
+    register(Arc::new(Fakes));
+    let of_project = remotes("https://git.example.org/acme/api.git");
+    let chosen = |forge, asking: &Asking| {
+        responsible(forge, &of_project, asking).map(|(plugin, _)| plugin.id().to_string())
+    };
+    let here = Asking::in_project("/projects/shop");
+    for forge in [None, Some("of-the-project")] {
+        assert_eq!(chosen(forge, &here).as_deref(), Some("of-the-project"));
+        assert_eq!(chosen(forge, &Asking::rootless()), None);
+    }
+}
+
+#[test]
 fn a_credential_never_prints_its_secret() {
-    let credential = Fakes.list()[0]
+    let credential = Fakes.list(&Asking::rootless())[0]
         .credential(
             "https://one.example.com",
             Access::Read,

@@ -402,3 +402,28 @@ fn groups_read_as_a_person_knows_them() {
     assert_eq!(rows("milestone"), json!([["First", 2.0]]));
     assert_eq!(rows("type"), json!([["task", 2.0]]));
 }
+
+#[test]
+fn every_offered_value_gives_a_report() {
+    let project = project(&[("A-1", "new", "2026-11-01T09:00:00Z", &[])]);
+    let clock = clock("2026-11-19T08:41:00+01:00");
+    let offered = milestones(&project.milestones);
+    assert_eq!(offered, [("MS-01".to_string(), "First".to_string())]);
+    for (id, _) in offered {
+        milestone(&project, &clock, &id).unwrap();
+    }
+    for (value, label) in windows() {
+        assert_eq!(Window::parse(&clock, &value).unwrap().span, label);
+        velocity(&project, &clock, &value).unwrap();
+    }
+    for (field, _) in fields() {
+        group(&project, &field).unwrap();
+    }
+}
+
+#[test]
+fn a_window_nobody_offers_works_all_the_same() {
+    let project = project(&[]);
+    let clock = clock("2026-11-19T08:41:00+01:00");
+    velocity(&project, &clock, "30d").unwrap();
+}

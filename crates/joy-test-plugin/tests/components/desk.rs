@@ -123,7 +123,7 @@ impl Desk {
 
     /// The plugin as joy asks it about remotes.
     pub fn plugin(&self, id: &str) -> Arc<dyn RemotePlugin> {
-        let plugins = Remotes::new(self.machine.clone()).list();
+        let plugins = Remotes::new(self.machine.clone()).list(&asking());
         plugins
             .into_iter()
             .find(|plugin| plugin.id() == id)

@@ -100,8 +100,8 @@ impl ForgeRelease for NoForge {
 
 /// The values `--forge` and `forge:` accept. Whether a server has releases is
 /// the plugin's answer at release time.
-pub fn supported_forges() -> Vec<String> {
-    remote::all()
+pub fn supported_forges(asking: &Asking) -> Vec<String> {
+    remote::all(asking)
         .iter()
         .map(|plugin| plugin.id().to_string())
         .collect()
@@ -125,30 +125,31 @@ pub fn resolve(
     project_forge: Option<&str>,
     flag_value: Option<&str>,
 ) -> Result<Resolution> {
+    let asking = Asking::in_project(root);
     if let Some(value) = flag_value {
         return Ok(Resolution {
-            forge: from_value(value, "--forge")?,
+            forge: from_value(value, "--forge", &asking)?,
             note: None,
         });
     }
     if let Some(value) = project_forge {
         return Ok(Resolution {
-            forge: from_project_value(value),
+            forge: from_project_value(value, &asking),
             note: None,
         });
     }
-    auto_detect(root)
+    auto_detect(root, &asking)
 }
 
 /// Lenient counterpart to [`from_value`] for project.yaml values: one that
 /// names no plugin prints a warning and falls back to NoForge, so
 /// `joy release publish` still pushes the tag. `from_value` is strict, for CLI
 /// inputs.
-fn from_project_value(value: &str) -> Box<dyn ForgeRelease> {
+fn from_project_value(value: &str, asking: &Asking) -> Box<dyn ForgeRelease> {
     if value == "none" {
         return Box::new(NoForge);
     }
-    match remote::by_id(value) {
+    match remote::by_id(value, asking) {
         Some(plugin) => Box::new(PluginForge { plugin }),
         None => {
             eprintln!("warning: forge '{value}' from project.yaml names no plugin");
@@ -160,29 +161,28 @@ fn from_project_value(value: &str) -> Box<dyn ForgeRelease> {
 
 /// Build a backend from an explicit config string. `source` names where
 /// the value came from so validation errors are actionable.
-fn from_value(value: &str, source: &str) -> Result<Box<dyn ForgeRelease>> {
+fn from_value(value: &str, source: &str, asking: &Asking) -> Result<Box<dyn ForgeRelease>> {
     if value == "none" {
         return Ok(Box::new(NoForge));
     }
-    match remote::by_id(value) {
+    match remote::by_id(value, asking) {
         Some(plugin) => Ok(Box::new(PluginForge { plugin })),
         None => bail!(
             "unsupported forge '{value}' from {source}\n  \
              = help: supported values are: {}, none",
-            supported_forges().join(", ")
+            supported_forges(asking).join(", ")
         ),
     }
 }
 
-fn auto_detect(root: &Path) -> Result<Resolution> {
+fn auto_detect(root: &Path, asking: &Asking) -> Result<Resolution> {
     let remotes = vcs::default_vcs().all_remotes(root).unwrap_or_default();
 
-    let asking = Asking::in_project(root);
     let mut claimed: Vec<Claim> = Vec::new();
-    for plugin in remote::all() {
+    for plugin in remote::all(asking) {
         let mut remotes = remotes.iter();
         let handled = remotes
-            .find(|(_, url)| plugin.handles(&vcs::ssh_config::dialled_url(url), &asking))
+            .find(|(_, url)| plugin.handles(&vcs::ssh_config::dialled_url(url), asking))
             .map(|(name, _)| name.clone());
         claimed.extend(handled.map(|name| (name, plugin)));
     }
@@ -209,8 +209,8 @@ fn auto_detect(root: &Path) -> Result<Resolution> {
                  = help: add a remote on a supported host ({}), pass --forge <value>, \
                  {}, or set `forge: none` with `joy project set forge none` to publish \
                  without a forge release",
-                supported_forges().join(", "),
-                crate::contact_report::sign_in_line(&host, &asking)
+                supported_forges(asking).join(", "),
+                crate::contact_report::sign_in_line(&host, asking)
             )
         }
         1 => {
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn from_value_accepts_none() {
-        let forge = from_value("none", "test").unwrap();
+        let forge = from_value("none", "test", &Asking::rootless()).unwrap();
         let result = forge
             .create_release(Path::new("."), "v0.1.0", "test", "notes")
             .unwrap();
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn from_value_rejects_typo() {
-        match from_value("guthub", "--forge") {
+        match from_value("guthub", "--forge", &Asking::rootless()) {
             Ok(_) => panic!("expected an error for typo"),
             Err(e) => {
                 let msg = e.to_string();
@@ -327,7 +327,7 @@ mod tests {
     fn from_project_value_is_lenient_about_unknown() {
         // Legacy / forward-looking values in project.yaml must not
         // hard-fail joy release publish; they downgrade to NoForge.
-        let forge = from_project_value("sourcehut");
+        let forge = from_project_value("sourcehut", &Asking::rootless());
         let out = forge
             .create_release(Path::new("."), "v0.1.0", "t", "n")
             .unwrap();

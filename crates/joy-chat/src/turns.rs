@@ -170,7 +170,7 @@ const NEW_MESSAGES: &str = "--- new messages ---\n";
 /// One message of a chat as an agent reads it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PromptLine {
-    /// The message id.
+    /// The message id, never empty.
     pub id: String,
     pub text: String,
 }
@@ -213,10 +213,12 @@ fn prompt_line(message: &ChatMessage) -> Option<PromptLine> {
         MessageKind::Notice => format!("[notice] {}", message.text),
         _ => format!("{}: {}", message.author.id(), message.text),
     };
-    Some(PromptLine {
-        id: message.id.clone(),
-        text,
-    })
+    // an old message without an id is named by its time and author
+    let id = match message.id.as_str() {
+        "" => format!("{} {}", message.at.to_rfc3339(), message.author.id()),
+        id => id.to_string(),
+    };
+    Some(PromptLine { id, text })
 }
 
 /// The prompt for one agent turn: the attributed transcript plus the role
@@ -619,6 +621,48 @@ mod tests {
         );
         let wire = serde_json::to_string(&prompt).unwrap();
         assert_eq!(serde_json::from_str::<PromptLines>(&wire).unwrap(), prompt);
+    }
+
+    #[test]
+    fn a_session_is_told_what_was_said_to_somebody_else_meanwhile() {
+        let mut chat = chat_with(vec![
+            ("horst@example.com", "@vibe first", MessageKind::Text),
+            ("vibe", "answer one", MessageKind::Text),
+            ("geordi@example.org", "@vibe second", MessageKind::Text),
+            ("vibe", "answer two", MessageKind::Text),
+            ("horst@example.com", "@vibe third", MessageKind::Text),
+        ]);
+        for (at, message) in chat.messages.iter_mut().enumerate() {
+            message.id = format!("m{at}");
+        }
+        let known = BTreeSet::from(["m0".to_string(), "m1".to_string()]);
+        assert_eq!(
+            prompt_lines(&chat, "vibe").without(&known),
+            format!(
+                "{NEW_MESSAGES}geordi@example.org: @vibe second\nvibe: answer two\n\
+                 horst@example.com: @vibe third\n{CLOSING}"
+            )
+        );
+    }
+
+    #[test]
+    fn messages_without_an_id_stay_apart() {
+        let mut chat = chat_with(vec![
+            ("horst@example.com", "one", MessageKind::Text),
+            ("geordi@example.org", "two", MessageKind::Text),
+            ("horst@example.com", "three", MessageKind::Text),
+        ]);
+        for (at, message) in chat.messages.iter_mut().enumerate() {
+            message.id = String::new();
+            message.at += chrono::Duration::seconds(at as i64 / 2);
+        }
+        let ids: BTreeSet<String> = prompt_lines(&chat, "vibe")
+            .lines
+            .into_iter()
+            .map(|line| line.id)
+            .collect();
+        assert_eq!(ids.len(), 3);
+        assert!(!ids.contains(""));
     }
 
     #[test]

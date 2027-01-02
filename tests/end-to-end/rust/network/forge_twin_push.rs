@@ -539,7 +539,7 @@ impl RemotePlugin for Plugin {
 struct Registered(Option<Arc<Plugin>>);
 
 impl RemotePlugins for Registered {
-    fn list(&self) -> Vec<Arc<dyn RemotePlugin>> {
+    fn list(&self, _: &Asking) -> Vec<Arc<dyn RemotePlugin>> {
         self.0
             .iter()
             .map(|plugin| plugin.clone() as Arc<dyn RemotePlugin>)

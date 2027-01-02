@@ -370,15 +370,19 @@ pub fn load_config() -> crate::model::Config {
         Ok(p) => p,
         Err(_) => return crate::model::Config::default(),
     };
-    let root = match find_project_root(&cwd) {
-        Some(r) => r,
-        None => return crate::model::Config::default(),
-    };
+    match find_project_root(&cwd) {
+        Some(root) => load_config_at(Some(&root)),
+        None => crate::model::Config::default(),
+    }
+}
 
+/// [`load_config`] for the project at `root`, and without one from the global
+/// personal layer alone.
+pub fn load_config_at(root: Option<&Path>) -> crate::model::Config {
     let mut merged: serde_json::Value =
         serde_json::to_value(crate::model::Config::default()).unwrap_or_default();
 
-    if let Some(defaults) = read_yaml_value(&defaults_config_path(&root)) {
+    if let Some(defaults) = root.and_then(|root| read_yaml_value(&defaults_config_path(root))) {
         deep_merge(&mut merged, &defaults);
     }
 
@@ -386,7 +390,7 @@ pub fn load_config() -> crate::model::Config {
         deep_merge(&mut merged, &global);
     }
 
-    if let Some(local) = read_yaml_value(&local_config_path(&root)) {
+    if let Some(local) = root.and_then(|root| read_yaml_value(&local_config_path(root))) {
         deep_merge(&mut merged, &local);
     }
 
