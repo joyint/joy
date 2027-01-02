@@ -1,0 +1,21 @@
+id: JOY-033B-67
+
+title: Publish the plugin SDK with the next joy release
+
+type: task
+
+status: new
+
+priority: high
+
+parent: JOY-0320-61
+
+capabilities:
+- implement
+
+created_by: claude delegated-by:horst.schwarz@joydev.com
+
+created: 2027-01-02T08:42:55.634068320Z
+
+description: The chapter on writing plugins points to joy-plugin-sdk on crates.io, which is not published yet. Before that release a person also takes crates/joy-bi/Cargo.toml out of release.version-files with `joy project set`, because the file is gone.
+

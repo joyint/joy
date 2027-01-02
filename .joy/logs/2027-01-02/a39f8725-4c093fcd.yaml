@@ -1,0 +1,6 @@
+branch: "feat/wasm-plugins-no-joy-forge"
+day: 2027-01-02
+checksum: { value: "sha256:b897934373cdc39c653bee941b3a0d3fc3810d3217f33cde2a00c04fec22705a", by: "claude delegated-by:horst.schwarz@joydev.com", at: "2027-01-02T08:42:55.638Z", events: 2 }
+events:
+- { at: "2027-01-02T08:42:55.579Z", target: "auth", event: auth.session_created, by: "claude delegated-by:horst.schwarz@joydev.com", details: "session created for claude via delegation token" }
+- { at: "2027-01-02T08:42:55.638Z", target: "JOY-033B-67", event: item.created, by: "claude delegated-by:horst.schwarz@joydev.com" }
