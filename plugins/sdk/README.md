@@ -87,8 +87,9 @@ The file and its directory carry the plugin's id. On Windows the directory is
 `%LOCALAPPDATA%\joy\plugins`. To use the plugin in one project only, put it at
 `.joy/plugins/hello/hello.wasm` there.
 
-`joy tutorial` builds a larger plugin step by step, with settings, a sign-in, a
-call to a server and a test. Its source is
+[Developing plugins](https://joyint.com/joy/docs/plugin-development/) builds a
+larger plugin step by step, with settings, a sign-in, a call to a server and a
+test. Its source is
 [plugins/example/digest](https://github.com/joyint/joy/tree/main/plugins/example/digest).
 
 ## Rights
