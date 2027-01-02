@@ -30,7 +30,9 @@ impl Plugin for Planner {
             id: "msplanner".into(),
             display: "MS Planner".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            readme: crate::README.into(),
+            summary:
+                "Keeps the items and the tasks of a Planner plan the same, in both directions."
+                    .into(),
             rights: Rights {
                 hosts: vec![
                     Host::Name(GRAPH_ADDRESS.into()),

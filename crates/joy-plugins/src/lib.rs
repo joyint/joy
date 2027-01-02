@@ -6,8 +6,8 @@
 //! in `wit/`.
 //!
 //! - [`Plugin`] is a loaded module; [`Scope`] is what one call may use.
-//! - [`services`] are the traits a host supplies, [`local`] their
-//!   implementations for the person's own machine.
+//! - [`services`] are the traits a host supplies, `local` their implementations
+//!   for the person's own machine, behind the feature `keychain`.
 //! - [`Remotes`] answers joy-core's questions with the plugins a [`Hosting`]
 //!   names.
 
@@ -20,6 +20,7 @@ mod adapter;
 mod bindings;
 pub mod built_in;
 mod cache;
+#[cfg(feature = "keychain")]
 pub mod local;
 pub mod net;
 mod plugin;

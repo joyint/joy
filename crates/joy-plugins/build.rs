@@ -22,22 +22,19 @@ fn main() {
         .copied()
         .filter(|id| !embedded.join(format!("{id}.wasm")).is_file())
         .collect();
-    let built = if missing.is_empty() {
-        Vec::new()
-    } else {
+    if !missing.is_empty() {
         assert!(
             plugins.join("Cargo.toml").is_file(),
             "embedded/ holds no module for {missing:?}"
         );
-        build(&plugins, &missing, &out)
-    };
+        build(&plugins, &missing, &out);
+    }
 
     let mut list = String::from("static BUILT_IN: &[BuiltIn] = &[\n");
     for id in BUILT_IN {
         let module = match missing.contains(id) {
             false => embedded.join(format!("{id}.wasm")),
-            true if built.contains(id) => out.join(format!("wasm32-wasip2/release/{id}.wasm")),
-            true => continue,
+            true => out.join(format!("wasm32-wasip2/release/{id}.wasm")),
         };
         writeln!(
             list,
@@ -49,8 +46,7 @@ fn main() {
     std::fs::write(out.join("built_in.rs"), list).expect("the output directory is writable");
 }
 
-/// Builds the plugins whose crates are there and answers which.
-fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
+fn build(plugins: &Path, ids: &[&str], out: &Path) {
     for part in [
         "Cargo.toml",
         "Cargo.lock",
@@ -59,15 +55,6 @@ fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
         "../crates/joy-model/src",
     ] {
         println!("cargo:rerun-if-changed={}", plugins.join(part).display());
-    }
-    let (there, absent): (Vec<&str>, Vec<&str>) = ids
-        .iter()
-        .partition(|id| plugins.join(id).join("Cargo.toml").is_file());
-    for id in &absent {
-        println!("cargo:warning=joy is built without the plugin {id}: plugins/{id} is missing");
-    }
-    if there.is_empty() {
-        return there;
     }
 
     // What the outer cargo sets for its own target does not fit this one.
@@ -90,7 +77,7 @@ fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
         "--target",
         "wasm32-wasip2",
     ]);
-    for id in &there {
+    for id in ids {
         println!("cargo:rerun-if-changed={}", plugins.join(id).display());
         cargo.args(["--package", id]);
     }
@@ -105,5 +92,4 @@ fn build<'a>(plugins: &Path, ids: &[&'a str], out: &Path) -> Vec<&'a str> {
         done.success(),
         "the built-in plugins were not built; `rustup target add wasm32-wasip2` adds the target"
     );
-    there
 }

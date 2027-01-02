@@ -38,6 +38,7 @@ fn evidence(
         host: host.to_string(),
         proxy: None,
         org_wall: None,
+        plugin_not_allowed: false,
     }
 }
 
@@ -62,6 +63,7 @@ fn every_state_has_a_word_and_an_old_word() {
         (Failure::NoPushRights, "no_push_rights", "denied"),
         (Failure::NeedsHostTrust, "needs_host_trust", "denied"),
         (Failure::ScopeMissing, "scope_missing", "denied"),
+        (Failure::PluginNotAllowed, "plugin_not_allowed", "denied"),
         (Failure::PluginMissing, "plugin_missing", "error"),
         (Failure::PluginOutdated, "plugin_outdated", "error"),
         (Failure::TlsUntrusted, "tls_untrusted", "error"),
@@ -311,6 +313,7 @@ fn a_proxy_407_names_the_proxy_and_the_two_texts_differ() {
             host: "github.com".to_string(),
             proxy: None,
             org_wall: None,
+            plugin_not_allowed: false,
         }
         .through_proxy("proxy.acme.example:8080")
     };
@@ -639,6 +642,46 @@ fn a_404_is_never_offline() {
         v.sentence
     );
     assert_ne!(v.failure, Failure::Offline);
+}
+
+#[test]
+fn a_plugin_without_permission_is_allowed_and_not_signed_in_to() {
+    let refused = |message: &str, credential| {
+        let mut one = https_fetch(
+            error(Code::GenericError, Class::Http, message),
+            "github.com",
+        );
+        one.credential = credential;
+        one.token_worked_before = false;
+        one.plugin_not_allowed = true;
+        classify(&one)
+    };
+    for message in [
+        "unexpected http status code: 401",
+        "unexpected http status code: 404",
+        "too many redirects or authentication replays",
+    ] {
+        assert_eq!(
+            refused(message, CredentialSource::NonePresented),
+            Failure::PluginNotAllowed,
+            "{message}"
+        );
+    }
+    // The machine's own helper had a login, and the server refused that one.
+    assert_eq!(
+        refused(
+            "unexpected http status code: 401",
+            CredentialSource::HelperPresented
+        ),
+        Failure::NeedsSignIn
+    );
+    assert_eq!(
+        refused(
+            "unexpected http status code: 503",
+            CredentialSource::NonePresented
+        ),
+        Failure::Offline
+    );
 }
 
 #[test]
@@ -1041,6 +1084,7 @@ fn the_button_is_a_label_and_the_instruction_is_behind_it() {
         Failure::NeedsSso,
         Failure::NeedsHostTrust,
         Failure::ScopeMissing,
+        Failure::PluginNotAllowed,
         Failure::PluginMissing,
         Failure::PluginOutdated,
         Failure::TlsUntrusted,

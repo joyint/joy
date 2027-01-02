@@ -50,7 +50,7 @@ joy-github = { workspace = true }
 joy-gitlab = { workspace = true }
 joy-gitea = { workspace = true }
 tempfile = "3"
-joy-plugins = { workspace = true }
+joy-plugins = { workspace = true, features = ["keychain"] }
 joy-chat = { version = "0.25.8", path = "../joy-chat" }
 joy-chat-store = { version = "0.25.8", path = "../joy-chat-store" }
 joy-ai = { version = "0.25.8", path = "../joy-ai" }

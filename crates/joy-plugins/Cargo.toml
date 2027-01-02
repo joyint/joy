@@ -12,8 +12,13 @@ include = ["/src", "/wit", "/build.rs", "/embedded/*.wasm"]
 [package.metadata.dist]
 dist = false
 
+[features]
+# `local`: the services of a host on the person's own machine, with the
+# operating system's credential store. Off, nothing links libdbus.
+keychain = ["joy-core/keychain"]
+
 [dependencies]
-joy-core = { workspace = true, features = ["keychain"] }
+joy-core = { workspace = true }
 joy-process = { workspace = true }
 joy-crypt = { workspace = true }
 wasmtime = { version = "52.0.1", default-features = false, features = [
@@ -28,7 +33,7 @@ wasmtime = { version = "52.0.1", default-features = false, features = [
 wasmtime-wasi = { version = "52.0.1", default-features = false, features = ["p2"] }
 wasmtime-wasi-http = { version = "52.0.1", default-features = false, features = ["p2"] }
 tokio = { version = "1.43", features = ["rt-multi-thread", "time", "sync"] }
-ureq = { version = "3.4", default-features = false, features = [
+ureq = { version = "3.5", default-features = false, features = [
     "rustls-no-provider",
     "_ring",
     "platform-verifier",
@@ -64,3 +69,4 @@ tempfile = "3"
 [[test]]
 name = "components"
 path = "tests/components/main.rs"
+required-features = ["keychain"]

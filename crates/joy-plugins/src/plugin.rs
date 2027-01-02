@@ -153,6 +153,13 @@ impl Plugin {
         )
     }
 
+    /// Who is signed in through a plugin that answers nothing about remotes: ids
+    /// and labels. Such a plugin offers them as the choices of `account`, the
+    /// argument of `login` and `logout`.
+    pub fn accounts(&self, scope: &Scope) -> Result<Vec<(String, String)>, Error> {
+        self.choices(scope, "account", None)
+    }
+
     /// Whether the plugin accepts a value. Storing it is the caller's.
     pub fn check(&self, scope: &Scope, key: &str, value: &str) -> Result<(), Error> {
         let (key, value) = (key.to_string(), value.to_string());
@@ -422,5 +429,5 @@ fn flat<T>(answer: Result<Result<T, WitError>, Error>) -> Result<T, Error> {
     answer?.map_err(Error::from)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "keychain"))]
 mod tests;

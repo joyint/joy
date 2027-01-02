@@ -5,6 +5,9 @@
 //! module, puts it at its place and writes `index.json`. The seed of the
 //! signing key is read in hex from `JOY_PLUGIN_SIGNING_KEY`. Without arguments
 //! it prints the public half of that key.
+//!
+//! `registry --unsigned <directory> <module>...` lays out the modules as they
+//! are and reads no key.
 
 use std::path::Path;
 
@@ -16,6 +19,10 @@ const KEY: &str = "JOY_PLUGIN_SIGNING_KEY";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(("--unsigned", rest)) = args.split_first().map(|(a, rest)| (a.as_str(), rest)) {
+        let (directory, modules) = rest.split_first().ok_or("name the directory")?;
+        return fill(Path::new(directory), modules, |module| module);
+    }
     let seed = std::env::var(KEY).map_err(|_| format!("{KEY} is not set"))?;
     let seed: [u8; 32] = hex::decode(seed.trim())
         .ok()
@@ -26,14 +33,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", key.public_key().to_hex());
         return Ok(());
     };
-    let directory = Path::new(directory);
+    fill(Path::new(directory), modules, |module| {
+        signature::sign(&module, &key)
+    })
+}
+
+/// Puts every module at its place, as `finish` makes it, and writes the index.
+fn fill(
+    directory: &Path,
+    modules: &[String],
+    finish: impl Fn(Vec<u8>) -> Vec<u8>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut index = Index::default();
     for module in modules {
-        let signed = signature::sign(&std::fs::read(module)?, &key);
-        let offer = Offer::of(&signed)?;
+        let module = finish(std::fs::read(module)?);
+        let offer = Offer::of(&module)?;
         let file = directory.join(&offer.url);
         std::fs::create_dir_all(file.parent().unwrap_or(directory))?;
-        std::fs::write(&file, &signed)?;
+        std::fs::write(&file, &module)?;
         println!("{} {}: {}", offer.id, offer.version, file.display());
         index.plugins.push(offer);
     }

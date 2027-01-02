@@ -18,7 +18,7 @@ impl Plugin for Digest {
             id: "digest".into(),
             display: "Digest".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            readme: "Lists the open items and sends them to your server.".into(),
+            summary: "Lists the open items and sends them to your server.".into(),
             rights: Rights {
                 hosts: vec![Host::Setting("server".into())],
                 items: ItemRights::READ,

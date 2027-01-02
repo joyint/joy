@@ -1521,6 +1521,7 @@ fn a_token_that_authenticated_in_another_process_feeds_the_push_row() {
         host: "127.0.0.1".to_string(),
         proxy: None,
         org_wall: None,
+        plugin_not_allowed: false,
     });
     assert_eq!(refused, contact::Failure::NoPushRights);
     drop(machine);

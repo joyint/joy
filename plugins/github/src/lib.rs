@@ -32,7 +32,7 @@ struct GitHub;
 impl Forge for GitHub {
     const ID: &'static str = "github";
     const DISPLAY: &'static str = "GitHub";
-    const README: &'static str = include_str!("../README.md");
+    const SUMMARY: &'static str = "Sign in to GitHub, see your repositories and publish releases.";
     const HOSTS: &'static [&'static str] = &["github.com", "*.github.com"];
     const ENV: &'static [&'static str] = &[
         "GH_TOKEN",

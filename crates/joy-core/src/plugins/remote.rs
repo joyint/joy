@@ -97,7 +97,7 @@ impl std::fmt::Debug for Credential {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     /// A stable word: `not-allowed`, `no-sign-in`, `no-access`,
-    /// `needs-approval`, `busy`, `offline`, `unavailable` or `failed`.
+    /// `needs-approval`, `not-allowed`, `busy`, `offline`, `unavailable` or `failed`.
     pub reason: String,
     pub message: String,
     pub next_step: Option<String>,

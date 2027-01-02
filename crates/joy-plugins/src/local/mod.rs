@@ -7,6 +7,7 @@
 mod exec;
 mod library;
 mod machine;
+mod package;
 mod permissions;
 mod redirect;
 mod secrets;
@@ -22,6 +23,7 @@ use joy_core::plugins::Error;
 pub use exec::Programs;
 pub use library::{Found, Library, Places, Source};
 pub use machine::{Chosen, Machine, Person, Unlocked};
+pub use package::{package_command, PackageTask};
 pub use permissions::{Permissions, Standing};
 pub use redirect::Redirects;
 pub use secrets::{Holder, Keychain};
