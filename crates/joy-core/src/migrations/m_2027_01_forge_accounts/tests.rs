@@ -284,6 +284,16 @@ fn a_silent_keychain_is_asked_again_later_and_an_answer_only_once() {
 }
 
 #[test]
+fn a_well_known_server_nobody_noted_does_not_keep_the_takeover_open() {
+    let (home, _config) = home();
+    let silent = Stores::default();
+    silent.silent.set(true);
+    take_over_once(&silent).unwrap();
+    let marker = home.path().join("state/joy/plugins/forge-accounts-2027-01");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), DONE);
+}
+
+#[test]
 fn the_servers_of_forges_yaml_become_settings() {
     let (_home, config) = home();
     let yaml = "\
