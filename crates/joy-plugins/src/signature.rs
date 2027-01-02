@@ -12,7 +12,10 @@ const SIGNATURE: usize = 64;
 const HEAD: &[u8] = b"\x00\x4e\x0djoy:signature";
 
 /// The makers joy knows, each with the public half of its key in hex.
-const KNOWN: &[(&str, &str)] = &[];
+const KNOWN: &[(&str, &str)] = &[(
+    JOYINT,
+    "65eebece63d60cbc23b04c5ea8e61184e327c707c0e733656ad4239d19d8f131",
+)];
 
 /// Who ships the built-in plugins. The name keys the permissions and the
 /// credentials kept for them, so it does not change; people read [`shown`].
@@ -131,5 +134,13 @@ mod tests {
     #[test]
     fn every_known_key_can_be_read() {
         assert_eq!(known().len(), KNOWN.len());
+    }
+
+    #[test]
+    fn the_shipper_is_known_and_a_module_of_another_key_has_no_maker() {
+        let makers = known();
+        assert!(makers.iter().any(|maker| maker.name == JOYINT));
+        let signed = sign(b"\0asm module", &Keypair::from_random());
+        assert_eq!(maker(&signed, &makers), None);
     }
 }
