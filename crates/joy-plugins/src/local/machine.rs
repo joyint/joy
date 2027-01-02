@@ -33,9 +33,10 @@ const DELEGATION: &str = "delegation";
 pub trait Person: Send + Sync {
     fn ui(&self) -> Arc<dyn Ui>;
 
-    /// Shows what the plugin wants and answers whether the person allows it.
-    /// Called only where a person can answer.
-    fn allows(&self, found: &Found, manifest: &Manifest) -> bool;
+    /// Shows what the plugin wants and answers whether the person allows it,
+    /// `None` when the question went unanswered. Called only where a person
+    /// can answer.
+    fn allows(&self, found: &Found, manifest: &Manifest) -> Option<bool>;
 
     /// The plugin was needed and nobody could be asked to allow it.
     fn is_missed(&self, _manifest: &Manifest) {}
@@ -147,7 +148,9 @@ impl Machine {
         if now != Standing::Open {
             return Ok(now);
         }
-        let allowed = self.person.allows(found, manifest);
+        let Some(allowed) = self.person.allows(found, manifest) else {
+            return Ok(Standing::Open);
+        };
         self.permissions.answer(found, &manifest.rights, allowed)?;
         Ok(match allowed {
             true => Standing::Allowed,

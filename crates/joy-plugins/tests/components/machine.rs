@@ -17,7 +17,7 @@ use joy_core::model::project::{Member, MemberCapabilities};
 use joy_core::plugins::remote::Asking;
 use joy_core::plugins::Error;
 use joy_core::store::{load_project, save_project};
-use joy_plugins::local::{Found, Library, Machine, Person, Places, Source, Unlocked};
+use joy_plugins::local::{Found, Library, Machine, Person, Places, Source, Standing, Unlocked};
 use joy_plugins::services::{Nobody, Ui};
 use joy_plugins::{Hosting, Manifest, Network, Policy, Scope};
 
@@ -54,9 +54,10 @@ impl Person for AtDesk {
         Arc::new(Nobody)
     }
 
-    fn allows(&self, _: &Found, _: &Manifest) -> bool {
+    fn allows(&self, _: &Found, _: &Manifest) -> Option<bool> {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        self.answers.lock().unwrap().remove(0)
+        let mut answers = self.answers.lock().unwrap();
+        (!answers.is_empty()).then(|| answers.remove(0))
     }
 
     fn unlock(&self, _: &Path, _: HostKind) -> Result<Unlocked, Error> {
@@ -163,6 +164,19 @@ fn a_person_is_asked_once() {
         .machine
         .allowed_one("example", HostKind::Background)
         .is_ok());
+}
+
+#[test]
+fn a_question_nobody_answered_stores_nothing() {
+    let case = Case::new(&[]);
+    let open = case.machine.allowed_one("example", HostKind::Interactive);
+    assert!(matches!(open, Err(Error::NotAllowed(_))));
+    let found = case.machine.first("example").unwrap();
+    let rights = &found.plugin.manifest().rights;
+    assert_eq!(
+        case.machine.permissions().standing(&found.found, rights),
+        Ok(Standing::Open)
+    );
 }
 
 #[test]

@@ -176,11 +176,11 @@ impl Person for AtTerminal {
         Arc::new(Terminal::default())
     }
 
-    fn allows(&self, found: &Found, manifest: &Manifest) -> bool {
+    fn allows(&self, found: &Found, manifest: &Manifest) -> Option<bool> {
         let mut out = std::io::stderr();
         let _ = writeln!(out, "{}", request(found, manifest));
         let stdin = std::io::stdin();
-        crate::prompt::yes_or_no("Allow?", false, &mut stdin.lock(), &mut out).unwrap_or(false)
+        crate::prompt::answer("Allow?", false, &mut stdin.lock(), &mut out).ok()?
     }
 
     fn is_missed(&self, manifest: &Manifest) {

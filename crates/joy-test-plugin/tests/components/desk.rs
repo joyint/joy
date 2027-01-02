@@ -64,8 +64,8 @@ impl Person for AtDesk {
         self.0.clone()
     }
 
-    fn allows(&self, _: &Found, _: &Manifest) -> bool {
-        true
+    fn allows(&self, _: &Found, _: &Manifest) -> Option<bool> {
+        Some(true)
     }
 
     fn unlock(&self, _: &Path, _: HostKind) -> Result<Unlocked, Error> {

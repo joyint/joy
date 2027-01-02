@@ -39,18 +39,28 @@ pub fn yes_or_no(
     input: &mut impl io::BufRead,
     out: &mut impl io::Write,
 ) -> io::Result<bool> {
+    Ok(answer(question, default, input, out)?.unwrap_or(default))
+}
+
+/// Like [`yes_or_no`], but `None` where the input closed before any answer.
+pub fn answer(
+    question: &str,
+    default: bool,
+    input: &mut impl io::BufRead,
+    out: &mut impl io::Write,
+) -> io::Result<Option<bool>> {
     let hint = if default { "Y/n" } else { "y/N" };
     loop {
         write!(out, "{question} ({hint}) ")?;
         out.flush()?;
         let mut line = String::new();
         if input.read_line(&mut line)? == 0 {
-            return Ok(default);
+            return Ok(None);
         }
         match line.trim().to_ascii_lowercase().as_str() {
-            "" => return Ok(default),
-            "y" | "yes" => return Ok(true),
-            "n" | "no" => return Ok(false),
+            "" => return Ok(Some(default)),
+            "y" | "yes" => return Ok(Some(true)),
+            "n" | "no" => return Ok(Some(false)),
             _ => writeln!(out, "Please answer y or n.")?,
         }
     }
@@ -101,6 +111,19 @@ mod tests {
         assert!(!answered("\n", false).0);
         assert!(!answered("", false).0, "a closed stdin takes the default");
         assert!(answered("", true).0);
+    }
+
+    #[test]
+    fn a_closed_stdin_gives_no_answer() {
+        let mut out: Vec<u8> = Vec::new();
+        assert_eq!(
+            answer("Allow?", false, &mut &b""[..], &mut out).unwrap(),
+            None
+        );
+        assert_eq!(
+            answer("Allow?", false, &mut &b"\n"[..], &mut out).unwrap(),
+            Some(false)
+        );
     }
 
     #[test]
