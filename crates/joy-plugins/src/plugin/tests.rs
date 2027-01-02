@@ -106,3 +106,46 @@ fn a_plugin_that_waits_for_joy_is_stopped() {
     assert!(matches!(answer, Err(Ended::Late)), "{answer:?}");
     assert!(asked);
 }
+
+/// The fields of every event, as text.
+#[derive(Clone, Default)]
+struct Said(Arc<Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for Said {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut text = String::new();
+        event.record(
+            &mut |_: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                text.push_str(&format!("{value:?} "));
+            },
+        );
+        self.0.lock().unwrap().push(text);
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+#[test]
+fn a_call_on_the_windows_thread_is_warned_about() {
+    let home = tempfile::tempdir().unwrap();
+    for name in ["HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"] {
+        std::env::set_var(name, home.path());
+    }
+    let plugin = Plugin::load(joy_test_plugin::EXAMPLE).unwrap();
+    joy_core::host::mark_window_thread();
+    let said = Said::default();
+    tracing::subscriber::with_default(said.clone(), || {
+        plugin.handles(None, "https://git.example.com/acme/api.git");
+    });
+    let said = said.0.lock().unwrap();
+    let warned = |line: &String| line.contains("window's thread") && line.contains("plugin call");
+    assert!(said.iter().any(warned), "{said:?}");
+}

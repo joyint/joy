@@ -661,7 +661,10 @@ fn an_ai_uses_the_sign_in_and_neither_renews_nor_ends_it() {
     let args = [("server", forge.base())];
     let args = args.each_ref().map(|(name, value)| (*name, value.as_str()));
     let refused = desk.run_with(&delegated, "github", "logout", &args);
-    assert!(matches!(&refused, Err(Error::Denied(_))), "{refused:?}");
+    assert!(
+        matches!(&refused, Err(Error::Unavailable(_))),
+        "{refused:?}"
+    );
     let accounts = github.accounts(&forge.base(), &asking()).unwrap();
     assert_eq!(accounts.len(), 1);
 }
