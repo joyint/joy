@@ -151,10 +151,12 @@ run the installer"
     run -1 --separate-stderr joy github logout --json
     [ "$(jq -r '.data.state' <<< "$output")" = "error" ]
 
+    unset JOY_PLUGINS_ALLOWED
     joy plugins disable github
     run -1 --separate-stderr joy github login --server github.test --json </dev/null
     [ "$(jq -r '.data.state' <<< "$output")" = "plugin_not_allowed" ]
     [ "$(jq -r '.data.action' <<< "$output")" = "run \`joy plugins enable github\`" ]
+    joy init --name "Test" >/dev/null
     run -1 joy project set forge github
     [[ "$output" == *"GitHub is not allowed on this machine"* ]]
     teardown_fake
