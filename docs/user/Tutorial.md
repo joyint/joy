@@ -74,7 +74,7 @@ Joy creates a `.joy/` directory inside your repo:
 ├── releases/              Release records
 ├── logs/                  Event log (audit trail)
 ├── config.defaults.yaml   Project defaults (committed)
-├── project.defaults.yaml  Joy's recommended project settings
+├── project.defaults.yaml  Joy's recommended project settings (not committed)
 └── hooks/                 Git hooks of this clone (not committed)
 ```
 
@@ -403,7 +403,7 @@ joy installed its hooks and kept yours: .husky still runs after joy's.
 Joy commits, tags, fetches and pushes by itself and needs no `git` program for it. Three things are worth knowing:
 
 - **Joy's own commits are not signed.** The commits Joy writes for you (`joy: add ...`, `bump to v1.2.3`) carry no GPG or SSH signature. A branch with "require signed commits" will refuse them. Your own `git commit` is unaffected.
-- **Joy commits only what Joy wrote.** A `joy` command stages and commits its own files - `.joy/`, and for a release the version files you configured. Work you have staged yourself stays staged and stays yours.
+- **Joy commits only what Joy wrote.** A `joy` command stages its own files - `.joy/`, and for a release the version files you configured - and they go into your next commit. With `joy config set workflow.auto-git commit` joy commits them right away. Work you have staged yourself stays staged and stays yours.
 - **A command may wait before it contacts a forge.** Joy spaces its requests per host so a forge does not throttle you. On Codeberg that can be up to about two seconds before a single contact starts.
 
 ### Releases
@@ -961,7 +961,7 @@ joy 0.15.0: synced this repo (previous marker: 0.14.2), committed as 3f2a1b9.
 ```
 
 If the file mentioned alongside that line is your AI tool's instruction
-file (CLAUDE.md, COPILOT.md, QWEN.md, AGENTS.md), re-read it; the
+file (CLAUDE.md, copilot-instructions.md, QWEN.md, AGENTS.md), re-read it; the
 in-context copy may now be stale. To opt out per project, set
 `auto-sync: false` in `.joy/config.yaml`; `joy update` then becomes
 the only path that touches in-repo state.
