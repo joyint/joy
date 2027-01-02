@@ -600,7 +600,7 @@ fn a_404_is_never_offline() {
         v.sentence
     );
 
-    // Where the connector found the wall, the same 404 is the wall, and
+    // Where the plugin found the wall, the same 404 is the wall, and
     // the page an owner acts on travels with it.
     let mut walled = https_fetch(
         error(
@@ -791,7 +791,7 @@ fn the_oracle_is_asked_once_per_host_and_decides_the_github_403() {
     );
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     // The call is limited, not the verdict: inside the strike window the
-    // connector is not asked again AND its answer still stands.
+    // plugin is not asked again AND its answer still stands.
     for _ in 0..5 {
         assert_eq!(classify(&forbidden()), Failure::NeedsOrgApproval);
     }
@@ -861,28 +861,6 @@ fn the_rate_limit_sentence_carries_the_wait_when_there_is_one() {
     assert_eq!(
         rate_limited_sentence("github.com", Duration::from_secs(20)),
         "GitHub is rate limiting us, retrying in 1 minute."
-    );
-}
-
-#[test]
-fn the_connectors_answers_are_states() {
-    assert_eq!(
-        classify_plugin(&PluginEvidence::Missing),
-        Failure::PluginMissing
-    );
-    assert_eq!(
-        classify_plugin(&PluginEvidence::Outdated),
-        Failure::PluginOutdated
-    );
-    assert_eq!(
-        classify_plugin(&PluginEvidence::ScopeMissing),
-        Failure::ScopeMissing
-    );
-    assert_eq!(
-        classify_plugin(&PluginEvidence::NeedsSso {
-            url: Some("https://github.com/orgs/acme/sso".into())
-        }),
-        Failure::NeedsSso
     );
 }
 
@@ -1023,38 +1001,6 @@ fn libgit2s_own_words_never_become_a_contacts_sentence() {
 
     reset_credential_memory();
     set_gaps("");
-}
-
-#[test]
-fn a_connector_answer_carries_its_sentence_and_its_action() {
-    let sso = PluginEvidence::NeedsSso {
-        url: Some("https://github.com/orgs/acme/sso".into()),
-    };
-    let v = plugin_verdict(&sso, "github.com");
-    assert_eq!(v.failure, Failure::NeedsSso);
-    assert_eq!(
-        v.sentence,
-        "Your organisation requires single sign-on for this login."
-    );
-    assert_eq!(v.next_step.as_deref(), Some("open the sign-on page"));
-    assert_eq!(
-        v.action.as_deref(),
-        Some("https://github.com/orgs/acme/sso")
-    );
-    assert!(v.detail.is_empty(), "no libgit2 was involved");
-
-    let e = plugin_failed(&PluginEvidence::Missing, "github.com");
-    assert_eq!(failure_of(&e), Failure::PluginMissing);
-    assert_eq!(
-        e.to_string(),
-        "The GitHub connector is missing on this machine. (repair)"
-    );
-    // a connector that answered `scope_missing` says WHAT it does not
-    // allow, in the own words
-    assert_eq!(
-        plugin_verdict(&PluginEvidence::ScopeMissing, "gitlab.com").sentence,
-        "Your GitLab sign in does not allow creating projects."
-    );
 }
 
 #[test]

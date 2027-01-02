@@ -105,7 +105,7 @@ pub fn process_host() -> HostKind {
 static WINDOW_THREAD: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
 
 /// A window host names its window thread once, from that thread (the desktop at
-/// setup). Slow work (a forge connector call, a launcher check) on it holds the
+/// setup). Slow work (a plugin call, a launcher check) on it holds the
 /// window still; [`warn_if_window_thread`] makes that visible.
 pub fn mark_window_thread() {
     let _ = WINDOW_THREAD.set(std::thread::current().id());

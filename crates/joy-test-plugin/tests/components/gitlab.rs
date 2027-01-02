@@ -102,3 +102,38 @@ fn a_server_without_releases_says_so() {
         .publish_release(&url, &release, &asking());
     assert!(matches!(answer, Err(Error::Unavailable(_))), "{answer:?}");
 }
+
+#[test]
+fn signing_out_takes_the_token_back_at_the_server() {
+    let desk = Desk::new();
+    let forge = FakeForge::start(|call| match call.path.as_str() {
+        "/oauth/authorize_device" => Reply::json(
+            200,
+            json!({
+                "device_code": "d1",
+                "user_code": "ABCD-1234",
+                "verification_uri": "https://git.example.com/oauth/device",
+                "expires_in": 300,
+                "interval": 1,
+            })
+            .to_string(),
+        ),
+        "/oauth/token" => Reply::json(
+            200,
+            json!({ "access_token": "glpat-anna", "scope": "api" }).to_string(),
+        ),
+        "/oauth/revoke" => Reply::json(200, "{}"),
+        _ => answer(call),
+    });
+    enter("gitlab", &forge.base(), &[("client-id", "app")]);
+    let args = [("server", forge.base())];
+    let args = args.each_ref().map(|(name, value)| (*name, value.as_str()));
+    desk.run("gitlab", "login", &args).unwrap();
+    assert!(!forge.saw("POST", "/oauth/revoke"));
+
+    desk.run("gitlab", "logout", &args).unwrap();
+
+    let calls = forge.calls();
+    let revoked = calls.iter().find(|call| call.path == "/oauth/revoke");
+    assert!(revoked.unwrap().body.contains("token=glpat-anna"));
+}

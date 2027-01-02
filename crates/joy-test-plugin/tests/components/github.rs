@@ -23,6 +23,10 @@ struct Server {
     renewals: Mutex<u32>,
     down: Mutex<bool>,
     polls: Mutex<u32>,
+    /// How the person's code ends instead of a sign-in.
+    ends: Mutex<Option<&'static str>>,
+    /// How many seconds the first token is good for.
+    lasts: Mutex<u32>,
 }
 
 impl Server {
@@ -30,6 +34,7 @@ impl Server {
         let server = Arc::new(Server {
             good: Mutex::new(good.into()),
             scopes: Mutex::new("repo, user:email".into()),
+            lasts: Mutex::new(28800),
             ..Server::default()
         });
         let answers = server.clone();
@@ -123,13 +128,13 @@ impl Server {
     }
 
     fn token(&self, call: &Call) -> Reply {
-        let granted = |access: &str| {
+        let granted = |access: &str, lasts: u32| {
             Reply::json(
                 200,
                 json!({
                     "access_token": access,
                     "refresh_token": format!("{access}-refresh"),
-                    "expires_in": 28800,
+                    "expires_in": lasts,
                     "scope": "repo,user:email",
                 })
                 .to_string(),
@@ -143,25 +148,29 @@ impl Server {
             }
             *self.good.lock().unwrap() = "gho_2".into();
             *self.refresh.lock().unwrap() = "gho_2-refresh".into();
-            return granted("gho_2");
+            return granted("gho_2", 28800);
         }
         if call.body.contains("grant_type=authorization_code") {
             return match call.body.contains("code=c%2F2") {
                 true => {
                     *self.good.lock().unwrap() = "gho_1".into();
-                    granted("gho_1")
+                    granted("gho_1", 28800)
                 }
                 false => Reply::json(200, r#"{"error":"bad_verification_code"}"#),
             };
         }
         let mut polls = self.polls.lock().unwrap();
         *polls += 1;
+        if let Some(word) = *self.ends.lock().unwrap() {
+            return Reply::json(200, json!({ "error": word }).to_string());
+        }
         match *polls {
             1 => Reply::json(200, r#"{"error":"authorization_pending"}"#),
+            2 => Reply::hang_up(),
             _ => {
                 *self.good.lock().unwrap() = "gho_1".into();
                 *self.refresh.lock().unwrap() = "gho_1-refresh".into();
-                granted("gho_1")
+                granted("gho_1", *self.lasts.lock().unwrap())
             }
         }
     }
@@ -604,4 +613,140 @@ fn a_release_says_what_the_sign_in_lacks() {
         "{refused}"
     );
     assert!(!forge.saw("POST", "/api/v3/repos/acme/api/releases"));
+}
+
+#[test]
+fn a_code_that_led_to_nothing_says_why() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("");
+    enter("github", &forge.base(), &[("client-id", "app")]);
+    for (word, said) in [
+        ("expired_token", "nobody finished the sign-in"),
+        ("access_denied", "was refused there"),
+        (
+            "device_flow_disabled",
+            "refuses the sign-in: device_flow_disabled",
+        ),
+    ] {
+        *server.ends.lock().unwrap() = Some(word);
+        let refused = desk.run("github", "login", &[("server", &forge.base())]);
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains(said), "{refused}");
+    }
+    let accounts = desk.plugin("github").accounts(&forge.base(), &asking());
+    assert!(accounts.unwrap().is_empty());
+}
+
+#[test]
+fn an_ai_uses_the_sign_in_and_neither_renews_nor_ends_it() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("");
+    enter("github", &forge.base(), &[("client-id", "app")]);
+    desk.run("github", "login", &[("server", &forge.base())])
+        .unwrap();
+    let delegated = asking().with_host(HostKind::Delegated);
+    let github = desk.plugin("github");
+    let secret = |renew| {
+        github
+            .credential(&remote(&forge), Access::Write, renew, &delegated)
+            .map(|credential| credential.secret)
+            .map_err(|refusal| refusal.reason)
+    };
+    assert_eq!(secret(false), Ok("gho_1".into()));
+
+    *server.good.lock().unwrap() = "gho_2".into();
+    assert_eq!(secret(true), Err("no-sign-in".into()));
+    assert_eq!(*server.renewals.lock().unwrap(), 0);
+
+    let args = [("server", forge.base())];
+    let args = args.each_ref().map(|(name, value)| (*name, value.as_str()));
+    let refused = desk.run_with(&delegated, "github", "logout", &args);
+    assert!(matches!(&refused, Err(Error::Denied(_))), "{refused:?}");
+    let accounts = github.accounts(&forge.base(), &asking()).unwrap();
+    assert_eq!(accounts.len(), 1);
+}
+
+#[test]
+fn two_at_once_renew_the_token_once() {
+    let desk = Desk::new();
+    let (server, forge) = Server::start("");
+    *server.lasts.lock().unwrap() = 30;
+    enter("github", &forge.base(), &[("client-id", "app")]);
+    desk.run("github", "login", &[("server", &forge.base())])
+        .unwrap();
+    let github = desk.plugin("github");
+    let url = remote(&forge);
+    let start = std::sync::Barrier::new(2);
+    let secret = || {
+        start.wait();
+        let credential = github.credential(&url, Access::Write, false, &asking());
+        credential.unwrap().secret
+    };
+    let secrets = std::thread::scope(|scope| {
+        [scope.spawn(secret), scope.spawn(secret)].map(|thread| thread.join().unwrap())
+    });
+    assert_eq!(secrets, ["gho_2", "gho_2"]);
+    assert_eq!(*server.renewals.lock().unwrap(), 1);
+}
+
+#[test]
+fn an_organization_that_has_not_approved_joy_is_told_apart_from_a_missing_repository() {
+    let desk = Desk::new();
+    let wall = || {
+        Reply::json(
+            403,
+            r#"{"message":"Although you appear to have the correct authorization, the `acme` organization has enabled OAuth App access restrictions."}"#,
+        )
+    };
+    let forge = FakeForge::start(move |call| match call.path.as_str() {
+        "/api/v3/user" => Reply::json(200, r#"{"id":7,"login":"anna"}"#)
+            .with_header("X-OAuth-Scopes", "repo, user:email"),
+        "/api/v3/repos/acme/open" | "/api/v3/orgs/acme" => wall(),
+        "/api/v3/orgs/other" => Reply::json(200, "{}"),
+        _ => Reply::not_found(),
+    });
+    signed_in(&desk, &forge, "ghp_1");
+    let github = desk.plugin("github");
+    let refused = |path: &str| {
+        let url = format!("{}/{path}.git", forge.base());
+        let refusal = github
+            .credential(&url, Access::Read, false, &asking())
+            .unwrap_err();
+        (refusal.reason, refusal.next_step)
+    };
+    let page = format!(
+        "{}/organizations/acme/settings/oauth_application_policy",
+        forge.base()
+    );
+    for path in ["acme/open", "acme/hidden"] {
+        assert_eq!(
+            refused(path),
+            ("needs-approval".to_string(), Some(page.clone())),
+            "{path}"
+        );
+    }
+    for path in ["other/missing", "nobody/missing"] {
+        assert_eq!(refused(path), ("no-access".to_string(), None), "{path}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sign_in_of_gh_is_named_with_the_command_that_ends_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let desk = Desk::new();
+    let programs = desk.path().join("programs");
+    std::fs::create_dir(&programs).unwrap();
+    let gh = programs.join("gh");
+    let hosts = r#"{"hosts":{"git.example.com":[{"login":"anna","active":true}]}}"#;
+    std::fs::write(&gh, format!("#!/bin/sh\necho '{hosts}'\n")).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::env::set_var("PATH", format!("{}:/usr/bin:/bin", programs.display()));
+
+    let said = desk.run("github", "logout", &[("server", "https://git.example.com")]);
+
+    let command = "gh auth logout --hostname git.example.com --user anna";
+    let said = said.unwrap();
+    assert!(said.contains(command), "{said}");
 }

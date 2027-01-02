@@ -871,22 +871,16 @@ pub(crate) fn add_ai_member(
     )
 }
 
-/// What a platform serves as its public key, fetched with the proxy and
-/// the certificates git is set up with.
-fn fetch_platform_key(root: &std::path::Path, url: &str) -> Result<String> {
-    let git = joy_forge_net::gitconfig::GitConfig::load(Some(root));
-    let trust = joy_forge_net::trust::decide(None, &git, &mut |sentence| {
-        eprintln!("joy: {sentence}");
-    });
-    let http = joy_forge_net::Http::new(trust, git, format!("joy/{}", env!("CARGO_PKG_VERSION")));
-    let answer = http.get(url).call().map_err(|e| anyhow::anyhow!("{e}"))?;
-    if !answer.ok() {
-        bail!(
-            "{url} answered {}: that is no platform that runs jobs",
-            answer.status
-        );
+/// What a platform serves as its public key.
+fn fetch_platform_key(url: &str) -> Result<String> {
+    let (status, body) = crate::plugins::network()
+        .read(url, std::time::Duration::from_secs(15))
+        .map_err(|e| anyhow::anyhow!("{url} could not be reached: {e}"))?;
+    if !(200..300).contains(&status) {
+        bail!("{url} answered {status}: that is no platform that runs jobs");
     }
-    joy_core::auth::platform::read_key(&answer.body).map_err(|why| anyhow::anyhow!(why))
+    joy_core::auth::platform::read_key(&String::from_utf8_lossy(&body))
+        .map_err(|why| anyhow::anyhow!(why))
 }
 
 /// `joy project member add --platform <URL>`: fetch the platform's key
@@ -898,7 +892,7 @@ fn add_platform(url: &str, project: &mut Project, ctx: &mut Context) -> Result<(
     if project.has_member_key(&domain) {
         bail!("member {domain} already exists");
     }
-    let key = fetch_platform_key(&ctx.root, &platform::key_url(&domain))?;
+    let key = fetch_platform_key(&platform::key_url(&domain))?;
     put_platform(&domain, &key, project, ctx)?;
     if crate::output::is_json() {
         return crate::output::emit(serde_json::json!({ "added": domain, "key": key }));

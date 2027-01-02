@@ -29,7 +29,7 @@ pub enum ForgeKind {
 }
 
 impl ForgeKind {
-    /// The kind a forge plugin's id names (`forge_plugins::FORGE_PLUGINS`).
+    /// The kind a forge plugin's id names.
     pub fn from_plugin_id(id: &str) -> Option<ForgeKind> {
         match id.trim().to_ascii_lowercase().as_str() {
             "github" => Some(ForgeKind::GitHub),
@@ -1094,8 +1094,7 @@ fn contact_plan(
     };
     // A caller with its own credential, and a remote with no forge behind it (a
     // path, `file://`, the git protocol), get one contact over the configured
-    // remote: asking a connector about a directory would spawn three processes
-    // per contact and learn nothing.
+    // remote: no plugin has anything to say about a directory.
     let transport = super::contact::transport_of(&url);
     if !auth.is_local() || transport == super::contact::Transport::Local {
         return Ok(Plan::single(&url, LegCredential::Machine));
@@ -1111,11 +1110,11 @@ fn contact_plan(
     };
     let memory = fresh_memory(&host, &probe, over_ssh);
     // A host ssh already worked for never goes to the twin, whatever tokens
-    // exist, so no connector is asked for one.
+    // exist, so no plugin is asked for one.
     let ssh_works = memory
         .as_ref()
         .is_some_and(|memory| memory.state == super::resolver::TransportState::SshWorked);
-    // The connector is asked per host and not per contact; the answer of the
+    // The plugin is asked per host and not per contact; the answer of the
     // last five minutes is what a 1 Hz poll reads.
     let root = repo.workdir().map(Path::to_path_buf);
     let facts = if ssh_works {
@@ -1164,7 +1163,7 @@ fn fresh_memory(
 }
 
 /// The `Auth` one leg contacts with: the caller's own for the
-/// configured remote, and the connector's token for the twin.
+/// configured remote, and the plugin's token for the twin.
 fn leg_auth(auth: &Auth, leg: &Leg) -> Auth {
     match &leg.credential {
         LegCredential::Machine => auth.clone(),
@@ -1172,7 +1171,7 @@ fn leg_auth(auth: &Auth, leg: &Leg) -> Auth {
     }
 }
 
-/// The `Auth` of one connector token, however it reached this call: a leg's own
+/// The `Auth` of one plugin token, however it reached this call: a leg's own
 /// credential, or the renewed one for the same leg tried again.
 fn auth_of_token(token: &super::resolver::HostToken) -> Auth {
     match token.kind {
@@ -1246,9 +1245,9 @@ fn nobody_answered(host: &str, verb: &'static str) -> anyhow::Error {
     })
 }
 
-/// The engine asked the connector to renew a token after a 401 and joy's side
+/// The engine asked the plugin to renew a token after a 401 and joy's side
 /// or the wire failed that attempt (transport failure, lock still busy after
-/// one extra wait, connector unreachable). State `offline`, never
+/// one extra wait, forge unreachable). State `offline`, never
 /// `needs_sign_in`: the forge refused nothing, and a failure that is not the
 /// person's must not send them to a sign in door.
 fn renewal_unreachable(host: &str) -> anyhow::Error {
@@ -1300,7 +1299,7 @@ fn over_plan_inner<T>(
             renew_hint: false,
         }));
     }
-    // The project root a renewal asks the connector under: the same one
+    // The project root a renewal asks the plugin under: the same one
     // `contact_plan` read `host_facts` under, so the cache a renewal writes is
     // the cache the next contact on this host reads.
     let root = repo.workdir().map(Path::to_path_buf);
@@ -1325,7 +1324,7 @@ fn over_plan_inner<T>(
                     // with a machine leg and a twin leg,
                     // [`resolver::renew_token`] keys its cache on the twin's
                     // url, so the next `host_facts` (keyed on the configured
-                    // remote) asks the connector once more. That costs one
+                    // remote) asks the plugin once more. That costs one
                     // extra call, never a wrong token.
                     match super::resolver::renew_token(
                         &leg.url,

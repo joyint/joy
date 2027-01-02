@@ -8,6 +8,7 @@ pub mod trust;
 
 use std::collections::HashMap;
 use std::net::ToSocketAddrs;
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -33,7 +34,7 @@ pub struct Policy {
 
 /// Why a request got no answer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum SendError {
+pub enum SendError {
     #[error("the server is not allowed here")]
     NotAllowed,
     #[error("the server's name is not known")]
@@ -60,6 +61,8 @@ pub(crate) struct Times {
 /// One value per process; it keeps connections open between calls.
 pub struct Network {
     policy: Policy,
+    /// The project whose git config counts as well.
+    project: Option<PathBuf>,
     trust: OnceLock<Trust>,
     /// The proxy per server, `None` for a direct way.
     ways: Mutex<HashMap<String, Option<String>>>,
@@ -71,10 +74,33 @@ impl Network {
     pub fn new(policy: Policy) -> Network {
         Network {
             policy,
+            project: None,
             trust: OnceLock::new(),
             ways: Mutex::new(HashMap::new()),
             agents: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The same network with the proxy and the certificates this project's git
+    /// config names.
+    pub fn of_project(mut self, root: Option<PathBuf>) -> Network {
+        self.project = root;
+        self
+    }
+
+    /// Reads one address for joy itself: the status and the body.
+    pub fn read(&self, address: &str, within: Duration) -> Result<(u16, Vec<u8>), SendError> {
+        let request = Request::get(address)
+            .body(Vec::new())
+            .map_err(|e| SendError::Other(e.to_string()))?;
+        let times = Times {
+            until: Instant::now() + within,
+            connect: None,
+            first_byte: None,
+            between_bytes: None,
+        };
+        let answer = self.send(request, times)?;
+        Ok((answer.status().as_u16(), answer.into_body()))
     }
 
     /// Sends one request and follows no redirect.
@@ -132,7 +158,7 @@ impl Network {
             return Ok(agent.clone());
         }
         let trust = self.trust.get_or_init(|| {
-            let (trust, refused) = Trust::of(joy_core::ca_locations());
+            let (trust, refused) = Trust::of(joy_core::ca_locations_at(self.project.as_deref()));
             refused.iter().for_each(|said| tracing::warn!("{said}"));
             trust
         });
@@ -159,7 +185,7 @@ impl Network {
         {
             return Ok(way.clone());
         }
-        let way = joy_core::vcs::proxy::options_for(&server, None)
+        let way = joy_core::vcs::proxy::options_at(&server, self.project.as_deref())
             .map_err(|refused| SendError::Other(refused.sentence))?
             .url()
             .map(str::to_string);

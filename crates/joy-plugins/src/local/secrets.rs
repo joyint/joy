@@ -198,3 +198,35 @@ pub(super) fn in_store_within<T: Send + 'static>(
     }
     answer
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_store_that_does_not_answer_leaves_the_file_only_the_person_reads() {
+        let home = tempfile::tempdir().unwrap();
+        for name in ["HOME", "XDG_STATE_HOME", "LOCALAPPDATA"] {
+            std::env::set_var(name, home.path());
+        }
+        let (_busy, never) = std::sync::mpsc::channel::<()>();
+        assert!(in_store_within(Duration::from_millis(1), move || never.recv()).is_none());
+        let keychain = Keychain::new("example", &Holder::Joy, None).unwrap();
+        let (user, server) = (SecretScope::User, "https://git.example.com");
+
+        keychain.set(user, server, "token", Some("s3cr3t")).unwrap();
+
+        let text = std::fs::read_to_string(&keychain.file).unwrap();
+        assert!(text.contains("s3cr3t"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&keychain.file).unwrap().permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+        }
+        let kept = keychain.get(user, server, "token").unwrap();
+        assert_eq!(kept.as_deref(), Some("s3cr3t"));
+        keychain.set(user, server, "token", None).unwrap();
+        assert_eq!(keychain.get(user, server, "token").unwrap(), None);
+    }
+}

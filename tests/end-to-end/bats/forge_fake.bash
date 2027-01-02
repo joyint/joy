@@ -49,17 +49,6 @@ YAML
     export https_proxy=http://127.0.0.1:1
 }
 
-# The same for the connector `joy-forge`, which reads forges.yaml.
-point_connector_at_fake() {
-    local host="${1:-github.test}" kind="${2:-github}"
-    mkdir -p "$XDG_CONFIG_HOME/joy"
-    cat > "$XDG_CONFIG_HOME/joy/forges.yaml" <<YAML
-- host: $host
-  kind: $kind
-  api_base: $FAKE_FORGE_BASE
-YAML
-}
-
 # The gh stub: a TOKEN source and nothing else. It is signed in to the hosts
 # after the token, github.test by default.
 install_gh_token_stub() {

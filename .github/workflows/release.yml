@@ -75,7 +75,7 @@ jobs:
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
       # Checked before anything is built: one App (winget finds exactly one
-      # asset), joy and the connector in every archive. A publishable crate that
+      # asset), joy in every archive. A publishable crate that
       # grows a binary needs `[package.metadata.dist] dist = false`, else it
       # becomes an App at the next tag.
       - name: Check the release shape
@@ -91,7 +91,7 @@ jobs:
           missing=$(jq -r '
             .artifacts | to_entries[]
             | select(.value.kind == "executable-zip") | . as $archive
-            | (["joy", "joy-forge"] - [$archive.value.assets[].name])
+            | (["joy"] - [$archive.value.assets[].name])
             | select(length > 0)
             | "\($archive.key) is missing \(join(", "))"' plan-dist-manifest.json)
           if [ -n "$missing" ]; then
@@ -110,7 +110,7 @@ jobs:
             echo "$windows" >&2
             exit 1
           fi
-          echo "one App, joy and joy-forge in every archive, one Windows asset: $windows"
+          echo "one App, joy in every archive, one Windows asset: $windows"
       - name: "Upload dist-manifest.json"
         uses: actions/upload-artifact@v6
         with:
@@ -189,9 +189,9 @@ jobs:
         run: |
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
-      # Sign the Windows binaries in place (joy.exe and joy-forge.exe: the
-      # action signs every .exe in the folder), then re-run dist build, which
-      # re-archives them without recompiling and refreshes the manifest hashes.
+      # Sign joy.exe in place (the action signs every .exe in the folder), then
+      # re-run dist build, which re-archives it without recompiling and
+      # refreshes the manifest hashes.
       # Windows and publishing only (fork PRs have no OIDC credentials).
       - name: Sign Windows binaries (Artifact Signing)
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
@@ -232,9 +232,8 @@ jobs:
             '.artifacts[$msi].checksums.sha256 = $sum' dist-manifest.json > dist-manifest.signed.json
           mv dist-manifest.signed.json dist-manifest.json
           echo "$msi: $sum"
-      # Checks both binaries carry a signature in the zip that is uploaded: a
+      # Checks joy.exe carries a signature in the zip that is uploaded: a
       # signature on the file in target/ proves nothing about the shipped file.
-      # A connector that failed to build or was skipped fails the release here.
       - name: Check the signed Windows binaries in the archive
         if: ${{ needs.plan.outputs.publishing == 'true' && contains(join(matrix.targets, ','), 'windows') }}
         shell: pwsh
@@ -248,7 +247,7 @@ jobs:
           if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
           Expand-Archive -Path $archive -DestinationPath $dir
           $failed = $false
-          foreach ($name in @("joy.exe", "joy-forge.exe")) {
+          foreach ($name in @("joy.exe")) {
             $found = @(Get-ChildItem -Path $dir -Recurse -File -Filter $name)
             if ($found.Count -ne 1) {
               Write-Host "::error::$archive must hold exactly one $name, it holds $($found.Count)"
@@ -297,13 +296,11 @@ jobs:
       #
       # Without it the apple archives carry ad hoc signed binaries whose
       # designated requirement is a bare cdhash. A keychain item is bound to
-      # that requirement, so the desktop's sidecar connector (Developer ID of
-      # Joydev GmbH) and an installed copy would be two identities, and every
-      # CLI update would re-prompt for every stored forge token. A stable
-      # identity needs the Developer ID Application certificate plus an explicit
-      # identifier per binary (`-i`; codesign otherwise derives it from the file
-      # name): the requirement then names com.joydev.joy and
-      # com.joydev.joy-forge across versions.
+      # that requirement, so every update would re-prompt for every stored
+      # sign-in. A stable identity needs the Developer ID Application
+      # certificate plus an explicit identifier (`-i`; codesign otherwise
+      # derives it from the file name): the requirement then names
+      # com.joydev.joy across versions.
       #
       # Sign the binary cargo links, not target/<target>/dist/joy: cargo copies
       # the linked file up on every build and codesign writes a new file, so a
@@ -355,12 +352,11 @@ jobs:
           else
             echo "No certificate secret: signing from the runner's own keychain."
           fi
-          # The identifier is the binary's, not the archive's, and both
-          # binaries ride in every apple archive.
+          # The identifier is the binary's, not the archive's.
           for target in $TARGETS; do
             case "$target" in *apple*) ;; *) continue ;; esac
             dir="target/$target/dist"
-            for pair in "joy:com.joydev.joy" "joy-forge:com.joydev.joy-forge"; do
+            for pair in "joy:com.joydev.joy"; do
               name="${pair%%:*}"
               identifier="${pair##*:}"
               built="$dir/$name"
@@ -419,7 +415,7 @@ jobs:
             rm -rf "$unpacked"
             mkdir -p "$unpacked"
             tar -xJf "$archive" -C "$unpacked"
-            for pair in "joy:com.joydev.joy" "joy-forge:com.joydev.joy-forge"; do
+            for pair in "joy:com.joydev.joy"; do
               name="${pair%%:*}"
               identifier="${pair##*:}"
               found="$(find "$unpacked" -type f -name "$name")"
@@ -450,7 +446,7 @@ jobs:
           if [ "$failed" != 0 ]; then exit 1; fi
       # Notarization, required by Gatekeeper for Developer ID software: a
       # browser download carries the quarantine flag, and without a ticket
-      # Gatekeeper blocks the first run of joy and joy-forge.
+      # Gatekeeper blocks the first run of joy.
       #
       # The notary service takes ZIP, UDIF and flat installer packages, not
       # tar.xz, so the archive contents are submitted as a ZIP; the ticket
@@ -512,7 +508,7 @@ jobs:
               echo "::error::notarization of $archive ended with status '${status:-none}'"
               exit 1
             fi
-            echo "$archive: joy and joy-forge are notarized (submission $id)"
+            echo "$archive: joy is notarized (submission $id)"
           done
       - name: Remove the throwaway signing keychain
         if: ${{ always() && env.JOY_SIGNING_KEYCHAIN != '' }}

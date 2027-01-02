@@ -117,7 +117,7 @@ against the release build:
 
 | Group | Needs |
 |---|---|
-| `rust` | Rust; starts `joy` and `joy-forge`, forge servers on the loopback interface |
+| `rust` | Rust; starts `joy`, forge servers on the loopback interface |
 | `bats` | bats, python3; drives `joy` from a shell against a fake forge |
 | `install` | installs joy as a customer does. Windows: winget. Elsewhere: the installer script, fresh and as `joy update`, against a local release; on Linux also nfpm, dpkg-deb, rpm (builds and checks the .deb and .rpm) |
 | `release` | bats, jq; `just release` and `just distribute` against a local `origin`, joy, cargo, gh and crates.io stood in |

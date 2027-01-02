@@ -17,7 +17,6 @@ mod commit_signature;
 mod credential_helper_no_git;
 mod delegated_host;
 mod forge_contact_says_its_wait;
-mod forge_plugin_runner;
 mod found_identity;
 mod founder_alias_guard;
 mod founder_identity;

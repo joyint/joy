@@ -202,6 +202,22 @@ pub(crate) fn note(name: Option<&str>, credentialed: bool) {
     });
 }
 
+/// [`options_for`] with the git config of the repository at `root`.
+pub fn options_at(url: &str, root: Option<&Path>) -> Result<Proxy, Unsupported> {
+    options_for(url, repository_at(root).as_ref())
+}
+
+fn repository_at(root: Option<&Path>) -> Option<git2::Repository> {
+    git2::Repository::discover(root?).ok()
+}
+
+/// The git config of the repository at `root`, or the person's own.
+pub(crate) fn git_config_at(root: Option<&Path>) -> Option<git2::Config> {
+    repository_at(root)
+        .and_then(|repository| repository.config().ok())
+        .or_else(|| git2::Config::open_default().ok())
+}
+
 /// The proxy options of one contact. `url` is the remote URL, `repo` its
 /// repository, `None` for a clone.
 pub fn options_for(url: &str, repo: Option<&git2::Repository>) -> Result<Proxy, Unsupported> {
@@ -431,10 +447,7 @@ fn env_proxy(target: &RemoteUrl, env: &Environment) -> Option<String> {
     per_scheme.or_else(|| env.all_proxy.clone())
 }
 
-/// joy's NO_PROXY evaluation; `joy_forge_net::proxy::no_proxy_matches` is this
-/// function, so git contacts and connector REST calls exclude the same hosts.
-/// It lives here because the network layer depends on this crate (a second edge
-/// would be a cycle).
+/// joy's NO_PROXY evaluation, for git contacts and the requests of plugins.
 ///
 /// Grammar as libgit2 (net.c:1070-1117): comma separated `*`, `*.domain`,
 /// `.domain`, `host`, `host:port`; no CIDR, no wildcard inside a name. Entries

@@ -296,6 +296,7 @@ impl Plugin {
         limit: Duration,
         ask: impl for<'a> FnOnce(&'a mut Store<State>, Instance) -> Answer<'a, T> + Send + 'static,
     ) -> Result<T, Error> {
+        joy_core::host::warn_if_window_thread("plugin call");
         let runtime = runtime().map_err(Error::Failed)?;
         call(runtime, &self.module, grant, limit, ask)
             .map_err(|e| Error::Failed(format!("the plugin {} {e}", self.manifest.display)))

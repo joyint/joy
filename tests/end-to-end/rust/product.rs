@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-/// The shipped binary `name` (`joy`, `joy-forge`) of the release build.
+/// The shipped binary `name` of the release build.
 /// A case that finds none fails here and says how to build it: an
 /// end-to-end test never falls back to another joy.
 pub fn bin(name: &str) -> PathBuf {

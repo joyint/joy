@@ -27,7 +27,6 @@ rpm="$work/out/joyint-joy-${version}-1.${rpm_arch}.rpm"
 [ -f "$rpm" ] || fail "no $(basename "$rpm"): $(ls "$work/out")"
 
 files="/usr/bin/joy
-/usr/bin/joy-forge
 /usr/share/licenses/joyint-joy/LICENSE"
 in_deb=$(dpkg-deb -c "$deb" | awk '$1 !~ /^d/ { sub(/^\./, "", $6); print $6 }' | sort)
 [ "$in_deb" = "$files" ] || fail "the .deb holds
@@ -55,7 +54,5 @@ if q -i | grep -F '${'; then fail "an unexpanded variable in the .rpm"; fi
 root="$work/root"
 dpkg-deb -x "$deb" "$root"
 [ "$("$root/usr/bin/joy" --version)" = "joy $version" ] || fail "joy --version: $("$root/usr/bin/joy" --version)"
-"$root/usr/bin/joy-forge" version | grep -qF "\"plugin\":\"joy-forge $version\"" ||
-    fail "joy-forge version: $("$root/usr/bin/joy-forge" version)"
 
 echo "packages: $(basename "$deb") and $(basename "$rpm") hold what they should, joy $version runs from the unpacked .deb"

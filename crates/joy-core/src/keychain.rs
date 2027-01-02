@@ -4,7 +4,7 @@
 //! The one door to the OS credential store: macOS keychain, Windows credential
 //! manager, on Linux the Secret Service with the kernel keyutils store as
 //! cache. Nothing else talks to the keyring crate. The callers are the
-//! connector's token store (`joy-forge-net`, `auth::store`) and in the desktop
+//! plugins' sign-ins (`joy-plugins`, `local::secrets`) and in the desktop
 //! app the remembered seed (`crypt_ops`) and the platform claim and session
 //! bearer (`platform_ops`); each handles a machine without a store, which the
 //! door answers as [`Error::Unavailable`].
@@ -14,8 +14,8 @@
 //! what the store holds, never what one entry object remembers.
 //!
 //! A store that does not answer at all (a Secret Service waiting on an unlock
-//! prompt nobody sees) is the caller's to bound; the connector does
-//! (`KEYRING_BOUND`). Behind the `keychain` feature, so the platform carries no
+//! prompt nobody sees) is the caller's to bound; joy-plugins does
+//! (`ANSWERS_WITHIN`). Behind the `keychain` feature, so the platform carries no
 //! keyring; the backends and `keychain-vendored` are explained in this crate's
 //! Cargo.toml.
 

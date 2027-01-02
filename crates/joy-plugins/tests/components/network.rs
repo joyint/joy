@@ -4,6 +4,7 @@
 //! What a plugin reaches over the network.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use joy_core::plugins::Error;
 use joy_plugins::{Network, Policy};
@@ -167,4 +168,58 @@ fn a_host_keeps_plugins_out_of_its_own_network_except_where_it_says_so() {
         ..Policy::default()
     };
     assert!(matches!(read(others), Err(Error::Denied(_))));
+}
+
+#[test]
+fn a_proxy_carries_the_requests_except_to_the_hosts_taken_out() {
+    let _home = Home::new();
+    let proxy = hello();
+    std::env::set_var("http_proxy", proxy.base());
+    std::env::set_var("NO_PROXY", "direct.invalid, other.invalid");
+    let plugin = example();
+    let scope = scope(&plugin);
+    let read = |server: &str| {
+        run(
+            &plugin,
+            &scope,
+            "get",
+            &[("url", server), ("server", server)],
+        )
+    };
+
+    let _ = read("http://git.invalid");
+    let seen = proxy.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].line, "CONNECT git.invalid:80 HTTP/1.1");
+    for direct in ["http://direct.invalid", "http://other.invalid"] {
+        assert!(read(direct).is_err());
+    }
+    assert_eq!(proxy.seen().len(), 1);
+}
+
+#[test]
+fn a_proxy_joy_cannot_use_is_named() {
+    let _home = Home::new();
+    std::env::set_var("http_proxy", "socks5://127.0.0.1:1080");
+    let network = Network::new(Policy::default());
+    let refused = network.read("http://git.invalid/", Duration::from_secs(5));
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("SOCKS proxy"), "{refused}");
+}
+
+#[test]
+fn the_git_config_of_the_project_names_its_proxy() {
+    let home = Home::new();
+    let proxy = hello();
+    let root = home.path().join("shop");
+    let repository = git2::Repository::init(&root).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("http.proxy", &proxy.base()).unwrap();
+    let read = |network: Network| {
+        let _ = network.read("http://git.invalid/", Duration::from_secs(5));
+        proxy.seen().len()
+    };
+    assert_eq!(read(Network::new(Policy::default())), 0);
+    let ours = Network::new(Policy::default()).of_project(Some(root));
+    assert_eq!(read(ours), 1);
 }

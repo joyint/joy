@@ -6,13 +6,13 @@
 //! module.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use joy_core::plugins::Error;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::net::{Network, Times};
+use crate::net::Network;
 use crate::version::{self, Mismatch};
 use crate::{LoadError, Plugin};
 
@@ -110,25 +110,13 @@ impl Registry {
     }
 
     fn read(&self, address: &str) -> Result<Vec<u8>, Error> {
-        let request = http::Request::get(address)
-            .body(Vec::new())
-            .map_err(|e| Error::Invalid(format!("{address} is no address: {e}")))?;
-        let times = Times {
-            until: Instant::now() + ANSWERS_WITHIN,
-            connect: None,
-            first_byte: None,
-            between_bytes: None,
-        };
-        let answer = self
+        let (status, body) = self
             .network
-            .send(request, times)
+            .read(address, ANSWERS_WITHIN)
             .map_err(|e| Error::Unreachable(format!("{address} cannot be read: {e}")))?;
-        match answer.status().is_success() {
-            true => Ok(answer.into_body()),
-            false => Err(Error::Failed(format!(
-                "{address} answered {}",
-                answer.status()
-            ))),
+        match status {
+            200..300 => Ok(body),
+            _ => Err(Error::Failed(format!("{address} answered {status}"))),
         }
     }
 }

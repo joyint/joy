@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Joydev GmbH (joydev.com)
 // SPDX-License-Identifier: MIT
 
-//! A passphrase given to joy never reaches a process joy starts (forge
-//! connector and the `gh` or `curl` it runs, credential helper, editor): none
-//! may inherit `JOY_PASSPHRASE`. Driven through the real binary; the editor
-//! stands in for all of them, writing the environment it was given.
+//! A passphrase given to joy never reaches a process joy starts (the `gh` a
+//! plugin runs, credential helper, editor): none may inherit
+//! `JOY_PASSPHRASE`. Driven through the real binary; the editor stands in for
+//! all of them, writing the environment it was given.
 
 #![cfg(unix)]
 

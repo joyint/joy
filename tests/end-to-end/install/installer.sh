@@ -56,7 +56,7 @@ for script in joy-cli-installer.sh joy-cli-installer.ps1; do
     cp "target/distrib/$script" "$release/"
 done
 cargo build --release -p joy-cli
-cp target/release/joy target/release/joy-forge LICENSE README.md "$work/joy-cli-$target/"
+cp target/release/joy LICENSE README.md "$work/joy-cli-$target/"
 tar -C "$work" -cJf "$release/joy-cli-$target.tar.xz" "joy-cli-$target"
 
 echo "$version" >"$work/version"
@@ -77,7 +77,6 @@ is_new() {
     local bin="$1/.local/bin"
     [ "$("$bin/joy" --version)" = "joy $version" ] || fail "$2: $("$bin/joy" --version)"
     cmp -s "$bin/joy" target/release/joy || fail "$2: joy is not the released one"
-    cmp -s "$bin/joy-forge" target/release/joy-forge || fail "$2: joy-forge is not the released one"
 }
 
 new="$work/new"
@@ -96,15 +95,16 @@ curl -fsSL "https://github.com/joyint/joy/releases/download/v$OLD/joy-cli-instal
 as "$old" "$old/.local/bin/joy" update >"$work/log" 2>&1 || fail "joy update of $OLD: $(cat "$work/log")"
 is_new "$old" "joy update of $OLD"
 
-# The next release is out. The archive is the same one, so a missing joy-forge
-# shows that it was installed again.
+# The next release is out. The archive is the same one, so the age of the file
+# shows whether it was installed again.
 echo 999.0.0 >"$work/version"
 status=0
 as "$old" "$old/.local/bin/joy" update --check >"$work/log" 2>&1 || status=$?
 [ "$status" = 2 ] && grep -q "update available" "$work/log" || fail "update --check ($status): $(cat "$work/log")"
-rm "$old/.local/bin/joy-forge"
+touch -t 200001010000 "$old/.local/bin/joy"
+touch -t 200101010000 "$work/between"
 as "$old" "$old/.local/bin/joy" update --no-binary >"$work/log" 2>&1
-[ ! -e "$old/.local/bin/joy-forge" ] || fail "--no-binary updated joy"
+[ "$old/.local/bin/joy" -ot "$work/between" ] || fail "--no-binary updated joy"
 as "$old" "$old/.local/bin/joy" --json update >"$work/json" 2>"$work/log" || fail "update --json: $(cat "$work/log")"
 python3 - "$work/json" <<'PY' || fail "update --json: $(cat "$work/json")"
 import json, sys
@@ -113,9 +113,10 @@ binary = found.get("data", found)["binary"]
 assert (binary["state"], binary["new_version"]) == ("updated", "999.0.0"), binary
 PY
 is_new "$old" "joy update of $version"
+[ "$old/.local/bin/joy" -nt "$work/between" ] || fail "joy update of $version installed nothing"
 
 mkdir "$old/elsewhere"
-cp target/release/joy target/release/joy-forge "$old/elsewhere/"
+cp target/release/joy "$old/elsewhere/"
 as "$old" "$old/elsewhere/joy" update >"$work/log" 2>&1 || fail "a joy elsewhere: $(cat "$work/log")"
 grep -q "no package manager" "$work/log" || fail "a joy elsewhere: $(cat "$work/log")"
 cmp -s "$old/elsewhere/joy" target/release/joy || fail "a joy elsewhere was replaced"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake forge REST API for the bats end-to-end tests: one small server on
-the loopback interface that the forge plugins and the forge connector
-reach through their settings. No test ever touches the network.
+the loopback interface that the forge plugins reach through their settings. No
+test ever touches the network.
 
 Usage: fake_forge.py <state-dir>
 

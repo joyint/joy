@@ -30,7 +30,7 @@ cargo build --release -p joy-cli
 pkg=packaging/linux/pkg
 rm -rf "$pkg"
 mkdir -p "$pkg" "$out"
-cp target/release/joy target/release/joy-forge LICENSE "$pkg/"
+cp target/release/joy LICENSE "$pkg/"
 for packager in deb rpm; do
     NFPM_VERSION="$version" NFPM_ARCH="$arch" \
         nfpm package --config packaging/linux/nfpm.yaml --packager "$packager" --target "$out/"

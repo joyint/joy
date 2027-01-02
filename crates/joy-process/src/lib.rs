@@ -19,7 +19,7 @@
 //! purpose sets it with `.env(..)`, which comes later and wins.
 //!
 //! Async callers:
-//! `tokio::process::Command::from(joy_process::command("joy-forge"))`.
+//! `tokio::process::Command::from(joy_process::command("git-credential-manager"))`.
 
 // The one crate that may build a Command directly; `clippy.toml` sends everyone
 // else here.

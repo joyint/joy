@@ -50,7 +50,7 @@ macOS and Linux (installer):
 curl -fsSL get.joyint.com/joy | sh
 ```
 
-The installer of the latest release puts `joy` and its forge connector `joy-forge` into `~/.local/bin` and adds that directory to your PATH in the shell profile (no administrator rights).
+The installer of the latest release puts `joy` into `~/.local/bin` and adds that directory to your PATH in the shell profile (no administrator rights).
 
 macOS and Linux (Homebrew):
 
@@ -76,7 +76,7 @@ Arch Linux (AUR):
 yay -S joyint-joy-bin
 ```
 
-Everywhere else: the archive for your system from the [release page](https://github.com/joyint/joy/releases/latest), with `joy` and its forge connector `joy-forge` side by side.
+Everywhere else: the archive for your system from the [release page](https://github.com/joyint/joy/releases/latest).
 
 <details>
 <summary>Updates</summary>

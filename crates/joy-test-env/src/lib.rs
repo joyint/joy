@@ -10,7 +10,7 @@
 //! Credential store: every call goes through `joy_core::keychain`, built on
 //! keyring's default credential builder. The sweep replaces that builder in
 //! this process with [`NoStore`], which answers every call as unavailable, so
-//! callers take their fallback (the connector its 0600 file). The product has
+//! callers take their fallback (a plugin sign-in its 0600 file). The product has
 //! no switch for it. A process a test starts meets the real store: on Linux it
 //! is given a session bus nobody answers on and no way to the kernel's keys
 //! ([`key_store`]).

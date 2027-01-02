@@ -27,7 +27,7 @@ pub fn root() -> Option<PathBuf> {
 
 pub fn network() -> Arc<Network> {
     static NETWORK: LazyLock<Arc<Network>> =
-        LazyLock::new(|| Arc::new(Network::new(Policy::default())));
+        LazyLock::new(|| Arc::new(Network::new(Policy::default()).of_project(root())));
     NETWORK.clone()
 }
 

@@ -211,7 +211,7 @@ plugin-registry directory unsigned="":
 check *ARGS: _toolchain-check (_once "_check" "./ crypt" "rustc -V; cargo -V; cargo nextest --version; cargo llvm-cov --version" "" ARGS)
 
 [private]
-_check: sync-tutorial sync-wit fmt-check lint check-windows guard-vcs guard-certificate-check guard-interactive guard-test-env guard-comments test
+_check: sync-tutorial sync-wit fmt-check lint check-windows guard-vcs guard-certificate-check guard-test-env guard-comments test
 
 # Byte for byte the same in every Joyint justfile, keep the copies identical.
 # Guard comments against item ids, author names and dates, and shipped text against item ids
@@ -567,53 +567,6 @@ guard-certificate-check:
     fi
     exit $bad
 
-# The interactive gate: `login`, `logout` and the token paste are compiled out
-# of every build that must not perform them, the platform among them. Checked
-# here: joy-core declares `interactive` and leaves it off by default; only
-# joy-cli's manifest in this workspace asks for it (the app's pipeline checks
-# the desktop's); the platform's resolved graph carries no such feature node,
-# skipped with a note where the platform is not checked out beside joy. `just
-# guard-interactive Cargo.toml` shows it failing: this workspace's own graph
-# carries the feature.
-# Guard that joy-core's `interactive` feature stays off where it must
-guard-interactive manifest="../platform/Cargo.toml":
-    #!/usr/bin/env bash
-    set -uo pipefail
-    cd "{{justfile_directory()}}"
-    bad=0
-    core=crates/joy-core/Cargo.toml
-    if ! grep -qE '^interactive = \[\]' "$core"; then
-        echo "guard-interactive: $core does not declare the feature as \`interactive = []\`"
-        bad=1
-    fi
-    if grep -qE '^default = .*"interactive"' "$core"; then
-        echo "guard-interactive: $core has interactive in its DEFAULT features; the rule wants it off"
-        bad=1
-    fi
-    askers=$(grep -lE '^joy-core = .*"interactive"' crates/*/Cargo.toml | sort | tr '\n' ' ')
-    askers=${askers% }
-    if [ "$askers" != "crates/joy-cli/Cargo.toml" ]; then
-        echo "guard-interactive: the crates asking joy-core for interactive are '$askers', expected only crates/joy-cli/Cargo.toml"
-        bad=1
-    fi
-    if [ -f "{{manifest}}" ]; then
-        tree=$(cargo tree -e features -i joy-core --manifest-path "{{manifest}}" 2>&1) || {
-            echo "guard-interactive: cargo tree over {{manifest}} failed:"
-            echo "$tree"
-            exit 1
-        }
-        if grep -q 'interactive' <<<"$tree"; then
-            echo "guard-interactive: {{manifest}} builds joy-core WITH the interactive feature:"
-            grep -n 'interactive' <<<"$tree"
-            bad=1
-        else
-            echo "guard-interactive: {{manifest}} builds joy-core without interactive"
-        fi
-    else
-        echo "guard-interactive: {{manifest}} is not here, so only the manifests of this repository were checked"
-    fi
-    exit $bad
-
 # Compare the pinned host keys in crates/joy-core/data/pinned_keys.json
 # (compiled into joy; the Codeberg pin is a blob taken once and checked against
 # a page that publishes fingerprints only) with the three public forges. Needs
@@ -758,9 +711,9 @@ setup:
     rustup component add llvm-tools-preview
     cargo install cargo-llvm-cov --locked
 
-# Install to ~/.local/bin/ (joy and the connector joy-forge, side by side as an install has them)
+# Install to ~/.local/bin/
 install:
-    cargo build --release -p joy-cli && mkdir -p ~/.local/bin && cp target/release/joy target/release/joy-forge ~/.local/bin/
+    cargo build --release -p joy-cli && mkdir -p ~/.local/bin && cp target/release/joy ~/.local/bin/
 
 # Auto-commit known generated files (.joy/, lockfiles)
 [private]
@@ -1005,9 +958,7 @@ publish-crates version:
     just _embed-plugins
     # Order matters: dependents after dependencies. joy-plugin-sdk after
     # joy-model; it has a workspace and a version of its own. joy-plugins and
-    # joy-telemetry after joy-core; joy-forge-net after joy-plugins; the three
-    # forge connectors after
-    # joy-forge-net; joy-cli last (it links them and ships `joy-forge`).
+    # joy-telemetry after joy-core; joy-cli last.
     #
     # joy-telemetry is published, not `publish = false`: joy-cli takes it with a
     # version AND a path, and cargo resolves such a dependency against the
@@ -1021,14 +972,14 @@ publish-crates version:
     #
     # Versions must agree after a bump. `joy release bump` rewrites versions
     # only in release.version-files of .joy/project.yaml, which omits
-    # joy-process, joy-forge-net and joy-telemetry; those three inherit
+    # joy-process, joy-plugins and joy-telemetry; those three inherit
     # `version.workspace = true` from the root `[workspace.package]` and their
     # joy-core requirement from `[workspace.dependencies]`. The pre-flight below
     # refuses to upload while versions disagree, so a release stops before the
     # first irreversible upload.
     #
     # A taken crates.io name is never released again, only yanked per version.
-    crates=(joy-process joy-model joy-plugin-sdk joy-chat joy-core joy-telemetry joy-plugins joy-forge-net joy-github joy-gitlab joy-gitea joy-chat-store joy-ai joy-cli)
+    crates=(joy-process joy-model joy-plugin-sdk joy-chat joy-core joy-telemetry joy-plugins joy-chat-store joy-ai joy-cli)
     workspace_of() { if [ "$1" = joy-plugin-sdk ]; then echo plugins/Cargo.toml; else echo Cargo.toml; fi; }
     # Pre-flight: one version for the whole list, checked before the first
     # upload, because a crates.io version is permanent and only yankable.

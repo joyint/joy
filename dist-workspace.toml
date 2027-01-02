@@ -25,7 +25,7 @@ allow-dirty = ["ci"]
 # tap; it is named `joy` in crates/joy-cli/Cargo.toml, so `brew install
 # joyint/tap/joy`.
 installers = ["shell", "powershell", "msi", "homebrew"]
-# Where the shell installer puts joy and joy-forge. The installer adds the
+# Where the shell installer puts joy. The installer adds the
 # directory to PATH in the shell profile when it is missing there.
 install-path = "~/.local/bin"
 # The tap the formula goes to (github.com/joyint/homebrew-tap). dist's own

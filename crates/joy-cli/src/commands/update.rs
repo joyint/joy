@@ -727,7 +727,7 @@ fn system_package(
     path: &str,
     exists: impl Fn(&std::path::Path) -> bool,
 ) -> Option<(&'static str, String)> {
-    if path != "/usr/bin/joy" && path != "/usr/bin/joy-forge" {
+    if path != "/usr/bin/joy" {
         return None;
     }
     let new_package = format!("the new package from {LATEST_RELEASE}");

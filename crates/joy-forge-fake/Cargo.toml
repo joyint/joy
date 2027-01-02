@@ -1,11 +1,10 @@
 [package]
 name = "joy-forge-fake"
-# Test code only: fakes for the forge connection's end-to-end tests. Never
-# published; used only as a path dev-dependency.
+# Test code only. Never published; used only as a path dev-dependency.
 version.workspace = true
 edition = "2021"
 license = "MIT"
-description = "The fake forge, clock and credential store of joy's tests"
+description = "The fake forge of joy's tests"
 repository = "https://github.com/joyint/joy"
 publish = false
 
@@ -14,7 +13,4 @@ publish = false
 dist = false
 
 [dependencies]
-joy-forge-net = { workspace = true }
 serde_json = { workspace = true }
-anyhow = { workspace = true }
-keyring = { version = "3.6", default-features = false }

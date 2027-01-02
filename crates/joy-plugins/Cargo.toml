@@ -62,6 +62,7 @@ rustix = { version = "1", features = ["process"] }
 joy-process = { workspace = true }
 
 [dev-dependencies]
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 joy-test-env = { path = "../joy-test-env" }
 joy-test-plugin = { path = "../joy-test-plugin" }
 tempfile = "3"

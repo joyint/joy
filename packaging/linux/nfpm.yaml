@@ -6,7 +6,7 @@
 #     nfpm package --config packaging/linux/nfpm.yaml --packager <deb|rpm>
 #
 # The name is joy's on every Linux distribution (AUR joyint-joy-bin, the app's
-# joyint-app); the commands stay joy and joy-forge. A package `joy` of another
+# joyint-app); the command stays joy. A package `joy` of another
 # project installs its own /usr/bin/joy: the two conflict.
 name: joyint-joy
 arch: ${NFPM_ARCH}
@@ -39,10 +39,6 @@ overrides:
 contents:
   - src: packaging/linux/pkg/joy
     dst: /usr/bin/joy
-    file_info:
-      mode: 0755
-  - src: packaging/linux/pkg/joy-forge
-    dst: /usr/bin/joy-forge
     file_info:
       mode: 0755
   - src: packaging/linux/pkg/LICENSE

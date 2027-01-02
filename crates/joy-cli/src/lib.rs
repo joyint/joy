@@ -92,7 +92,6 @@ Project & Members:
   config   Show or modify configuration
   ai       AI tool integration
   chat     Inspect the project chats (.joy/chats)
-  forge    Sign in to a forge, and see which connector answers
   plugins  Show, install and allow plugins; `joy <plugin>` runs one
   job      Take a job back from the platform that runs it
 
@@ -225,8 +224,6 @@ enum Commands {
     Find(commands::find::FindArgs),
     /// Show release notes for a version
     Release(commands::release::ReleaseArgs),
-    /// Sign in to a forge, and see which connector answers
-    Forge(commands::forge::ForgeArgs),
     /// Show, install and allow plugins; `joy <plugin>` runs one
     Plugins(commands::plugins::PluginsArgs),
     /// A command of a plugin
@@ -757,7 +754,6 @@ pub fn cli_main() -> anyhow::Result<()> {
         )),
         Some(Commands::Find(args)) => commands::find::run(args),
         Some(Commands::Release(args)) => commands::release::run(args),
-        Some(Commands::Forge(args)) => commands::forge::run(args),
         Some(Commands::Plugins(args)) => commands::plugins::run(args),
         Some(Commands::Plugin(_)) => match plugin_call {
             Some(call) => commands::plugin::run(call),

@@ -113,7 +113,7 @@ setup() {
     # leaks into a test run.
     export HOME="$TEST_DIR"
     # The person's state lives outside the project, as on a real machine: joy
-    # writes its telemetry file there on any command that asks the connector,
+    # writes its telemetry file there on any command that asks a plugin,
     # and inside the repository it would be an untracked project file. bats
     # removes the directory after the case.
     export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
