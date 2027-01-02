@@ -84,6 +84,6 @@ fn a_plan_of_another_company_asks_for_another_account() {
     };
     assert!(text.contains("another company"), "{text}");
     let said = texts(&m.call().run("status", &[]).unwrap()).join("\n");
-    assert!(said.contains("Problem: alice@example.com belongs to another"));
+    assert!(said.contains("Problem: The account alice@example.com belongs to another"));
     assert!(m.planner.borrow().requests.is_empty());
 }

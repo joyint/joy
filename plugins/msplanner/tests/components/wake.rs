@@ -94,7 +94,7 @@ fn planner_is_asked_at_the_interval_a_person_set() {
 #[test]
 fn without_a_plan_it_ends_with_what_is_missing() {
     let m = at_rest();
-    m.settings.borrow_mut().clear();
+    m.settings.borrow_mut().remove("plan");
     assert!(matches!(m.call().wake(), Err(Error::Unavailable(_))));
     assert_eq!(requests(&m), 0);
     assert!(m.shown.borrow().is_empty());

@@ -1,6 +1,7 @@
 {
   "summary": "Keeps the items and the tasks of a Planner plan the same, in both directions.",
   "settings": {
+    "client-id": "Client ID of the program registered at Microsoft",
     "plan": "Link to the plan",
     "interval": "Minutes between two looks at Planner"
   },

@@ -39,7 +39,7 @@ fn a_missing_approval_keeps_the_sign_in_and_says_what_to_do() {
             said.contains("Microsoft account: alice@example.com\n"),
             "{said}"
         );
-        assert!(said.contains("Approval: pending, nothing is synced yet"));
+        assert!(said.contains("Approval: pending"));
         let link = format!("https://login.microsoftonline.com/{TENANT}/v2.0/adminconsent?");
         for part in [&link, CLIENT, "Tasks.ReadWrite", "--all-rights"] {
             assert!(lines.contains(part) && said.contains(part), "{part}");
@@ -92,11 +92,11 @@ fn what_microsoft_does_not_say_clearly_is_no_missing_approval() {
     m.planner.borrow_mut().refresh_refused = Some("temporarily_unavailable");
     let lines = texts(&m.call().run("login", &[]).unwrap());
     assert!(
-        lines[1].starts_with("Approval: could not be checked"),
+        lines[1].starts_with("Could not check whether your company"),
         "{lines:?}"
     );
     let said = status(&m);
-    assert!(said.contains("could not be checked"), "{said}");
+    assert!(said.contains("Problem: Could not check"), "{said}");
     assert!(!said.contains("adminconsent"));
 
     m.planner.borrow_mut().refresh_refused = None;

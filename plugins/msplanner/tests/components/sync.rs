@@ -553,7 +553,7 @@ fn two_items_with_one_task_settle_on_the_one_it_names() {
 #[test]
 fn without_a_plan_or_with_a_lost_one_the_sync_says_so() {
     let m = Machine::new();
-    m.settings.borrow_mut().clear();
+    m.settings.borrow_mut().remove("plan");
     assert!(matches!(
         m.call().run("sync", &[]),
         Err(Error::Unavailable(_))

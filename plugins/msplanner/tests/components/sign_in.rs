@@ -3,7 +3,6 @@
 
 //! Signing in, renewing and signing out.
 
-use msplanner::commands::Call;
 use msplanner::host::Error;
 use msplanner::query::parameter;
 
@@ -76,9 +75,13 @@ fn a_browser_from_another_sign_in_is_turned_away() {
     let m = signed_out();
     let start = [("start".to_string(), "true".to_string())];
     m.call().run("login", &start).unwrap();
-    let returned = [("returned".to_string(), "code=c&state=another".to_string())];
-    let refused = m.call().run("login", &returned);
-    assert!(matches!(refused, Err(Error::Denied(_))));
+    let started = m.secrets.borrow().clone();
+    for query in ["code=c&state=another", "code=c", "code=c&state="] {
+        *m.secrets.borrow_mut() = started.clone();
+        let returned = [("returned".to_string(), query.to_string())];
+        let refused = m.call().run("login", &returned);
+        assert!(matches!(refused, Err(Error::Denied(_))), "{query}");
+    }
     assert!(m.planner.borrow().requests.is_empty());
     assert!(m.secrets.borrow().is_empty());
 }
@@ -135,23 +138,25 @@ fn nobody_there_cannot_sign_in() {
 }
 
 #[test]
-fn a_plugin_without_a_registration_says_so() {
+fn without_a_client_id_it_says_who_sets_it() {
     let m = signed_out();
-    let call = Call {
-        host: &m,
-        client_id: None,
+    m.settings.borrow_mut().remove("client-id");
+    let Err(Error::Unavailable(text)) = m.call().run("login", &[]) else {
+        panic!("it signs in without a client ID");
     };
-    assert!(matches!(call.run("login", &[]), Err(Error::Unavailable(_))));
+    assert!(text.contains("administrator"), "{text}");
+    assert!(
+        text.contains("joy msplanner config set client-id"),
+        "{text}"
+    );
     assert!(m.opened.borrow().is_empty());
 }
 
 #[test]
 fn another_client_id_wants_a_new_sign_in() {
     let m = Machine::new();
-    let call = Call {
-        host: &m,
-        client_id: Some("another-client".into()),
-    };
+    m.set("client-id", "11112222-bbbb-3333-cccc-4444dddd5555");
+    let call = m.call();
     let Err(Error::NeedsSignIn(text)) = call.run("sync", &[]) else {
         panic!("it goes on with the old sign-in");
     };
@@ -241,7 +246,7 @@ fn the_status_names_the_account_the_plan_and_what_is_wrong() {
     let lines = texts(&m.call().run("status", &[]).unwrap());
     assert_eq!(lines[0], "Microsoft account: not signed in");
     assert!(
-        lines[3].starts_with("Problem: nobody is signed in"),
+        lines[3].starts_with("Problem: Nobody is signed in"),
         "{lines:?}"
     );
 }

@@ -1,6 +1,7 @@
 {
   "summary": "Hält die Items und die Aufgaben eines Planner-Plans gleich, in beide Richtungen.",
   "settings": {
+    "client-id": "Client-ID des bei Microsoft registrierten Programms",
     "plan": "Link zum Plan",
     "interval": "Minuten zwischen zwei Abfragen bei Planner"
   },

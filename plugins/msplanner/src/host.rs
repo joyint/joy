@@ -171,7 +171,15 @@ pub trait Settings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
     Text(String),
-    Value { label: &'static str, value: String },
+    Value {
+        label: &'static str,
+        value: String,
+    },
+    /// Several lines to hand on.
+    Copy {
+        label: &'static str,
+        text: String,
+    },
 }
 
 pub trait Screen {

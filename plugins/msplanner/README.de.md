@@ -1,18 +1,21 @@
 Hält die Items eines Joy-Projekts und die Aufgaben eines Planner-Plans gleich, in beide Richtungen. Synchronisiert wird nur, was Joy kennt; alles andere in Planner bleibt, wie es ist.
 
-**Noch nicht fertig:** Die Anmeldung bei Microsoft ist in dieser Version nicht möglich, deshalb kann nichts synchronisiert werden.
+**Noch nicht erprobt:** Bisher hat niemand dieses Plugin mit dem echten Microsoft Planner benutzt. Anmeldung und Synchronisierung funktionieren vielleicht nicht so, wie es hier steht.
 
 ## Erste Schritte
 
+In der App findest du Einstellungen, Befehle und Zustand auf der Seite des Plugins im Projekt. Auf der Kommandozeile:
+
 1. Ein Projektmanager fügt das Plugin zum Projekt hinzu: `joy plugins enable msplanner`.
-2. Melde dich mit deinem Microsoft-Geschäftskonto an: `joy msplanner login`. Dafür öffnet sich dein Browser. Die Anmeldung gilt nur für dieses Projekt.
-3. Ein Projektmanager kopiert in Planner den Link zum Plan und trägt ihn in Anführungszeichen ein: `joy msplanner config set plan "<LINK>"`. Die ID des Plans geht auch; bei einer ID, die du nicht siehst, nennt die Antwort deine Pläne.
-4. Hat deine Firma MS Planner noch nicht freigegeben, hat `joy msplanner status` einen Text, den du an ihre IT weiterleitest. Bis zur Freigabe wird nichts synchronisiert, danach beginnt es von selbst.
-5. `joy msplanner sync` synchronisiert sofort. Solange das Projekt in der App geöffnet ist, geschieht es von selbst.
+2. MS Planner braucht eine Client-ID, den Namen eines bei Microsoft registrierten Programms; es bringt keine mit. Auf einer Plattform trägt ein Administrator sie ein. Auf einem Computer setzt du sie selbst: `joy msplanner config set client-id <CLIENT_ID>`.
+3. Melde dich mit deinem Microsoft-Geschäftskonto an: `joy msplanner login`. Dafür öffnet sich dein Browser. Die Anmeldung gilt nur für dieses Projekt.
+4. Ein Projektmanager kopiert in Planner den Link zum Plan und trägt ihn in Anführungszeichen ein: `joy msplanner config set plan "<LINK>"`. Die ID des Plans geht auch; bei einer ID, die du nicht siehst, nennt die Antwort deine Pläne.
+5. Hat deine Firma MS Planner noch nicht freigegeben, haben die Seite des Plugins und `joy msplanner status` einen Text, den du an ihre IT weiterleitest. Bis zur Freigabe wird nichts synchronisiert, danach beginnt es von selbst.
+6. `joy msplanner sync` synchronisiert sofort. Solange das Projekt in der App geöffnet ist, geschieht es von selbst.
 
 Alle, die synchronisieren wollen, installieren das Plugin und melden sich an. Mehrere Personen können gleichzeitig synchronisieren.
 
-Der Browser muss auf demselben Computer laufen wie Joy. Auf einem Rechner ohne Browser kannst du dich nicht anmelden.
+Auf einem Computer muss der Browser dort laufen, wo Joy läuft. Auf einem Rechner ohne Browser kannst du dich nicht anmelden.
 
 ## Befehle
 
@@ -28,10 +31,20 @@ Der Browser muss auf demselben Computer laufen wie Joy. Auf einem Rechner ohne B
 
 | Einstellung | Bedeutung | Art |
 |-------------|-----------|-----|
+| `client-id` | Die Client-ID des bei Microsoft registrierten Programms, eine für den ganzen Computer oder die ganze Plattform | global |
 | `plan` | Der Link zum Plan, mit dem das Projekt synchronisiert wird, oder seine ID; für alle gleich | Projekt |
 | `interval` | Minuten zwischen zwei Abfragen bei Planner, 5 ohne eigenen Wert | Projekt, eigener Wert |
 
 Eine Änderung in Joy geht sofort an Planner. Planner meldet Änderungen nicht, deshalb wird im eingestellten Abstand danach gefragt.
+
+## Zustand auf der Seite des Plugins
+
+Das Plugin prüft seinen Zustand, wenn du seine Seite oder die Plugin-Liste des Projekts öffnest. Eine Synchronisierung beginnt dadurch nicht. Es sagt auf Englisch, dass du angemeldet bist, oder was fehlt:
+
+- Die Client-ID oder der Plan ist nicht gesetzt.
+- Du musst dich anmelden, weil niemand angemeldet ist, die Anmeldung abgelaufen ist, die Client-ID sich geändert hat oder das Konto zu einer anderen Firma gehört als der Plan.
+- Deine Firma hat noch nicht freigegeben. Der Text für ihre IT steht zum Kopieren bereit.
+- Es konnte nicht prüfen, zum Beispiel ohne Netz.
 
 ## Status
 
@@ -103,9 +116,11 @@ Nur Basic-Pläne lassen sich synchronisieren; Premium-Pläne bietet Microsoft an
 
 ## Für Plattformbetreiber
 
-Eine Plattform meldet Personen mit ihrer eigenen Registrierung bei Microsoft an. Nur Administratoren sehen die hier genannten Felder.
+Diese Felder sehen nur Administratoren, in der Administration der Plattform. MS Planner bringt keine Client-ID mit; die Plattform braucht also eine eigene Registrierung.
 
-1. **Rücksprungadresse kopieren.** Sie steht auf der Seite des Plugins in der Administration der Plattform.
-2. **Programm bei Microsoft registrieren.** Wähle im [Microsoft Entra Admin Center](https://entra.microsoft.com) **Entra ID** > **App registrations** > **New registration**. Wähle unter **Supported account types** den Eintrag **Multiple Entra ID tenants**, damit sich Personen aus jeder Firma anmelden können. Öffne danach unter **Manage** den Punkt **Authentication**, wähle **Add Redirect URI** und **Mobile and desktop applications** und trage die Rücksprungadresse ein. Das Plugin braucht kein Client-Secret. Microsoft beschreibt [die Registrierung](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app) und [die Rücksprungadresse](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri).
-3. **Werte eintragen.** Kopiere die **Application (client) ID** aus der **Overview** der Registrierung in das Feld für die Client-ID auf der Seite des Plugins.
-4. **Durch Anmelden prüfen.** Melde dich in einem Projekt mit dem Plugin bei Microsoft an. Fehlt die Freigabe deiner Firma, sagt es der Status des Plugins und hat den Text zum Weiterleiten.
+1. Kopiere die Rückkehradresse aus der Administration. Sie hat die Form `<Adresse der Plattform>/auth/msplanner/callback`.
+2. Registriere das Programm bei Microsoft. Wähle im [Microsoft Entra Admin Center](https://entra.microsoft.com) **Entra ID > App registrations > New registration**. Wähle unter **Supported account types** den Eintrag **Multiple Entra ID tenants**, damit sich Personen aus jeder Firma anmelden können. Öffne danach unter **Manage** den Punkt **Authentication**, wähle **Add Redirect URI** und **Mobile and desktop applications** und trage die Rückkehradresse ein. Microsoft beschreibt [die Registrierung](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app) und [die Rückkehradresse](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri).
+3. Trage die Client-ID in der Administration ein. Microsoft zeigt sie als **Application (client) ID** in der **Overview** der Registrierung. Ist ein Client-Secret nötig? Nein.
+4. Prüfe es, indem du dich in einem Projekt mit dem Plugin bei Microsoft anmeldest. Solange kein Administrator die Client-ID eingetragen hat, sagt das Plugin, dass sie fehlt. Fehlt die Freigabe deiner Firma, hat das Plugin den Text zum Weiterleiten.
+
+Für einen Computer sind die Schritte dieselben, mit der Rückkehradresse `http://127.0.0.1`. Das Textfeld auf der Seite von Microsoft nimmt diese Adresse nicht an; sie muss [im Anwendungsmanifest eingetragen](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#prefer-127001-over-localhost) werden.

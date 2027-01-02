@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat};
 
-use crate::auth::{self, Approval, Entra, Rights, SignedIn, Step};
+use crate::auth::{self, Entra, Rights, SignedIn, Step, CLIENT_ID};
 use crate::graph::{Budget, Graph};
 use crate::host::{Error, Host, Line};
-use crate::plan_link::PlanLink;
-use crate::store::{forget_account, forget_rest, links, Rest, State};
+use crate::plan_link::{is_guid, PlanLink};
+use crate::store::{forget_account, links, Rest, State};
 use crate::sync::{self, End, Report};
 
 /// The setting for everybody: the link to the plan, or its id.
@@ -32,6 +32,10 @@ const RETURNED: &str = "returned";
 
 /// What joy asks the choices of to learn who is signed in.
 const ACCOUNT: &str = "account";
+
+const APPROVAL_MISSING: &str =
+    "Your company has to approve MS Planner once. Until then nothing is \
+                                synced; after that the sync starts by itself.";
 
 const LOCK: &str = "sync";
 
@@ -55,7 +59,24 @@ fn shown(account: &auth::Account) -> String {
 /// One call of the plugin.
 pub struct Call<'a> {
     pub host: &'a dyn Host,
-    pub client_id: Option<String>,
+}
+
+/// How the plugin stands for the project and the person, each with a sentence
+/// that says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    Ready(String),
+    /// A setting is missing.
+    NeedsSetup(String),
+    NeedsSignIn(String),
+    /// The company has not approved yet.
+    Pending {
+        sentence: String,
+        lines: Vec<Line>,
+        /// Whether the person has to sign in again after the approval.
+        then_sign_in: bool,
+    },
+    Unknown(String),
 }
 
 impl Call<'_> {
@@ -74,7 +95,7 @@ impl Call<'_> {
     fn entra(&self) -> Entra<'_> {
         Entra {
             host: self.host,
-            client_id: self.client_id.clone(),
+            client_id: auth::client_id(self.host),
             tenant: self.plan().ok().and_then(|plan| plan.tenant),
         }
     }
@@ -93,8 +114,11 @@ impl Call<'_> {
         ))];
         match rights {
             Ok(Rights::Granted(_)) => {}
-            Ok(Rights::Missing) => lines.extend(entra.pending(&entra.usable()?)),
-            Err(error) => lines.push(unchecked(&error)),
+            Ok(Rights::Missing) => {
+                lines.push(Line::Text(APPROVAL_MISSING.into()));
+                lines.extend(entra.pending(&entra.usable()?));
+            }
+            Err(error) => lines.push(Line::Text(unchecked(&error))),
         }
         Ok(lines)
     }
@@ -109,7 +133,7 @@ impl Call<'_> {
     }
 
     fn status(&self) -> Result<Vec<Line>, Error> {
-        let (approval, problem) = self.approval()?;
+        let standing = self.standing()?;
         let account = match auth::account(self.host)? {
             Some(account) => shown(&account),
             None => "not signed in".into(),
@@ -150,51 +174,74 @@ impl Call<'_> {
                 ),
             });
         }
-        let problem = match approval.is_empty() {
-            true => problem.or(state.rest.and_then(|rest| rest.error)),
-            false => problem,
+        let problem = match &standing {
+            Standing::Ready(_) => state
+                .rest
+                .and_then(|rest| rest.error)
+                .map(|error| error.text().to_string()),
+            Standing::Pending { .. } => None,
+            Standing::NeedsSetup(text) | Standing::NeedsSignIn(text) | Standing::Unknown(text) => {
+                Some(text.clone())
+            }
         };
-        if let Some(error) = problem {
+        if let Some(value) = problem {
             lines.push(Line::Value {
                 label: "Problem",
-                value: error.text().to_string(),
+                value,
             });
         }
-        lines.extend(approval);
+        if let Standing::Pending {
+            sentence,
+            lines: more,
+            ..
+        } = standing
+        {
+            lines.push(Line::Value {
+                label: "Approval",
+                value: "pending".into(),
+            });
+            lines.push(Line::Text(sentence));
+            lines.extend(more);
+        }
         Ok(lines)
     }
 
-    /// What is to be said about the company's approval, and what keeps the
-    /// account from being used. Microsoft is asked while the approval is not
-    /// there.
-    fn approval(&self) -> Result<(Vec<Line>, Option<Error>), Error> {
-        let missing = |lines: Vec<Line>| {
-            let mut all = vec![Line::Value {
-                label: "Approval",
-                value: "pending, nothing is synced yet".into(),
-            }];
-            all.extend(lines);
-            all
-        };
+    /// Asks Microsoft at most once, for a new token where the kept one is
+    /// spent.
+    pub fn standing(&self) -> Result<Standing, Error> {
         let entra = self.entra();
+        if let Err(error) = entra.client_id() {
+            return Ok(Standing::NeedsSetup(sentence(error.text())));
+        }
         if auth::account(self.host)?.is_none() {
-            let lines = entra.blocked()?.map(missing).unwrap_or_default();
-            return Ok((lines, None));
+            if let Some(lines) = entra.blocked()? {
+                return Ok(Standing::Pending {
+                    sentence: "Your company has to approve MS Planner before anybody can sign in. \
+                               Sign in again after that."
+                        .into(),
+                    lines,
+                    then_sign_in: true,
+                });
+            }
         }
         let account = match entra.usable() {
             Ok(account) => account,
-            Err(error) => return Ok((Vec::new(), Some(error))),
+            Err(error) => return Ok(stands_with(&error)),
         };
-        if account.expired || account.approval == Approval::Granted {
-            return Ok((Vec::new(), None));
-        }
-        Ok(match entra.rights() {
-            Ok(Rights::Granted(_)) => {
-                forget_rest(self.host)?;
-                (Vec::new(), None)
+        match entra.rights() {
+            Ok(Rights::Granted(_)) => {}
+            Ok(Rights::Missing) => {
+                return Ok(Standing::Pending {
+                    sentence: APPROVAL_MISSING.into(),
+                    lines: entra.pending(&account),
+                    then_sign_in: false,
+                })
             }
-            Ok(Rights::Missing) => (missing(entra.pending(&account)), None),
-            Err(error) => (vec![unchecked(&error)], None),
+            Err(error) => return Ok(stands_with(&error)),
+        }
+        Ok(match self.plan() {
+            Ok(_) => Standing::Ready(format!("Signed in to Microsoft as {}.", account.name)),
+            Err(error) => Standing::NeedsSetup(sentence(error.text())),
         })
     }
 
@@ -363,6 +410,12 @@ impl Call<'_> {
     /// Whether the setting takes the value.
     pub fn check(&self, key: &str, value: &str) -> Result<(), Error> {
         match key {
+            CLIENT_ID if is_guid(value.trim()) => Ok(()),
+            CLIENT_ID => Err(Error::Invalid(
+                "this is no client ID; Microsoft shows it as \"Application (client) ID\" in the \
+                 registration"
+                    .into(),
+            )),
             PLAN => self.check_plan(value),
             INTERVAL => minutes(value).map(drop).ok_or_else(|| {
                 Error::Invalid(format!(
@@ -456,11 +509,29 @@ fn plan_of(text: &str) -> Result<PlanLink, Error> {
     })
 }
 
-fn unchecked(error: &Error) -> Line {
-    Line::Value {
-        label: "Approval",
-        value: format!("could not be checked: {}", error.text()),
+fn stands_with(error: &Error) -> Standing {
+    match error {
+        Error::NeedsSignIn(text) => Standing::NeedsSignIn(sentence(text)),
+        error => Standing::Unknown(sentence(&unchecked(error))),
     }
+}
+
+/// The text of an error as a sentence of its own.
+fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    let text = first.unwrap_or_default() + letters.as_str();
+    match text.ends_with('.') {
+        true => text,
+        false => text + ".",
+    }
+}
+
+fn unchecked(error: &Error) -> String {
+    format!(
+        "Could not check whether your company has approved MS Planner: {}",
+        error.text()
+    )
 }
 
 fn minutes(text: &str) -> Option<u64> {

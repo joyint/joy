@@ -17,13 +17,17 @@ use crate::approval;
 use crate::graph::{Budget, Graph};
 use crate::host::{Error, Host, Line, Request, Response};
 use crate::query::{form, parameter};
+use crate::store::forget_rest;
 
-/// The public client id of the app registration "Joyint".
-const CLIENT_ID: &str = "REPLACE-ME-joyint-msplanner";
+/// The setting for the whole installation: the id of the program registered at
+/// Microsoft.
+pub const CLIENT_ID: &str = "client-id";
 
 /// The client id to sign in with, `None` when there is none.
-pub fn client_id() -> Option<String> {
-    (!CLIENT_ID.starts_with("REPLACE-ME")).then(|| CLIENT_ID.to_string())
+pub fn client_id(host: &dyn Host) -> Option<String> {
+    host.setting(CLIENT_ID)
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
 }
 
 /// What everybody may allow for themselves, unless the company forbids it.
@@ -168,11 +172,12 @@ pub struct Entra<'a> {
 }
 
 impl Entra<'_> {
-    fn client_id(&self) -> Result<&str, Error> {
+    /// Without one the sentence says who sets it.
+    pub fn client_id(&self) -> Result<&str, Error> {
         self.client_id.as_deref().ok_or_else(|| {
             Error::Unavailable(
-                "this version of MS Planner is not registered with Microsoft yet, so nobody can \
-                 sign in"
+                "MS Planner needs a client ID first: on a platform an administrator enters it, on \
+                 a computer you set it with `joy msplanner config set client-id <CLIENT_ID>`"
                     .into(),
             )
         })
@@ -197,7 +202,7 @@ impl Entra<'_> {
         }
         if !self.is_of(&account.tenant) {
             return Err(Error::NeedsSignIn(format!(
-                "{} belongs to another company than the plan; {SIGN_IN} and choose an account of \
+                "the account {} belongs to another company than the plan; {SIGN_IN} and choose an account of \
                  the plan's company",
                 account.name
             )));
@@ -264,6 +269,9 @@ impl Entra<'_> {
                 account.refresh = grant.refresh.unwrap_or(account.refresh);
                 if account != before {
                     self.keep_account(&account)?;
+                }
+                if before.approval == Approval::Missing {
+                    forget_rest(self.host)?;
                 }
                 Ok(Rights::Granted(grant.token))
             }
@@ -421,7 +429,7 @@ impl Entra<'_> {
 
     /// The code in the query the browser came back with.
     fn code(&self, client_id: &str, started: &Started, query: &str) -> Result<String, Error> {
-        if parameter(query, "state").is_some_and(|state| state != started.state) {
+        if parameter(query, "state").as_ref() != Some(&started.state) {
             return Err(Error::Denied(
                 "the browser came back from another sign-in".into(),
             ));

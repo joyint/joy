@@ -35,7 +35,7 @@ impl Request<'_> {
     }
 
     /// The text for the company's IT.
-    pub fn text(&self) -> Vec<Line> {
+    fn text(&self) -> Line {
         let mut text = vec![
             "Hello,".to_string(),
             "I would like to use MS Planner for Joy. It keeps the items of a Joy project and the \
@@ -56,65 +56,59 @@ impl Request<'_> {
                     .into(),
             );
         }
-        text.into_iter().map(Line::Text).collect()
+        Line::Copy {
+            label: "Text for your company's IT",
+            text: text.join("\n\n"),
+        }
+    }
+
+    fn link_line(&self) -> Line {
+        Line::Value {
+            label: "Link to approve it",
+            value: self.link(),
+        }
     }
 
     /// For somebody who is signed in while the approval is missing.
     pub fn pending(&self) -> Vec<Line> {
-        let mut lines = vec![
-            Line::Text(
-                "Your company has to approve MS Planner once. Until then nothing is synced; after \
-                 that the sync starts by itself."
-                    .into(),
-            ),
-            Line::Value {
-                label: "Link to approve it",
-                value: self.link(),
-            },
+        vec![
+            self.link_line(),
             Line::Text(
                 "If your company lets employees approve it themselves, sign in once with all \
                  rights: `joy msplanner login --all-rights`"
                     .into(),
             ),
-            Line::Text("Otherwise forward this text to your company's IT:".into()),
-        ];
-        lines.extend(self.text());
-        lines
+            Line::Text("Otherwise forward the text below to your company's IT.".into()),
+            self.text(),
+        ]
     }
 
     /// For somebody whom Microsoft does not let sign in without the approval.
     pub fn blocked(&self) -> Vec<Line> {
-        let mut lines = vec![
-            Line::Text(
-                "Your company has to approve MS Planner before anybody can sign in. Sign in again \
-                 with `joy msplanner login` after that."
-                    .into(),
-            ),
-            Line::Value {
-                label: "Link to approve it",
-                value: self.link(),
-            },
-            Line::Text("Forward this text to your company's IT:".into()),
-        ];
-        lines.extend(self.text());
-        lines
+        vec![
+            self.link_line(),
+            Line::Text("Forward the text below to your company's IT.".into()),
+            self.text(),
+        ]
     }
 
     /// For somebody whose sign-in ended without a word about the approval.
     pub fn perhaps(&self) -> Vec<Line> {
-        let mut lines = vec![Line::Text(
-            "If Microsoft's page asked for an administrator, forward this text to your company's \
-             IT:"
-            .into(),
-        )];
-        lines.extend(self.text());
-        lines
+        vec![
+            Line::Text(
+                "If Microsoft's page asked for an administrator, forward the text below to your \
+                 company's IT."
+                    .into(),
+            ),
+            self.text(),
+        ]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use joy_plugin_sdk::nodes::COPY_LIMIT;
 
     fn request(back: &str) -> Request<'_> {
         Request {
@@ -124,15 +118,11 @@ mod tests {
         }
     }
 
-    fn whole(lines: &[Line]) -> String {
-        lines
-            .iter()
-            .map(|line| match line {
-                Line::Text(text) => text.clone(),
-                Line::Value { label, value } => format!("{label}: {value}"),
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+    fn whole(request: &Request) -> String {
+        match request.text() {
+            Line::Copy { text, .. } => text,
+            line => panic!("{line:?} is not to copy"),
+        }
     }
 
     #[test]
@@ -150,7 +140,7 @@ mod tests {
     #[test]
     fn the_text_names_the_program_the_rights_and_the_link() {
         let asked = request("https://joy.example.com/back");
-        let text = whole(&asked.text());
+        let text = whole(&asked);
         for part in [
             "client ID client",
             "Tasks.ReadWrite",
@@ -162,7 +152,22 @@ mod tests {
             assert!(text.contains(part), "{part} in {text}");
         }
         assert!(!text.contains("your own computer"));
-        let here = whole(&request("http://127.0.0.1:4711").text());
+        let here = whole(&request("http://127.0.0.1:4711"));
         assert!(here.contains("your own computer"));
+    }
+
+    /// Microsoft takes return addresses of up to 256 characters.
+    #[test]
+    fn the_text_with_the_longest_link_fits_a_node_to_copy() {
+        let back = format!("https://{}/auth/msplanner/callback", "joy.".repeat(56));
+        let back = format!("{}{}", &back[..8], &back[back.len() - 248..]);
+        assert_eq!(back.len(), 256);
+        let text = whole(&Request {
+            client_id: "00001111-aaaa-2222-bbbb-3333cccc4444",
+            tenant: "aaaabbbb-0000-cccc-1111-dddd2222eeee",
+            back: &back,
+        });
+        assert!(text.chars().count() <= COPY_LIMIT, "{}", text.len());
+        assert!(text.ends_with("callback"));
     }
 }

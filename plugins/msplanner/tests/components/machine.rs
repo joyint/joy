@@ -9,13 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use msplanner::auth::CLIENT_ID;
 use msplanner::commands::{Call, PLAN as PLAN_SETTING};
 use msplanner::host::*;
 use msplanner::store::Link;
 
 use crate::planner::{Planner, Task, PLAN, TENANT};
 
-pub const CLIENT: &str = "client-of-the-tests";
+pub const CLIENT: &str = "00001111-aaaa-2222-bbbb-3333cccc4444";
 const START: u64 = 1_800_000_000_000;
 
 pub struct Machine {
@@ -85,10 +86,8 @@ impl Machine {
             secrets_read: Cell::new(0),
             writes: Cell::new(0),
         };
-        machine
-            .settings
-            .borrow_mut()
-            .insert(PLAN_SETTING.into(), PLAN.into());
+        machine.set(PLAN_SETTING, PLAN);
+        machine.set(CLIENT_ID, CLIENT);
         machine.sign_in();
         machine
     }
@@ -106,6 +105,10 @@ impl Machine {
             shared: self.shared.clone(),
             ..other
         }
+    }
+
+    pub fn set(&self, key: &str, value: &str) {
+        self.settings.borrow_mut().insert(key.into(), value.into());
     }
 
     fn sign_in(&self) {
@@ -127,10 +130,7 @@ impl Machine {
     }
 
     pub fn call(&self) -> Call<'_> {
-        Call {
-            host: self,
-            client_id: Some(CLIENT.into()),
-        }
+        Call { host: self }
     }
 
     /// `joy msplanner sync`, as its lines of text.
@@ -221,6 +221,7 @@ pub fn texts(lines: &[Line]) -> Vec<String> {
         .map(|line| match line {
             Line::Text(text) => text.clone(),
             Line::Value { label, value } => format!("{label}: {value}"),
+            Line::Copy { label, text } => format!("{label}:\n{text}"),
         })
         .collect()
 }

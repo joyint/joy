@@ -12,5 +12,6 @@ mod parts;
 mod plan;
 mod planner;
 mod sign_in;
+mod standing;
 mod sync;
 mod wake;
