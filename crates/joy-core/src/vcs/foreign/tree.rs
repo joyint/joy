@@ -15,7 +15,7 @@ use super::place::{unreadable, unreadable_at, Budget, Dir, Kind, DEPTH, PATH};
 use super::quarantine::OBJECT;
 use super::{git, Stop};
 
-const RULES: u64 = 256 << 10;
+pub(super) const RULES: u64 = 256 << 10;
 
 pub(super) struct Files<'a> {
     /// Where the objects go, and where the tree compared with is.

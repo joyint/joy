@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository};
 
 use super::place::{unreadable, unreadable_at, Budget, Dir, Kind};
+use super::tree::RULES;
 use super::{git, Stop};
 
 /// The largest object taken, and the largest file of a working tree.
@@ -142,6 +143,21 @@ impl Quarantine {
                 pack.insert_recursive(id, None).map_err(missing)
             }
         }
+    }
+
+    /// What only the foreign repository ignores. A file that cannot be read
+    /// counts as none.
+    pub(super) fn take_excludes(&self, old_git: &Dir) -> Result<(), Stop> {
+        let Ok(text) = old_git
+            .dir(OsStr::new("info"))
+            .and_then(|info| info.read(OsStr::new("exclude"), RULES))
+        else {
+            return Ok(());
+        };
+        let info = self.repo.path().join("info");
+        std::fs::create_dir_all(&info)
+            .and_then(|()| std::fs::write(info.join("exclude"), text))
+            .map_err(|e| Stop::Failed(e.into()))
     }
 
     pub(super) fn close(self) -> Result<(), Stop> {

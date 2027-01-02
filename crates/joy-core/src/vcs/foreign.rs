@@ -344,6 +344,7 @@ fn branch_taken(
         ));
     }
     keeps_joy(&held.repo, start, tip)?;
+    held.take_excludes(&foreign)?;
 
     let before = held.repo.find_commit(tip).map_err(git)?;
     let old = before.tree().map_err(git)?;

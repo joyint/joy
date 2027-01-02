@@ -423,6 +423,45 @@ fn commits_and_left_over_files_arrive() {
     assert_eq!(world.take_code(), Taken::Unchanged);
 }
 
+/// Instruction files of AI tools are written into the copy and hidden there
+/// only. They stay with the copy, which a hidden file alone leaves standing.
+#[test]
+fn files_hidden_in_the_copy_alone_are_readable_there_and_stay_there() {
+    let mut world = World::new();
+    let hidden = [
+        "AGENTS.md",
+        ".claude/CLAUDE.md",
+        ".agents/skills/joy/SKILL.md",
+    ];
+    put(
+        &world.code(),
+        ".git/info/exclude",
+        "/AGENTS.md\n/.claude/\n/.agents/\n",
+    );
+    for file in hidden {
+        put(&world.code(), file, "how to work here\n");
+    }
+    assert_eq!(world.take_code(), Taken::Unchanged);
+    world.facts = world.make(Some(&world.facts)).unwrap();
+    for file in hidden {
+        let meta = std::fs::metadata(world.code().join(file)).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o400, 0o400);
+    }
+
+    put(&world.code(), "src/new.txt", "new\n");
+    let tip = moved(world.take_code());
+    assert!(world.tree_path(&tip, "src/new.txt").is_some());
+    for top in ["AGENTS.md", ".claude", ".agents"] {
+        assert!(world.tree_path(&tip, top).is_none(), "{top}");
+    }
+
+    let world = World::new();
+    std::fs::remove_file(world.code().join(".git/info/exclude")).ok();
+    std::fs::create_dir_all(world.code().join(".git/info")).unwrap();
+    symlink("/etc/passwd", world.code().join(".git/info/exclude")).unwrap();
+    assert_eq!(world.take_code(), Taken::Unchanged);
+}
+
 #[test]
 fn a_second_round_builds_on_the_first() {
     let mut world = World::new();
