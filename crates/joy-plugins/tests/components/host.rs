@@ -52,12 +52,12 @@ impl Home {
     }
 }
 
-pub fn example() -> Plugin {
-    Plugin::load(joy_test_plugin::EXAMPLE).unwrap()
+pub fn example() -> Arc<Plugin> {
+    Arc::new(Plugin::load(joy_test_plugin::EXAMPLE).unwrap())
 }
 
 /// What the person allowed: everything the example asks for.
-pub fn scope(plugin: &Plugin) -> Scope {
+pub fn scope(plugin: &Arc<Plugin>) -> Scope {
     Scope {
         rights: plugin.manifest().rights.clone(),
         caller: Caller {
@@ -72,7 +72,7 @@ pub fn scope(plugin: &Plugin) -> Scope {
         ],
         services: Services {
             zone: zone(),
-            config: Arc::new(Files::new("example", None).unwrap()),
+            config: Arc::new(Files::of(plugin, None).unwrap()),
             storage: Arc::new(Files::new("example", None).unwrap()),
             secrets: Arc::new(
                 Keychain::new("example", &Holder::Maker("example".into()), None).unwrap(),

@@ -37,6 +37,5 @@ mod version;
 
 pub use adapter::{Hosting, Remotes};
 pub use net::{Network, Policy};
-pub use plugin::{Command, Field, FieldScope, LoadError, Manifest, Plugin, Scope};
-pub use servers::project_may_say;
+pub use plugin::{Argument, Command, Field, FieldScope, LoadError, Manifest, Plugin, Scope};
 pub use version::{Mismatch, Parts};

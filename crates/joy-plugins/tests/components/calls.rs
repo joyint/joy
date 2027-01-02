@@ -188,15 +188,18 @@ fn a_persons_setting_wins_over_the_projects() {
     std::fs::create_dir_all(root.join(".joy")).unwrap();
     let plugin = example();
     let mut scope = scope(&plugin);
-    scope.services.config = Arc::new(Files::new("example", Some(&root)).unwrap());
+    scope.services.config = Arc::new(Files::of(&plugin, Some(&root)).unwrap());
     let read = || run(&plugin, &scope, "setting", &[("key", "view")]).unwrap();
 
     assert_eq!(read(), "");
-    change_setting("example", Some(&root), false, "view", Some("all")).unwrap();
+    PluginFiles::new("example")
+        .unwrap()
+        .change_setting(Layer::Project(&root), "view", Some("all"))
+        .unwrap();
     assert_eq!(read(), "all");
-    change_setting("example", Some(&root), true, "view", Some("mine")).unwrap();
+    change_setting(&plugin, Some(&root), "view", None, Some("mine")).unwrap();
     assert_eq!(read(), "mine");
-    change_setting("example", Some(&root), true, "view", None).unwrap();
+    change_setting(&plugin, Some(&root), "view", None, None).unwrap();
     assert_eq!(read(), "all");
 
     let server = Server {
@@ -206,12 +209,49 @@ fn a_persons_setting_wins_over_the_projects() {
     };
     PluginFiles::new("example")
         .unwrap()
-        .change_server(Layer::Project(&root), &server)
+        .change_server(Layer::Person, &server)
         .unwrap();
     assert_eq!(
         run(&plugin, &scope, "servers", &[]).unwrap(),
         "https://git.example.org"
     );
+}
+
+#[test]
+fn the_declaration_alone_decides_which_layer_counts() {
+    use joy_plugins::local::{change_setting, Files};
+
+    let home = Home::new();
+    let root = home.path().join("project");
+    std::fs::create_dir_all(root.join(".joy")).unwrap();
+    let plugin = example();
+    let mut scope = scope(&plugin);
+    scope.services.config = Arc::new(Files::of(&plugin, Some(&root)).unwrap());
+    let read = |key: &str| run(&plugin, &scope, "setting", &[("key", key)]).unwrap();
+    let files = PluginFiles::new("example").unwrap();
+
+    files
+        .change_setting(Layer::Project(&root), "server", Some("https://one.example"))
+        .unwrap();
+    files
+        .change_setting(Layer::Person, "view", Some("mine"))
+        .unwrap();
+    assert_eq!(read("server"), "");
+    assert_eq!(read("view"), "");
+
+    let listed = Server {
+        name: "Ours".into(),
+        address: "https://git.example.org".into(),
+        ..Server::default()
+    };
+    files.change_server(Layer::Project(&root), &listed).unwrap();
+    assert_eq!(run(&plugin, &scope, "servers", &[]).unwrap(), "");
+
+    change_setting(&plugin, None, "server", None, Some("https://two.example")).unwrap();
+    assert_eq!(read("server"), "https://two.example");
+    assert!(!root.join(".joy/plugins/example/config.yaml").exists());
+    let refused = change_setting(&plugin, None, "view", None, Some("x"));
+    assert!(matches!(refused, Err(Error::Unavailable(_))), "{refused:?}");
 }
 
 #[test]

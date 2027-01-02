@@ -20,7 +20,7 @@ fn remote_plugin(change: impl FnOnce(&mut Option<Scope>)) -> Arc<dyn RemotePlugi
     let mut scope = Some(scope(&plugin));
     change(&mut scope);
     let hosting = Example {
-        plugin: Arc::new(plugin),
+        plugin,
         scope,
     };
     Remotes::new(Arc::new(hosting))
@@ -185,7 +185,7 @@ fn the_project_finds_its_plugin() {
     let plugin = example();
     remote::register(Arc::new(Remotes::new(Arc::new(Example {
         scope: Some(scope(&plugin)),
-        plugin: Arc::new(plugin),
+        plugin,
     }))));
     let remotes = [("origin".to_string(), REPOSITORY.to_string())];
     let (plugin, url) = remote::responsible(None, &remotes, &Asking::rootless()).unwrap();

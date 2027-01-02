@@ -74,7 +74,21 @@ impl Plugin for Example {
     }
 
     fn settings() -> Vec<Field> {
-        vec![]
+        let field = |key: &str, kind: &str, scope, personal| Field {
+            key: key.into(),
+            label: key.into(),
+            kind: kind.into(),
+            scope,
+            personal,
+            per_server: false,
+            required: false,
+            secret: false,
+            default_value: None,
+        };
+        vec![
+            field("view", "text", FieldScope::Project, true),
+            field("server", "address", FieldScope::Global, false),
+        ]
     }
 
     fn choices(key: String, query: Option<String>) -> Result<Vec<(String, String)>, Error> {

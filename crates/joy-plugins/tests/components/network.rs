@@ -54,7 +54,7 @@ fn a_server_from_the_settings_is_reached() {
     let server = hello();
     let plugin = example();
     let scope = scope(&plugin);
-    joy_plugins::local::change_setting("example", None, true, "server", Some(&server.base()))
+    joy_plugins::local::change_setting(&plugin, None, "server", None, Some(&server.base()))
         .unwrap();
     assert_eq!(
         run(&plugin, &scope, "get", &[("url", &server.base())]).unwrap(),

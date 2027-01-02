@@ -21,7 +21,7 @@ use crate::services::{Caller, Services};
 use crate::state::{Grant, State, LARGEST_MEMORY};
 use crate::version::{self, Mismatch, Parts};
 
-pub use crate::bindings::plugin::{Command, Field, FieldScope, Manifest};
+pub use crate::bindings::plugin::{Argument, Command, Field, FieldScope, Manifest};
 
 /// A question that needs nothing from outside the plugin.
 const SAID_AT_ONCE: Duration = Duration::from_secs(5);
@@ -34,10 +34,17 @@ const COMMAND: Duration = Duration::from_secs(10 * 60);
 /// A sign-in, in which a person goes to a browser and back.
 const SIGN_IN: Duration = Duration::from_secs(16 * 60);
 
+/// The first setting a project would list per server, which no setting can be.
+fn per_server_for_a_project(fields: &[Field]) -> Option<&Field> {
+    fields
+        .iter()
+        .find(|field| field.per_server && field.scope == FieldScope::Project)
+}
+
 impl Field {
     /// Whether the value says where requests to a listed server go.
     pub fn is_address(&self) -> bool {
-        self.kind == "server" && matches!(self.scope, FieldScope::Server)
+        self.kind == "address" && self.per_server
     }
 }
 
@@ -70,7 +77,7 @@ pub struct Plugin {
     parts: Parts,
     module: InstancePre<State>,
     addresses: OnceLock<Option<Vec<String>>>,
-    known: OnceLock<Vec<String>>,
+    declared: OnceLock<Vec<Field>>,
 }
 
 type Answer<'a, T> = Pin<Box<dyn Future<Output = wasmtime::Result<T>> + Send + 'a>>;
@@ -101,7 +108,7 @@ impl Plugin {
             parts,
             module,
             addresses: OnceLock::new(),
-            known: OnceLock::new(),
+            declared: OnceLock::new(),
         })
     }
 
@@ -121,10 +128,21 @@ impl Plugin {
     }
 
     /// The settings a person can change. The plugin answers without any rights.
+    /// A module that declares a setting per server for the project is refused.
     pub fn settings(&self) -> Result<Vec<Field>, Error> {
-        self.plugin_call(Grant::nothing(), SAID_AT_ONCE, |p, s| {
+        if let Some(declared) = self.declared.get() {
+            return Ok(declared.clone());
+        }
+        let declared = self.plugin_call(Grant::nothing(), SAID_AT_ONCE, |p, s| {
             Box::pin(async move { p.joy_plugin_plugin().call_settings(s).await })
-        })
+        })?;
+        if let Some(wrong) = per_server_for_a_project(&declared) {
+            return Err(Error::Failed(format!(
+                "the plugin {} declares {} per server for the project; only a global setting can be",
+                self.manifest.display, wrong.key
+            )));
+        }
+        Ok(self.declared.get_or_init(|| declared).clone())
     }
 
     /// The settings of a server that are addresses as well; `None` when the
@@ -138,14 +156,6 @@ impl Plugin {
             Some(addresses.map(|one| one.key).collect())
         });
         addresses.as_deref()
-    }
-
-    /// The servers the plugin knows without any settings.
-    pub fn known(&self) -> &[String] {
-        self.known.get_or_init(|| match self.parts.remote {
-            true => self.servers(None),
-            false => Vec::new(),
-        })
     }
 
     /// The values to choose from for a setting or an argument, with their

@@ -85,8 +85,8 @@ impl<Kind> Setting<Kind> {
     }
 
     /// A web address; joy opens the network to it.
-    pub fn server(mut self) -> Self {
-        self.field.kind = "server".into();
+    pub fn address(mut self) -> Self {
+        self.field.kind = "address".into();
         self
     }
 
@@ -184,8 +184,9 @@ impl Arg {
         self
     }
 
-    pub fn server(mut self) -> Self {
-        self.0.kind = "server".into();
+    /// A web address; joy opens the network to it.
+    pub fn address(mut self) -> Self {
+        self.0.kind = "address".into();
         self
     }
 

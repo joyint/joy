@@ -41,6 +41,7 @@ fn both_accounts_of_an_older_joy_are_still_signed_in() {
     }}});
     std::fs::write(config.join("forge-tokens.json"), tokens.to_string()).unwrap();
 
+    joy_core::host::set_process_host(joy_core::host::HostKind::Interactive);
     take_over();
 
     let github = desk.plugin("github");

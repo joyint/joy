@@ -31,13 +31,15 @@ fn the_later_layer_wins() {
     let home = home();
     let root = home.path().join("project");
     let files = files();
+    let all = [
+        Layer::Project(&root),
+        Layer::Person,
+        Layer::PersonInProject(&root),
+    ];
     let value = |expected: &str| {
-        assert_eq!(
-            files.setting(Some(&root), "pace").as_deref(),
-            Some(expected)
-        );
+        assert_eq!(files.setting_in_force(&all, "pace").as_deref(), Some(expected));
     };
-    assert_eq!(files.setting(Some(&root), "pace"), None);
+    assert_eq!(files.setting_in_force(&all, "pace"), None);
     files
         .change_setting(Layer::Project(&root), "pace", Some("1"))
         .unwrap();
@@ -54,7 +56,10 @@ fn the_later_layer_wins() {
         .change_setting(Layer::PersonInProject(&root), "pace", None)
         .unwrap();
     value("2");
-    assert_eq!(files.setting(None, "pace").as_deref(), Some("2"));
+    assert_eq!(
+        files.setting_in_force(&[Layer::Person], "pace").as_deref(),
+        Some("2")
+    );
 }
 
 #[test]
@@ -83,9 +88,18 @@ fn a_change_keeps_what_else_the_file_holds() {
     files()
         .change_setting(Layer::Person, "plan", Some("7"))
         .unwrap();
-    assert_eq!(files().setting(None, "pace").as_deref(), Some("30"));
-    assert_eq!(files().setting(None, "quiet").as_deref(), Some("true"));
-    assert_eq!(files().setting(None, "plan").as_deref(), Some("7"));
+    assert_eq!(
+        files().setting_in_force(&[Layer::Person], "pace").as_deref(),
+        Some("30")
+    );
+    assert_eq!(
+        files().setting_in_force(&[Layer::Person], "quiet").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        files().setting_in_force(&[Layer::Person], "plan").as_deref(),
+        Some("7")
+    );
     assert!(path.starts_with(home.path()));
 }
 
@@ -102,9 +116,8 @@ fn an_unreadable_file_is_never_overwritten() {
 }
 
 #[test]
-fn servers_of_all_layers_come_together_by_address() {
-    let home = home();
-    let root = home.path().join("project");
+fn a_layer_lists_its_servers_by_address() {
+    let _home = home();
     let server = |address: &str, client: &str| Server {
         name: address.to_string(),
         address: address.to_string(),
@@ -112,10 +125,7 @@ fn servers_of_all_layers_come_together_by_address() {
     };
     let files = files();
     files
-        .change_server(
-            Layer::Project(&root),
-            &server("https://a.example.com", "one"),
-        )
+        .change_server(Layer::Person, &server("https://a.example.com", "one"))
         .unwrap();
     files
         .change_server(Layer::Person, &server("https://a.example.com", "two"))
@@ -123,9 +133,8 @@ fn servers_of_all_layers_come_together_by_address() {
     files
         .change_server(Layer::Person, &server("https://b.example.com", "three"))
         .unwrap();
-    let servers = files.servers(Some(&root));
     assert_eq!(
-        servers,
+        files.servers_in(Layer::Person),
         vec![
             server("https://a.example.com", "two"),
             server("https://b.example.com", "three")
@@ -134,7 +143,7 @@ fn servers_of_all_layers_come_together_by_address() {
     files
         .remove_server(Layer::Person, "https://b.example.com")
         .unwrap();
-    assert_eq!(files.servers(None).len(), 1);
+    assert_eq!(files.servers_in(Layer::Person).len(), 1);
 }
 
 #[test]
@@ -189,22 +198,21 @@ fn a_change_of_shared_data_keeps_what_another_process_wrote() {
 
 #[test]
 fn a_server_is_listed_for_as_long_as_it_has_a_value() {
-    let home = home();
-    let root = home.path().join("project");
+    let _home = home();
     let files = files();
     let set = |key: &str, value: Option<&str>| {
         files
-            .change_server_value(Layer::Project(&root), "git.example.com", key, value)
+            .change_server_value(Layer::Person, "git.example.com", key, value)
             .unwrap();
     };
     set("client_id", Some("1"));
     set("icon", Some("git"));
-    let listed = files.servers(Some(&root));
+    let listed = files.servers_in(Layer::Person);
     assert_eq!(listed[0].address, "git.example.com");
     assert_eq!(listed[0].values["client_id"], "1");
     set("client_id", None);
     set("missing", None);
-    assert_eq!(files.servers(Some(&root)).len(), 1);
+    assert_eq!(files.servers_in(Layer::Person).len(), 1);
     set("icon", None);
-    assert!(files.servers(Some(&root)).is_empty());
+    assert!(files.servers_in(Layer::Person).is_empty());
 }

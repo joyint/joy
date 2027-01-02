@@ -38,12 +38,12 @@ pub fn settings<F: Forge>() -> Vec<Field> {
         global(CLIENT_ID).per_server(),
         global(CLIENT_SECRET).per_server().secret(),
         global(SCOPES).per_server(),
-        global(API).per_server().server(),
-        global(AUTHORIZE).per_server().server(),
-        global(TOKEN).per_server().server(),
+        global(API).per_server().address(),
+        global(AUTHORIZE).per_server().address(),
+        global(TOKEN).per_server().address(),
     ];
     if F::PATHS.device.is_some() {
-        fields.extend(settings![F::texts(); global(DEVICE).per_server().server()]);
+        fields.extend(settings![F::texts(); global(DEVICE).per_server().address()]);
     }
     fields
 }

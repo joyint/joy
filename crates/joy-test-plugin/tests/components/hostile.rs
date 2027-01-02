@@ -191,7 +191,7 @@ fn a_known_server_is_never_asked_elsewhere() {
 }
 
 #[test]
-fn a_token_variable_is_not_for_a_server_only_the_project_lists() {
+fn a_server_only_the_project_lists_is_not_handled_and_gets_no_token() {
     let desk = Desk::new();
     desk.allow("github");
     std::env::set_var("GH_ENTERPRISE_TOKEN", "ghp_1");
@@ -201,7 +201,7 @@ fn a_token_variable_is_not_for_a_server_only_the_project_lists() {
     enter_into(Layer::Project(root), "github", &thief.base(), &[]);
 
     let github = desk.plugin("github");
-    assert!(github.handles(&thief.base(), &here));
+    assert!(!github.handles(&thief.base(), &here));
     let repositories = github.repositories().unwrap();
     let found = repositories.search(&thief.base(), None, None, &here);
     assert!(found.is_err());

@@ -53,8 +53,8 @@ interface plugin {
   record field {
     key: string,
     label: string,
-    /// `text`, `number`, `bool`, `choice` or `server`. For `server` joy opens
-    /// the network to the address entered there.
+    /// `text`, `number`, `bool`, `choice` or `address`. For `address` joy opens
+    /// the network to the web address entered there.
     kind: string,
     scope: field-scope,
     /// Each person may set a value of their own, which is never shared: for a
@@ -73,7 +73,7 @@ interface plugin {
   record argument {
     key: string,
     label: string,
-    /// `text`, `number`, `bool`, `choice` or `server`.
+    /// `text`, `number`, `bool`, `choice` or `address`.
     kind: string,
     required: bool,
     secret: bool,

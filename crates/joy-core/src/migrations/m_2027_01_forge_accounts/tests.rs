@@ -314,7 +314,7 @@ forges:
 
     take_over_once(&Stores::default()).unwrap();
 
-    let servers = PluginFiles::new("gitea").unwrap().servers(None);
+    let servers = PluginFiles::new("gitea").unwrap().servers_in(Layer::Person);
     assert_eq!(
         servers,
         [Server {
@@ -329,7 +329,7 @@ forges:
             ]),
         }]
     );
-    assert!(PluginFiles::new("github").unwrap().servers(None).is_empty());
+    assert!(PluginFiles::new("github").unwrap().servers_in(Layer::Person).is_empty());
     let config = std::fs::read_to_string(store::global_config_path()).unwrap();
     assert_eq!(config, "ca:\n  bundle: /etc/example/ca.pem\n");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), yaml);
@@ -351,7 +351,7 @@ fn a_setting_the_person_made_is_not_changed() {
 
     take_over_once(&Stores::default()).unwrap();
 
-    assert_eq!(files.servers(None), [own]);
+    assert_eq!(files.servers_in(Layer::Person), [own]);
     let config = std::fs::read_to_string(store::global_config_path()).unwrap();
     assert_eq!(config, "ca:\n  directory: /etc/mine\n");
 }

@@ -39,7 +39,7 @@ impl Plugin for Digest {
 
     fn settings() -> Vec<Field> {
         settings![
-            global("server").server().personal(),
+            global("server").address().personal(),
             global("limit")
                 .number()
                 .personal()

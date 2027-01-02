@@ -228,7 +228,7 @@ fn take_over_servers(instances: &[Instance]) -> Result<(), Error> {
         };
         let known = KNOWN.iter().any(|(host, _)| *host == instance.host);
         let files = PluginFiles::new(&instance.kind)?;
-        let there = files.servers(None);
+        let there = files.servers_in(Layer::Person);
         let listed = there.iter().any(|one| one.address == server.address);
         if !listed && !(known && server.values.is_empty()) {
             files.change_server(Layer::Person, &server)?;

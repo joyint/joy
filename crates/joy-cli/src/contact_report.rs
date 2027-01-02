@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_server_on_its_own_port_gets_the_command_of_its_plugin() {
+    fn a_server_of_the_person_on_its_own_port_gets_the_command_of_its_plugin() {
         use joy_core::plugins::files::{Layer, PluginFiles, Server};
         let home = crate::plugins::tests::empty_home();
         let root = home.path().join("shop");
@@ -312,19 +312,17 @@ mod tests {
             assert!(refusal.host.starts_with("git.example."));
             refusal.action.unwrap()
         };
-        for address in [
-            "http://git.example.org:8123",
-            "https://git.example.net:8443",
-        ] {
-            assert_eq!(
-                action(Failure::NeedsSignIn, address),
-                format!("run `joy github login --server {address}`")
-            );
-            assert_eq!(
-                action(Failure::PluginNotAllowed, address),
-                "run `joy plugins enable github`"
-            );
-        }
+        let address = "http://git.example.org:8123";
+        assert_eq!(
+            action(Failure::NeedsSignIn, address),
+            format!("run `joy github login --server {address}`")
+        );
+        assert_eq!(
+            action(Failure::PluginNotAllowed, address),
+            "run `joy plugins enable github`"
+        );
+        let listed_by_the_project = action(Failure::NeedsSignIn, "https://git.example.net:8443");
+        assert!(!listed_by_the_project.contains("login --server"));
     }
 
     #[test]

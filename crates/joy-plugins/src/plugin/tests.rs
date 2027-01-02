@@ -149,3 +149,28 @@ fn a_call_on_the_windows_thread_is_warned_about() {
     let warned = |line: &String| line.contains("window's thread") && line.contains("plugin call");
     assert!(said.iter().any(warned), "{said:?}");
 }
+
+fn field(key: &str, scope: FieldScope, per_server: bool) -> Field {
+    Field {
+        key: key.into(),
+        label: key.into(),
+        kind: "text".into(),
+        scope,
+        personal: false,
+        per_server,
+        required: false,
+        secret: false,
+        default_value: None,
+    }
+}
+
+#[test]
+fn only_a_global_setting_can_be_declared_per_server() {
+    let fields = [
+        field("view", FieldScope::Project, false),
+        field("client-id", FieldScope::Global, true),
+    ];
+    assert!(per_server_for_a_project(&fields).is_none());
+    let wrong = [field("plan", FieldScope::Project, true)];
+    assert_eq!(per_server_for_a_project(&wrong).unwrap().key, "plan");
+}

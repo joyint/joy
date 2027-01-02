@@ -29,9 +29,8 @@ pub use redirect::Redirects;
 pub use secrets::{Holder, Keychain};
 pub use takeover::take_over;
 
-use crate::servers;
 use crate::services::{Config, Server, Storage, StorageScope, Zone};
-use crate::Plugin;
+use crate::{Field, FieldScope, Plugin};
 
 /// Settings and data in joy's own files. One value serves one call of the
 /// plugin: shared data is read once, and again after the plugin took a lock.
@@ -44,7 +43,7 @@ pub struct Files {
 
 impl Files {
     /// `root` is the open project. Without the plugin itself nobody can say
-    /// which of a server's values the project may set, so none of them counts.
+    /// where a setting lives, so none of them counts.
     pub fn new(plugin: &str, root: Option<&Path>) -> Result<Files, Error> {
         Ok(Files {
             files: PluginFiles::new(plugin)?,
@@ -89,38 +88,48 @@ impl Files {
     }
 }
 
+impl Files {
+    /// What the plugin declared under `key`; nothing where it declared none,
+    /// or does not say.
+    fn declared(&self, key: &str) -> Option<Field> {
+        let plugin = self.plugin.as_ref()?;
+        plugin.settings().ok()?.into_iter().find(|field| field.key == key)
+    }
+}
+
 impl Config for Files {
     fn get(&self, key: &str) -> Option<String> {
-        self.files.setting(self.root.as_deref(), key)
+        let field = self.declared(key)?;
+        if field.per_server || field.secret {
+            return None;
+        }
+        let layers = read_layers(&field, self.root.as_deref());
+        self.files.setting_in_force(&layers, key)
     }
 
     fn servers(&self) -> Vec<Server> {
-        let root = self.root.as_deref();
-        let layer = |shared, layer| servers::Layer {
-            shared,
-            servers: self.files.servers_in(layer),
-        };
-        let mut layers = Vec::new();
-        layers.extend(root.map(|root| layer(true, Layer::Project(root))));
-        layers.push(layer(false, Layer::Person));
-        layers.extend(root.map(|root| layer(true, Layer::PersonInProject(root))));
-        if layers
-            .iter()
-            .all(|one| !one.shared || one.servers.is_empty())
-        {
-            return servers::in_force(layers, &[], &[]);
-        }
-        let plugin = self.plugin.as_ref();
-        match plugin.and_then(|plugin| Some((plugin.known(), plugin.addresses()?))) {
-            Some((known, addresses)) => servers::in_force(layers, known, addresses),
-            None => {
-                let shared = layers.iter_mut().filter(|one| one.shared);
-                shared
-                    .flat_map(|one| &mut one.servers)
-                    .for_each(|server| server.values.clear());
-                servers::in_force(layers, &[], &[])
-            }
-        }
+        let per_server: Vec<String> = self
+            .plugin
+            .as_ref()
+            .and_then(|plugin| plugin.settings().ok())
+            .into_iter()
+            .flatten()
+            .filter(|field| field.per_server && !field.secret)
+            .map(|field| field.key)
+            .collect();
+        self.files
+            .servers_in(Layer::Person)
+            .into_iter()
+            .map(|written| Server {
+                name: written.name,
+                address: written.address,
+                values: written
+                    .values
+                    .into_iter()
+                    .filter(|(key, _)| per_server.contains(key))
+                    .collect(),
+            })
+            .collect()
     }
 }
 
@@ -181,21 +190,56 @@ pub fn zone() -> Zone {
     })
 }
 
-/// Changes one setting where joy keeps it: a personal one for this person in
-/// this project, or without a project in all; any other for everybody in the
-/// project.
+/// The files a setting is read from: only those its declaration allows.
+fn read_layers<'a>(field: &Field, root: Option<&'a Path>) -> Vec<Layer<'a>> {
+    match (field.scope, root) {
+        (FieldScope::Global, _) => vec![Layer::Person],
+        (FieldScope::Project, Some(root)) if field.personal => {
+            vec![Layer::Project(root), Layer::PersonInProject(root)]
+        }
+        (FieldScope::Project, Some(root)) => vec![Layer::Project(root)],
+        (FieldScope::Project, None) => Vec::new(),
+    }
+}
+
+/// Whether the value of this setting is shared through the project's Git.
+pub fn is_shared(field: &Field) -> bool {
+    field.scope == FieldScope::Project && !field.personal
+}
+
+/// Changes one setting where its declaration says it lives: global ones in the
+/// machine's file, project ones in the project's, personal ones of a project in
+/// the person's own file there. Nothing else decides, and a global setting
+/// never touches the repository. `server` names the server of a setting declared
+/// per server.
 pub fn change_setting(
-    plugin: &str,
+    plugin: &Plugin,
     root: Option<&Path>,
-    personal: bool,
     key: &str,
+    server: Option<&str>,
     value: Option<&str>,
 ) -> Result<(), Error> {
-    let layer = match (personal, root) {
-        (true, Some(root)) => Layer::PersonInProject(root),
-        (true, None) => Layer::Person,
-        (false, Some(root)) => Layer::Project(root),
-        (false, None) => return Err(Error::Unavailable("no project is open".into())),
+    let field = plugin
+        .settings()?
+        .into_iter()
+        .find(|field| field.key == key)
+        .ok_or_else(|| Error::Invalid(format!("{} has no setting {key}", plugin.manifest().id)))?;
+    let files = PluginFiles::new(&plugin.manifest().id)?;
+    match (field.per_server, server) {
+        (true, Some(server)) => {
+            return files.change_server_value(Layer::Person, server, key, value);
+        }
+        (true, None) => return Err(Error::Invalid(format!("{key} belongs to a server"))),
+        (false, Some(_)) => return Err(Error::Invalid(format!("{key} belongs to no server"))),
+        (false, None) => {}
+    }
+    let layer = match (field.scope, root) {
+        (FieldScope::Global, _) => Layer::Person,
+        (FieldScope::Project, None) => {
+            return Err(Error::Unavailable("no project is open".into()));
+        }
+        (FieldScope::Project, Some(root)) if field.personal => Layer::PersonInProject(root),
+        (FieldScope::Project, Some(root)) => Layer::Project(root),
     };
-    PluginFiles::new(plugin)?.change_setting(layer, key, value)
+    files.change_setting(layer, key, value)
 }
